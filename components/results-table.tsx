@@ -1,0 +1,290 @@
+"use client";
+
+import {
+  AlertTriangle,
+  Check,
+  Clock,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
+
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  countChars,
+  titleSeverity,
+  TITLE_MAX_LENGTH,
+  TITLE_TARGET_MIN,
+  TITLE_TARGET_MAX,
+} from "@/lib/title";
+import type {
+  AllegroSaveStatus,
+  ResultRow,
+  RowStatus,
+} from "@/types";
+
+interface ResultsTableProps {
+  rows: ResultRow[];
+  connected: boolean;
+  onTitleChange: (key: string, value: string) => void;
+  onRetry: (key: string) => void;
+  onToggleSelect: (key: string, value: boolean) => void;
+  onToggleSelectAll: (value: boolean) => void;
+}
+
+export function ResultsTable({
+  rows,
+  connected,
+  onTitleChange,
+  onRetry,
+  onToggleSelect,
+  onToggleSelectAll,
+}: ResultsTableProps) {
+  const allSelected = rows.length > 0 && rows.every((r) => r.selected);
+
+  return (
+    <div className="rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableHead className="w-10">
+              <Checkbox
+                checked={allSelected}
+                onCheckedChange={(v) => onToggleSelectAll(v === true)}
+                aria-label="Zaznacz wszystkie"
+              />
+            </TableHead>
+            <TableHead className="w-28">ID oferty</TableHead>
+            <TableHead className="w-[26%]">Tytuł stary</TableHead>
+            <TableHead>Tytuł nowy (edytowalny)</TableHead>
+            <TableHead className="w-40">Status</TableHead>
+            <TableHead className="w-14 text-right">Akcje</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((row) => (
+            <TableRow key={row.key} data-state={row.selected ? "selected" : undefined}>
+              <TableCell className="align-top pt-4">
+                <Checkbox
+                  checked={row.selected}
+                  onCheckedChange={(v) => onToggleSelect(row.key, v === true)}
+                  aria-label={`Zaznacz ofertę ${row.id || row.key}`}
+                />
+              </TableCell>
+
+              <TableCell className="align-top pt-3.5">
+                <span className="font-mono text-xs text-muted-foreground">
+                  {row.id || "—"}
+                </span>
+              </TableCell>
+
+              <TableCell className="align-top pt-3.5">
+                <div className="max-w-[260px] space-y-1">
+                  <p
+                    className="line-clamp-2 text-sm text-muted-foreground"
+                    title={row.originalTitle}
+                  >
+                    {row.originalTitle}
+                  </p>
+                  <span className="font-mono text-[11px] text-muted-foreground/70">
+                    {countChars(row.originalTitle)} zn.
+                  </span>
+                </div>
+              </TableCell>
+
+              <TableCell className="align-top">
+                {row.status === "loading" ? (
+                  <div className="flex h-9 items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Generowanie…
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <Input
+                      value={row.newTitle}
+                      placeholder={
+                        row.status === "error"
+                          ? "Błąd — popraw ręcznie lub ponów"
+                          : "—"
+                      }
+                      onChange={(e) => onTitleChange(row.key, e.target.value)}
+                      className="h-9"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CharCounter value={row.newTitle} />
+                      {row.status === "error" && row.error && (
+                        <span className="text-xs text-destructive">
+                          {row.error}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </TableCell>
+
+              <TableCell className="align-top pt-3.5">
+                <div className="flex flex-col items-start gap-1.5">
+                  <StatusBadge status={row.status} />
+                  {connected && <AllegroBadge status={row.allegroStatus} message={row.allegroMessage} />}
+                </div>
+              </TableCell>
+
+              <TableCell className="align-top pt-3 text-right">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8"
+                      disabled={row.status === "loading"}
+                      onClick={() => onRetry(row.key)}
+                      aria-label="Ponów optymalizację"
+                    >
+                      <RefreshCw className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Ponów optymalizację tej oferty</TooltipContent>
+                </Tooltip>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+function CharCounter({ value }: { value: string }) {
+  const len = countChars(value);
+  const severity = titleSeverity(value);
+
+  const variant =
+    severity === "over-limit"
+      ? "destructive"
+      : severity === "near-limit" || severity === "short"
+        ? "warning"
+        : severity === "ok"
+          ? "success"
+          : "outline";
+
+  const hint =
+    severity === "over-limit"
+      ? `Przekroczono twardy limit ${TITLE_MAX_LENGTH} znaków — Allegro odrzuci taki tytuł.`
+      : severity === "near-limit"
+        ? `Blisko limitu. Optymalny zakres to ${TITLE_TARGET_MIN}–${TITLE_TARGET_MAX} znaków.`
+        : severity === "short"
+          ? "Tytuł jest bardzo krótki — dodaj parametry i frazy zakupowe."
+          : severity === "empty"
+            ? "Brak tytułu."
+            : `W optymalnym zakresie (${TITLE_TARGET_MIN}–${TITLE_TARGET_MAX} znaków).`;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge variant={variant} className="cursor-default font-mono tabular-nums">
+          {len}/{TITLE_MAX_LENGTH}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent>{hint}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function StatusBadge({ status }: { status: RowStatus }) {
+  switch (status) {
+    case "queued":
+      return (
+        <Badge variant="secondary">
+          <Clock className="mr-1 h-3 w-3" />w kolejce
+        </Badge>
+      );
+    case "loading":
+      return (
+        <Badge variant="secondary">
+          <Loader2 className="mr-1 h-3 w-3 animate-spin" />generowanie
+        </Badge>
+      );
+    case "done":
+      return (
+        <Badge variant="success">
+          <Check className="mr-1 h-3 w-3" />gotowe
+        </Badge>
+      );
+    case "error":
+      return (
+        <Badge variant="destructive">
+          <AlertTriangle className="mr-1 h-3 w-3" />błąd
+        </Badge>
+      );
+    default:
+      return <Badge variant="outline">—</Badge>;
+  }
+}
+
+function AllegroBadge({
+  status,
+  message,
+}: {
+  status: AllegroSaveStatus;
+  message?: string;
+}) {
+  if (status === "none") return null;
+
+  const content = (() => {
+    switch (status) {
+      case "saving":
+        return (
+          <Badge variant="secondary">
+            <Loader2 className="mr-1 h-3 w-3 animate-spin" />Allegro: zapis…
+          </Badge>
+        );
+      case "pending":
+        return (
+          <Badge variant="warning">
+            <Clock className="mr-1 h-3 w-3" />Allegro: w toku
+          </Badge>
+        );
+      case "saved":
+        return (
+          <Badge variant="success">
+            <Check className="mr-1 h-3 w-3" />Allegro: zapisano
+          </Badge>
+        );
+      case "error":
+        return (
+          <Badge variant="destructive">
+            <AlertTriangle className="mr-1 h-3 w-3" />Allegro: błąd
+          </Badge>
+        );
+      default:
+        return null;
+    }
+  })();
+
+  if (status === "error" && message) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="cursor-default">{content}</span>
+        </TooltipTrigger>
+        <TooltipContent>{message}</TooltipContent>
+      </Tooltip>
+    );
+  }
+  return content;
+}

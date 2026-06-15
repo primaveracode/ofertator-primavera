@@ -1,0 +1,533 @@
+"use client";
+
+import * as React from "react";
+import { toast } from "sonner";
+import {
+  ClipboardCopy,
+  Download,
+  Eraser,
+  Loader2,
+  Save,
+  Sparkles,
+} from "lucide-react";
+
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Separator } from "@/components/ui/separator";
+import { AdvancedSettings } from "@/components/advanced-settings";
+import { ResultsTable } from "@/components/results-table";
+import { useSettings } from "@/components/settings-provider";
+
+import { parseInput } from "@/lib/parse";
+import { runWithConcurrency } from "@/lib/concurrency";
+import { toCsv } from "@/lib/csv";
+import { countChars, isValidForSave } from "@/lib/title";
+import { DEFAULT_SYSTEM_PROMPT } from "@/lib/prompt";
+import type {
+  AllegroSaveResponseBody,
+  ApiErrorBody,
+  OptimizeRequestBody,
+  OptimizeResponseBody,
+  ResultRow,
+} from "@/types";
+
+const CONCURRENCY_LIMIT = 5;
+const LS_PROMPT = "op_system_prompt";
+
+const PLACEHOLDER = `18467972677\tJESSUP Makeup Tool Kit Mua Blushing zestaw pędzli do makijażu T292 15szt
+18467972783\tSOLVERX Sensitive Skin for Women krem do twarzy skóra wrażliwa 50ml`;
+
+export function TitleOptimizer() {
+  const { model, setModel, models, allegro } = useSettings();
+
+  const [inputText, setInputText] = React.useState("");
+  const [rows, setRows] = React.useState<ResultRow[]>([]);
+  const [systemPrompt, setSystemPrompt] = React.useState(DEFAULT_SYSTEM_PROMPT);
+  const [isOptimizing, setIsOptimizing] = React.useState(false);
+  const [isSaving, setIsSaving] = React.useState(false);
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const hydrated = React.useRef(false);
+
+  const updateRow = React.useCallback(
+    (key: string, patch: Partial<ResultRow>) => {
+      setRows((prev) =>
+        prev.map((r) => (r.key === key ? { ...r, ...patch } : r)),
+      );
+    },
+    [],
+  );
+
+  // system prompt — wczytanie/zapis w przeglądarce
+  React.useEffect(() => {
+    const saved = localStorage.getItem(LS_PROMPT);
+    if (saved) setSystemPrompt(saved);
+    hydrated.current = true;
+  }, []);
+  React.useEffect(() => {
+    if (hydrated.current) localStorage.setItem(LS_PROMPT, systemPrompt);
+  }, [systemPrompt]);
+
+  // --- optymalizacja ---------------------------------------------------------
+  const runOptimizeForRow = React.useCallback(
+    async (
+      key: string,
+      originalTitle: string,
+      modelId: string,
+      prompt: string,
+    ) => {
+      updateRow(key, { status: "loading", error: undefined });
+      try {
+        const body: OptimizeRequestBody = {
+          title: originalTitle,
+          model: modelId,
+          systemPrompt: prompt,
+        };
+        const res = await fetch("/api/optimize", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(
+            (data as ApiErrorBody)?.error ||
+              "Nie udało się zoptymalizować tytułu.",
+          );
+        }
+        updateRow(key, {
+          status: "done",
+          newTitle: (data as OptimizeResponseBody).title,
+        });
+      } catch (err) {
+        updateRow(key, {
+          status: "error",
+          error: err instanceof Error ? err.message : "Nieznany błąd.",
+        });
+      }
+    },
+    [updateRow],
+  );
+
+  const handleOptimize = async () => {
+    const parsed = parseInput(inputText);
+    if (parsed.length === 0) {
+      toast.error(
+        "Brak danych do optymalizacji. Wklej listę w formacie: ID [TAB] tytuł.",
+      );
+      return;
+    }
+
+    const stamp = Date.now();
+    const newRows: ResultRow[] = parsed.map((p, i) => ({
+      key: `${stamp}-${i}`,
+      id: p.id,
+      originalTitle: p.originalTitle,
+      newTitle: "",
+      status: "queued",
+      selected: false,
+      allegroStatus: "none",
+    }));
+    setRows(newRows);
+    setIsOptimizing(true);
+
+    const currentModel = model;
+    const currentPrompt = systemPrompt;
+    try {
+      await runWithConcurrency(newRows, CONCURRENCY_LIMIT, (row) =>
+        runOptimizeForRow(
+          row.key,
+          row.originalTitle,
+          currentModel,
+          currentPrompt,
+        ),
+      );
+      toast.success(`Zoptymalizowano ${newRows.length} tytuł(ów).`);
+    } finally {
+      setIsOptimizing(false);
+    }
+  };
+
+  const handleRetry = (key: string) => {
+    const row = rows.find((r) => r.key === key);
+    if (!row) return;
+    void runOptimizeForRow(key, row.originalTitle, model, systemPrompt);
+  };
+
+  // --- edycja / zaznaczanie --------------------------------------------------
+  const handleTitleChange = (key: string, value: string) => {
+    updateRow(key, { newTitle: value });
+  };
+  const handleToggleSelect = (key: string, value: boolean) => {
+    updateRow(key, { selected: value });
+  };
+  const handleToggleSelectAll = (value: boolean) => {
+    setRows((prev) => prev.map((r) => ({ ...r, selected: value })));
+  };
+  const handleClear = () => {
+    setInputText("");
+    setRows([]);
+  };
+
+  // --- eksport ---------------------------------------------------------------
+  const handleExportCsv = () => {
+    if (rows.length === 0) return;
+    const csv = toCsv(
+      rows.map((r) => ({
+        id: r.id,
+        originalTitle: r.originalTitle,
+        newTitle: r.newTitle,
+        charCount: countChars(r.newTitle),
+        status: csvStatusLabel(r),
+      })),
+    );
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `tytuly-allegro-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast.success("Wyeksportowano CSV.");
+  };
+
+  const handleCopy = async () => {
+    const lines = rows
+      .filter((r) => r.newTitle.trim())
+      .map((r) => `${r.id}\t${r.newTitle}`);
+    if (lines.length === 0) {
+      toast.error("Brak nowych tytułów do skopiowania.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      toast.success(`Skopiowano ${lines.length} tytuł(ów) do schowka.`);
+    } catch {
+      toast.error("Nie udało się skopiować do schowka.");
+    }
+  };
+
+  // --- zapis na Allegro ------------------------------------------------------
+  const connected = allegro?.connected ?? false;
+  const allegroConfigured = allegro?.configured ?? false;
+
+  const selectedRows = rows.filter((r) => r.selected);
+  const savableRows = selectedRows.filter(
+    (r) => /^\d+$/.test(r.id) && isValidForSave(r.newTitle),
+  );
+  const skippedCount = selectedRows.length - savableRows.length;
+
+  const handleConfirmSave = async () => {
+    setConfirmOpen(false);
+    if (savableRows.length === 0) return;
+    const targets = savableRows;
+    setIsSaving(true);
+    targets.forEach((r) =>
+      updateRow(r.key, { allegroStatus: "saving", allegroMessage: undefined }),
+    );
+
+    try {
+      const res = await fetch("/api/allegro/save", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          items: targets.map((r) => ({ offerId: r.id, title: r.newTitle })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error((data as ApiErrorBody)?.error || "Błąd zapisu.");
+      }
+      const results = (data as AllegroSaveResponseBody).results ?? [];
+      targets.forEach((row, i) => {
+        const r = results[i];
+        if (!r) {
+          updateRow(row.key, {
+            allegroStatus: "error",
+            allegroMessage: "Brak odpowiedzi.",
+          });
+          return;
+        }
+        updateRow(row.key, {
+          allegroStatus: r.status,
+          allegroMessage: r.message,
+        });
+      });
+      const ok = results.filter((r) => r.status === "saved").length;
+      const pending = results.filter((r) => r.status === "pending").length;
+      toast.success(
+        `Zapis na Allegro: ${ok} gotowych${pending ? `, ${pending} w toku` : ""}.`,
+      );
+    } catch (err) {
+      targets.forEach((r) =>
+        updateRow(r.key, {
+          allegroStatus: "error",
+          allegroMessage:
+            err instanceof Error ? err.message : "Nieznany błąd zapisu.",
+        }),
+      );
+      toast.error(
+        err instanceof Error ? err.message : "Nie udało się zapisać na Allegro.",
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const doneCount = rows.filter((r) => r.status === "done").length;
+  const errorCount = rows.filter((r) => r.status === "error").length;
+
+  return (
+    <div className="space-y-6">
+      {/* 1. WEJŚCIE */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">1. Wklej oferty</CardTitle>
+          <CardDescription>
+            Każdy wiersz: <span className="font-mono">ID&nbsp;[TAB]&nbsp;tytuł</span>.
+            Możesz wkleić wiele wierszy naraz, również prosto z Excela/arkusza.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Textarea
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder={PLACEHOLDER}
+            rows={8}
+            spellCheck={false}
+            className="font-mono text-xs leading-relaxed"
+          />
+
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="space-y-1.5">
+              <Label htmlFor="model-select">Model Anthropic</Label>
+              <Select value={model} onValueChange={setModel}>
+                <SelectTrigger id="model-select" className="w-full sm:w-72">
+                  <SelectValue placeholder="Wybierz model" />
+                </SelectTrigger>
+                <SelectContent>
+                  {models.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {(inputText || rows.length > 0) && (
+                <Button
+                  variant="ghost"
+                  onClick={handleClear}
+                  disabled={isOptimizing}
+                >
+                  <Eraser className="mr-1.5 h-4 w-4" />
+                  Wyczyść
+                </Button>
+              )}
+              <Button onClick={handleOptimize} disabled={isOptimizing}>
+                {isOptimizing ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="mr-1.5 h-4 w-4" />
+                )}
+                Optymalizuj tytuły
+              </Button>
+            </div>
+          </div>
+
+          <AdvancedSettings
+            systemPrompt={systemPrompt}
+            onChange={setSystemPrompt}
+            onReset={() => {
+              setSystemPrompt(DEFAULT_SYSTEM_PROMPT);
+              toast.success("Przywrócono domyślny system prompt.");
+            }}
+          />
+        </CardContent>
+      </Card>
+
+      {/* 2. WYNIKI */}
+      {rows.length > 0 && (
+        <Card>
+          <CardHeader>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle className="text-lg">2. Wyniki</CardTitle>
+                <CardDescription>
+                  {rows.length} ofert · {doneCount} gotowych
+                  {errorCount > 0 ? ` · ${errorCount} z błędem` : ""}
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" onClick={handleCopy}>
+                  <ClipboardCopy className="mr-1.5 h-4 w-4" />
+                  Kopiuj
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleExportCsv}>
+                  <Download className="mr-1.5 h-4 w-4" />
+                  Eksport CSV
+                </Button>
+                {allegroConfigured && (
+                  <Button
+                    size="sm"
+                    onClick={() => setConfirmOpen(true)}
+                    disabled={!connected || savableRows.length === 0 || isSaving}
+                  >
+                    {isSaving ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="mr-1.5 h-4 w-4" />
+                    )}
+                    Zapisz na Allegro
+                    {savableRows.length > 0 ? ` (${savableRows.length})` : ""}
+                  </Button>
+                )}
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <ResultsTable
+              rows={rows}
+              connected={connected}
+              onTitleChange={handleTitleChange}
+              onRetry={handleRetry}
+              onToggleSelect={handleToggleSelect}
+              onToggleSelectAll={handleToggleSelectAll}
+            />
+            {allegroConfigured && connected && allegro?.activeLabel && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Zapis na konto: <strong>{allegro.activeLabel}</strong>{" "}
+                ({allegro.env === "production" ? "produkcja" : "sandbox"}). Konto
+                zmienisz w Ustawieniach (ikona koła zębatego).
+              </p>
+            )}
+            {allegroConfigured && !connected && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Aby zapisać zmiany na Allegro, zaloguj konto w Ustawieniach
+                (ikona koła zębatego w prawym górnym rogu).
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Okno potwierdzenia zapisu na Allegro */}
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Zapisać zmiany na Allegro?</DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  Zmienisz tytuły w{" "}
+                  <strong>{savableRows.length} ofert(ach)</strong> na koncie{" "}
+                  <strong>{allegro?.activeLabel ?? "Allegro"}</strong>
+                  {allegro ? (
+                    <>
+                      {" "}
+                      (środowisko:{" "}
+                      <strong>
+                        {allegro.env === "production" ? "PRODUKCJA" : "SANDBOX"}
+                      </strong>
+                      )
+                    </>
+                  ) : null}
+                  . Tej operacji nie da się cofnąć automatycznie.
+                </p>
+                {skippedCount > 0 && (
+                  <p className="text-warning">
+                    {skippedCount} zaznaczonych pozycji zostanie pominiętych
+                    (brak numerycznego ID lub tytuł poza limitem 12–75 znaków).
+                  </p>
+                )}
+                {allegro?.env === "production" && (
+                  <p className="font-medium text-destructive">
+                    Uwaga: działasz na PRODUKCJI — zmiany dotyczą prawdziwych
+                    ofert.
+                  </p>
+                )}
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+
+          {savableRows.length > 0 && (
+            <div className="max-h-48 overflow-auto rounded-md border bg-muted/30 p-2 text-xs">
+              {savableRows.slice(0, 50).map((r) => (
+                <div
+                  key={r.key}
+                  className="flex gap-2 border-b py-1 last:border-0"
+                >
+                  <span className="shrink-0 font-mono text-muted-foreground">
+                    {r.id}
+                  </span>
+                  <span className="truncate">{r.newTitle}</span>
+                </div>
+              ))}
+              {savableRows.length > 50 && (
+                <p className="pt-1 text-muted-foreground">
+                  …i {savableRows.length - 50} więcej
+                </p>
+              )}
+            </div>
+          )}
+
+          <Separator />
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              onClick={handleConfirmSave}
+              disabled={savableRows.length === 0}
+            >
+              <Save className="mr-1.5 h-4 w-4" />
+              Zapisz {savableRows.length} ofert
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function csvStatusLabel(row: ResultRow): string {
+  const base: Record<ResultRow["status"], string> = {
+    idle: "-",
+    queued: "w kolejce",
+    loading: "generowanie",
+    done: "gotowe",
+    error: `błąd: ${row.error ?? ""}`,
+  };
+  let label = base[row.status];
+  if (row.allegroStatus === "saved") label += "; Allegro: zapisano";
+  else if (row.allegroStatus === "pending") label += "; Allegro: w toku";
+  else if (row.allegroStatus === "error") label += "; Allegro: błąd";
+  return label;
+}

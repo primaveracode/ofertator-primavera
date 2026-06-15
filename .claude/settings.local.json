@@ -1,8 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "WebSearch",
-      "PowerShell(npm install --no-audit --no-fund)"
-    ]
-  }
-}

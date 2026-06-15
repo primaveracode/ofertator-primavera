@@ -1,0 +1,209 @@
+"use client";
+
+import * as React from "react";
+import { toast } from "sonner";
+
+import { DEFAULT_MODEL_ID, STATIC_MODELS } from "@/config/models";
+import type {
+  AllegroStatusResponse,
+  AnthropicKeyStatus,
+  ModelOption,
+} from "@/types";
+
+interface SettingsContextValue {
+  // model + lista modeli
+  models: ModelOption[];
+  model: string;
+  setModel: (id: string) => void;
+  // klucz Anthropic
+  anthropic: AnthropicKeyStatus | null;
+  saveAnthropicKey: (key: string) => Promise<boolean>;
+  clearAnthropicKey: () => Promise<void>;
+  // konta Allegro
+  allegro: AllegroStatusResponse | null;
+  refreshAllegro: () => Promise<void>;
+  selectAccount: (id: string) => Promise<void>;
+  removeAccount: (id: string) => Promise<void>;
+  renameAccount: (id: string, label: string) => Promise<void>;
+}
+
+const SettingsContext = React.createContext<SettingsContextValue | null>(null);
+
+export function useSettings(): SettingsContextValue {
+  const ctx = React.useContext(SettingsContext);
+  if (!ctx) {
+    throw new Error("useSettings musi być użyte wewnątrz <SettingsProvider>.");
+  }
+  return ctx;
+}
+
+const LS_MODEL = "op_model";
+
+export function SettingsProvider({ children }: { children: React.ReactNode }) {
+  const [models, setModels] = React.useState<ModelOption[]>(STATIC_MODELS);
+  const [model, setModelState] = React.useState(DEFAULT_MODEL_ID);
+  const [anthropic, setAnthropic] = React.useState<AnthropicKeyStatus | null>(
+    null,
+  );
+  const [allegro, setAllegro] = React.useState<AllegroStatusResponse | null>(
+    null,
+  );
+  const hydrated = React.useRef(false);
+
+  const setModel = React.useCallback((id: string) => {
+    setModelState(id);
+    if (hydrated.current) localStorage.setItem(LS_MODEL, id);
+  }, []);
+
+  const loadModels = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/models");
+      const data = (await res.json()) as { models: ModelOption[] };
+      if (Array.isArray(data.models) && data.models.length > 0) {
+        setModels(data.models);
+      }
+    } catch {
+      // zostaje lista statyczna
+    }
+  }, []);
+
+  const refreshAnthropic = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/settings/anthropic-key");
+      setAnthropic((await res.json()) as AnthropicKeyStatus);
+    } catch {
+      setAnthropic({ configured: false, source: "none" });
+    }
+  }, []);
+
+  const refreshAllegro = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/allegro/status");
+      setAllegro((await res.json()) as AllegroStatusResponse);
+    } catch {
+      setAllegro({
+        configured: false,
+        connected: false,
+        env: "sandbox",
+        accounts: [],
+        activeId: null,
+      });
+    }
+  }, []);
+
+  const saveAnthropicKey = React.useCallback(
+    async (key: string): Promise<boolean> => {
+      try {
+        const res = await fetch("/api/settings/anthropic-key", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ apiKey: key }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          toast.error(data?.error || "Nie udało się zapisać klucza.");
+          return false;
+        }
+        setAnthropic(data as AnthropicKeyStatus);
+        toast.success("Zapisano klucz API.");
+        void loadModels(); // teraz można pobrać modele dynamicznie
+        return true;
+      } catch {
+        toast.error("Błąd zapisu klucza API.");
+        return false;
+      }
+    },
+    [loadModels],
+  );
+
+  const clearAnthropicKey = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/settings/anthropic-key", {
+        method: "DELETE",
+      });
+      setAnthropic((await res.json()) as AnthropicKeyStatus);
+      toast.success("Usunięto zapisany klucz.");
+    } catch {
+      toast.error("Błąd usuwania klucza.");
+    }
+  }, []);
+
+  const accountAction = React.useCallback(
+    async (action: "select" | "remove" | "rename", id: string, label?: string) => {
+      try {
+        const res = await fetch("/api/allegro/accounts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action, id, label }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          toast.error(data?.error || "Błąd operacji na koncie.");
+          return;
+        }
+        setAllegro(data as AllegroStatusResponse);
+      } catch {
+        toast.error("Błąd operacji na koncie.");
+      }
+    },
+    [],
+  );
+
+  const selectAccount = React.useCallback(
+    (id: string) => accountAction("select", id),
+    [accountAction],
+  );
+  const removeAccount = React.useCallback(
+    (id: string) => accountAction("remove", id),
+    [accountAction],
+  );
+  const renameAccount = React.useCallback(
+    (id: string, label: string) => accountAction("rename", id, label),
+    [accountAction],
+  );
+
+  React.useEffect(() => {
+    const savedModel = localStorage.getItem(LS_MODEL);
+    if (savedModel) setModelState(savedModel);
+    hydrated.current = true;
+
+    void loadModels();
+    void refreshAnthropic();
+    void refreshAllegro();
+
+    // obsługa powrotu z autoryzacji Allegro (?allegro=connected|error)
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get("allegro");
+    if (result === "connected") {
+      toast.success("Połączono z Allegro.");
+      void refreshAllegro();
+    } else if (result === "error") {
+      toast.error(
+        `Błąd połączenia z Allegro: ${params.get("message") || "spróbuj ponownie"}`,
+      );
+    }
+    if (result) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, [loadModels, refreshAnthropic, refreshAllegro]);
+
+  const value: SettingsContextValue = {
+    models,
+    model,
+    setModel,
+    anthropic,
+    saveAnthropicKey,
+    clearAnthropicKey,
+    allegro,
+    refreshAllegro,
+    selectAccount,
+    removeAccount,
+    renameAccount,
+  };
+
+  return (
+    <SettingsContext.Provider value={value}>
+      {children}
+    </SettingsContext.Provider>
+  );
+}

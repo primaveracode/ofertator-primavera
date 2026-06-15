@@ -1,0 +1,44 @@
+/** Reguły długości tytułu Allegro. */
+export const TITLE_MAX_LENGTH = 75; // twardy limit
+export const TITLE_TARGET_MIN = 60;
+export const TITLE_TARGET_MAX = 72;
+export const TITLE_MOBILE_VISIBLE = 55; // tyle widać na mobile
+export const TITLE_MIN_LENGTH = 12;
+export const TITLE_MIN_WORDS = 3;
+
+/**
+ * Liczy znaki tak jak Allegro: polskie znaki = 1, emoji = 1.
+ * Używamy iteratora ciągu (punkty kodowe), nie .length (jednostki UTF-16).
+ */
+export function countChars(value: string): number {
+  return [...value].length;
+}
+
+export type TitleSeverity =
+  | "empty"
+  | "short"
+  | "ok"
+  | "near-limit"
+  | "over-limit";
+
+/** Klasyfikacja długości tytułu — do kolorowania licznika w UI. */
+export function titleSeverity(value: string): TitleSeverity {
+  const len = countChars(value.trim());
+  if (len === 0) return "empty";
+  if (len > TITLE_MAX_LENGTH) return "over-limit";
+  if (len > TITLE_TARGET_MAX) return "near-limit";
+  if (len < TITLE_MIN_LENGTH) return "short";
+  return "ok";
+}
+
+/** Czy tytuł nadaje się do zapisania na Allegro (twarde reguły). */
+export function isValidForSave(value: string): boolean {
+  const trimmed = value.trim();
+  const len = countChars(trimmed);
+  const words = trimmed.split(/\s+/).filter(Boolean).length;
+  return (
+    len >= TITLE_MIN_LENGTH &&
+    len <= TITLE_MAX_LENGTH &&
+    words >= TITLE_MIN_WORDS
+  );
+}

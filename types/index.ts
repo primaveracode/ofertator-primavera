@@ -31,6 +31,7 @@ export interface OptimizeResponseBody {
 export interface ApiErrorBody {
   error: string;
   code?: string;
+  retryAfter?: number; // sekundy do odczekania przy limicie zapytań (429)
 }
 
 // ---- /api/allegro -----------------------------------------------------------

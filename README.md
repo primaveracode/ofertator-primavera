@@ -148,7 +148,7 @@ Domyślne zasady SEO znajdują się w `lib/prompt.ts`, ale możesz je podejrzeć
 - **Klucze i tokeny tylko po stronie serwera.** `ANTHROPIC_API_KEY` oraz dane Allegro są odczytywane wyłącznie w route'ach API; nie są wysyłane do przeglądarki.
 - **`.env.local` i tokeny są w `.gitignore`** — nie trafiają do repozytorium.
 - **Klucz API (z UI) i tokeny Allegro** przechowywane są po stronie serwera: lokalnie w katalogu `.data/`, a na hostingu w **Upstash Redis** (backend wybiera automatycznie `lib/storage.ts`). Tokeny Allegro odświeżają się automatycznie.
-- **Dostęp do wersji online** chroni wspólne hasło (`APP_PASSWORD`, HTTP Basic Auth w `middleware.ts`). Gdy hasło nie jest ustawione, aplikacja jest otwarta — **koniecznie ustaw je przed wystawieniem do internetu**.
+- **Dostęp do wersji online** chroni wspólne hasło (`APP_PASSWORD`): niezalogowani trafiają na stylowaną stronę logowania `/login`, a sesja trzymana jest w ciasteczku httpOnly (`middleware.ts` + `lib/auth.ts`). Gdy hasło nie jest ustawione, aplikacja jest otwarta — **koniecznie ustaw je przed wystawieniem do internetu**.
 - **Zapis na Allegro tylko po potwierdzeniu** w UI (zaznaczenie ofert + przycisk + okno z liczbą zmian). Nigdy nie zapisujemy automatycznie po wygenerowaniu.
 
 ## Wdrożenie (dostęp dla zespołu przez internet)
@@ -227,7 +227,8 @@ components/
   settings-dialog.tsx   ← okno ⚙️ Ustawienia (klucz, model, logowanie Allegro)
   header-actions.tsx    ← nagłówek: aktywne konto + Ustawienia + motyw
   theme-provider.tsx, theme-toggle.tsx, app-header.tsx
-middleware.ts           ← bramka dostępu (wspólne hasło, Basic Auth)
+middleware.ts           ← bramka dostępu (wspólne hasło + strona /login)
+app/login/page.tsx      ← stylowana strona logowania
 Dockerfile              ← obraz produkcyjny (wariant z własnym serwerem)
 ```
 

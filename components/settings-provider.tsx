@@ -25,6 +25,9 @@ interface SettingsContextValue {
   selectAccount: (id: string) => Promise<void>;
   removeAccount: (id: string) => Promise<void>;
   renameAccount: (id: string, label: string) => Promise<void>;
+  // dostęp / sesja
+  authEnabled: boolean;
+  logout: () => Promise<void>;
 }
 
 const SettingsContext = React.createContext<SettingsContextValue | null>(null);
@@ -48,6 +51,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [allegro, setAllegro] = React.useState<AllegroStatusResponse | null>(
     null,
   );
+  const [authEnabled, setAuthEnabled] = React.useState(false);
   const hydrated = React.useRef(false);
 
   const setModel = React.useCallback((id: string) => {
@@ -89,6 +93,25 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         activeId: null,
       });
     }
+  }, []);
+
+  const refreshAuth = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/status");
+      const data = (await res.json()) as { enabled?: boolean };
+      setAuthEnabled(Boolean(data.enabled));
+    } catch {
+      setAuthEnabled(false);
+    }
+  }, []);
+
+  const logout = React.useCallback(async () => {
+    try {
+      await fetch("/api/logout", { method: "POST" });
+    } catch {
+      // i tak przekierowujemy na ekran logowania
+    }
+    window.location.href = "/login";
   }, []);
 
   const saveAnthropicKey = React.useCallback(
@@ -170,6 +193,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     void loadModels();
     void refreshAnthropic();
     void refreshAllegro();
+    void refreshAuth();
 
     // obsługa powrotu z autoryzacji Allegro (?allegro=connected|error)
     const params = new URLSearchParams(window.location.search);
@@ -185,7 +209,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     if (result) {
       window.history.replaceState({}, "", window.location.pathname);
     }
-  }, [loadModels, refreshAnthropic, refreshAllegro]);
+  }, [loadModels, refreshAnthropic, refreshAllegro, refreshAuth]);
 
   const value: SettingsContextValue = {
     models,
@@ -199,6 +223,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     selectAccount,
     removeAccount,
     renameAccount,
+    authEnabled,
+    logout,
   };
 
   return (

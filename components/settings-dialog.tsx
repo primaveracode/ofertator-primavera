@@ -10,6 +10,7 @@ import {
   KeyRound,
   Loader2,
   LogIn,
+  LogOut,
   Pencil,
   Settings,
   Trash2,
@@ -50,6 +51,8 @@ export function SettingsDialog() {
     selectAccount,
     removeAccount,
     renameAccount,
+    authEnabled,
+    logout,
   } = useSettings();
 
   const [keyInput, setKeyInput] = React.useState("");
@@ -333,6 +336,20 @@ export function SettingsDialog() {
             </div>
           )}
         </section>
+
+        {authEnabled && (
+          <>
+            <Separator />
+            <Button
+              variant="outline"
+              className="w-full"
+              onClick={() => void logout()}
+            >
+              <LogOut className="mr-1.5 h-4 w-4" />
+              Wyloguj się z aplikacji
+            </Button>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

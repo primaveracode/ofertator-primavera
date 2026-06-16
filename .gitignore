@@ -35,3 +35,6 @@ next-env.d.ts
 
 # lokalne ustawienia Claude Code (nie współdzielimy w repo)
 .claude/settings.local.json
+
+# Vercel (powstaje po `vercel link` / wdrożeniu)
+.vercel

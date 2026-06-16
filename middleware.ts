@@ -1,40 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { AUTH_COOKIE, hashToken } from "@/lib/auth";
+
 /**
- * Bramka dostępu dla całej aplikacji (wspólne hasło, HTTP Basic Auth).
+ * Bramka dostępu dla całej aplikacji (wspólne hasło + sesja w ciasteczku).
  *
- *  - Jeśli ustawiono APP_PASSWORD → każde wejście wymaga hasła (login dowolny).
- *    Przeglądarka zapamiętuje dane po pierwszym podaniu.
- *  - Jeśli APP_PASSWORD jest puste/niezdefiniowane → aplikacja jest otwarta
- *    (wygodne lokalnie). Na wdrożeniu publicznym KONIECZNIE ustaw APP_PASSWORD.
- *
- * Działa w środowisku Edge — używamy atob (Buffer może być niedostępny).
+ *  - Brak APP_PASSWORD  → aplikacja otwarta (wygodne lokalnie).
+ *  - Jest APP_PASSWORD   → bez ważnej sesji:
+ *      • żądania stron  → przekierowanie na /login (ładna strona logowania),
+ *      • żądania /api/* → 401 JSON (front sobie z tym poradzi).
  */
 export const config = {
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const password = process.env.APP_PASSWORD;
   if (!password) return NextResponse.next();
 
-  const header = req.headers.get("authorization");
-  if (header?.startsWith("Basic ")) {
-    try {
-      const decoded = atob(header.slice(6));
-      const providedPassword = decoded.slice(decoded.indexOf(":") + 1);
-      if (providedPassword === password) {
-        return NextResponse.next();
-      }
-    } catch {
-      // nieprawidłowy nagłówek — potraktuj jak brak autoryzacji
-    }
+  const { pathname } = req.nextUrl;
+
+  // Strona logowania i jej API muszą być dostępne bez sesji.
+  if (pathname === "/login" || pathname.startsWith("/api/login")) {
+    return NextResponse.next();
   }
 
-  return new NextResponse("Dostęp do aplikacji wymaga hasła.", {
-    status: 401,
-    headers: {
-      "WWW-Authenticate": 'Basic realm="Ofertator Primavera", charset="UTF-8"',
-    },
-  });
+  const token = req.cookies.get(AUTH_COOKIE)?.value;
+  const expected = await hashToken(password);
+  if (token && token === expected) {
+    return NextResponse.next();
+  }
+
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json({ error: "Wymagane logowanie." }, { status: 401 });
+  }
+
+  const url = req.nextUrl.clone();
+  url.pathname = "/login";
+  url.search = "";
+  url.searchParams.set("next", pathname);
+  return NextResponse.redirect(url);
 }

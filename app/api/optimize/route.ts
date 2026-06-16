@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     if (err instanceof AnthropicError) {
       return NextResponse.json<ApiErrorBody>(
-        { error: err.message, code: err.code },
+        { error: err.message, code: err.code, retryAfter: err.retryAfter },
         { status: err.status },
       );
     }

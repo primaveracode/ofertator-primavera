@@ -54,8 +54,11 @@ import type {
   ResultRow,
 } from "@/types";
 
-const CONCURRENCY_LIMIT = 5;
+const CONCURRENCY_LIMIT = 3;
+const MAX_RATE_LIMIT_RETRIES = 6;
 const LS_PROMPT = "op_system_prompt";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const PLACEHOLDER = `18467972677\tJESSUP Makeup Tool Kit Mua Blushing zestaw pędzli do makijażu T292 15szt
 18467972783\tSOLVERX Sensitive Skin for Women krem do twarzy skóra wrażliwa 50ml`;
@@ -99,33 +102,63 @@ export function TitleOptimizer() {
       prompt: string,
     ) => {
       updateRow(key, { status: "loading", error: undefined });
-      try {
-        const body: OptimizeRequestBody = {
-          title: originalTitle,
-          model: modelId,
-          systemPrompt: prompt,
-        };
-        const res = await fetch("/api/optimize", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(
-            (data as ApiErrorBody)?.error ||
-              "Nie udało się zoptymalizować tytułu.",
-          );
+      const body: OptimizeRequestBody = {
+        title: originalTitle,
+        model: modelId,
+        systemPrompt: prompt,
+      };
+      let rateLimitHits = 0;
+
+      // Pętla z automatycznym ponawianiem przy limicie zapytań (429):
+      // odczekujemy zalecany czas i próbujemy ponownie, rozkładając ruch pod
+      // limit konta Anthropic — dzięki temu (prawie) wszystkie się udają.
+      while (true) {
+        let res: Response;
+        try {
+          res = await fetch("/api/optimize", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+        } catch {
+          updateRow(key, {
+            status: "error",
+            error: "Błąd połączenia. Spróbuj ponownie.",
+          });
+          return;
         }
-        updateRow(key, {
-          status: "done",
-          newTitle: (data as OptimizeResponseBody).title,
-        });
-      } catch (err) {
+
+        const data = await res.json().catch(() => ({}));
+
+        if (res.ok) {
+          updateRow(key, {
+            status: "done",
+            newTitle: (data as OptimizeResponseBody).title,
+          });
+          return;
+        }
+
+        const errBody = data as ApiErrorBody;
+
+        // Limit zapytań — odczekaj zalecany czas (lub rosnący odstęp) i ponów.
+        if (
+          errBody?.code === "rate_limit" &&
+          rateLimitHits < MAX_RATE_LIMIT_RETRIES
+        ) {
+          rateLimitHits++;
+          const baseSeconds =
+            errBody.retryAfter && errBody.retryAfter > 0
+              ? errBody.retryAfter
+              : Math.min(30, 4 * 2 ** (rateLimitHits - 1));
+          await sleep(baseSeconds * 1000 + Math.floor(Math.random() * 1000));
+          continue;
+        }
+
         updateRow(key, {
           status: "error",
-          error: err instanceof Error ? err.message : "Nieznany błąd.",
+          error: errBody?.error || "Nie udało się zoptymalizować tytułu.",
         });
+        return;
       }
     },
     [updateRow],

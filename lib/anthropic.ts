@@ -10,16 +10,25 @@ const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models";
 const ANTHROPIC_VERSION = "2023-06-01";
 
 const MAX_RETRIES = 3;
-const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 529]);
+// 429 (limit zapytań) obsługujemy osobno — zwracamy je od razu do klienta z
+// informacją retryAfter, bo czekanie po stronie serwera ogranicza limit funkcji.
+const RETRYABLE_STATUS = new Set([500, 502, 503, 529]);
 
 export class AnthropicError extends Error {
   status: number;
   code: string;
-  constructor(message: string, status = 500, code = "anthropic_error") {
+  retryAfter?: number;
+  constructor(
+    message: string,
+    status = 500,
+    code = "anthropic_error",
+    retryAfter?: number,
+  ) {
     super(message);
     this.name = "AnthropicError";
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -100,14 +109,25 @@ export async function optimizeTitle({
     }
 
     const detail = await safeReadError(res);
+
+    // Limit zapytań — zwróć od razu z czasem oczekiwania; ponawia klient.
+    if (res.status === 429) {
+      const headerRetry = Number(res.headers.get("retry-after"));
+      const retryAfter =
+        Number.isFinite(headerRetry) && headerRetry > 0
+          ? headerRetry
+          : undefined;
+      throw new AnthropicError(
+        "Przekroczono limit zapytań Anthropic (429).",
+        429,
+        "rate_limit",
+        retryAfter,
+      );
+    }
+
     if (RETRYABLE_STATUS.has(res.status) && attempt < MAX_RETRIES) {
       attempt++;
-      const retryAfter = Number(res.headers.get("retry-after"));
-      const wait =
-        Number.isFinite(retryAfter) && retryAfter > 0
-          ? retryAfter * 1000
-          : 700 * attempt;
-      await sleep(wait);
+      await sleep(700 * attempt);
       continue;
     }
     throw mapError(res.status, detail);

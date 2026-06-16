@@ -118,7 +118,7 @@ export function SettingsDialog() {
               </span>
             ) : anthropic.source === "env" ? (
               <span className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">Klucz z .env.local</Badge>
+                <Badge variant="secondary">Klucz ustawiony na serwerze</Badge>
                 <code className="text-muted-foreground">{anthropic.masked}</code>
               </span>
             ) : (

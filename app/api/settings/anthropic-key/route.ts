@@ -56,12 +56,36 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  await setStoredAnthropicKey(apiKey);
+  try {
+    await setStoredAnthropicKey(apiKey);
+  } catch (err) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Nie udało się zapisać klucza po stronie serwera.",
+      },
+      { status: 503 },
+    );
+  }
   return NextResponse.json(await buildStatus());
 }
 
 /** DELETE — usuwa zapisany klucz (pozostaje ewentualny klucz z .env.local). */
 export async function DELETE() {
-  await clearStoredAnthropicKey();
+  try {
+    await clearStoredAnthropicKey();
+  } catch (err) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Nie udało się usunąć klucza po stronie serwera.",
+      },
+      { status: 503 },
+    );
+  }
   return NextResponse.json(await buildStatus());
 }

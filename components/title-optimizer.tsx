@@ -45,7 +45,10 @@ import { parseInput } from "@/lib/parse";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { toCsv } from "@/lib/csv";
 import { countChars, isValidForSave } from "@/lib/title";
-import { DEFAULT_SYSTEM_PROMPT } from "@/lib/prompt";
+import {
+  DEFAULT_SYSTEM_PROMPT,
+  DEFAULT_SYSTEM_PROMPT_VERSION,
+} from "@/lib/prompt";
 import type {
   AllegroSaveResponseBody,
   ApiErrorBody,
@@ -57,6 +60,7 @@ import type {
 const CONCURRENCY_LIMIT = 3;
 const MAX_RATE_LIMIT_RETRIES = 6;
 const LS_PROMPT = "op_system_prompt";
+const LS_PROMPT_VERSION = "op_system_prompt_version";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -83,10 +87,18 @@ export function TitleOptimizer() {
     [],
   );
 
-  // system prompt — wczytanie/zapis w przeglądarce
+  // system prompt — wczytanie/zapis w przeglądarce. Gdy zmieni się domyślny
+  // prompt (DEFAULT_SYSTEM_PROMPT_VERSION), przeglądarka automatycznie przyjmuje
+  // nową wersję zamiast trzymać starą zapisaną lokalnie.
   React.useEffect(() => {
     const saved = localStorage.getItem(LS_PROMPT);
-    if (saved) setSystemPrompt(saved);
+    const savedVersion = localStorage.getItem(LS_PROMPT_VERSION);
+    if (saved && savedVersion === DEFAULT_SYSTEM_PROMPT_VERSION) {
+      setSystemPrompt(saved);
+    } else {
+      setSystemPrompt(DEFAULT_SYSTEM_PROMPT);
+      localStorage.setItem(LS_PROMPT_VERSION, DEFAULT_SYSTEM_PROMPT_VERSION);
+    }
     hydrated.current = true;
   }, []);
   React.useEffect(() => {

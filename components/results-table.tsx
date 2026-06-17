@@ -188,10 +188,10 @@ function CharCounter({ value }: { value: string }) {
       : severity === "near-limit"
         ? `Blisko limitu. Optymalny zakres to ${TITLE_TARGET_MIN}–${TITLE_TARGET_MAX} znaków.`
         : severity === "short"
-          ? "Tytuł jest bardzo krótki — dodaj parametry i frazy zakupowe."
+          ? `Krótki tytuł — wykorzystaj limit: dodaj słowa kluczowe (cel ${TITLE_TARGET_MIN}–${TITLE_TARGET_MAX} znaków).`
           : severity === "empty"
             ? "Brak tytułu."
-            : `W optymalnym zakresie (${TITLE_TARGET_MIN}–${TITLE_TARGET_MAX} znaków).`;
+            : `Tytuł dobrze wykorzystuje limit (${TITLE_TARGET_MIN}–${TITLE_TARGET_MAX} znaków).`;
 
   return (
     <Tooltip>

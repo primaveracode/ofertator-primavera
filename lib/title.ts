@@ -1,7 +1,7 @@
 /** Reguły długości tytułu Allegro. */
 export const TITLE_MAX_LENGTH = 75; // twardy limit
-export const TITLE_TARGET_MIN = 60;
-export const TITLE_TARGET_MAX = 72;
+export const TITLE_TARGET_MIN = 64; // dolny próg „pełnego" tytułu — zachęcamy do wykorzystania limitu
+export const TITLE_TARGET_MAX = 75;
 export const TITLE_MOBILE_VISIBLE = 55; // tyle widać na mobile
 export const TITLE_MIN_LENGTH = 12;
 export const TITLE_MIN_WORDS = 3;
@@ -26,8 +26,7 @@ export function titleSeverity(value: string): TitleSeverity {
   const len = countChars(value.trim());
   if (len === 0) return "empty";
   if (len > TITLE_MAX_LENGTH) return "over-limit";
-  if (len > TITLE_TARGET_MAX) return "near-limit";
-  if (len < TITLE_MIN_LENGTH) return "short";
+  if (len < TITLE_TARGET_MIN) return "short"; // za krótki — zachęcamy do wypełnienia limitu
   return "ok";
 }
 

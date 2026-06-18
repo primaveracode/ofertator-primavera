@@ -94,6 +94,9 @@ export function buildAuthorizeUrl(state: string): string {
     client_id: cfg.clientId,
     redirect_uri: cfg.redirectUri,
     state,
+    // Wymuś ekran potwierdzenia/wyboru konta, by można było podpiąć różne konta
+    // (bez tego Allegro po cichu autoryzuje aktualnie zalogowane konto).
+    prompt: "confirm",
   });
   return `${cfg.authBase}/auth/oauth/authorize?${params.toString()}`;
 }
@@ -143,6 +146,33 @@ function identifyAccount(accessToken: string): { id: string; label: string } {
   return { id, label };
 }
 
+/**
+ * Pobiera czytelną nazwę konta (login lub nazwa firmy) z GET /me.
+ * Wymaga uprawnienia allegro:api:profile:read — bez niego Allegro zwraca 403,
+ * wtedy zwracamy null i zostaje etykieta domyślna (numeryczna).
+ */
+async function fetchAccountName(
+  accessToken: string,
+  apiBase: string,
+): Promise<string | null> {
+  try {
+    const res = await fetch(`${apiBase}/me`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: ALLEGRO_MEDIA_TYPE,
+      },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const login = typeof data?.login === "string" ? data.login.trim() : "";
+    const company =
+      typeof data?.company?.name === "string" ? data.company.name.trim() : "";
+    return login || company || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Wymienia kod autoryzacji na tokeny i zapisuje je jako nowe (aktywne) konto. */
 export async function exchangeCodeForTokens(code: string): Promise<void> {
   const cfg = getAllegroConfig();
@@ -169,9 +199,11 @@ export async function exchangeCodeForTokens(code: string): Promise<void> {
   }
   const data = (await res.json()) as TokenResponse;
   const { id, label } = identifyAccount(data.access_token);
+  // Spróbuj pobrać czytelną nazwę konta (login / nazwa firmy) — best-effort.
+  const fetchedName = await fetchAccountName(data.access_token, cfg.apiBase);
   const account: AllegroAccount = {
     id,
-    label,
+    label: fetchedName || label,
     env: cfg.env,
     accessToken: data.access_token,
     refreshToken: data.refresh_token,

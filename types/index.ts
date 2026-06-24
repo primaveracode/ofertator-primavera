@@ -58,6 +58,38 @@ export interface AnthropicKeyStatus {
   masked?: string; // zamaskowany podgląd, np. "sk-ant-…ABCD"
 }
 
+// ---- Kopiowanie ofert między kontami ----------------------------------------
+
+export interface CopyOfferFields {
+  images: boolean;
+  description: boolean;
+  parameters: boolean;
+  delivery: boolean;
+  returns: boolean;
+  warranty: boolean;
+  price: boolean;
+  quantity: boolean;
+}
+
+export interface CopyOfferRequest {
+  offerId: string;
+  sourceAccountId: string;
+  targetAccountId: string;
+  publish: boolean;
+  fields: CopyOfferFields;
+}
+
+export interface CopyOfferResult {
+  ok: boolean;
+  newOfferId?: string;
+  status?: string; // ACTIVE / INACTIVE (szkic) / error
+  copied: string[];
+  skipped: string[];
+  warnings: string[];
+  message?: string;
+  editUrl?: string;
+}
+
 export interface AllegroSaveRequestItem {
   offerId: string;
   title: string;

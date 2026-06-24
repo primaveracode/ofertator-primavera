@@ -1,6 +1,6 @@
 import { AppHeader } from "@/components/app-header";
 import { AccountBar } from "@/components/account-bar";
-import { TitleOptimizer } from "@/components/title-optimizer";
+import { MainTabs } from "@/components/main-tabs";
 
 export default function Home() {
   return (
@@ -8,7 +8,7 @@ export default function Home() {
       <AppHeader />
       <main className="container max-w-6xl space-y-6 py-8">
         <AccountBar />
-        <TitleOptimizer />
+        <MainTabs />
       </main>
     </div>
   );

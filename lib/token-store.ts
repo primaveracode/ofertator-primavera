@@ -82,6 +82,15 @@ export async function getActiveAccount(
   return acc;
 }
 
+/** Zwraca konkretne konto po id (w danym środowisku) — do operacji między kontami. */
+export async function getAccountById(
+  id: string,
+  env: string,
+): Promise<AllegroAccount | null> {
+  const store = await readStore();
+  return store.accounts.find((a) => a.id === id && a.env === env) ?? null;
+}
+
 export interface AccountInfo {
   id: string;
   label: string;

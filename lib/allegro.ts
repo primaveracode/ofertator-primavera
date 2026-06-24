@@ -8,13 +8,18 @@
  *                api:  https://api.allegro.pl.allegrosandbox.pl
  */
 import {
+  getAccountById,
   getActiveAccount,
   listAccounts,
   updateAccountTokens,
   upsertAccount,
   type AllegroAccount,
 } from "@/lib/token-store";
-import type { AllegroStatusResponse } from "@/types";
+import type {
+  AllegroStatusResponse,
+  CopyOfferFields,
+  CopyOfferResult,
+} from "@/types";
 
 const ALLEGRO_MEDIA_TYPE = "application/vnd.allegro.public.v1+json";
 const EXPIRY_MARGIN_MS = 60_000; // odśwież token minutę przed wygaśnięciem
@@ -479,4 +484,338 @@ async function safeError(res: Response): Promise<string> {
       return res.statusText;
     }
   }
+}
+
+// ===================== KOPIOWANIE OFERT MIĘDZY KONTAMI =====================
+
+/** Zwraca ważny token dla konkretnego konta (odświeża raz, gdy wygasł). */
+async function getValidTokenForAccount(account: AllegroAccount): Promise<string> {
+  if (Date.now() >= account.expiresAt - EXPIRY_MARGIN_MS) {
+    return refreshActiveTokens(account);
+  }
+  return account.accessToken;
+}
+
+/** Zapytanie do API Allegro z tokenem konkretnego konta. */
+async function allegroFetchByToken(
+  token: string,
+  pathOrUrl: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const cfg = getAllegroConfig();
+  const url = pathOrUrl.startsWith("http")
+    ? pathOrUrl
+    : `${cfg.apiBase}${pathOrUrl}`;
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  headers.set("Accept", ALLEGRO_MEDIA_TYPE);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", ALLEGRO_MEDIA_TYPE);
+  }
+  return fetch(url, { ...init, headers });
+}
+
+/** Przeładowuje obrazek (z publicznego URL) do przestrzeni konta docelowego. */
+async function uploadImageByToken(
+  token: string,
+  sourceUrl: string,
+): Promise<string | null> {
+  try {
+    const res = await allegroFetchByToken(token, "/sale/images", {
+      method: "POST",
+      body: JSON.stringify({ url: sourceUrl }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return (data?.location as string) || (data?.url as string) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Pobiera kolekcję ustawień konta jako pary {id, name} (cenniki, zwroty, gwarancje). */
+async function fetchNamedCollection(
+  token: string,
+  path: string,
+  itemsKey: string,
+): Promise<Array<{ id: string; name: string }>> {
+  try {
+    const res = await allegroFetchByToken(token, path, { method: "GET" });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const items: unknown[] = Array.isArray(data?.[itemsKey]) ? data[itemsKey] : [];
+    return items.map((i) => ({
+      id: String((i as { id?: unknown })?.id ?? ""),
+      name: String((i as { name?: unknown })?.name ?? ""),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** Dopasowuje ustawienie po NAZWIE: id ze źródła → id odpowiednika na koncie docelowym. */
+async function matchByName(
+  sourceToken: string,
+  targetToken: string,
+  path: string,
+  itemsKey: string,
+  sourceId: string | undefined,
+): Promise<string | null> {
+  if (!sourceId) return null;
+  const sourceItems = await fetchNamedCollection(sourceToken, path, itemsKey);
+  const srcName = sourceItems.find((i) => i.id === sourceId)?.name;
+  if (!srcName) return null;
+  const targetItems = await fetchNamedCollection(targetToken, path, itemsKey);
+  return targetItems.find((i) => i.name === srcName)?.id ?? null;
+}
+
+/** Przeładowuje obrazki osadzone w opisie oferty do konta docelowego. */
+async function remapDescriptionImages(
+  description: { sections?: Array<{ items?: Array<Record<string, unknown>> }> },
+  targetToken: string,
+): Promise<unknown> {
+  if (!description?.sections) return description;
+  for (const section of description.sections) {
+    if (!Array.isArray(section?.items)) continue;
+    for (const item of section.items) {
+      if (item?.type === "IMAGE" && typeof item.url === "string") {
+        const nu = await uploadImageByToken(targetToken, item.url);
+        if (nu) item.url = nu;
+      }
+    }
+  }
+  return description;
+}
+
+// Pola tylko-do-odczytu lub przypisane do konta (nie przenosimy 1:1).
+const COPY_STRIP_FIELDS = [
+  "id",
+  "validation",
+  "createdAt",
+  "updatedAt",
+  "publication",
+  "stats",
+  "stockSummary",
+  "saleInfo",
+  "fundraisingCampaign",
+  "marketplaces",
+  "sellingMode", // dodamy ponownie, gdy zaznaczono cenę
+  "stock", // dodamy ponownie, gdy zaznaczono ilość
+  "delivery", // dodamy po dopasowaniu cennika
+  "afterSalesServices", // dodamy po dopasowaniu zwrotów/gwarancji
+  "discounts", // cenniki rabatowe — przypisane do konta
+  "additionalServices", // usługi dodatkowe — przypisane do konta
+  "attachments", // załączniki/instrukcje — przypisane do konta
+  "contact", // dane kontaktowe — przypisane do konta
+  "messageToSellerSettings",
+];
+
+/**
+ * Kopiuje ofertę z konta źródłowego na docelowe. Treść (obrazy, opis, parametry,
+ * cena, ilość) przenosi 1:1 (obrazy przez przeładowanie). Dostawę/zwroty/gwarancję
+ * dopasowuje po nazwie do konta docelowego. Tworzy ofertę aktywną lub szkic.
+ */
+export async function copyOffer(opts: {
+  offerId: string;
+  sourceAccountId: string;
+  targetAccountId: string;
+  publish: boolean;
+  fields: CopyOfferFields;
+}): Promise<CopyOfferResult> {
+  const cfg = getAllegroConfig();
+  const source = await getAccountById(opts.sourceAccountId, cfg.env);
+  const target = await getAccountById(opts.targetAccountId, cfg.env);
+  const copied: string[] = [];
+  const skipped: string[] = [];
+  const warnings: string[] = [];
+
+  if (!source)
+    throw new AllegroError("Nie znaleziono konta źródłowego.", 400, "no_source");
+  if (!target)
+    throw new AllegroError("Nie znaleziono konta docelowego.", 400, "no_target");
+  if (source.id === target.id)
+    throw new AllegroError(
+      "Konto źródłowe i docelowe muszą być różne.",
+      400,
+      "same_account",
+    );
+
+  const sourceToken = await getValidTokenForAccount(source);
+  const targetToken = await getValidTokenForAccount(target);
+
+  // 1) Pobierz ofertę źródłową
+  const getRes = await allegroFetchByToken(
+    sourceToken,
+    `/sale/product-offers/${encodeURIComponent(opts.offerId)}`,
+    { method: "GET" },
+  );
+  if (!getRes.ok) {
+    throw new AllegroError(
+      `Nie udało się pobrać oferty ${opts.offerId}: ${await safeError(getRes)}`,
+      getRes.status,
+      "get_offer_failed",
+    );
+  }
+  const offer = await getRes.json();
+
+  // 2) Zbuduj payload (kopiuj i usuń pola nieprzenoszalne)
+  const payload: Record<string, unknown> = JSON.parse(JSON.stringify(offer));
+  for (const k of COPY_STRIP_FIELDS) delete payload[k];
+  copied.push("nazwa", "kategoria/produkt");
+
+  if (opts.fields.parameters) copied.push("parametry");
+  else delete payload.parameters;
+
+  // obrazy — przeładuj na konto docelowe
+  if (opts.fields.images && Array.isArray(offer.images) && offer.images.length) {
+    const newImgs: Array<{ url: string }> = [];
+    for (const img of offer.images) {
+      const u = typeof img === "string" ? img : img?.url;
+      if (!u) continue;
+      const nu = await uploadImageByToken(targetToken, u);
+      if (nu) newImgs.push({ url: nu });
+    }
+    payload.images = newImgs;
+    copied.push(`obrazy (${newImgs.length}/${offer.images.length})`);
+    if (newImgs.length < offer.images.length)
+      warnings.push("Nie wszystkie obrazy udało się przenieść.");
+  } else {
+    delete payload.images;
+  }
+
+  // opis — przeładuj obrazki osadzone w opisie
+  if (opts.fields.description && offer.description) {
+    payload.description = await remapDescriptionImages(
+      JSON.parse(JSON.stringify(offer.description)),
+      targetToken,
+    );
+    copied.push("opis");
+  } else {
+    delete payload.description;
+  }
+
+  if (opts.fields.price && offer.sellingMode) {
+    payload.sellingMode = offer.sellingMode;
+    copied.push("cena");
+  }
+  if (opts.fields.quantity && offer.stock) {
+    payload.stock = offer.stock;
+    copied.push("ilość");
+  }
+
+  // dostawa — dopasuj cennik po nazwie
+  if (opts.fields.delivery && offer.delivery?.shippingRates?.id) {
+    const matchedId = await matchByName(
+      sourceToken,
+      targetToken,
+      "/sale/shipping-rates",
+      "shippingRates",
+      offer.delivery.shippingRates.id,
+    );
+    if (matchedId) {
+      payload.delivery = {
+        ...offer.delivery,
+        shippingRates: { id: matchedId },
+      };
+      copied.push("dostawa");
+    } else {
+      skipped.push(
+        "dostawa — brak cennika o tej samej nazwie na koncie docelowym",
+      );
+    }
+  }
+
+  // zwroty + gwarancja — dopasuj po nazwie
+  const after: Record<string, unknown> = {};
+  if (opts.fields.returns && offer.afterSalesServices?.returnPolicy?.id) {
+    const id = await matchByName(
+      sourceToken,
+      targetToken,
+      "/sale/return-policies",
+      "returnPolicies",
+      offer.afterSalesServices.returnPolicy.id,
+    );
+    if (id) {
+      after.returnPolicy = { id };
+      copied.push("zwroty");
+    } else {
+      skipped.push("zwroty — brak polityki o tej samej nazwie na koncie docelowym");
+    }
+  }
+  if (opts.fields.warranty && offer.afterSalesServices?.warranty?.id) {
+    const id = await matchByName(
+      sourceToken,
+      targetToken,
+      "/sale/warranties",
+      "warranties",
+      offer.afterSalesServices.warranty.id,
+    );
+    if (id) {
+      after.warranty = { id };
+      copied.push("gwarancja");
+    } else {
+      skipped.push("gwarancja — brak gwarancji o tej samej nazwie na koncie docelowym");
+    }
+  }
+  // rękojmia — best-effort (często wymagana do publikacji), gdy kopiujemy zwroty/gwarancję
+  if (
+    (opts.fields.returns || opts.fields.warranty) &&
+    offer.afterSalesServices?.impliedWarranty?.id
+  ) {
+    const id = await matchByName(
+      sourceToken,
+      targetToken,
+      "/sale/implied-warranties",
+      "impliedWarranties",
+      offer.afterSalesServices.impliedWarranty.id,
+    );
+    if (id) after.impliedWarranty = { id };
+  }
+  if (Object.keys(after).length) payload.afterSalesServices = after;
+
+  // 3) Status publikacji
+  payload.publication = { status: opts.publish ? "ACTIVE" : "INACTIVE" };
+
+  // 4) Utwórz ofertę na koncie docelowym
+  const createRes = await allegroFetchByToken(targetToken, "/sale/product-offers", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  const created = await createRes.json().catch(() => ({}));
+
+  if (!createRes.ok) {
+    return {
+      ok: false,
+      copied,
+      skipped,
+      warnings,
+      status: "error",
+      message: describeErrors(created),
+    };
+  }
+
+  const newOfferId = created?.id ? String(created.id) : undefined;
+  const status =
+    created?.publication?.status ?? (opts.publish ? "ACTIVE" : "INACTIVE");
+  const valErrors = created?.validation?.errors;
+  if (Array.isArray(valErrors)) {
+    for (const e of valErrors) {
+      const m =
+        (e as { userMessage?: string; message?: string; code?: string })
+          ?.userMessage ||
+        (e as { message?: string })?.message ||
+        (e as { code?: string })?.code;
+      if (m) warnings.push(String(m));
+    }
+  }
+
+  return {
+    ok: true,
+    newOfferId,
+    status,
+    copied,
+    skipped,
+    warnings,
+    editUrl: newOfferId ? `https://allegro.pl/oferta/${newOfferId}` : undefined,
+  };
 }

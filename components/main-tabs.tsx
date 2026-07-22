@@ -1,13 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { Copy, Sparkles } from "lucide-react";
+import { Copy, PowerOff, Sparkles } from "lucide-react";
 
 import { TitleOptimizer } from "@/components/title-optimizer";
 import { OfferCopy } from "@/components/offer-copy";
+import { OfferDisable } from "@/components/offer-disable";
 import { cn } from "@/lib/utils";
 
-type Tab = "optimize" | "copy";
+type Tab = "optimize" | "copy" | "disable";
 
 export function MainTabs() {
   const [tab, setTab] = React.useState<Tab>("optimize");
@@ -39,9 +40,19 @@ export function MainTabs() {
           <Copy className="h-4 w-4" />
           Kopiowanie ofert
         </button>
+        <button
+          type="button"
+          onClick={() => setTab("disable")}
+          className={tabClass(tab === "disable")}
+        >
+          <PowerOff className="h-4 w-4" />
+          Wyłączanie ofert
+        </button>
       </div>
 
-      {tab === "optimize" ? <TitleOptimizer /> : <OfferCopy />}
+      {tab === "optimize" && <TitleOptimizer />}
+      {tab === "copy" && <OfferCopy />}
+      {tab === "disable" && <OfferDisable />}
     </div>
   );
 }

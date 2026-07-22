@@ -110,6 +110,48 @@ export interface AllegroSaveResponseBody {
   results: AllegroSaveResultItem[];
 }
 
+// ---- Wyłączanie / wznawianie ofert (publikacja) -----------------------------
+
+/** Oferta na liście wyboru (z GET /sale/offers). */
+export interface OfferListItem {
+  id: string;
+  name: string;
+  status: string; // ACTIVE / INACTIVE / ACTIVATING / ENDED
+  price?: string; // sformatowana kwota
+  currency?: string;
+  stockAvailable?: number;
+}
+
+export interface ListOffersResponse {
+  offers: OfferListItem[];
+  count: number; // ile ofert zwrócono na tej stronie
+  totalCount: number; // ile pasuje łącznie (do paginacji)
+}
+
+/** Akcja zmiany publikacji: END = zakończ (dezaktywuj), ACTIVATE = przywróć. */
+export type PublicationAction = "END" | "ACTIVATE";
+
+export interface PublicationRequest {
+  accountId?: string; // gdy brak → konto aktywne
+  offerIds: string[];
+  action: PublicationAction;
+}
+
+export interface PublicationErrorItem {
+  offerId: string;
+  message: string;
+}
+
+export interface PublicationResult {
+  ok: boolean;
+  action: PublicationAction;
+  requested: number; // ile ID wysłano (po odsianiu pustych/duplikatów)
+  success: number;
+  failed: number;
+  errors: PublicationErrorItem[];
+  message?: string; // ogólny komunikat (np. częściowe niepowodzenie)
+}
+
 // ---- Model wiersza w UI -----------------------------------------------------
 
 export interface ResultRow {

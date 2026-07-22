@@ -7,6 +7,9 @@
  *   sandbox    → auth: https://allegro.pl.allegrosandbox.pl
  *                api:  https://api.allegro.pl.allegrosandbox.pl
  */
+import { randomUUID } from "node:crypto";
+
+import { withLock } from "@/lib/storage";
 import {
   getAccountById,
   getActiveAccount,
@@ -19,6 +22,11 @@ import type {
   AllegroStatusResponse,
   CopyOfferFields,
   CopyOfferResult,
+  ListOffersResponse,
+  OfferListItem,
+  PublicationAction,
+  PublicationErrorItem,
+  PublicationResult,
 } from "@/types";
 
 const ALLEGRO_MEDIA_TYPE = "application/vnd.allegro.public.v1+json";
@@ -217,36 +225,63 @@ export async function exchangeCodeForTokens(code: string): Promise<void> {
   await upsertAccount(account);
 }
 
+/**
+ * Odświeża tokeny konta. Cała operacja (ponowne sprawdzenie ważności → wymiana
+ * w Allegro → zapis) biegnie pod blokadą per-konto, więc:
+ *  - dwa równoległe żądania nie użyją dwukrotnie tego samego (rotowanego)
+ *    refresh tokenu — drugie zobaczy już odświeżony token i nie zawoła Allegro,
+ *  - świeżo zrotowany refresh token nie zostanie zgubiony przez wyścig zapisu.
+ * Refresh token Allegro jest jednorazowy (rotacja), więc jego utrata =
+ * invalid_grant aż do ponownego zalogowania konta.
+ */
 async function refreshActiveTokens(account: AllegroAccount): Promise<string> {
   const cfg = getAllegroConfig();
-  const params = new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: account.refreshToken,
-    redirect_uri: cfg.redirectUri,
+  return withLock(`allegro-refresh:${cfg.env}:${account.id}`, async () => {
+    // Double-check: równoległe żądanie mogło odświeżyć token, gdy czekaliśmy
+    // na blokadę. Użyj najświeższego stanu z magazynu.
+    const fresh = (await getAccountById(account.id, cfg.env)) ?? account;
+    if (Date.now() < fresh.expiresAt - EXPIRY_MARGIN_MS) {
+      return fresh.accessToken;
+    }
+
+    const params = new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: fresh.refreshToken,
+      redirect_uri: cfg.redirectUri,
+    });
+    const res = await fetch(`${cfg.authBase}/auth/oauth/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: basicAuthHeader(cfg),
+      },
+      body: params.toString(),
+    });
+    if (!res.ok) {
+      const detail = await safeError(res);
+      throw new AllegroError(
+        `Sesja Allegro konta „${fresh.label}" wygasła i nie udało się jej odświeżyć (${detail}). Zaloguj to konto ponownie.`,
+        401,
+        "refresh_failed",
+      );
+    }
+    const data = (await res.json()) as TokenResponse;
+    // Zabezpieczenie: nie nadpisuj ważnego refresh tokenu pustą wartością,
+    // gdyby Allegro nie zwróciło kompletu pól.
+    if (!data.access_token || !data.refresh_token) {
+      throw new AllegroError(
+        `Allegro nie zwróciło kompletu tokenów przy odświeżaniu konta „${fresh.label}". Zaloguj to konto ponownie.`,
+        401,
+        "refresh_failed",
+      );
+    }
+    await updateAccountTokens(fresh.id, cfg.env, {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresAt: tokenExpiry(data),
+    });
+    return data.access_token;
   });
-  const res = await fetch(`${cfg.authBase}/auth/oauth/token`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      authorization: basicAuthHeader(cfg),
-    },
-    body: params.toString(),
-  });
-  if (!res.ok) {
-    const detail = await safeError(res);
-    throw new AllegroError(
-      `Sesja Allegro wygasła i nie udało się jej odświeżyć (${detail}). Zaloguj konto ponownie.`,
-      401,
-      "refresh_failed",
-    );
-  }
-  const data = (await res.json()) as TokenResponse;
-  await updateAccountTokens(account.id, cfg.env, {
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token,
-    expiresAt: tokenExpiry(data),
-  });
-  return data.access_token;
 }
 
 /** Zwraca ważny access token aktywnego konta, odświeżając go w razie potrzeby. */
@@ -501,6 +536,7 @@ async function allegroFetchByToken(
   token: string,
   pathOrUrl: string,
   init: RequestInit = {},
+  retries = 2,
 ): Promise<Response> {
   const cfg = getAllegroConfig();
   const url = pathOrUrl.startsWith("http")
@@ -512,7 +548,16 @@ async function allegroFetchByToken(
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", ALLEGRO_MEDIA_TYPE);
   }
-  return fetch(url, { ...init, headers });
+  const res = await fetch(url, { ...init, headers });
+  // Limit zapytań Allegro (429) — odczekaj wg Retry-After (maks. 30 s) i ponów.
+  if (res.status === 429 && retries > 0) {
+    const retryAfter = Number(res.headers.get("retry-after"));
+    const waitS =
+      Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 30) : 2;
+    await delay(waitS * 1000);
+    return allegroFetchByToken(token, pathOrUrl, init, retries - 1);
+  }
+  return res;
 }
 
 /** Przeładowuje obrazek (z publicznego URL) do przestrzeni konta docelowego. */
@@ -817,5 +862,274 @@ export async function copyOffer(opts: {
     skipped,
     warnings,
     editUrl: newOfferId ? `https://allegro.pl/oferta/${newOfferId}` : undefined,
+  };
+}
+
+// ===================== WYŁĄCZANIE / WZNAWIANIE OFERT =====================
+
+const PUBLICATION_BATCH = 1000; // limit ofert na jedno polecenie publikacji
+
+/** Pobiera listę ofert konta (do modala „Wybierz z listy"). */
+export async function listOffersForAccount(
+  accountId: string,
+  opts: {
+    phrase?: string;
+    statuses?: string[];
+    limit?: number;
+    offset?: number;
+  } = {},
+): Promise<ListOffersResponse> {
+  const cfg = getAllegroConfig();
+  const account = await getAccountById(accountId, cfg.env);
+  if (!account) {
+    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
+  }
+  const token = await getValidTokenForAccount(account);
+
+  const params = new URLSearchParams();
+  params.set("limit", String(Math.min(Math.max(opts.limit ?? 100, 1), 1000)));
+  params.set("offset", String(Math.max(opts.offset ?? 0, 0)));
+  if (opts.phrase?.trim()) params.set("name", opts.phrase.trim());
+  for (const s of opts.statuses ?? []) {
+    if (s) params.append("publication.status", s);
+  }
+
+  const res = await allegroFetchByToken(
+    token,
+    `/sale/offers?${params.toString()}`,
+    { method: "GET" },
+  );
+  if (!res.ok) {
+    throw new AllegroError(
+      `Nie udało się pobrać listy ofert: ${await safeError(res)}`,
+      res.status,
+      "list_offers_failed",
+    );
+  }
+  const data = await res.json();
+  const raw: unknown[] = Array.isArray(data?.offers) ? data.offers : [];
+  const offers: OfferListItem[] = raw.map((o) => {
+    const off = o as {
+      id?: unknown;
+      name?: unknown;
+      publication?: { status?: unknown };
+      sellingMode?: { price?: { amount?: unknown; currency?: unknown } };
+      stock?: { available?: unknown };
+    };
+    const amount = off?.sellingMode?.price?.amount;
+    const currency = off?.sellingMode?.price?.currency;
+    return {
+      id: String(off?.id ?? ""),
+      name: String(off?.name ?? ""),
+      status: String(off?.publication?.status ?? ""),
+      price: amount != null ? String(amount) : undefined,
+      currency: currency != null ? String(currency) : undefined,
+      stockAvailable:
+        typeof off?.stock?.available === "number"
+          ? off.stock.available
+          : undefined,
+    };
+  });
+
+  return {
+    offers,
+    count: typeof data?.count === "number" ? data.count : offers.length,
+    totalCount:
+      typeof data?.totalCount === "number" ? data.totalCount : offers.length,
+  };
+}
+
+interface CommandCounts {
+  total: number;
+  success: number;
+  failed: number;
+  done: boolean;
+}
+
+/** Odpytuje status polecenia publikacji aż do zakończenia lub wyczerpania prób. */
+async function waitForPublicationCommand(
+  token: string,
+  commandId: string,
+  opts: { maxMs?: number; intervalMs?: number } = {},
+): Promise<CommandCounts> {
+  const intervalMs = opts.intervalMs ?? 1500;
+  const deadline = Date.now() + (opts.maxMs ?? 30_000);
+  let last: CommandCounts = { total: 0, success: 0, failed: 0, done: false };
+  while (Date.now() < deadline) {
+    const res = await allegroFetchByToken(
+      token,
+      `/sale/offer-publication-commands/${commandId}`,
+      { method: "GET" },
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const tc = (data?.taskCount ?? {}) as {
+        total?: unknown;
+        success?: unknown;
+        failed?: unknown;
+      };
+      const total = Number(tc.total ?? 0);
+      const success = Number(tc.success ?? 0);
+      const failed = Number(tc.failed ?? 0);
+      const done =
+        Boolean(data?.completedAt) || (total > 0 && success + failed >= total);
+      last = { total, success, failed, done };
+      if (done) return last;
+    }
+    await delay(intervalMs);
+  }
+  return last;
+}
+
+/** Zbiera błędy per oferta z zadań polecenia (stronicowane). */
+async function fetchCommandTaskErrors(
+  token: string,
+  commandId: string,
+): Promise<PublicationErrorItem[]> {
+  const errors: PublicationErrorItem[] = [];
+  let offset = 0;
+  for (let page = 0; page < 100; page++) {
+    const res = await allegroFetchByToken(
+      token,
+      `/sale/offer-publication-commands/${commandId}/tasks?limit=1000&offset=${offset}`,
+      { method: "GET" },
+    );
+    if (!res.ok) break;
+    const data = await res.json();
+    const tasks: unknown[] = Array.isArray(data?.tasks) ? data.tasks : [];
+    for (const t of tasks) {
+      const task = t as {
+        offer?: { id?: unknown };
+        status?: unknown;
+        message?: unknown;
+        errors?: Array<{ message?: unknown; userMessage?: unknown; code?: unknown }>;
+      };
+      const status = String(task?.status ?? "").toUpperCase();
+      if (status.includes("FAIL") || status.includes("ERROR")) {
+        const detail =
+          (Array.isArray(task?.errors)
+            ? task.errors
+                .map((e) =>
+                  String(e?.userMessage ?? e?.message ?? e?.code ?? ""),
+                )
+                .filter(Boolean)
+                .join("; ")
+            : "") ||
+          String(task?.message ?? "") ||
+          `Status: ${status}`;
+        errors.push({ offerId: String(task?.offer?.id ?? ""), message: detail });
+      }
+    }
+    const total = Number(data?.totalCount ?? tasks.length);
+    offset += tasks.length;
+    if (tasks.length === 0 || offset >= total) break;
+  }
+  return errors;
+}
+
+/**
+ * Kończy (END) lub przywraca (ACTIVATE) publikację wielu ofert. Dzieli listę na
+ * paczki po 1000, dla każdej generuje commandId (UUID), wysyła PUT i odpytuje
+ * o status, a przy niepowodzeniach zbiera przyczyny per oferta. Zwraca zbiorcze
+ * podsumowanie.
+ */
+export async function changeOffersPublication(
+  accountId: string,
+  offerIds: string[],
+  action: PublicationAction,
+): Promise<PublicationResult> {
+  const cfg = getAllegroConfig();
+  const account = await getAccountById(accountId, cfg.env);
+  if (!account) {
+    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
+  }
+
+  // odsiej puste/duplikaty; ID Allegro to same cyfry
+  const ids = Array.from(
+    new Set(
+      offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s)),
+    ),
+  );
+  if (ids.length === 0) {
+    throw new AllegroError("Brak prawidłowych ID ofert.", 400, "no_offers");
+  }
+
+  const token = await getValidTokenForAccount(account);
+
+  const batches: string[][] = [];
+  for (let i = 0; i < ids.length; i += PUBLICATION_BATCH) {
+    batches.push(ids.slice(i, i + PUBLICATION_BATCH));
+  }
+
+  let success = 0;
+  let failed = 0;
+  let pending = 0;
+  const errors: PublicationErrorItem[] = [];
+
+  // Budżet czasu na polling — zostaw margines pod maxDuration route'u (120 s),
+  // żeby hosting nie ubił funkcji w połowie. PUT-y wysyłamy zawsze (są szybkie);
+  // po wyczerpaniu budżetu pozostałe polecenia zgłaszamy jako „w toku".
+  const startedAt = Date.now();
+  const POLL_BUDGET_MS = 90_000;
+
+  for (const batch of batches) {
+    const commandId = randomUUID();
+    const body = {
+      publication: { action },
+      offerCriteria: [
+        { type: "CONTAINS_OFFERS", offers: batch.map((id) => ({ id })) },
+      ],
+    };
+    const putRes = await allegroFetchByToken(
+      token,
+      `/sale/offer-publication-commands/${commandId}`,
+      { method: "PUT", body: JSON.stringify(body) },
+    );
+    if (!putRes.ok) {
+      const msg = await safeError(putRes);
+      failed += batch.length;
+      for (const id of batch) errors.push({ offerId: id, message: msg });
+      continue;
+    }
+
+    const remaining = POLL_BUDGET_MS - (Date.now() - startedAt);
+    if (remaining <= 0) {
+      // Budżet wyczerpany — polecenie wysłane, statusu nie potwierdzamy tutaj.
+      pending += batch.length;
+      continue;
+    }
+    const counts = await waitForPublicationCommand(token, commandId, {
+      maxMs: Math.min(30_000, remaining),
+    });
+    success += counts.success;
+    failed += counts.failed;
+    if (counts.failed > 0) {
+      errors.push(...(await fetchCommandTaskErrors(token, commandId)));
+    }
+    if (!counts.done) {
+      pending += batch.length - counts.success - counts.failed;
+    }
+  }
+
+  if (pending > 0) {
+    errors.push({
+      offerId: "",
+      message: `${pending} ofert wciąż w toku — sprawdź ich status za chwilę.`,
+    });
+  }
+
+  const ok = failed === 0 && pending === 0;
+  return {
+    ok,
+    action,
+    requested: ids.length,
+    success,
+    failed,
+    errors,
+    message: ok
+      ? undefined
+      : `Zakończono z problemami: sukces ${success}/${ids.length}, błędy ${failed}${
+          pending ? `, w toku ${pending}` : ""
+        }.`,
   };
 }

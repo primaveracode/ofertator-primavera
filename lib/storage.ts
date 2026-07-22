@@ -72,3 +72,73 @@ export async function deleteKey(key: string): Promise<void> {
     // brak pliku — nic do zrobienia
   }
 }
+
+// ---- Blokady (serializacja zapisów współdzielonego stanu) -------------------
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Mutex w pamięci procesu — używany w trybie plikowym (lokalny dev), gdzie nie
+// ma Redisa, ale serwer dev i tak może obsługiwać żądania równolegle.
+const localChains = new Map<string, Promise<unknown>>();
+function withLocalLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const prev = localChains.get(name) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  // Łańcuch nigdy nie odrzuca, więc kolejni czekający nie „dziedziczą" błędu.
+  localChains.set(
+    name,
+    run.then(
+      () => {},
+      () => {},
+    ),
+  );
+  return run;
+}
+
+/**
+ * Wykonuje `fn` w sekcji krytycznej chronionej blokadą o nazwie `name`.
+ *  - Z Redisem: rozproszona blokada (SET NX PX + atomowe zwolnienie skryptem
+ *    Lua), dzięki czemu równoległe lambdy (np. na Vercel) nie nadpisują sobie
+ *    nawzajem zapisanego stanu.
+ *  - Bez Redisa: mutex w pamięci procesu.
+ * Po przekroczeniu czasu oczekiwania `fn` wykonuje się mimo wszystko — lepsze
+ * to niż zawieszenie żądania; pojedyncza kolizja i tak jest samonaprawialna.
+ */
+export async function withLock<T>(
+  name: string,
+  fn: () => Promise<T>,
+  opts: { ttlMs?: number; waitMs?: number } = {},
+): Promise<T> {
+  if (!hasRedis) return withLocalLock(name, fn);
+  const redis = getRedis();
+  const key = REDIS_PREFIX + "lock:" + name;
+  const token = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const ttlMs = opts.ttlMs ?? 15_000;
+  const deadline = Date.now() + (opts.waitMs ?? 8_000);
+
+  let acquired = false;
+  while (Date.now() < deadline) {
+    const ok = await redis.set(key, token, { nx: true, px: ttlMs });
+    if (ok === "OK") {
+      acquired = true;
+      break;
+    }
+    await delay(120);
+  }
+
+  try {
+    return await fn();
+  } finally {
+    if (acquired) {
+      try {
+        // Zwolnij tylko własną blokadę (atomowo) — nie skasuj cudzej po TTL.
+        await redis.eval(
+          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+          [key],
+          [token],
+        );
+      } catch {
+        // Trudno — blokada i tak wygaśnie po TTL.
+      }
+    }
+  }
+}

@@ -1,0 +1,618 @@
+"use client";
+
+import * as React from "react";
+import { toast } from "sonner";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  PowerOff,
+  RotateCcw,
+  Search,
+  Upload,
+  XCircle,
+} from "lucide-react";
+
+import { useSettings } from "@/components/settings-provider";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  appendIds,
+  extractIdsFromFile,
+  plOffers,
+  uniqueNonEmptyLines,
+} from "@/lib/parse-offer-ids";
+import type {
+  ListOffersResponse,
+  OfferListItem,
+  PublicationAction,
+  PublicationResult,
+} from "@/types";
+
+const PAGE_SIZE = 100;
+
+const STATUS_FILTERS: { value: string; label: string }[] = [
+  { value: "ACTIVE", label: "Aktywne" },
+  { value: "ENDED", label: "Zakończone" },
+  { value: "INACTIVE", label: "Nieaktywne (szkice)" },
+  { value: "ALL", label: "Wszystkie" },
+];
+
+function statusBadge(status: string) {
+  const s = status.toUpperCase();
+  if (s === "ACTIVE") return <Badge variant="success">Aktywna</Badge>;
+  if (s === "ENDED") return <Badge variant="secondary">Zakończona</Badge>;
+  if (s === "INACTIVE") return <Badge variant="warning">Szkic</Badge>;
+  if (s === "ACTIVATING") return <Badge>Aktywuje się</Badge>;
+  return <Badge variant="secondary">{status || "—"}</Badge>;
+}
+
+export function OfferDisable() {
+  const { allegro, selectAccount } = useSettings();
+  const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
+  const activeId = allegro?.activeId ?? null;
+  const activeLabel =
+    accounts.find((a) => a.id === activeId)?.label ??
+    allegro?.activeLabel ??
+    "—";
+
+  const [text, setText] = React.useState("");
+  const [confirmAction, setConfirmAction] =
+    React.useState<PublicationAction | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [result, setResult] = React.useState<PublicationResult | null>(null);
+  const fileRef = React.useRef<HTMLInputElement>(null);
+
+  // Modal „Wybierz z listy"
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [pickerLoading, setPickerLoading] = React.useState(false);
+  const [offers, setOffers] = React.useState<OfferListItem[]>([]);
+  const [totalCount, setTotalCount] = React.useState(0);
+  const [offset, setOffset] = React.useState(0);
+  const [phrase, setPhrase] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState("ACTIVE");
+  const [selected, setSelected] = React.useState<Set<string>>(new Set());
+
+  const lines = React.useMemo(() => uniqueNonEmptyLines(text), [text]);
+  const count = lines.length;
+  // Do wysyłki liczą się tylko ID numeryczne (Allegro). Resztę sygnalizujemy,
+  // żeby licznik (liczy linie) nie rozjeżdżał się po cichu z tym, co poszło.
+  const validIds = React.useMemo(
+    () => lines.filter((l) => /^\d+$/.test(l)),
+    [lines],
+  );
+  const invalidCount = count - validIds.length;
+
+  const handleClear = () => {
+    setText("");
+    setResult(null);
+  };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // reset — pozwala wgrać ten sam plik ponownie
+    if (!file) return;
+    try {
+      const ids = await extractIdsFromFile(file);
+      if (ids.length === 0) {
+        toast.warning("Nie znaleziono ID ofert w pliku.");
+        return;
+      }
+      setText((prev) => appendIds(prev, ids));
+      toast.success(`Dodano ${ids.length} ${plOffers(ids.length)} z pliku.`);
+    } catch {
+      toast.error("Nie udało się odczytać pliku.");
+    }
+  };
+
+  const loadOffers = React.useCallback(
+    async (newOffset: number) => {
+      if (!activeId) return;
+      setPickerLoading(true);
+      try {
+        const params = new URLSearchParams();
+        params.set("accountId", activeId);
+        params.set("limit", String(PAGE_SIZE));
+        params.set("offset", String(newOffset));
+        if (phrase.trim()) params.set("phrase", phrase.trim());
+        if (statusFilter !== "ALL") params.set("status", statusFilter);
+        const res = await fetch(`/api/allegro/offers?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok) {
+          toast.error(data?.error || "Nie udało się pobrać ofert.");
+          return;
+        }
+        const r = data as ListOffersResponse;
+        setOffers(r.offers);
+        setTotalCount(r.totalCount);
+        setOffset(newOffset);
+      } catch {
+        toast.error("Błąd pobierania ofert.");
+      } finally {
+        setPickerLoading(false);
+      }
+    },
+    [activeId, phrase, statusFilter],
+  );
+
+  const openPicker = () => {
+    setSelected(new Set());
+    setPickerOpen(true);
+    void loadOffers(0);
+  };
+
+  const toggleSel = (id: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  const allOnPageSelected =
+    offers.length > 0 && offers.every((o) => selected.has(o.id));
+
+  const toggleAllOnPage = () =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (allOnPageSelected) offers.forEach((o) => n.delete(o.id));
+      else offers.forEach((o) => n.add(o.id));
+      return n;
+    });
+
+  const applyPicked = () => {
+    const picked = Array.from(selected);
+    setText((prev) => appendIds(prev, picked));
+    setPickerOpen(false);
+    toast.success(`Dodano ${picked.length} ${plOffers(picked.length)}.`);
+  };
+
+  const requestRun = (action: PublicationAction) => {
+    if (!allegro?.connected || !activeId) {
+      toast.error("Wybierz połączone konto Allegro.");
+      return;
+    }
+    if (validIds.length === 0) {
+      toast.error(
+        "Brak prawidłowych ID ofert (każde ID to same cyfry, jedno w linii).",
+      );
+      return;
+    }
+    setConfirmAction(action);
+  };
+
+  const runAction = async () => {
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (!action || !activeId) return;
+    setLoading(true);
+    setResult(null);
+    try {
+      const res = await fetch("/api/allegro/publication", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accountId: activeId, offerIds: validIds, action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.error || "Operacja nie powiodła się.");
+        return;
+      }
+      const r = data as PublicationResult;
+      setResult(r);
+      if (r.ok) {
+        toast.success(
+          action === "END"
+            ? `Zakończono ${r.success} ${plOffers(r.success)}.`
+            : `Przywrócono ${r.success} ${plOffers(r.success)}.`,
+        );
+      } else {
+        toast.warning(r.message || "Zakończono z problemami.");
+      }
+    } catch {
+      toast.error("Błąd połączenia. Spróbuj ponownie.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Allegro niepodłączone ---
+  if (!allegro?.configured) {
+    return (
+      <Card className="border-dashed">
+        <CardContent className="flex items-start gap-3 py-4 text-sm">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+          <p className="text-muted-foreground">
+            Wyłączanie ofert wymaga połączenia z Allegro. Skonfiguruj integrację
+            i zaloguj konto (szczegóły w README / ⚙️ Ustawienia).
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const isEnd = confirmAction === "END";
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="text-lg">Wyłączanie ofert</CardTitle>
+            <CardDescription>
+              Masowe kończenie i przywracanie publikacji ofert na wybranym
+              koncie.
+            </CardDescription>
+          </div>
+          {/* Selektor konta (ten sam mechanizm co górny pasek) */}
+          <div className="w-56 shrink-0">
+            <Select
+              value={activeId ?? undefined}
+              onValueChange={(id) => void selectAccount(id)}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Wybierz konto" />
+              </SelectTrigger>
+              <SelectContent>
+                {accounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <div className="space-y-1">
+            <Label htmlFor="offer-ids">
+              ID ofert do zakończenia (jedno na linię):
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              ID ofert (jedno na linię):
+            </p>
+          </div>
+
+          {/* Trzy przyciski nad polem, wyrównane do prawej */}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              onClick={openPicker}
+              className="bg-sky-600 text-white shadow hover:bg-sky-700"
+            >
+              <Search className="mr-1.5 h-4 w-4" />
+              Wybierz z listy
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Upload className="mr-1.5 h-4 w-4" />
+              Importuj z pliku
+            </Button>
+            <Button type="button" variant="outline" onClick={handleClear}>
+              Wyczyść
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,.xlsx,.xls,.txt"
+              className="hidden"
+              onChange={handleFile}
+            />
+          </div>
+
+          <Textarea
+            id="offer-ids"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Wprowadź ID ofert, każde w nowej linii..."
+            className="min-h-[240px] font-mono text-sm"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">
+              💡 Obsługiwane formaty: .csv, .xlsx, .xls, .txt | Automatyczne
+              wykrywanie separatorów i nagłówków
+            </span>
+            <span className="font-medium">
+              {count} {plOffers(count)}
+            </span>
+          </div>
+
+          {/* Przyciski akcji — wyśrodkowane */}
+          <div className="flex flex-wrap justify-center gap-3 pt-2">
+            <Button
+              variant="destructive"
+              disabled={loading || validIds.length === 0}
+              onClick={() => requestRun("END")}
+            >
+              {loading ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <PowerOff className="mr-1.5 h-4 w-4" />
+              )}
+              Zakończ oferty
+            </Button>
+            <Button
+              variant="success"
+              disabled={loading || validIds.length === 0}
+              onClick={() => requestRun("ACTIVATE")}
+            >
+              {loading ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <RotateCcw className="mr-1.5 h-4 w-4" />
+              )}
+              Przywróć oferty
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Podsumowanie */}
+      {result && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              Wynik operacji
+              {result.ok ? (
+                <Badge variant="success">
+                  {result.action === "END" ? "Zakończono" : "Przywrócono"}
+                </Badge>
+              ) : (
+                <Badge variant="warning">Częściowo</Badge>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <div className="flex flex-wrap gap-1.5">
+              <Badge variant="success" className="font-normal">
+                <CheckCircle2 className="mr-1 h-3 w-3" />
+                Sukces: {result.success}
+              </Badge>
+              {result.failed > 0 && (
+                <Badge variant="destructive" className="font-normal">
+                  <XCircle className="mr-1 h-3 w-3" />
+                  Błędy: {result.failed}
+                </Badge>
+              )}
+              <Badge variant="secondary" className="font-normal">
+                Wysłano: {result.requested}
+              </Badge>
+            </div>
+
+            {result.message && (
+              <p className="text-muted-foreground">{result.message}</p>
+            )}
+
+            {result.errors.length > 0 && (
+              <div>
+                <p className="font-medium text-destructive">
+                  Nie powiodło się dla:
+                </p>
+                <ul className="mt-1 max-h-52 space-y-0.5 overflow-y-auto rounded-md border p-2 text-muted-foreground">
+                  {result.errors.map((e, i) => (
+                    <li key={i}>
+                      {e.offerId ? (
+                        <span className="font-mono">{e.offerId}</span>
+                      ) : null}
+                      {e.offerId ? " — " : ""}
+                      {e.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Dialog potwierdzenia */}
+      <Dialog
+        open={confirmAction !== null}
+        onOpenChange={(o) => !o && setConfirmAction(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {isEnd ? "Zakończyć oferty?" : "Przywrócić oferty?"}
+            </DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  {isEnd ? "Zakończonych" : "Przywróconych"} zostanie{" "}
+                  <strong>
+                    {validIds.length} {plOffers(validIds.length)}
+                  </strong>{" "}
+                  na koncie <strong>{activeLabel}</strong>.
+                </p>
+                {invalidCount > 0 && (
+                  <p className="text-warning">
+                    Pominięto {invalidCount}{" "}
+                    {invalidCount === 1 ? "linię" : "linii"} bez poprawnego ID
+                    (nie same cyfry).
+                  </p>
+                )}
+                {isEnd ? (
+                  <p className="font-medium text-destructive">
+                    Zakończone oferty przestaną być widoczne dla kupujących.
+                    Można je później przywrócić.
+                  </p>
+                ) : (
+                  <p>Oferty zostaną ponownie aktywowane (o ile to możliwe).</p>
+                )}
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <Separator />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmAction(null)}>
+              Anuluj
+            </Button>
+            <Button
+              variant={isEnd ? "destructive" : "success"}
+              onClick={runAction}
+            >
+              {isEnd ? (
+                <PowerOff className="mr-1.5 h-4 w-4" />
+              ) : (
+                <RotateCcw className="mr-1.5 h-4 w-4" />
+              )}
+              {isEnd ? "Zakończ" : "Przywróć"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal „Wybierz z listy" */}
+      <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Wybierz oferty z konta „{activeLabel}"</DialogTitle>
+            <DialogDescription>
+              Zaznacz oferty — ich ID trafią do pola bez duplikatów.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[180px] flex-1">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                value={phrase}
+                onChange={(e) => setPhrase(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void loadOffers(0)}
+                placeholder="Szukaj po nazwie…"
+                className="pl-8"
+              />
+            </div>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STATUS_FILTERS.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button variant="outline" onClick={() => void loadOffers(0)}>
+              <Search className="mr-1.5 h-4 w-4" />
+              Szukaj
+            </Button>
+          </div>
+
+          <div className="rounded-md border">
+            <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs font-medium">
+              <Checkbox
+                checked={allOnPageSelected}
+                onCheckedChange={toggleAllOnPage}
+                aria-label="Zaznacz wszystko na stronie"
+              />
+              <span className="flex-1">Oferta</span>
+              <span>Status</span>
+            </div>
+            <div className="max-h-[45vh] overflow-y-auto">
+              {pickerLoading ? (
+                <div className="flex items-center justify-center py-10 text-sm text-muted-foreground">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Ładowanie ofert…
+                </div>
+              ) : offers.length === 0 ? (
+                <p className="py-10 text-center text-sm text-muted-foreground">
+                  Brak ofert dla wybranych filtrów.
+                </p>
+              ) : (
+                offers.map((o) => (
+                  <label
+                    key={o.id}
+                    className="flex cursor-pointer items-center gap-2 border-b px-3 py-2 text-sm last:border-0 hover:bg-muted/40"
+                  >
+                    <Checkbox
+                      checked={selected.has(o.id)}
+                      onCheckedChange={() => toggleSel(o.id)}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{o.name || "—"}</span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {o.id}
+                        {o.price ? ` · ${o.price} ${o.currency ?? ""}` : ""}
+                      </span>
+                    </span>
+                    {statusBadge(o.status)}
+                  </label>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              Zaznaczono: <strong>{selected.size}</strong> · wyników:{" "}
+              {totalCount}
+            </span>
+            <span className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={offset === 0 || pickerLoading}
+                onClick={() => void loadOffers(Math.max(0, offset - PAGE_SIZE))}
+              >
+                Poprzednia
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={offset + offers.length >= totalCount || pickerLoading}
+                onClick={() => void loadOffers(offset + PAGE_SIZE)}
+              >
+                Następna
+              </Button>
+            </span>
+          </div>
+
+          <Separator />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPickerOpen(false)}>
+              Anuluj
+            </Button>
+            <Button onClick={applyPicked} disabled={selected.size === 0}>
+              Dodaj zaznaczone ({selected.size})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

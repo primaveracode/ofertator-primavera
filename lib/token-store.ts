@@ -8,7 +8,7 @@
  * Implementacja plikowa — wystarczająca dla lokalnego narzędzia. Na produkcji
  * zastąp bezpiecznym magazynem sekretów (interfejs pozostaje ten sam).
  */
-import { readJson, writeJson } from "@/lib/storage";
+import { readJson, withLock, writeJson } from "@/lib/storage";
 
 export interface AllegroAccount {
   id: string; // stabilny identyfikator (z tokenu JWT) — klucz konta
@@ -46,14 +46,16 @@ async function writeStore(store: AccountsStore): Promise<void> {
 
 /** Dodaje lub aktualizuje konto i ustawia je jako aktywne. */
 export async function upsertAccount(account: AllegroAccount): Promise<void> {
-  const store = await readStore();
-  const idx = store.accounts.findIndex(
-    (a) => a.id === account.id && a.env === account.env,
-  );
-  if (idx >= 0) store.accounts[idx] = account;
-  else store.accounts.push(account);
-  store.activeId = account.id; // świeżo zalogowane konto staje się aktywne
-  await writeStore(store);
+  await withLock(STORE_KEY, async () => {
+    const store = await readStore();
+    const idx = store.accounts.findIndex(
+      (a) => a.id === account.id && a.env === account.env,
+    );
+    if (idx >= 0) store.accounts[idx] = account;
+    else store.accounts.push(account);
+    store.activeId = account.id; // świeżo zalogowane konto staje się aktywne
+    await writeStore(store);
+  });
 }
 
 export async function updateAccountTokens(
@@ -61,14 +63,20 @@ export async function updateAccountTokens(
   env: string,
   tokens: AccountTokens,
 ): Promise<void> {
-  const store = await readStore();
-  const acc = store.accounts.find((a) => a.id === id && a.env === env);
-  if (acc) {
-    acc.accessToken = tokens.accessToken;
-    acc.refreshToken = tokens.refreshToken;
-    acc.expiresAt = tokens.expiresAt;
-    await writeStore(store);
-  }
+  // Blokada serializuje odczyt-modyfikację-zapis: bez niej równoległy zapis
+  // innego konta nadpisałby świeżo zrotowany refresh token tego konta starą
+  // (już unieważnioną przez Allegro) wartością → invalid_grant przy następnym
+  // użyciu.
+  await withLock(STORE_KEY, async () => {
+    const store = await readStore();
+    const acc = store.accounts.find((a) => a.id === id && a.env === env);
+    if (acc) {
+      acc.accessToken = tokens.accessToken;
+      acc.refreshToken = tokens.refreshToken;
+      acc.expiresAt = tokens.expiresAt;
+      await writeStore(store);
+    }
+  });
 }
 
 /** Zwraca aktywne konto dla danego środowiska (lub pierwsze pasujące). */
@@ -107,27 +115,33 @@ export async function listAccounts(env: string): Promise<AccountInfo[]> {
 }
 
 export async function setActiveAccount(id: string): Promise<void> {
-  const store = await readStore();
-  if (store.accounts.some((a) => a.id === id)) {
-    store.activeId = id;
-    await writeStore(store);
-  }
+  await withLock(STORE_KEY, async () => {
+    const store = await readStore();
+    if (store.accounts.some((a) => a.id === id)) {
+      store.activeId = id;
+      await writeStore(store);
+    }
+  });
 }
 
 export async function removeAccount(id: string): Promise<void> {
-  const store = await readStore();
-  store.accounts = store.accounts.filter((a) => a.id !== id);
-  if (store.activeId === id) store.activeId = store.accounts[0]?.id ?? null;
-  await writeStore(store);
+  await withLock(STORE_KEY, async () => {
+    const store = await readStore();
+    store.accounts = store.accounts.filter((a) => a.id !== id);
+    if (store.activeId === id) store.activeId = store.accounts[0]?.id ?? null;
+    await writeStore(store);
+  });
 }
 
 export async function renameAccount(id: string, label: string): Promise<void> {
-  const store = await readStore();
-  const acc = store.accounts.find((a) => a.id === id);
-  if (acc) {
-    acc.label = label;
-    await writeStore(store);
-  }
+  await withLock(STORE_KEY, async () => {
+    const store = await readStore();
+    const acc = store.accounts.find((a) => a.id === id);
+    if (acc) {
+      acc.label = label;
+      await writeStore(store);
+    }
+  });
 }
 
 export async function clearAllAccounts(): Promise<void> {

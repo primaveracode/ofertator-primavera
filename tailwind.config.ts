@@ -16,6 +16,11 @@ const config: Config = {
       },
     },
     extend: {
+      fontFamily: {
+        sans: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
+        display: ["var(--font-display)", "ui-serif", "Georgia", "serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "monospace"],
+      },
       colors: {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
@@ -58,11 +63,20 @@ const config: Config = {
           DEFAULT: "hsl(var(--warning))",
           foreground: "hsl(var(--warning-foreground))",
         },
+        champagne: {
+          DEFAULT: "hsl(var(--champagne))",
+          foreground: "hsl(var(--champagne-foreground))",
+        },
       },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
+      },
+      boxShadow: {
+        soft: "0 1px 2px -1px hsl(320 25% 12% / 0.06), 0 4px 16px -6px hsl(320 25% 12% / 0.10)",
+        card: "0 1px 3px hsl(320 25% 12% / 0.05), 0 10px 30px -12px hsl(320 25% 12% / 0.12)",
+        lift: "0 4px 10px -4px hsl(322 40% 30% / 0.14), 0 16px 40px -12px hsl(322 40% 30% / 0.20)",
       },
       keyframes: {
         "accordion-down": {

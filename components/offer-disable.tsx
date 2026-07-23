@@ -303,11 +303,7 @@ export function OfferDisable() {
 
           {/* Trzy przyciski nad polem, wyrównane do prawej */}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              type="button"
-              onClick={openPicker}
-              className="bg-sky-600 text-white shadow hover:bg-sky-700"
-            >
+            <Button type="button" onClick={openPicker}>
               <Search className="mr-1.5 h-4 w-4" />
               Wybierz z listy
             </Button>

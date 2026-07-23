@@ -10,44 +10,43 @@ import { cn } from "@/lib/utils";
 
 type Tab = "optimize" | "copy" | "disable";
 
+const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
+  { id: "optimize", label: "Optymalizacja tytułów", icon: Sparkles },
+  { id: "copy", label: "Kopiowanie ofert", icon: Copy },
+  { id: "disable", label: "Wyłączanie ofert", icon: PowerOff },
+];
+
 export function MainTabs() {
   const [tab, setTab] = React.useState<Tab>("optimize");
 
-  const tabClass = (active: boolean) =>
-    cn(
-      "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-      active
-        ? "bg-background text-foreground shadow-sm"
-        : "text-muted-foreground hover:text-foreground",
-    );
-
   return (
     <div className="space-y-6">
-      <div className="inline-flex rounded-lg border bg-muted/40 p-1">
-        <button
-          type="button"
-          onClick={() => setTab("optimize")}
-          className={tabClass(tab === "optimize")}
-        >
-          <Sparkles className="h-4 w-4" />
-          Optymalizacja tytułów
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("copy")}
-          className={tabClass(tab === "copy")}
-        >
-          <Copy className="h-4 w-4" />
-          Kopiowanie ofert
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("disable")}
-          className={tabClass(tab === "disable")}
-        >
-          <PowerOff className="h-4 w-4" />
-          Wyłączanie ofert
-        </button>
+      <div className="inline-flex flex-wrap gap-1 rounded-xl border bg-muted/50 p-1 shadow-soft">
+        {TABS.map(({ id, label, icon: Icon }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              aria-pressed={active}
+              className={cn(
+                "flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-all",
+                active
+                  ? "bg-card text-foreground shadow-soft"
+                  : "text-muted-foreground hover:bg-card/50 hover:text-foreground",
+              )}
+            >
+              <Icon
+                className={cn(
+                  "h-4 w-4 transition-colors",
+                  active ? "text-primary" : "text-muted-foreground",
+                )}
+              />
+              {label}
+            </button>
+          );
+        })}
       </div>
 
       {tab === "optimize" && <TitleOptimizer />}

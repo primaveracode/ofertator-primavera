@@ -4,56 +4,62 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
+    /* „Perfumeria editorial" — porcelana + bakłażan + orchidea + szampan */
+    --background: 24 30% 98%;
+    --foreground: 320 22% 13%;
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
+    --card-foreground: 320 22% 13%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 98%;
-    --success: 142 71% 40%;
+    --popover-foreground: 320 22% 13%;
+    --primary: 322 44% 34%; /* orchidea / śliwka — akcje */
+    --primary-foreground: 24 30% 98%;
+    --secondary: 320 22% 94%;
+    --secondary-foreground: 320 24% 22%;
+    --muted: 24 16% 95%;
+    --muted-foreground: 320 7% 44%;
+    --accent: 320 26% 94%;
+    --accent-foreground: 322 44% 30%;
+    --destructive: 352 66% 47%; /* rouge — akcje niszczące */
+    --destructive-foreground: 0 0% 100%;
+    --success: 158 40% 36%; /* jadeit / szałwia */
     --success-foreground: 0 0% 100%;
-    --warning: 35 92% 45%;
+    --warning: 32 80% 44%;
     --warning-foreground: 0 0% 100%;
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 240 10% 3.9%;
+    --champagne: 30 52% 62%; /* różowe złoto — sygnatura */
+    --champagne-foreground: 320 30% 15%;
+    --border: 24 16% 89%;
+    --input: 24 16% 89%;
+    --ring: 322 44% 34%;
     --radius: 0.75rem;
   }
 
   .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 5.9% 10%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 63% 45%;
-    --destructive-foreground: 0 0% 98%;
-    --success: 142 64% 45%;
-    --success-foreground: 0 0% 100%;
-    --warning: 38 92% 55%;
-    --warning-foreground: 240 5.9% 10%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 240 4.9% 83.9%;
+    --background: 315 24% 7%; /* głęboki bakłażan */
+    --foreground: 20 20% 93%;
+    --card: 316 20% 10%;
+    --card-foreground: 20 20% 93%;
+    --popover: 316 22% 9%;
+    --popover-foreground: 20 20% 93%;
+    --primary: 324 58% 64%; /* jaśniejsza orchidea na ciemnym */
+    --primary-foreground: 315 30% 10%;
+    --secondary: 316 15% 16%;
+    --secondary-foreground: 20 18% 90%;
+    --muted: 316 13% 15%;
+    --muted-foreground: 320 8% 62%;
+    --accent: 316 17% 18%;
+    --accent-foreground: 20 18% 92%;
+    --destructive: 352 62% 54%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 158 44% 47%;
+    --success-foreground: 315 30% 8%;
+    --warning: 36 84% 58%;
+    --warning-foreground: 315 30% 10%;
+    --champagne: 32 46% 60%;
+    --champagne-foreground: 315 30% 10%;
+    --border: 316 14% 18%;
+    --input: 316 14% 18%;
+    --ring: 324 58% 64%;
+    --radius: 0.75rem;
   }
 }
 
@@ -62,9 +68,45 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
-    font-feature-settings:
-      "rlig" 1,
-      "calt" 1;
+    @apply bg-background text-foreground font-sans;
+  }
+}
+
+@layer utilities {
+  /* Sygnaturowa nić marki: szampan → orchidea → szampan */
+  .brand-thread {
+    background-image: linear-gradient(
+      90deg,
+      hsl(var(--champagne) / 0) 0%,
+      hsl(var(--champagne)) 22%,
+      hsl(var(--primary)) 50%,
+      hsl(var(--champagne)) 78%,
+      hsl(var(--champagne) / 0) 100%
+    );
+  }
+  /* Napis w gradiencie marki (wordmark) */
+  .text-brand-gradient {
+    background-image: linear-gradient(
+      100deg,
+      hsl(var(--primary)),
+      hsl(var(--champagne))
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  /* Delikatna poświata perfumeryjna pod nagłówkiem/heroem */
+  .aura {
+    background:
+      radial-gradient(
+        60% 120% at 15% -10%,
+        hsl(var(--champagne) / 0.14),
+        transparent 60%
+      ),
+      radial-gradient(
+        50% 120% at 100% -20%,
+        hsl(var(--primary) / 0.12),
+        transparent 55%
+      );
   }
 }

@@ -946,9 +946,14 @@ interface CommandCounts {
   done: boolean;
 }
 
-/** Odpytuje status polecenia publikacji aż do zakończenia lub wyczerpania prób. */
-async function waitForPublicationCommand(
+type CommandResource =
+  | "offer-publication-commands"
+  | "offer-quantity-change-commands";
+
+/** Odpytuje status polecenia grupowego aż do zakończenia lub wyczerpania czasu. */
+async function waitForCommand(
   token: string,
+  resource: CommandResource,
   commandId: string,
   opts: { maxMs?: number; intervalMs?: number } = {},
 ): Promise<CommandCounts> {
@@ -956,11 +961,9 @@ async function waitForPublicationCommand(
   const deadline = Date.now() + (opts.maxMs ?? 30_000);
   let last: CommandCounts = { total: 0, success: 0, failed: 0, done: false };
   while (Date.now() < deadline) {
-    const res = await allegroFetchByToken(
-      token,
-      `/sale/offer-publication-commands/${commandId}`,
-      { method: "GET" },
-    );
+    const res = await allegroFetchByToken(token, `/sale/${resource}/${commandId}`, {
+      method: "GET",
+    });
     if (res.ok) {
       const data = await res.json();
       const tc = (data?.taskCount ?? {}) as {
@@ -984,6 +987,7 @@ async function waitForPublicationCommand(
 /** Zbiera błędy per oferta z zadań polecenia (stronicowane). */
 async function fetchCommandTaskErrors(
   token: string,
+  resource: CommandResource,
   commandId: string,
 ): Promise<PublicationErrorItem[]> {
   const errors: PublicationErrorItem[] = [];
@@ -991,7 +995,7 @@ async function fetchCommandTaskErrors(
   for (let page = 0; page < 100; page++) {
     const res = await allegroFetchByToken(
       token,
-      `/sale/offer-publication-commands/${commandId}/tasks?limit=1000&offset=${offset}`,
+      `/sale/${resource}/${commandId}/tasks?limit=1000&offset=${offset}`,
       { method: "GET" },
     );
     if (!res.ok) break;
@@ -1009,9 +1013,7 @@ async function fetchCommandTaskErrors(
         const detail =
           (Array.isArray(task?.errors)
             ? task.errors
-                .map((e) =>
-                  String(e?.userMessage ?? e?.message ?? e?.code ?? ""),
-                )
+                .map((e) => String(e?.userMessage ?? e?.message ?? e?.code ?? ""))
                 .filter(Boolean)
                 .join("; ")
             : "") ||
@@ -1027,35 +1029,26 @@ async function fetchCommandTaskErrors(
   return errors;
 }
 
+interface BatchOutcome {
+  success: number;
+  failed: number;
+  pending: number;
+  errors: PublicationErrorItem[];
+}
+
 /**
- * Kończy (END) lub przywraca (ACTIVATE) publikację wielu ofert. Dzieli listę na
- * paczki po 1000, dla każdej generuje commandId (UUID), wysyła PUT i odpytuje
- * o status, a przy niepowodzeniach zbiera przyczyny per oferta. Zwraca zbiorcze
- * podsumowanie.
+ * Wspólny silnik poleceń grupowych Allegro (publikacja / zmiana stanu): dzieli ID
+ * na paczki po 1000, per paczka generuje commandId (UUID) i wysyła PUT z ciałem
+ * z `buildBody`, a w ramach budżetu czasu odpytuje o status i zbiera błędy per
+ * oferta. PUT-y idą zawsze (są szybkie); po wyczerpaniu budżetu resztę zgłaszamy
+ * jako „w toku".
  */
-export async function changeOffersPublication(
-  accountId: string,
-  offerIds: string[],
-  action: PublicationAction,
-): Promise<PublicationResult> {
-  const cfg = getAllegroConfig();
-  const account = await getAccountById(accountId, cfg.env);
-  if (!account) {
-    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
-  }
-
-  // odsiej puste/duplikaty; ID Allegro to same cyfry
-  const ids = Array.from(
-    new Set(
-      offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s)),
-    ),
-  );
-  if (ids.length === 0) {
-    throw new AllegroError("Brak prawidłowych ID ofert.", 400, "no_offers");
-  }
-
-  const token = await getValidTokenForAccount(account);
-
+async function runOfferCommand(
+  token: string,
+  ids: string[],
+  resource: CommandResource,
+  buildBody: (offers: { id: string }[]) => Record<string, unknown>,
+): Promise<BatchOutcome> {
   const batches: string[][] = [];
   for (let i = 0; i < ids.length; i += PUBLICATION_BATCH) {
     batches.push(ids.slice(i, i + PUBLICATION_BATCH));
@@ -1065,25 +1058,18 @@ export async function changeOffersPublication(
   let failed = 0;
   let pending = 0;
   const errors: PublicationErrorItem[] = [];
-
-  // Budżet czasu na polling — zostaw margines pod maxDuration route'u (120 s),
-  // żeby hosting nie ubił funkcji w połowie. PUT-y wysyłamy zawsze (są szybkie);
-  // po wyczerpaniu budżetu pozostałe polecenia zgłaszamy jako „w toku".
   const startedAt = Date.now();
   const POLL_BUDGET_MS = 90_000;
 
   for (const batch of batches) {
     const commandId = randomUUID();
-    const body = {
-      publication: { action },
-      offerCriteria: [
-        { type: "CONTAINS_OFFERS", offers: batch.map((id) => ({ id })) },
-      ],
-    };
     const putRes = await allegroFetchByToken(
       token,
-      `/sale/offer-publication-commands/${commandId}`,
-      { method: "PUT", body: JSON.stringify(body) },
+      `/sale/${resource}/${commandId}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(buildBody(batch.map((id) => ({ id })))),
+      },
     );
     if (!putRes.ok) {
       const msg = await safeError(putRes);
@@ -1094,42 +1080,126 @@ export async function changeOffersPublication(
 
     const remaining = POLL_BUDGET_MS - (Date.now() - startedAt);
     if (remaining <= 0) {
-      // Budżet wyczerpany — polecenie wysłane, statusu nie potwierdzamy tutaj.
       pending += batch.length;
       continue;
     }
-    const counts = await waitForPublicationCommand(token, commandId, {
+    const counts = await waitForCommand(token, resource, commandId, {
       maxMs: Math.min(30_000, remaining),
     });
     success += counts.success;
     failed += counts.failed;
     if (counts.failed > 0) {
-      errors.push(...(await fetchCommandTaskErrors(token, commandId)));
+      errors.push(...(await fetchCommandTaskErrors(token, resource, commandId)));
     }
     if (!counts.done) {
       pending += batch.length - counts.success - counts.failed;
     }
   }
 
-  if (pending > 0) {
+  return { success, failed, pending, errors };
+}
+
+/** Waliduje konto i ID; zwraca token oraz odsiane (unikalne, cyfrowe) ID. */
+async function prepareOfferIds(
+  accountId: string,
+  offerIds: string[],
+): Promise<{ token: string; ids: string[] }> {
+  const cfg = getAllegroConfig();
+  const account = await getAccountById(accountId, cfg.env);
+  if (!account) {
+    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
+  }
+  const ids = Array.from(
+    new Set(
+      offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s)),
+    ),
+  );
+  if (ids.length === 0) {
+    throw new AllegroError("Brak prawidłowych ID ofert.", 400, "no_offers");
+  }
+  const token = await getValidTokenForAccount(account);
+  return { token, ids };
+}
+
+/** Składa BatchOutcome w odpowiedź API (dokłada „w toku" jako uwagę). */
+function summarizeOutcome(
+  action: PublicationAction,
+  requested: number,
+  o: BatchOutcome,
+): PublicationResult {
+  const errors = [...o.errors];
+  if (o.pending > 0) {
     errors.push({
       offerId: "",
-      message: `${pending} ofert wciąż w toku — sprawdź ich status za chwilę.`,
+      message: `${o.pending} ofert wciąż w toku — sprawdź ich status za chwilę.`,
     });
   }
-
-  const ok = failed === 0 && pending === 0;
+  const ok = o.failed === 0 && o.pending === 0;
   return {
     ok,
     action,
-    requested: ids.length,
-    success,
-    failed,
+    requested,
+    success: o.success,
+    failed: o.failed,
     errors,
     message: ok
       ? undefined
-      : `Zakończono z problemami: sukces ${success}/${ids.length}, błędy ${failed}${
-          pending ? `, w toku ${pending}` : ""
+      : `Zakończono z problemami: sukces ${o.success}/${requested}, błędy ${o.failed}${
+          o.pending ? `, w toku ${o.pending}` : ""
         }.`,
   };
+}
+
+/** Kończy (END) lub przywraca (ACTIVATE) publikację wielu ofert. */
+export async function changeOffersPublication(
+  accountId: string,
+  offerIds: string[],
+  action: PublicationAction,
+): Promise<PublicationResult> {
+  const { token, ids } = await prepareOfferIds(accountId, offerIds);
+  const outcome = await runOfferCommand(
+    token,
+    ids,
+    "offer-publication-commands",
+    (offers) => ({
+      publication: { action },
+      offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
+    }),
+  );
+  return summarizeOutcome(action, ids.length, outcome);
+}
+
+/**
+ * TWARDE WYŁĄCZENIE — najsilniejsza bariera dostępna w API Allegro (które NIE
+ * pozwala trwale usunąć wystawionej oferty). Najpierw zeruje stan magazynowy
+ * (FIXED 0) — to gwarantuje brak sprzedaży i zwykle samo kończy ofertę — a potem
+ * dobija statusem END. Dzięki temu nawet po przypadkowym wznowieniu oferta nie ma
+ * czego sprzedać; realny powrót do sprzedaży wymaga świadomego uzupełnienia stanu.
+ * Wynik raportujemy po etapie zerowania stanu (kluczowym dla bariery).
+ */
+export async function hardEndOffers(
+  accountId: string,
+  offerIds: string[],
+): Promise<PublicationResult> {
+  const { token, ids } = await prepareOfferIds(accountId, offerIds);
+
+  // 1) Wyzeruj stan (kluczowe) — działa na aktywnych ofertach i je wyczerpuje.
+  const zeroed = await runOfferCommand(
+    token,
+    ids,
+    "offer-quantity-change-commands",
+    (offers) => ({
+      modification: { changeType: "FIXED", value: 0 },
+      offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
+    }),
+  );
+
+  // 2) Dobij statusem END (pewność zakończenia). Best-effort: jeśli oferta już
+  //    zakończyła się po wyzerowaniu, polecenie może nic nie zmienić — i to OK.
+  await runOfferCommand(token, ids, "offer-publication-commands", (offers) => ({
+    publication: { action: "END" },
+    offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
+  }));
+
+  return summarizeOutcome("END", ids.length, zeroed);
 }

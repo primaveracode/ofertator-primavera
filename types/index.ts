@@ -128,13 +128,19 @@ export interface ListOffersResponse {
   totalCount: number; // ile pasuje łącznie (do paginacji)
 }
 
-/** Akcja zmiany publikacji: END = zakończ (dezaktywuj), ACTIVATE = przywróć. */
+/** Akcja zmiany publikacji (payload Allegro): END = zakończ, ACTIVATE = przywróć. */
 export type PublicationAction = "END" | "ACTIVATE";
+
+/**
+ * Akcja żądania z UI. Poza END/ACTIVATE obsługuje HARD_END („twarde wyłączenie":
+ * zakończenie + wyzerowanie stanu — Allegro nie pozwala trwale usunąć oferty).
+ */
+export type PublicationRequestAction = PublicationAction | "HARD_END";
 
 export interface PublicationRequest {
   accountId?: string; // gdy brak → konto aktywne
   offerIds: string[];
-  action: PublicationAction;
+  action: PublicationRequestAction;
 }
 
 export interface PublicationErrorItem {

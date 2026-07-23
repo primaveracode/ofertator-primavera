@@ -4,6 +4,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import {
   AlertCircle,
+  Ban,
   CheckCircle2,
   Loader2,
   PowerOff,
@@ -52,7 +53,7 @@ import {
 import type {
   ListOffersResponse,
   OfferListItem,
-  PublicationAction,
+  PublicationRequestAction,
   PublicationResult,
 } from "@/types";
 
@@ -85,7 +86,9 @@ export function OfferDisable() {
 
   const [text, setText] = React.useState("");
   const [confirmAction, setConfirmAction] =
-    React.useState<PublicationAction | null>(null);
+    React.useState<PublicationRequestAction | null>(null);
+  const [lastMode, setLastMode] =
+    React.useState<PublicationRequestAction | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [result, setResult] = React.useState<PublicationResult | null>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
@@ -194,7 +197,7 @@ export function OfferDisable() {
     toast.success(`Dodano ${picked.length} ${plOffers(picked.length)}.`);
   };
 
-  const requestRun = (action: PublicationAction) => {
+  const requestRun = (action: PublicationRequestAction) => {
     if (!allegro?.connected || !activeId) {
       toast.error("Wybierz połączone konto Allegro.");
       return;
@@ -212,6 +215,7 @@ export function OfferDisable() {
     const action = confirmAction;
     setConfirmAction(null);
     if (!action || !activeId) return;
+    setLastMode(action);
     setLoading(true);
     setResult(null);
     try {
@@ -228,11 +232,13 @@ export function OfferDisable() {
       const r = data as PublicationResult;
       setResult(r);
       if (r.ok) {
-        toast.success(
-          action === "END"
-            ? `Zakończono ${r.success} ${plOffers(r.success)}.`
-            : `Przywrócono ${r.success} ${plOffers(r.success)}.`,
-        );
+        const verb =
+          action === "ACTIVATE"
+            ? "Przywrócono"
+            : action === "HARD_END"
+              ? "Trwale wyłączono"
+              : "Zakończono";
+        toast.success(`${verb} ${r.success} ${plOffers(r.success)}.`);
       } else {
         toast.warning(r.message || "Zakończono z problemami.");
       }
@@ -258,7 +264,8 @@ export function OfferDisable() {
     );
   }
 
-  const isEnd = confirmAction === "END";
+  const isActivate = confirmAction === "ACTIVATE";
+  const isHard = confirmAction === "HARD_END";
 
   return (
     <div className="space-y-6">
@@ -346,9 +353,9 @@ export function OfferDisable() {
           </div>
 
           {/* Przyciski akcji — wyśrodkowane */}
-          <div className="flex flex-wrap justify-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <Button
-              variant="destructive"
+              variant="outline"
               disabled={loading || validIds.length === 0}
               onClick={() => requestRun("END")}
             >
@@ -371,7 +378,26 @@ export function OfferDisable() {
               )}
               Przywróć oferty
             </Button>
+            <Button
+              variant="destructive"
+              disabled={loading || validIds.length === 0}
+              onClick={() => requestRun("HARD_END")}
+            >
+              {loading ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Ban className="mr-1.5 h-4 w-4" />
+              )}
+              Trwałe wyłączenie
+            </Button>
           </div>
+          <p className="mx-auto max-w-2xl text-center text-xs leading-relaxed text-muted-foreground">
+            <strong className="text-foreground">Zakończ oferty</strong> jest
+            odwracalne — ofertę można wznowić.{" "}
+            <strong className="text-destructive">Trwałe wyłączenie</strong> kończy
+            ofertę i zeruje stan, więc bez ręcznego uzupełnienia zapasu nic się nie
+            sprzeda (Allegro nie pozwala całkowicie usunąć wystawionej oferty).
+          </p>
         </CardContent>
       </Card>
 
@@ -383,7 +409,11 @@ export function OfferDisable() {
               Wynik operacji
               {result.ok ? (
                 <Badge variant="success">
-                  {result.action === "END" ? "Zakończono" : "Przywrócono"}
+                  {lastMode === "ACTIVATE"
+                    ? "Przywrócono"
+                    : lastMode === "HARD_END"
+                      ? "Trwale wyłączono"
+                      : "Zakończono"}
                 </Badge>
               ) : (
                 <Badge variant="warning">Częściowo</Badge>
@@ -441,12 +471,21 @@ export function OfferDisable() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {isEnd ? "Zakończyć oferty?" : "Przywrócić oferty?"}
+              {isHard
+                ? "Trwale wyłączyć oferty?"
+                : isActivate
+                  ? "Przywrócić oferty?"
+                  : "Zakończyć oferty?"}
             </DialogTitle>
             <DialogDescription asChild>
               <div className="space-y-2">
                 <p>
-                  {isEnd ? "Zakończonych" : "Przywróconych"} zostanie{" "}
+                  {isHard
+                    ? "Trwale wyłączonych"
+                    : isActivate
+                      ? "Przywróconych"
+                      : "Zakończonych"}{" "}
+                  zostanie{" "}
                   <strong>
                     {validIds.length} {plOffers(validIds.length)}
                   </strong>{" "}
@@ -459,13 +498,22 @@ export function OfferDisable() {
                     (nie same cyfry).
                   </p>
                 )}
-                {isEnd ? (
+                {isHard ? (
                   <p className="font-medium text-destructive">
-                    Zakończone oferty przestaną być widoczne dla kupujących.
-                    Można je później przywrócić.
+                    Oferty zostaną zakończone, a ich stan magazynowy wyzerowany.
+                    Nawet po przypadkowym wznowieniu nic się nie sprzeda — powrót
+                    do sprzedaży wymaga ręcznego uzupełnienia zapasu. Allegro nie
+                    pozwala całkowicie usunąć wystawionej oferty; to najsilniejsza
+                    dostępna blokada.
                   </p>
-                ) : (
+                ) : isActivate ? (
                   <p>Oferty zostaną ponownie aktywowane (o ile to możliwe).</p>
+                ) : (
+                  <p>
+                    Zakończone oferty znikną z listy aktywnych, ale{" "}
+                    <strong>można je później przywrócić</strong>. Aby zablokować
+                    sprzedaż na stałe, użyj „Trwałego wyłączenia".
+                  </p>
                 )}
               </div>
             </DialogDescription>
@@ -476,15 +524,17 @@ export function OfferDisable() {
               Anuluj
             </Button>
             <Button
-              variant={isEnd ? "destructive" : "success"}
+              variant={isActivate ? "success" : "destructive"}
               onClick={runAction}
             >
-              {isEnd ? (
-                <PowerOff className="mr-1.5 h-4 w-4" />
-              ) : (
+              {isActivate ? (
                 <RotateCcw className="mr-1.5 h-4 w-4" />
+              ) : isHard ? (
+                <Ban className="mr-1.5 h-4 w-4" />
+              ) : (
+                <PowerOff className="mr-1.5 h-4 w-4" />
               )}
-              {isEnd ? "Zakończ" : "Przywróć"}
+              {isHard ? "Trwale wyłącz" : isActivate ? "Przywróć" : "Zakończ"}
             </Button>
           </DialogFooter>
         </DialogContent>

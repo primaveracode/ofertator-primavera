@@ -4,13 +4,18 @@ import {
   AllegroError,
   changeOffersPublication,
   getConnectionStatus,
+  hardEndOffers,
 } from "@/lib/allegro";
-import type { ApiErrorBody, PublicationAction, PublicationRequest } from "@/types";
+import type {
+  ApiErrorBody,
+  PublicationRequest,
+  PublicationRequestAction,
+} from "@/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-const VALID_ACTIONS: PublicationAction[] = ["END", "ACTIVATE"];
+const VALID_ACTIONS: PublicationRequestAction[] = ["END", "ACTIVATE", "HARD_END"];
 
 /**
  * POST /api/allegro/publication
@@ -33,7 +38,7 @@ export async function POST(req: NextRequest) {
 
   if (!action || !VALID_ACTIONS.includes(action)) {
     return NextResponse.json<ApiErrorBody>(
-      { error: "Nieprawidłowa akcja (oczekiwano END lub ACTIVATE)." },
+      { error: "Nieprawidłowa akcja (oczekiwano END, ACTIVATE lub HARD_END)." },
       { status: 400 },
     );
   }
@@ -57,7 +62,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = await changeOffersPublication(accountId, offerIds, action);
+    const result =
+      action === "HARD_END"
+        ? await hardEndOffers(accountId, offerIds)
+        : await changeOffersPublication(accountId, offerIds, action);
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof AllegroError) {

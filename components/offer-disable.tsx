@@ -47,6 +47,7 @@ import {
 import {
   appendIds,
   extractIdsFromFile,
+  extractIdsFromPastedText,
   plOffers,
   uniqueNonEmptyLines,
 } from "@/lib/parse-offer-ids";
@@ -132,6 +133,28 @@ export function OfferDisable() {
       toast.success(`Dodano ${ids.length} ${plOffers(ids.length)} z pliku.`);
     } catch {
       toast.error("Nie udało się odczytać pliku.");
+    }
+  };
+
+  /** Wklejanie kolumny z Excela — wspólna logika z pozostałymi zakładkami. */
+  const handlePasteIds = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const raw = e.clipboardData.getData("text/plain");
+    if (!raw) return;
+    const { ids, skipped, scientific } = extractIdsFromPastedText(raw);
+    if (ids.length === 0 && scientific === 0) return;
+
+    e.preventDefault();
+    if (ids.length > 0) {
+      setText((prev) => appendIds(prev, ids));
+      toast.success(
+        `Wklejono ${ids.length} ${plOffers(ids.length)}` +
+          (skipped > 0 ? ` (pominięto ${skipped} pól bez ID).` : "."),
+      );
+    }
+    if (scientific > 0) {
+      toast.warning(
+        `${scientific} ${scientific === 1 ? "numer przyszedł" : "numerów przyszło"} w skróconym zapisie Excela (np. 1,23457E+10) — takiego ID nie da się odtworzyć. W Excelu ustaw kolumnie format TEKSTOWY i skopiuj ponownie.`,
+      );
     }
   };
 
@@ -338,14 +361,16 @@ export function OfferDisable() {
             id="offer-ids"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Wprowadź ID ofert, każde w nowej linii..."
+            onPaste={handlePasteIds}
+            placeholder="Wklej kolumnę z Excela albo wpisz ID, każde w nowej linii..."
             className="min-h-[240px] font-mono text-sm"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-muted-foreground">
-              💡 Obsługiwane formaty: .csv, .xlsx, .xls, .txt | Automatyczne
-              wykrywanie separatorów i nagłówków
+              💡 Wklej wprost kolumnę z Excela (Ctrl+V) — rozpoznam ID mimo
+              nagłówka, dodatkowych kolumn, spacji w liczbach i adresów ofert.
+              Pliki: .csv, .xlsx, .xls, .txt
             </span>
             <span className="font-medium">
               {count} {plOffers(count)}

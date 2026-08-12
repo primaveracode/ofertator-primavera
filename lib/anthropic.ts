@@ -36,7 +36,7 @@ export class AnthropicError extends Error {
  * Wybiera klucz API: najpierw zapisany w Ustawieniach (po stronie serwera),
  * a w razie jego braku — ze zmiennej środowiskowej .env.local.
  */
-async function resolveApiKey(): Promise<string> {
+export async function resolveApiKey(): Promise<string> {
   const stored = await getStoredAnthropicKey();
   const key = stored || process.env.ANTHROPIC_API_KEY?.trim();
   if (!key) {

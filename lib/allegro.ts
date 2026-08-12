@@ -9,6 +9,10 @@
  */
 import { randomUUID } from "node:crypto";
 
+import {
+  getLatestImageBackup,
+  saveImageBackup,
+} from "@/lib/image-backup-store";
 import { withLock } from "@/lib/storage";
 import {
   getAccountById,
@@ -23,6 +27,7 @@ import type {
   CopyOfferFields,
   CopyOfferResult,
   ListOffersResponse,
+  OfferImagesInfo,
   OfferListItem,
   PublicationAction,
   PublicationErrorItem,
@@ -52,6 +57,12 @@ export interface AllegroConfig {
   env: AllegroEnv;
   authBase: string;
   apiBase: string;
+  /**
+   * OSOBNA domena do wysyłania plików. Dokumentacja `POST /sale/images` mówi
+   * wprost: „Remember to use dedicated domain for upload" —
+   * upload.allegro.pl (produkcja) / upload.allegro.pl.allegrosandbox.pl (sandbox).
+   */
+  uploadBase: string;
 }
 
 export function getAllegroEnv(): AllegroEnv {
@@ -86,7 +97,19 @@ export function getAllegroConfig(): AllegroConfig {
     env === "production"
       ? "https://api.allegro.pl"
       : "https://api.allegro.pl.allegrosandbox.pl";
-  return { clientId, clientSecret, redirectUri, env, authBase, apiBase };
+  const uploadBase =
+    env === "production"
+      ? "https://upload.allegro.pl"
+      : "https://upload.allegro.pl.allegrosandbox.pl";
+  return {
+    clientId,
+    clientSecret,
+    redirectUri,
+    env,
+    authBase,
+    apiBase,
+    uploadBase,
+  };
 }
 
 function basicAuthHeader(cfg: AllegroConfig): string {
@@ -521,6 +544,45 @@ async function safeError(res: Response): Promise<string> {
   }
 }
 
+/**
+ * Wyciąga szczegóły błędów z odpowiedzi Allegro (tablica `errors`), zachowując
+ * `path` (KTÓRE pole jest niepoprawne) i `code`. Kluczowe przy diagnozie
+ * odrzuconego POST-a („Request contains invalid data") — `describeErrors`
+ * spłaszcza błędy do jednej linii i gubi ścieżkę do pola.
+ */
+interface AllegroErrorDetail {
+  code?: string;
+  userMessage?: string;
+  message?: string;
+  path?: string;
+  details?: string;
+}
+
+function extractAllegroErrors(data: unknown): AllegroErrorDetail[] {
+  const errors = (data as { errors?: unknown })?.errors;
+  if (!Array.isArray(errors)) return [];
+  const str = (v: unknown) => (v == null || v === "" ? undefined : String(v));
+  return errors.map((e) => {
+    const err = (e ?? {}) as Record<string, unknown>;
+    return {
+      code: str(err.code),
+      userMessage: str(err.userMessage),
+      message: str(err.message),
+      path: str(err.path),
+      details: str(err.details),
+    };
+  });
+}
+
+/** Składa szczegóły błędów Allegro w czytelne linie (z nazwą pola, gdy znana). */
+function formatAllegroErrors(details: AllegroErrorDetail[]): string[] {
+  return details.map((d) => {
+    const text =
+      d.userMessage || d.message || d.details || d.code || "Błąd walidacji.";
+    return d.path ? `${text} (pole: ${d.path})` : text;
+  });
+}
+
 // ===================== KOPIOWANIE OFERT MIĘDZY KONTAMI =====================
 
 /** Zwraca ważny token dla konkretnego konta (odświeża raz, gdy wygasł). */
@@ -653,7 +715,36 @@ const COPY_STRIP_FIELDS = [
   "attachments", // załączniki/instrukcje — przypisane do konta
   "contact", // dane kontaktowe — przypisane do konta
   "messageToSellerSettings",
+  "sizeTable", // tabela rozmiarów — przypisana do konta (referencja po ID)
+  "compatibilityList", // lista dopasowań — referencja read-only
+  "promotion", // opcje promowania (wyróżnienia) — przypisane do konta
+  "external", // zewnętrzny identyfikator (SKU) — nie powielamy między kontami
+  "b2b", // ustawienia B2B — przypisane do konta
+  "warnings", // walidacja oferty źródłowej — read-only
+  "aiCoCreatedContent", // metadane o treści współtworzonej przez AI — read-only
+  "additionalMarketplaces", // wystawienie na inne rynki — konfiguracja per konto
 ];
+
+/**
+ * Redukuje `productSet` do postaci akceptowanej przez POST /sale/product-offers.
+ * GET zwraca pełny obiekt produktu (nazwa, kategoria, parametry, obrazy z
+ * katalogu Allegro), ale przy tworzeniu oferty powiązanej z ISTNIEJĄCYM
+ * produktem serwer oczekuje wyłącznie referencji `product: { id }`. Odsyłanie
+ * pełnego produktu kończy się błędem „Request contains invalid data" /
+ * CATEGORY_MISMATCH. Gdy produkt nie ma `id` (spoza katalogu) — zostawiamy pełne
+ * dane (best-effort).
+ */
+function sanitizeProductSetForCreate(productSet: unknown): unknown {
+  if (!Array.isArray(productSet)) return productSet;
+  return productSet.map((entry) => {
+    const e = (entry ?? {}) as Record<string, unknown>;
+    const product = e.product as Record<string, unknown> | undefined;
+    if (product && product.id != null) {
+      return { ...e, product: { id: String(product.id) } };
+    }
+    return e;
+  });
+}
 
 /**
  * Kopiuje ofertę z konta źródłowego na docelowe. Treść (obrazy, opis, parametry,
@@ -706,19 +797,25 @@ export async function copyOffer(opts: {
   // 2) Zbuduj payload (kopiuj i usuń pola nieprzenoszalne)
   const payload: Record<string, unknown> = JSON.parse(JSON.stringify(offer));
   for (const k of COPY_STRIP_FIELDS) delete payload[k];
+  // productSet: zredukuj produkty katalogowe do referencji { id } (patrz wyżej).
+  if (payload.productSet) {
+    payload.productSet = sanitizeProductSetForCreate(payload.productSet);
+  }
   copied.push("nazwa", "kategoria/produkt");
 
   if (opts.fields.parameters) copied.push("parametry");
   else delete payload.parameters;
 
-  // obrazy — przeładuj na konto docelowe
+  // obrazy — przeładuj na konto docelowe. POST /sale/product-offers oczekuje w
+  // `images` tablicy URL-i (STRINGÓW), nie obiektów { url } — obiekt daje
+  // JsonMappingException („Message is not readable", path images[0]).
   if (opts.fields.images && Array.isArray(offer.images) && offer.images.length) {
-    const newImgs: Array<{ url: string }> = [];
+    const newImgs: string[] = [];
     for (const img of offer.images) {
       const u = typeof img === "string" ? img : img?.url;
       if (!u) continue;
       const nu = await uploadImageByToken(targetToken, u);
-      if (nu) newImgs.push({ url: nu });
+      if (nu) newImgs.push(nu);
     }
     payload.images = newImgs;
     copied.push(`obrazy (${newImgs.length}/${offer.images.length})`);
@@ -740,11 +837,23 @@ export async function copyOffer(opts: {
   }
 
   if (opts.fields.price && offer.sellingMode) {
-    payload.sellingMode = offer.sellingMode;
+    // Wyślij tylko pola wejściowe cennika (bez ewentualnych read-only z GET).
+    const sm = offer.sellingMode as Record<string, unknown>;
+    payload.sellingMode = {
+      ...(sm.format ? { format: sm.format } : {}),
+      ...(sm.price ? { price: sm.price } : {}),
+      ...(sm.startingPrice ? { startingPrice: sm.startingPrice } : {}),
+      ...(sm.minimalPrice ? { minimalPrice: sm.minimalPrice } : {}),
+    };
     copied.push("cena");
   }
   if (opts.fields.quantity && offer.stock) {
-    payload.stock = offer.stock;
+    // Sam stan dostępny i jednostka — bez read-only (np. stock.sold).
+    const st = offer.stock as Record<string, unknown>;
+    payload.stock = {
+      ...(st.available != null ? { available: st.available } : {}),
+      ...(st.unit ? { unit: st.unit } : {}),
+    };
     copied.push("ilość");
   }
 
@@ -829,13 +938,29 @@ export async function copyOffer(opts: {
   const created = await createRes.json().catch(() => ({}));
 
   if (!createRes.ok) {
+    // Zachowaj ścieżki do pól (path) — bez tego „Request contains invalid data"
+    // nie mówi, KTÓRE pole odrzucono. Pełny kontekst leci też do logów serwera.
+    const details = extractAllegroErrors(created);
+    const lines = formatAllegroErrors(details);
+    console.error("[copyOffer] Allegro odrzuciło utworzenie oferty", {
+      status: createRes.status,
+      sourceOfferId: opts.offerId,
+      targetAccount: target.id,
+      payloadKeys: Object.keys(payload),
+      productSetShape: Array.isArray(payload.productSet)
+        ? (payload.productSet as unknown[]).map((e) =>
+            Object.keys((e ?? {}) as Record<string, unknown>),
+          )
+        : null,
+      errors: details,
+    });
     return {
       ok: false,
       copied,
       skipped,
-      warnings,
+      warnings: lines.length ? [...warnings, ...lines] : warnings,
       status: "error",
-      message: describeErrors(created),
+      message: lines.length ? lines.join(" • ") : describeErrors(created),
     };
   }
 
@@ -863,6 +988,402 @@ export async function copyOffer(opts: {
     warnings,
     editUrl: newOfferId ? `https://allegro.pl/oferta/${newOfferId}` : undefined,
   };
+}
+
+// ===================== ZDJĘCIA OFERT (analiza / czyszczenie) =====================
+
+/**
+ * Pobiera zdjęcia oferty, ROZDZIELAJĄC dwa różne źródła:
+ *  - `images` — zdjęcia OFERTY; edytowalne przez PATCH /sale/product-offers/{id},
+ *  - `productSet[].product.images` — zdjęcia z KATALOGU produktów Allegro;
+ *    należą do produktu, nie do oferty, więc NIE da się ich usunąć z poziomu oferty.
+ * Gdy oferta nie ma własnych zdjęć, korzysta wyłącznie z katalogowych i nie ma
+ * czego czyścić — sygnalizujemy to flagą `usesCatalogImages`.
+ */
+export async function getOfferImages(
+  accountId: string,
+  offerId: string,
+): Promise<OfferImagesInfo> {
+  const cfg = getAllegroConfig();
+  const account = await getAccountById(accountId, cfg.env);
+  if (!account) {
+    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
+  }
+  const token = await getValidTokenForAccount(account);
+
+  const res = await allegroFetchByToken(
+    token,
+    `/sale/product-offers/${encodeURIComponent(offerId)}`,
+    { method: "GET" },
+  );
+  if (!res.ok) {
+    throw new AllegroError(
+      `Nie udało się pobrać oferty ${offerId}: ${await safeError(res)}`,
+      res.status,
+      "get_offer_failed",
+    );
+  }
+  const offer = await res.json();
+
+  const toUrl = (img: unknown): string | null => {
+    if (typeof img === "string") return img;
+    const u = (img as { url?: unknown })?.url;
+    return typeof u === "string" ? u : null;
+  };
+
+  const images: string[] = Array.isArray(offer?.images)
+    ? offer.images.map(toUrl).filter((u: string | null): u is string => !!u)
+    : [];
+
+  // Zdjęcia produktu z katalogu (mogą siedzieć w kilku wpisach productSet).
+  const catalogImages: string[] = [];
+  if (Array.isArray(offer?.productSet)) {
+    for (const entry of offer.productSet) {
+      const prodImgs = (entry as { product?: { images?: unknown } })?.product
+        ?.images;
+      if (Array.isArray(prodImgs)) {
+        for (const img of prodImgs) {
+          const u = toUrl(img);
+          if (u) catalogImages.push(u);
+        }
+      }
+    }
+  }
+
+  // Zdjęcia wstawione w treść opisu — inne pole, inna ścieżka edycji.
+  const descriptionImages: string[] = [];
+  const sections = (offer?.description as { sections?: unknown })?.sections;
+  if (Array.isArray(sections)) {
+    for (const section of sections) {
+      const items = (section as { items?: unknown })?.items;
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        const it = item as { type?: unknown; url?: unknown };
+        if (String(it?.type ?? "").toUpperCase() === "IMAGE") {
+          const u = toUrl(it);
+          if (u) descriptionImages.push(u);
+        }
+      }
+    }
+  }
+
+  return {
+    offerId: String(offer?.id ?? offerId),
+    name: String(offer?.name ?? ""),
+    status: String(offer?.publication?.status ?? ""),
+    images,
+    catalogImages,
+    usesCatalogImages: images.length === 0 && catalogImages.length > 0,
+    descriptionImages,
+  };
+}
+
+export interface UpdateOfferImagesResult {
+  offerId: string;
+  removed: number;
+  keptUrls: string[];
+}
+
+/**
+ * Usuwa wskazane zdjęcia z oferty przez PATCH /sale/product-offers/{id}.
+ *
+ * Allegro stosuje dla tablic zasadę „wszystko albo nic": przesyłamy PEŁNĄ listę
+ * zdjęć, które mają ZOSTAĆ (w niezmienionej kolejności) — brakujące są usuwane.
+ * Istniejące URL-e allegroimg.com można reużyć, więc nie potrzeba POST /sale/images.
+ *
+ * ZABEZPIECZENIA (wymuszane tutaj, nie tylko w UI):
+ *  1. oferta musi zachować co najmniej jedno zdjęcie,
+ *  2. pierwszego zdjęcia (miniatury) nie usuwamy bez `allowThumbnailRemoval`,
+ *  3. przed zmianą zapisujemy kopię oryginalnej listy URL-i.
+ */
+export async function removeOfferImages(opts: {
+  accountId: string;
+  offerId: string;
+  removeUrls: string[];
+  allowThumbnailRemoval: boolean;
+}): Promise<UpdateOfferImagesResult> {
+  const info = await getOfferImages(opts.accountId, opts.offerId);
+
+  if (info.usesCatalogImages) {
+    throw new AllegroError(
+      "Oferta korzysta ze zdjęć z katalogu produktów — nie można ich usunąć z poziomu oferty.",
+      400,
+      "catalog_images",
+    );
+  }
+  if (info.images.length === 0) {
+    throw new AllegroError(
+      "Oferta nie ma własnych zdjęć do usunięcia.",
+      400,
+      "no_images",
+    );
+  }
+
+  const toRemove = new Set(opts.removeUrls);
+  const thumbnail = info.images[0];
+  if (toRemove.has(thumbnail) && !opts.allowThumbnailRemoval) {
+    throw new AllegroError(
+      "Pierwsze zdjęcie (miniatura) wymaga osobnego potwierdzenia — pominięto ofertę.",
+      400,
+      "thumbnail_protected",
+    );
+  }
+
+  const keptUrls = info.images.filter((u) => !toRemove.has(u));
+  if (keptUrls.length === 0) {
+    throw new AllegroError(
+      "Wszystkie zdjęcia oznaczono do usunięcia — wymagana ręczna weryfikacja. Oferta musi zachować co najmniej jedno zdjęcie.",
+      400,
+      "would_remove_all",
+    );
+  }
+  const removed = info.images.length - keptUrls.length;
+  if (removed === 0) {
+    return { offerId: info.offerId, removed: 0, keptUrls };
+  }
+
+  // Kopia PRZED modyfikacją — bez niej nie ma z czego przywracać.
+  await saveImageBackup({
+    offerId: info.offerId,
+    accountId: opts.accountId,
+    name: info.name,
+    images: info.images,
+    timestamp: Date.now(),
+  });
+
+  await patchOfferImages(opts.accountId, opts.offerId, keptUrls);
+  return { offerId: info.offerId, removed, keptUrls };
+}
+
+/**
+ * Wysyła PATCH z listą zdjęć oferty (tablica URL-i — stringów). Nie wysyłamy
+ * żadnych innych pól, żeby nie ruszać reszty oferty.
+ */
+export async function patchOfferImages(
+  accountId: string,
+  offerId: string,
+  images: string[],
+): Promise<void> {
+  const cfg = getAllegroConfig();
+  const account = await getAccountById(accountId, cfg.env);
+  if (!account) {
+    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
+  }
+  const token = await getValidTokenForAccount(account);
+
+  const res = await allegroFetchByToken(
+    token,
+    `/sale/product-offers/${encodeURIComponent(offerId)}`,
+    { method: "PATCH", body: JSON.stringify({ images }) },
+  );
+  if (res.status === 200 || res.status === 202) return;
+
+  const detail = await safeError(res);
+  throw new AllegroError(
+    `Allegro odrzuciło zmianę zdjęć oferty ${offerId}: ${detail}`,
+    res.status,
+    "patch_images_failed",
+  );
+}
+
+// ---- PODMIANA ZDJĘCIA (wgranie pliku z dysku) -------------------------------
+
+/**
+ * Formaty przyjmowane przez `POST /sale/images` w wariancie binarnym
+ * (potwierdzone w specyfikacji OpenAPI Allegro: requestBody OfferImageUploadRequest).
+ */
+export const ALLEGRO_IMAGE_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+] as const;
+export type AllegroImageType = (typeof ALLEGRO_IMAGE_TYPES)[number];
+
+export function isAllegroImageType(value: string): value is AllegroImageType {
+  return (ALLEGRO_IMAGE_TYPES as readonly string[]).includes(value);
+}
+
+export interface UploadedImage {
+  url: string;
+  /**
+   * Kiedy Allegro USUNIE wgrany plik, jeśli nie zostanie użyty w ofercie
+   * („We will remove it unless you use it in your offer"). Dlatego wgranie
+   * i PATCH oferty robimy w jednym przebiegu, bez przerwy na potwierdzanie.
+   */
+  expiresAt?: string;
+}
+
+/**
+ * Wgrywa plik zdjęcia na serwery Allegro i zwraca jego docelowy adres.
+ *
+ * WAŻNE: leci na OSOBNĄ domenę (`uploadBase`), nie na api.allegro.pl — tak
+ * wymaga dokumentacja. Zwrócony adres jest tymczasowy do momentu użycia go
+ * w ofercie.
+ */
+export async function uploadOfferImageBinary(opts: {
+  accountId: string;
+  data: ArrayBuffer;
+  contentType: AllegroImageType;
+}): Promise<UploadedImage> {
+  const cfg = getAllegroConfig();
+  const res = await allegroFetchForAccount(
+    opts.accountId,
+    `${cfg.uploadBase}/sale/images`,
+    {
+      method: "POST",
+      headers: { "Content-Type": opts.contentType },
+      body: opts.data,
+    },
+  );
+
+  if (res.status === 201 || res.status === 200) {
+    const data = await res.json().catch(() => ({}));
+    const url =
+      typeof data?.location === "string"
+        ? data.location
+        : typeof data?.url === "string"
+          ? data.url
+          : "";
+    if (!url) {
+      throw new AllegroError(
+        "Allegro przyjęło plik, ale nie zwróciło jego adresu.",
+        502,
+        "upload_no_location",
+      );
+    }
+    return {
+      url,
+      expiresAt: typeof data?.expiresAt === "string" ? data.expiresAt : undefined,
+    };
+  }
+
+  // Kody z dokumentacji tłumaczymy na komunikaty, z których da się coś wywnioskować.
+  if (res.status === 413) {
+    throw new AllegroError(
+      "Plik jest za duży dla Allegro (odpowiedź 413). Zmniejsz zdjęcie i spróbuj ponownie.",
+      413,
+      "image_too_big",
+    );
+  }
+  if (res.status === 415) {
+    throw new AllegroError(
+      "Allegro nie przyjmuje tego formatu pliku. Dozwolone: JPEG, PNG, WEBP.",
+      415,
+      "image_unsupported_type",
+    );
+  }
+  if (res.status === 422) {
+    throw new AllegroError(
+      `Serwer zdjęć Allegro odrzucił plik: ${await readAllegroError(res)}`,
+      422,
+      "image_rejected",
+    );
+  }
+  throw new AllegroError(
+    `Nie udało się wgrać zdjęcia do Allegro: ${await readAllegroError(res)}`,
+    res.status,
+    "upload_failed",
+  );
+}
+
+export interface ReplaceImageOutcome {
+  offerId: string;
+  position: number;
+  oldUrl: string;
+  newUrl: string;
+  /** Pełna nowa lista zdjęć oferty (to, co poszło w PATCH-u). */
+  images: string[];
+}
+
+/**
+ * Podmienia JEDNO zdjęcie oferty na wskazanej pozycji (1 = miniatura).
+ *
+ * Liczba i kolejność zdjęć zostają bez zmian — zmienia się wyłącznie jeden
+ * adres na liście. Zabezpieczenia są takie same jak przy usuwaniu:
+ *  1. oferta ze zdjęciami z katalogu produktów jest pomijana,
+ *  2. podmiana MINIATURY wymaga osobnego potwierdzenia (widać ją na listach ofert),
+ *  3. przed zmianą zapisujemy kopię starej listy — jest z czego cofnąć.
+ */
+export async function replaceOfferImage(opts: {
+  accountId: string;
+  offerId: string;
+  position: number;
+  newUrl: string;
+  allowThumbnailReplacement: boolean;
+}): Promise<ReplaceImageOutcome> {
+  const info = await getOfferImages(opts.accountId, opts.offerId);
+
+  if (info.usesCatalogImages) {
+    throw new AllegroError(
+      "Oferta korzysta ze zdjęć z katalogu produktów — nie można ich podmienić z poziomu oferty.",
+      400,
+      "catalog_images",
+    );
+  }
+  if (info.images.length === 0) {
+    throw new AllegroError(
+      "Oferta nie ma własnych zdjęć do podmiany.",
+      400,
+      "no_images",
+    );
+  }
+  if (!Number.isInteger(opts.position) || opts.position < 1) {
+    throw new AllegroError("Nieprawidłowa pozycja zdjęcia.", 400, "bad_position");
+  }
+  if (opts.position > info.images.length) {
+    throw new AllegroError(
+      `Oferta ma ${info.images.length} zdjęć, więc pozycja ${opts.position} nie istnieje.`,
+      400,
+      "bad_position",
+    );
+  }
+  if (opts.position === 1 && !opts.allowThumbnailReplacement) {
+    throw new AllegroError(
+      "Podmiana pierwszego zdjęcia (miniatury) wymaga osobnego potwierdzenia — pominięto ofertę.",
+      400,
+      "thumbnail_protected",
+    );
+  }
+
+  const oldUrl = info.images[opts.position - 1];
+  const images = info.images.map((url, i) =>
+    i === opts.position - 1 ? opts.newUrl : url,
+  );
+
+  // Kopia PRZED modyfikacją — bez niej nie ma z czego cofnąć.
+  await saveImageBackup({
+    offerId: info.offerId,
+    accountId: opts.accountId,
+    name: info.name,
+    images: info.images,
+    timestamp: Date.now(),
+  });
+
+  await patchOfferImages(opts.accountId, opts.offerId, images);
+  return {
+    offerId: info.offerId,
+    position: opts.position,
+    oldUrl,
+    newUrl: opts.newUrl,
+    images,
+  };
+}
+
+/** Przywraca zdjęcia oferty z zapisanej kopii. */
+export async function restoreOfferImages(
+  accountId: string,
+  offerId: string,
+): Promise<{ offerId: string; restored: number }> {
+  const backup = await getLatestImageBackup(offerId, accountId);
+  if (!backup || backup.images.length === 0) {
+    throw new AllegroError(
+      `Brak zapisanej kopii zdjęć dla oferty ${offerId}.`,
+      404,
+      "no_backup",
+    );
+  }
+  await patchOfferImages(accountId, offerId, backup.images);
+  return { offerId, restored: backup.images.length };
 }
 
 // ===================== WYŁĄCZANIE / WZNAWIANIE OFERT =====================
@@ -1202,4 +1723,39 @@ export async function hardEndOffers(
   }));
 
   return summarizeOutcome("END", ids.length, zeroed);
+}
+
+// ===================== PRYMITYWY DLA MODUŁÓW DODATKOWYCH =====================
+// Cienka, publiczna warstwa nad wewnętrznym klientem, żeby nowe moduły (np.
+// masowa edycja opisów) korzystały z JEDNEJ integracji Allegro — tych samych
+// tokenów, odświeżania i ponawiania przy 429 — bez duplikowania klienta.
+
+/** Żądanie do API Allegro tokenem WSKAZANEGO konta (z odświeżeniem w razie potrzeby). */
+export async function allegroFetchForAccount(
+  accountId: string,
+  pathOrUrl: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const cfg = getAllegroConfig();
+  const account = await getAccountById(accountId, cfg.env);
+  if (!account) {
+    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
+  }
+  const token = await getValidTokenForAccount(account);
+  return allegroFetchByToken(token, pathOrUrl, init);
+}
+
+/**
+ * Czytelny opis błędu z odpowiedzi Allegro — z nazwą pola (`path`), gdy Allegro
+ * ją podało. Przy walidacji opisu to jedyna informacja, KTÓRA sekcja jest zła.
+ */
+export async function readAllegroError(res: Response): Promise<string> {
+  try {
+    const data = await res.clone().json();
+    const lines = formatAllegroErrors(extractAllegroErrors(data));
+    if (lines.length) return lines.join(" • ");
+  } catch {
+    // Brak JSON-a — zostaje ogólna ścieżka poniżej.
+  }
+  return safeError(res);
 }

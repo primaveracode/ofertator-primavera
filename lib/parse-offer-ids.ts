@@ -1,6 +1,6 @@
 /**
  * Wyodrębnianie ID ofert Allegro z tekstu i plików — logika PO STRONIE KLIENTA.
- * Używane w sekcji „Wyłączanie ofert" (import z pliku + licznik).
+ * Używane w sekcjach z polem „ID ofert" (import z pliku, wklejanie, licznik).
  *
  * ID oferty Allegro to długi ciąg cyfr (~10+), więc heurystyka szuka liczb
  * o długości ≥ 8, co odsiewa ceny/ilości/liczby porządkowe.
@@ -46,6 +46,134 @@ export function appendIds(existing: string, newIds: string[]): string {
     }
   }
   return merged.join("\n");
+}
+
+// ---- Wklejanie z Excela / arkusza -------------------------------------------
+
+export interface PastedIdsResult {
+  /** Wykryte ID, bez duplikatów, w kolejności wklejenia. */
+  ids: string[];
+  /** Ile niepustych fragmentów pominięto (nagłówki, nazwy, ceny). */
+  skipped: number;
+  /**
+   * Ile fragmentów wyglądało na liczbę skróconą przez Excela (1,23457E+10).
+   * NIE próbujemy ich odtwarzać — z takiego zapisu nie da się odzyskać pełnego
+   * numeru, a „prawie dobre" ID trafiłoby w cudzą ofertę.
+   */
+  scientific: number;
+}
+
+/**
+ * Znaki, którymi arkusze rozdzielają tysiące. Zapisane przez `fromCharCode`,
+ * bo twarda i wąska spacja są w edytorze NIEWIDZIALNE — a od nich zależy, czy
+ * „12 345 678 901" zostanie rozpoznane jako jedno ID.
+ */
+const THOUSAND_SEPARATORS = [
+  " ",
+  String.fromCharCode(0x00a0), // twarda spacja (NBSP) — typowa w liczbach z Excela
+  String.fromCharCode(0x202f), // wąska twarda spacja
+  "'",
+  String.fromCharCode(0x2019), // apostrof typograficzny (formatowanie szwajcarskie)
+].join("");
+
+/** Liczba z separatorem tysięcy: „12 345 678 901", „12,345,678,901". */
+const GROUPED_NUMBER_RE = new RegExp(
+  `^\\d{1,3}(?:[${THOUSAND_SEPARATORS},.]\\d{3})+$`,
+);
+const THOUSAND_SEP_RE = new RegExp(`[${THOUSAND_SEPARATORS}]`, "g");
+/** Skrócony zapis Excela: „1,23457E+10". */
+const SCIENTIFIC_RE = /^\d{1,3}(?:[.,]\d+)?[eE][+-]?\d+$/;
+/**
+ * Ten sam zapis, ale wyszukiwany GDZIEKOLWIEK w linii. Potrzebny, bo przecinek
+ * jest u nas też separatorem komórek — „1,23457E+10" rozpadłoby się na „1"
+ * i „23457E+10" i ostrzeżenie nigdy by nie zapaliło.
+ */
+const SCIENTIFIC_ANYWHERE_RE = /\d(?:[.,]\d+)?[eE][+-]?\d+/;
+/** Ciąg cyfr o długości ID oferty. */
+const LONG_DIGITS_RE = /\d{8,}/g;
+
+/** Zdejmuje cudzysłowy z brzegów komórki (Excel opakowuje pola z przecinkiem). */
+function unquote(value: string): string {
+  return value
+    .trim()
+    .replace(/^["'„”]+/, "")
+    .replace(/["'„”]+$/, "")
+    .trim();
+}
+
+/**
+ * Wyciąga ID ofert z tekstu ze schowka — tak, jak wychodzi z kolumny Excela,
+ * Arkuszy Google albo z listy adresów ofert.
+ *
+ * Radzi sobie z: jedną kolumną, wieloma kolumnami (tabulatory), nagłówkiem,
+ * separatorem tysięcy, cudzysłowami, kilkoma ID w jednej linii oraz pełnymi
+ * adresami ofert (bierze OSTATNI długi ciąg cyfr, bo w URL-u Allegro ID stoi
+ * na końcu).
+ */
+export function extractIdsFromPastedText(text: string): PastedIdsResult {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  let skipped = 0;
+  let scientific = 0;
+
+  const add = (id: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    ids.push(id);
+  };
+
+  for (const rawLine of String(text ?? "").split(/\r\n?|\n/)) {
+    const line = unquote(rawLine);
+    if (!line) continue;
+
+    // Najczęstszy przypadek: cała linia to gotowe ID.
+    if (OFFER_ID_RE.test(line)) {
+      add(line);
+      continue;
+    }
+
+    // Liczba z separatorem tysięcy — sprawdzamy PRZED podziałem na komórki,
+    // inaczej przecinek rozerwałby „12,345,678,901" na kawałki.
+    if (GROUPED_NUMBER_RE.test(line)) {
+      const digits = line.replace(/\D/g, "");
+      if (digits.length >= 8) {
+        add(digits);
+        continue;
+      }
+    }
+
+    // Numer skrócony przez Excela — nie do odzyskania, więc tylko ostrzegamy.
+    if (SCIENTIFIC_ANYWHERE_RE.test(line)) {
+      scientific++;
+      continue;
+    }
+
+    for (const rawCell of line.split(/[\t;,|]+/)) {
+      const cell = unquote(rawCell);
+      if (!cell) continue;
+
+      const compact = cell.replace(THOUSAND_SEP_RE, "");
+
+      if (OFFER_ID_RE.test(compact)) {
+        add(compact);
+        continue;
+      }
+      if (SCIENTIFIC_RE.test(compact)) {
+        scientific++;
+        continue;
+      }
+
+      // Adres oferty albo tekst z numerem w środku.
+      const matches = compact.match(LONG_DIGITS_RE);
+      if (matches && matches.length > 0) {
+        add(matches[matches.length - 1]);
+        continue;
+      }
+      skipped++;
+    }
+  }
+
+  return { ids, skipped, scientific };
 }
 
 /** Wyodrębnia ID ofert z pliku (.csv/.txt/.xlsx/.xls). */

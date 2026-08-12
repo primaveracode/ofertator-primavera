@@ -1,0 +1,448 @@
+/**
+ * Odczyt i zapis OPISÓW ofert Allegro — WYWOŁYWANE WYŁĄCZNIE PO STRONIE SERWERA.
+ *
+ * Korzysta z istniejącej integracji (`lib/allegro.ts`): te same tokeny, to samo
+ * odświeżanie, to samo ponawianie przy 429. Nie ma tu drugiego klienta ani
+ * drugiej autoryzacji — tylko warstwa opisów.
+ *
+ * Ścieżka jest ta sama, co dla reszty operacji na ofertach:
+ *   GET   /sale/product-offers/{offerId}   → pełna oferta (w tym `description`)
+ *   PATCH /sale/product-offers/{offerId}   → wysyłamy WYŁĄCZNIE pole `description`
+ *
+ * WIERNOŚĆ (round-trip): parsujemy dokładnie strukturę Allegro
+ * (`sections[].items[]`, TEXT/IMAGE) z zachowaniem kolejności, a przy zapisie
+ * serializujemy ją 1:1. Jeśli opis zawiera element typu, którego nie znamy,
+ * ODMAWIAMY edycji tej oferty — lepiej pominąć niż zgubić treść.
+ */
+import {
+  AllegroError,
+  allegroFetchForAccount,
+  readAllegroError,
+} from "@/lib/allegro";
+import { validateDescriptionHtml } from "@/lib/allegro-description-html";
+import {
+  getLatestDescriptionBackup,
+  saveDescriptionBackup,
+} from "@/lib/description-backup-store";
+import type {
+  AllegroDescription,
+  DescriptionItem,
+  DescriptionSection,
+} from "@/types";
+
+/** Maksymalna długość jednego `content` — Allegro odrzuca zbyt długie sekcje. */
+const MAX_CONTENT_LENGTH = 30_000;
+
+export interface OfferDescriptionInfo {
+  offerId: string;
+  name: string;
+  status: string;
+  /** Opis w postaci typowanej — `null`, gdy oferta nie ma opisu. */
+  description: AllegroDescription | null;
+  /**
+   * Powód, dla którego oferty NIE wolno edytować (np. nieznany typ elementu).
+   * Gdy ustawione, warstwa wyżej pomija ofertę z tym komunikatem.
+   */
+  unsupported?: string;
+}
+
+// ---- Parsowanie / serializacja ----------------------------------------------
+
+interface ParseOutcome {
+  description: AllegroDescription | null;
+  unsupported?: string;
+}
+
+/**
+ * Zamienia surowy `description` z Allegro na typowaną strukturę.
+ * Zachowuje kolejność sekcji i elementów. Nieznany typ elementu = odmowa edycji
+ * (zwracamy `unsupported`), bo przepisanie takiej oferty by ją okaleczyło.
+ */
+export function parseDescription(raw: unknown): ParseOutcome {
+  if (raw == null) return { description: null };
+  const sectionsRaw = (raw as { sections?: unknown })?.sections;
+  if (!Array.isArray(sectionsRaw)) {
+    return {
+      description: null,
+      unsupported: "Opis oferty ma nieznaną strukturę (brak tablicy `sections`).",
+    };
+  }
+
+  const sections: DescriptionSection[] = [];
+  for (const s of sectionsRaw) {
+    const itemsRaw = (s as { items?: unknown })?.items;
+    if (!Array.isArray(itemsRaw)) {
+      return {
+        description: null,
+        unsupported: "Sekcja opisu nie ma tablicy `items` — pomijam ofertę.",
+      };
+    }
+    const items: DescriptionItem[] = [];
+    for (const i of itemsRaw) {
+      const item = (i ?? {}) as { type?: unknown; content?: unknown; url?: unknown };
+      const type = String(item.type ?? "").toUpperCase();
+      if (type === "TEXT") {
+        items.push({ type: "TEXT", content: String(item.content ?? "") });
+      } else if (type === "IMAGE") {
+        items.push({ type: "IMAGE", url: String(item.url ?? "") });
+      } else {
+        return {
+          description: null,
+          unsupported: `Opis zawiera element nieznanego typu („${type || "brak typu"}") — pomijam ofertę, żeby nic nie zgubić.`,
+        };
+      }
+    }
+    sections.push({ items });
+  }
+
+  return { description: { sections } };
+}
+
+export interface DescriptionCounts {
+  sections: number;
+  textItems: number;
+  imageItems: number;
+}
+
+export function countDescription(d: AllegroDescription | null): DescriptionCounts {
+  if (!d) return { sections: 0, textItems: 0, imageItems: 0 };
+  let textItems = 0;
+  let imageItems = 0;
+  for (const s of d.sections) {
+    for (const i of s.items) {
+      if (i.type === "TEXT") textItems++;
+      else imageItems++;
+    }
+  }
+  return { sections: d.sections.length, textItems, imageItems };
+}
+
+/** Wszystkie URL-e obrazów opisu w kolejności występowania. */
+export function collectImageUrls(d: AllegroDescription | null): string[] {
+  if (!d) return [];
+  const out: string[] = [];
+  for (const s of d.sections) {
+    for (const i of s.items) if (i.type === "IMAGE") out.push(i.url);
+  }
+  return out;
+}
+
+// ---- Walidacja przed zapisem -------------------------------------------------
+
+function isAllegroHostedImage(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host.includes("allegroimg.com") ||
+      host.endsWith("allegro.pl") ||
+      host.endsWith("allegrosandbox.pl") ||
+      host.endsWith("allegrostatic.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * OSTATNIA BRAMKA przed wysłaniem do Allegro. Sprawdza strukturę, dozwolony
+ * podzbiór HTML w każdym `content` oraz to, że obrazy są hostowane u Allegro.
+ *
+ * `originalImageUrls` (gdy podane) zwalnia z kontroli hosta obrazy, które
+ * przyszły z GET tej samej oferty — nie odrzucamy tego, co Allegro samo zwróciło.
+ */
+export function validateDescriptionPayload(
+  description: AllegroDescription,
+  originalImageUrls?: string[],
+): string[] {
+  const problems: string[] = [];
+  const known = new Set(originalImageUrls ?? []);
+
+  if (!description || !Array.isArray(description.sections)) {
+    return ["Opis nie ma poprawnej struktury (`sections`)."];
+  }
+  if (description.sections.length === 0) {
+    return ["Opis musi mieć co najmniej jedną sekcję."];
+  }
+
+  let anyContent = false;
+  description.sections.forEach((section, si) => {
+    if (!section || !Array.isArray(section.items) || section.items.length === 0) {
+      problems.push(`Sekcja ${si + 1} jest pusta (brak elementów).`);
+      return;
+    }
+    section.items.forEach((item, ii) => {
+      const where = `sekcja ${si + 1}, element ${ii + 1}`;
+      if (item?.type === "TEXT") {
+        if (typeof item.content !== "string" || !item.content.trim()) {
+          problems.push(`${where}: pusta treść tekstowa.`);
+          return;
+        }
+        if (item.content.length > MAX_CONTENT_LENGTH) {
+          problems.push(
+            `${where}: treść ma ${item.content.length} znaków (limit ${MAX_CONTENT_LENGTH}).`,
+          );
+        }
+        for (const p of validateDescriptionHtml(item.content)) {
+          problems.push(`${where}: ${p}`);
+        }
+        anyContent = true;
+      } else if (item?.type === "IMAGE") {
+        if (typeof item.url !== "string" || !item.url.trim()) {
+          problems.push(`${where}: brak adresu obrazu.`);
+          return;
+        }
+        if (!known.has(item.url) && !isAllegroHostedImage(item.url)) {
+          problems.push(
+            `${where}: obraz musi być hostowany u Allegro (adres „${item.url.slice(0, 60)}…" nie przejdzie walidacji).`,
+          );
+        }
+        anyContent = true;
+      } else {
+        problems.push(`${where}: nieznany typ elementu.`);
+      }
+    });
+  });
+
+  if (!anyContent) problems.push("Opis nie zawiera żadnej treści.");
+  return problems;
+}
+
+// ---- Odczyt / zapis ---------------------------------------------------------
+
+/** Pobiera ofertę i wyciąga z niej opis (plus nazwę i status — do UI i ochrony). */
+export async function getOfferDescription(
+  accountId: string,
+  offerId: string,
+): Promise<OfferDescriptionInfo> {
+  const res = await allegroFetchForAccount(
+    accountId,
+    `/sale/product-offers/${encodeURIComponent(offerId)}`,
+    { method: "GET" },
+  );
+  if (!res.ok) {
+    throw new AllegroError(
+      `Nie udało się pobrać oferty ${offerId}: ${await readAllegroError(res)}`,
+      res.status,
+      "get_offer_failed",
+    );
+  }
+  const offer = await res.json();
+  const parsed = parseDescription(offer?.description);
+
+  return {
+    offerId: String(offer?.id ?? offerId),
+    name: String(offer?.name ?? ""),
+    status: String(offer?.publication?.status ?? ""),
+    description: parsed.description,
+    unsupported: parsed.unsupported,
+  };
+}
+
+/**
+ * Wysyła PATCH wyłącznie z polem `description`. Nie dotykamy żadnego innego
+ * pola oferty — dzięki temu masowa edycja opisów nie może wpłynąć na cenę,
+ * stan, dostawę czy zdjęcia galerii.
+ */
+export async function patchOfferDescription(
+  accountId: string,
+  offerId: string,
+  description: AllegroDescription,
+): Promise<void> {
+  const res = await allegroFetchForAccount(
+    accountId,
+    `/sale/product-offers/${encodeURIComponent(offerId)}`,
+    { method: "PATCH", body: JSON.stringify({ description }) },
+  );
+  if (res.status === 200 || res.status === 202) return;
+
+  const detail = await readAllegroError(res);
+  console.error("[offer-description] Allegro odrzuciło zmianę opisu", {
+    offerId,
+    status: res.status,
+    detail,
+    counts: countDescription(description),
+  });
+  throw new AllegroError(
+    `Allegro odrzuciło zmianę opisu oferty ${offerId}: ${detail}`,
+    res.status,
+    "patch_description_failed",
+  );
+}
+
+export interface ApplyDescriptionResult {
+  offerId: string;
+  counts: DescriptionCounts;
+}
+
+/**
+ * Zapisuje nowy opis oferty: walidacja → kopia zapasowa oryginału → PATCH.
+ * Kolejność jest istotna — bez kopii sprzed zmiany nie ma z czego cofnąć.
+ */
+export async function applyOfferDescription(opts: {
+  accountId: string;
+  offerId: string;
+  description: AllegroDescription;
+}): Promise<ApplyDescriptionResult> {
+  const current = await getOfferDescription(opts.accountId, opts.offerId);
+  if (current.unsupported) {
+    throw new AllegroError(current.unsupported, 400, "unsupported_description");
+  }
+
+  const problems = validateDescriptionPayload(
+    opts.description,
+    collectImageUrls(current.description),
+  );
+  if (problems.length > 0) {
+    throw new AllegroError(
+      `Opis nie przeszedł walidacji formatu Allegro: ${problems.slice(0, 3).join(" • ")}`,
+      400,
+      "invalid_description",
+    );
+  }
+
+  // Obrazy muszą przetrwać edycję w niezmienionej postaci i kolejności.
+  const before = collectImageUrls(current.description);
+  const after = collectImageUrls(opts.description);
+  if (before.length !== after.length || before.some((u, i) => u !== after[i])) {
+    throw new AllegroError(
+      "Nowy opis zmienia obrazy oferty (liczbę lub kolejność) — zapis wstrzymany.",
+      400,
+      "images_changed",
+    );
+  }
+
+  if (current.description) {
+    await saveDescriptionBackup({
+      offerId: current.offerId,
+      accountId: opts.accountId,
+      name: current.name,
+      description: current.description,
+      timestamp: Date.now(),
+    });
+  }
+
+  await patchOfferDescription(opts.accountId, opts.offerId, opts.description);
+  return { offerId: current.offerId, counts: countDescription(opts.description) };
+}
+
+export interface ReplaceDescriptionImageResult {
+  offerId: string;
+  index: number; // 1-based, wśród obrazów opisu
+  oldUrl: string;
+  newUrl: string;
+  imageCount: number;
+}
+
+/**
+ * Podmienia JEDNO zdjęcie w TREŚCI OPISU oferty.
+ *
+ * To jedyne miejsce, w którym wolno ruszyć obrazy opisu — cała reszta modułu
+ * pilnuje, żeby edycja tekstu ich nie dotknęła. Dlatego bramka jest tu wąska
+ * i jawna: liczba obrazów musi zostać ta sama, a różnica może wystąpić
+ * DOKŁADNIE na wskazanej pozycji. Jakakolwiek inna zmiana = odmowa zapisu.
+ */
+export async function replaceDescriptionImage(opts: {
+  accountId: string;
+  offerId: string;
+  index: number;
+  newUrl: string;
+}): Promise<ReplaceDescriptionImageResult> {
+  const current = await getOfferDescription(opts.accountId, opts.offerId);
+  if (current.unsupported) {
+    throw new AllegroError(current.unsupported, 400, "unsupported_description");
+  }
+  if (!current.description) {
+    throw new AllegroError(
+      "Oferta nie ma opisu — nie ma w nim czego podmieniać.",
+      400,
+      "no_description",
+    );
+  }
+
+  const before = collectImageUrls(current.description);
+  if (before.length === 0) {
+    throw new AllegroError(
+      "Opis tej oferty nie zawiera żadnych zdjęć.",
+      400,
+      "no_images",
+    );
+  }
+  if (!Number.isInteger(opts.index) || opts.index < 1 || opts.index > before.length) {
+    throw new AllegroError(
+      `Opis ma ${before.length} zdjęć, więc pozycja ${opts.index} nie istnieje.`,
+      400,
+      "bad_position",
+    );
+  }
+
+  let seen = 0;
+  const next: AllegroDescription = {
+    sections: current.description.sections.map((section) => ({
+      items: section.items.map((item): DescriptionItem => {
+        if (item.type !== "IMAGE") return item;
+        seen++;
+        return seen === opts.index ? { type: "IMAGE", url: opts.newUrl } : item;
+      }),
+    })),
+  };
+
+  const after = collectImageUrls(next);
+  const changedAt = after
+    .map((url, i) => (url === before[i] ? -1 : i))
+    .filter((i) => i >= 0);
+  if (
+    after.length !== before.length ||
+    changedAt.length !== 1 ||
+    changedAt[0] !== opts.index - 1
+  ) {
+    throw new AllegroError(
+      "Zmiana dotknęłaby innych zdjęć opisu niż wskazane — zapis wstrzymany.",
+      400,
+      "images_changed",
+    );
+  }
+
+  const problems = validateDescriptionPayload(next, [...before, opts.newUrl]);
+  if (problems.length > 0) {
+    throw new AllegroError(
+      `Opis nie przeszedł walidacji formatu Allegro: ${problems.slice(0, 3).join(" • ")}`,
+      400,
+      "invalid_description",
+    );
+  }
+
+  // Kopia PRZED zmianą — „Przywróć poprzednie opisy" cofa także podmianę zdjęcia.
+  await saveDescriptionBackup({
+    offerId: current.offerId,
+    accountId: opts.accountId,
+    name: current.name,
+    description: current.description,
+    timestamp: Date.now(),
+  });
+
+  await patchOfferDescription(opts.accountId, opts.offerId, next);
+  return {
+    offerId: current.offerId,
+    index: opts.index,
+    oldUrl: before[opts.index - 1],
+    newUrl: opts.newUrl,
+    imageCount: after.length,
+  };
+}
+
+/** Przywraca opis oferty z ostatniej zapisanej kopii. */
+export async function restoreOfferDescription(
+  accountId: string,
+  offerId: string,
+): Promise<{ offerId: string; counts: DescriptionCounts }> {
+  const backup = await getLatestDescriptionBackup(offerId, accountId);
+  if (!backup?.description) {
+    throw new AllegroError(
+      `Brak zapisanej kopii opisu dla oferty ${offerId}.`,
+      404,
+      "no_backup",
+    );
+  }
+  await patchOfferDescription(accountId, offerId, backup.description);
+  return { offerId, counts: countDescription(backup.description) };
+}

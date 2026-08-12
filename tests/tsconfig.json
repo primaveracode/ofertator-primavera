@@ -1,0 +1,23 @@
+{
+  "//": "Kompilacja czystych modułów logiki do CommonJS, żeby dały się uruchomić Nodem bez frameworka testowego. Wyjście trafia do tests/out (w .gitignore).",
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["esnext", "dom"],
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": false,
+    "baseUrl": "..",
+    "paths": { "@/*": ["./*"] },
+    "outDir": "./out"
+  },
+  "files": [
+    "../lib/allegro-description-html.ts",
+    "../lib/description-edit.ts",
+    "../lib/description-diff.ts",
+    "../lib/description-template.ts",
+    "../lib/parse-offer-ids.ts"
+  ]
+}

@@ -41,3 +41,6 @@ next-env.d.ts
 .vercel
 
 .vercel
+
+# wynik kompilacji testow logiki
+tests/out/

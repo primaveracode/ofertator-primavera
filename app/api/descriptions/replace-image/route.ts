@@ -1,0 +1,188 @@
+import { NextRequest, NextResponse } from "next/server";
+
+import {
+  ALLEGRO_IMAGE_TYPES,
+  AllegroError,
+  getConnectionStatus,
+  isAllegroImageType,
+  uploadOfferImageBinary,
+} from "@/lib/allegro";
+import {
+  collectImageUrls,
+  getOfferDescription,
+  replaceDescriptionImage,
+} from "@/lib/offer-description";
+import type { ApiErrorBody, ReplaceImageResponse } from "@/types";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+/** Ten sam zdrowy limit co przy zdjęciach galerii (Allegro odpowiada 413). */
+const MAX_BYTES = 20 * 1024 * 1024;
+
+/**
+ * POST /api/descriptions/replace-image  (multipart/form-data)
+ *
+ * Podmienia JEDNO zdjęcie w TREŚCI OPISU oferty na plik z dysku.
+ *
+ * Dlaczego osobny endpoint, a nie zwykła edycja opisu: cała zakładka „Edycja
+ * opisów" ma twardą blokadę „obrazy w opisie muszą zostać identyczne" — po to,
+ * żeby zmiana tekstu nigdy nie ruszyła zdjęć. Tutaj uchylamy ją WYŁĄCZNIE dla
+ * jawnie wskazanej pozycji, a `replaceDescriptionImage` sprawdza, że różnica
+ * wystąpiła dokładnie tam i nigdzie więcej.
+ *
+ * Pola: accountId?, offerId, index (1 = pierwsze zdjęcie w opisie), dryRun, image.
+ */
+export async function POST(req: NextRequest) {
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Oczekiwano formularza multipart/form-data z plikiem zdjęcia." },
+      { status: 400 },
+    );
+  }
+
+  const offerId = String(form.get("offerId") ?? "").trim();
+  const index = Number(form.get("index"));
+  const dryRun = String(form.get("dryRun") ?? "true") !== "false";
+  const file = form.get("image");
+
+  if (!/^\d+$/.test(offerId)) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Nieprawidłowe ID oferty." },
+      { status: 400 },
+    );
+  }
+  if (!Number.isInteger(index) || index < 1) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Nieprawidłowa pozycja zdjęcia w opisie." },
+      { status: 400 },
+    );
+  }
+  if (!(file instanceof File) || file.size === 0) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Nie przesłano pliku zdjęcia." },
+      { status: 400 },
+    );
+  }
+  if (!isAllegroImageType(file.type)) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Allegro przyjmuje tylko ${ALLEGRO_IMAGE_TYPES.join(", ")} — przesłano „${file.type || "nieznany typ"}".`,
+        code: "image_unsupported_type",
+      },
+      { status: 400 },
+    );
+  }
+  if (file.size > MAX_BYTES) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Plik waży ${(file.size / 1024 / 1024).toFixed(1)} MB — to za dużo.`,
+        code: "image_too_big",
+      },
+      { status: 400 },
+    );
+  }
+
+  try {
+    let accountId = String(form.get("accountId") ?? "") || undefined;
+    if (!accountId) {
+      const status = await getConnectionStatus();
+      accountId = status.activeId ?? undefined;
+    }
+    if (!accountId) {
+      return NextResponse.json<ApiErrorBody>(
+        { error: "Nie wybrano konta Allegro.", code: "no_account" },
+        { status: 400 },
+      );
+    }
+
+    // --- Tryb próbny: te same kontrole, zero wysyłki ---
+    if (dryRun) {
+      const info = await getOfferDescription(accountId, offerId);
+      if (info.unsupported) {
+        return NextResponse.json<ReplaceImageResponse>({
+          offerId,
+          status: "skipped",
+          position: index,
+          dryRun: true,
+          message: info.unsupported,
+        });
+      }
+      const urls = collectImageUrls(info.description);
+      if (index > urls.length) {
+        return NextResponse.json<ReplaceImageResponse>({
+          offerId,
+          status: "skipped",
+          position: index,
+          dryRun: true,
+          message:
+            urls.length === 0
+              ? "Opis tej oferty nie zawiera zdjęć."
+              : `Opis ma ${urls.length} zdjęć — pozycja ${index} nie istnieje.`,
+        });
+      }
+      return NextResponse.json<ReplaceImageResponse>({
+        offerId,
+        status: "dry-run",
+        position: index,
+        dryRun: true,
+        oldUrl: urls[index - 1],
+        images: urls,
+        message: `Podmieniłoby zdjęcie nr ${index} z ${urls.length} w treści opisu; plik „${file.name}" (${(file.size / 1024).toFixed(0)} kB) zostałby wgrany do Allegro. Tekst opisu i pozostałe zdjęcia bez zmian.`,
+      });
+    }
+
+    // --- Zapis: wgranie i PATCH bez przerwy (wgrany plik jest tymczasowy) ---
+    const uploaded = await uploadOfferImageBinary({
+      accountId,
+      data: await file.arrayBuffer(),
+      contentType: file.type,
+    });
+
+    const out = await replaceDescriptionImage({
+      accountId,
+      offerId,
+      index,
+      newUrl: uploaded.url,
+    });
+
+    return NextResponse.json<ReplaceImageResponse>({
+      offerId: out.offerId,
+      status: "ok",
+      position: out.index,
+      oldUrl: out.oldUrl,
+      newUrl: out.newUrl,
+      expiresAt: uploaded.expiresAt,
+      dryRun: false,
+    });
+  } catch (err) {
+    const guardCodes = [
+      "unsupported_description",
+      "no_description",
+      "no_images",
+      "bad_position",
+      "images_changed",
+      "invalid_description",
+    ];
+    if (err instanceof AllegroError) {
+      const isGuard = guardCodes.includes(err.code);
+      return NextResponse.json<ReplaceImageResponse>(
+        {
+          offerId,
+          status: isGuard ? "skipped" : "error",
+          position: index,
+          dryRun: false,
+          message: err.message,
+        },
+        { status: isGuard ? 200 : err.status },
+      );
+    }
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Nieoczekiwany błąd podczas podmiany zdjęcia w opisie." },
+      { status: 500 },
+    );
+  }
+}

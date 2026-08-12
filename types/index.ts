@@ -158,6 +158,398 @@ export interface PublicationResult {
   message?: string; // ogólny komunikat (np. częściowe niepowodzenie)
 }
 
+// ---- Analiza zaśmieconych ofert ---------------------------------------------
+
+/**
+ * Klasyfikacja pojedynczego zdjęcia przez model wizualny.
+ * BLAD = analiza się nie udała (awaria techniczna / odmowa modelu) — to NIE jest
+ * ocena zdjęcia. Nie wolno go mieszać z PODEJRZANE, bo błąd wyglądałby wtedy jak
+ * werdykt i fałszywie zawyżał liczbę oznaczonych zdjęć.
+ */
+export type ImageVerdict = "OK" | "PODEJRZANE" | "ZASMIECONE" | "BLAD";
+
+/** Czułość wykrywania — steruje progami i głębokością analizy. */
+export type DetectionSensitivity = "low" | "medium" | "high";
+
+/**
+ * Kryteria, które można włączać/wyłączać w panelu ustawień.
+ *
+ * UWAGA: profesjonalne zdjęcie produktowe jest OK niezależnie od tła (białe,
+ * kolorowe, gradientowe, studyjne, aranżacja). Zaśmieceniem jest materiał
+ * DOKLEJONY do galerii — infografiki, plansze, logotypy, amatorskie fotki.
+ */
+export interface DetectionCriteria {
+  infographic: boolean; // plansza / infografika z opisami cech (DOWOLNY język)
+  marketingOverlay: boolean; // ceny, promocje, hasła sprzedażowe nałożone na zdjęcie
+  logo: boolean; // logotyp firmy/marki/sprzedawcy zamiast zdjęcia produktu
+  phonePhoto: boolean; // zdjęcie amatorskie, zrobione telefonem
+  collage: boolean; // kolaż / kilka kadrów w jednym pliku
+  watermark: boolean; // znak wodny, adres strony, dane kontaktowe
+}
+
+export interface AnalysisSettings {
+  sensitivity: DetectionSensitivity;
+  criteria: DetectionCriteria;
+  skipFirstImage: boolean; // pomiń pierwsze zdjęcie (miniatura)
+  model?: string; // nadpisanie modelu (domyślnie z konfiguracji)
+}
+
+/** Surowa odpowiedź modelu dla jednego zdjęcia (klucze po polsku — jak w prompcie). */
+export interface RawImageClassification {
+  klasyfikacja: ImageVerdict;
+  profesjonalne_zdjecie: boolean; // packshot / sesja studyjna (dowolne tło)
+  infografika: boolean; // plansza z opisami cech, linie prowadzące, strzałki
+  nalozony_tekst: boolean; // tekst doklejony na zdjęcie (dowolny język)
+  wykryty_tekst: string;
+  logo_bez_produktu: boolean; // sam logotyp / grafika marki
+  zdjecie_telefonem: boolean; // amatorska fotka
+  kolaz: boolean;
+  znak_wodny: boolean;
+  powod: string;
+  pewnosc: number; // 0–100
+}
+
+/** Wynik analizy jednego zdjęcia w formie używanej przez UI. */
+export interface AnalyzedImage {
+  url: string;
+  position: number; // 1 = miniatura
+  isThumbnail: boolean;
+  verdict: ImageVerdict;
+  reason: string;
+  confidence: number; // 0–100
+  professional?: boolean;
+  infographic?: boolean;
+  overlayText?: boolean;
+  detectedText?: string;
+  logoOnly?: boolean;
+  phonePhoto?: boolean;
+  collage?: boolean;
+  watermark?: boolean;
+  skipped?: boolean; // pominięte (np. miniatura przy skipFirstImage)
+  notAnalyzed?: boolean; // wczytane bez modelu (podmiana zdjęć nie wymaga analizy)
+  error?: string; // analiza się nie udała
+}
+
+/** Zdjęcia oferty rozdzielone na edytowalne i katalogowe. */
+export interface OfferImagesInfo {
+  offerId: string;
+  name: string;
+  status: string;
+  images: string[]; // zdjęcia OFERTY (pole `images`) — edytowalne
+  catalogImages: string[]; // zdjęcia z katalogu produktów — nieedytowalne
+  usesCatalogImages: boolean; // oferta korzysta wyłącznie ze zdjęć katalogowych
+  /**
+   * Zdjęcia wstawione w TREŚĆ OPISU (`description.sections[].items[].url`).
+   * Zupełnie inne miejsce niż galeria — podmiana zdjęcia galerii ich nie dotyka,
+   * dlatego trzeba je pokazać obok, żeby użytkownik widział pełny obraz oferty.
+   */
+  descriptionImages: string[];
+}
+
+/** Wynik analizy jednej oferty (wiersz tabeli). */
+export interface OfferAnalysisResult {
+  offerId: string;
+  name: string;
+  status?: string;
+  thumbnail?: string;
+  imageCount: number;
+  flaggedCount: number; // PODEJRZANE + ZASMIECONE (bez BLAD)
+  dirtyCount: number; // tylko ZASMIECONE
+  errorCount?: number; // zdjęcia, których nie udało się ocenić (BLAD)
+  maxConfidence: number; // najwyższa pewność wśród oznaczonych
+  images: AnalyzedImage[];
+  catalogOnly: boolean; // oferta korzysta WYŁĄCZNIE ze zdjęć z katalogu
+  /**
+   * Zdjęcia z karty produktu Allegro (`productSet[].product.images`). Allegro
+   * pokazuje je w ofercie RAZEM ze zdjęciami sprzedawcy, ale nie da się ich
+   * zmienić z poziomu oferty. Trzymamy je osobno, żeby UI mógł wyjaśnić,
+   * skąd w ofercie bierze się zdjęcie, którego nie ma na naszej liście.
+   */
+  catalogImages?: string[];
+  /** Zdjęcia z treści opisu — podmieniane osobnym endpointem. */
+  descriptionImages?: string[];
+  error?: string;
+}
+
+export interface AnalyzeImagesRequest {
+  accountId?: string;
+  offerIds: string[];
+  settings: AnalysisSettings;
+}
+
+export interface AnalyzeImagesResponse {
+  results: OfferAnalysisResult[];
+  analyzedImages: number;
+  cachedImages: number; // ile wyników pochodziło z cache
+  failedImages?: number; // ile zdjęć nie udało się ocenić (BLAD)
+}
+
+/** Zdjęcia wskazane do usunięcia w jednej ofercie. */
+export interface ImageRemovalTarget {
+  offerId: string;
+  removeUrls: string[];
+}
+
+export interface RemoveImagesRequest {
+  accountId?: string;
+  targets: ImageRemovalTarget[];
+  dryRun: boolean;
+  allowThumbnailRemoval: boolean;
+}
+
+export interface ImageRemovalResult {
+  offerId: string;
+  status: "ok" | "skipped" | "error" | "dry-run";
+  removed: number;
+  keptUrls?: string[]; // payload, który poleci (dry-run) lub poleciał
+  message?: string;
+}
+
+export interface RemoveImagesResponse {
+  results: ImageRemovalResult[];
+  dryRun: boolean;
+}
+
+// ---- Podmiana zdjęć w ofertach -----------------------------------------------
+
+/**
+ * Zdjęcia ofert wczytane BEZ analizy modelem. Podmiana zdjęcia nie wymaga
+ * oceny galerii, więc nie ma powodu płacić za vision, żeby zobaczyć miniatury.
+ */
+export interface OfferImagesRequest {
+  accountId?: string;
+  offerIds: string[];
+}
+
+export interface OfferImagesResponse {
+  offers: OfferImagesInfo[];
+  errors: PublicationErrorItem[];
+}
+
+/** Wynik podmiany jednego zdjęcia. */
+export interface ReplaceImageResponse {
+  offerId: string;
+  status: "ok" | "dry-run" | "skipped" | "error";
+  position: number;
+  oldUrl?: string;
+  newUrl?: string;
+  images?: string[]; // pełna lista, która poleci (dry-run) lub poleciała
+  expiresAt?: string; // do kiedy wgrany plik żyje, jeśli nie zostanie użyty
+  message?: string;
+  dryRun: boolean;
+}
+
+/** Kopia oryginalnej listy zdjęć oferty (do przywrócenia). */
+export interface ImageBackupEntry {
+  offerId: string;
+  accountId: string;
+  name?: string;
+  images: string[];
+  timestamp: number;
+}
+
+export interface ImageBackupsResponse {
+  backups: ImageBackupEntry[];
+}
+
+/** Wiersz eksportu CSV/XLSX (jedno zdjęcie = jeden wiersz). */
+export interface CleanupExportRow {
+  offerId: string;
+  name: string;
+  imageUrl: string;
+  position: number;
+  verdict: string;
+  reason: string;
+  confidence: number;
+}
+
+// ---- Masowa edycja opisów ofert ---------------------------------------------
+
+/**
+ * Element opisu Allegro. Opis to `description.sections[].items[]`, gdzie item
+ * jest albo tekstem (HTML w wąskim podzbiorze — patrz
+ * `lib/allegro-description-html.ts`), albo obrazem hostowanym u Allegro.
+ */
+export type DescriptionItem =
+  | { type: "TEXT"; content: string }
+  | { type: "IMAGE"; url: string };
+
+export interface DescriptionSection {
+  items: DescriptionItem[];
+}
+
+export interface AllegroDescription {
+  sections: DescriptionSection[];
+}
+
+/** Tryb edycji: „manual" = deterministyczny (bez API), „ai" = model Anthropic. */
+export type DescriptionEditMode = "manual" | "ai";
+
+/**
+ * Układ sekcji — te same warianty, które daje edytor opisu na Allegro:
+ * sam tekst, samo zdjęcie, zdjęcie + tekst, tekst + zdjęcie, dwa zdjęcia.
+ */
+export type TemplateSectionLayout =
+  | "TEXT"
+  | "IMAGE"
+  | "IMAGE_TEXT"
+  | "TEXT_IMAGE"
+  | "IMAGE_IMAGE";
+
+export interface TemplateSection {
+  key: string; // stabilny klucz dla UI (nie trafia do Allegro)
+  layout: TemplateSectionLayout;
+  /** HTML slotów TEKSTOWYCH w kolejności, w jakiej występują w układzie. */
+  texts: string[];
+}
+
+/**
+ * Szablon opisu: sam układ + treść tekstowa. NIE zawiera adresów zdjęć —
+ * miejsca na zdjęcia to sloty, które przy zastosowaniu wypełniają się
+ * WŁASNYMI zdjęciami danej oferty, po kolei. Dzięki temu jeden szablon
+ * porządkuje wiele ofert, a żadne zdjęcie nie zmienia się ani nie ginie.
+ */
+export interface DescriptionTemplate {
+  sections: TemplateSection[];
+}
+
+/**
+ * Operacja edycji w trybie bez API.
+ *  - `replace`        — znajdź i zamień (tekst lub wyrażenie regularne),
+ *  - `addSection`     — dodaj nową sekcję na początku albo na końcu opisu,
+ *  - `replaceSection` — podmień treść sekcji zawierającej wskazaną frazę,
+ *  - `template`       — podmień CAŁY tekst opisu szablonem (obrazy zostają).
+ */
+export type DescriptionOperationType =
+  | "replace"
+  | "addSection"
+  | "replaceSection"
+  | "template"
+  | "layoutTemplate";
+
+export interface DescriptionOperation {
+  type: DescriptionOperationType;
+  /** replace: szukany tekst / wzorzec. */
+  find?: string;
+  /** replace: tekst wstawiany w miejsce znalezionego. */
+  replaceWith?: string;
+  useRegex?: boolean;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  /** addSection / replaceSection / template: HTML nowej treści. */
+  html?: string;
+  /** addSection: gdzie wstawić sekcję. */
+  position?: "start" | "end";
+  /** replaceSection: fraza identyfikująca sekcję do podmiany. */
+  matchPhrase?: string;
+  /** layoutTemplate: układ i treść szablonu (zdjęcia oferty wypełniają slots). */
+  template?: DescriptionTemplate;
+}
+
+/**
+ * Ochrona wariantów — nazwa produktu, linia i kolor NIE mogą zostać nadpisane
+ * masową zmianą. W trybie bez API działa na regułach użytkownika, w trybie AI
+ * dodatkowo jako weryfikacja wyniku modelu.
+ */
+export interface DescriptionProtection {
+  freezeHeadings: boolean; // nie zmieniaj treści <h1>/<h2> (tam zwykle jest nazwa i linia)
+  freezeOfferName: boolean; // zamroź nazwę oferty (pole `name`) i jej dłuższe fragmenty
+  freezeColorWords: boolean; // zamroź nazwy kolorów z wbudowanego słownika
+  frozenPhrases: string[]; // dodatkowe frazy zamrożone przez użytkownika
+  frozenRegexes: string[]; // wzorce (wyrażenia regularne) zamrożone przez użytkownika
+  verifyAfterEdit: boolean; // odrzuć zmianę oferty, gdy chroniona fraza zniknęła
+}
+
+export interface DescriptionPreviewRequest {
+  accountId?: string;
+  offerIds: string[];
+  mode: DescriptionEditMode;
+  operations?: DescriptionOperation[];
+  instruction?: string; // tryb AI: polecenie zmiany
+  model?: string; // tryb AI: model (walidowany białą listą na serwerze)
+  protection: DescriptionProtection;
+  /** Napraw niezgodny HTML również w sekcjach, których zmiana nie dotyczy. */
+  normalizeUntouched?: boolean;
+}
+
+export type DescriptionChangeKind =
+  | "modified"
+  | "added"
+  | "removed"
+  | "unchanged";
+
+/** Różnica na poziomie jednego elementu opisu (do podglądu „przed → po"). */
+export interface DescriptionItemDiff {
+  sectionIndex: number;
+  itemIndex: number;
+  kind: DescriptionChangeKind;
+  before?: string;
+  after?: string;
+}
+
+export interface DescriptionPreviewItem {
+  offerId: string;
+  name: string;
+  status?: string;
+  ok: boolean; // czy wynik przeszedł walidację i można go zapisać
+  changed: boolean;
+  original: AllegroDescription | null;
+  proposed: AllegroDescription | null;
+  diffs: DescriptionItemDiff[];
+  textItems: number;
+  imageItems: number; // itemy IMAGE — muszą przejść przez edycję bez zmian
+  protectedPhrases: string[];
+  warnings: string[];
+  error?: string;
+  aiNote?: string; // komentarz modelu (tryb AI)
+}
+
+export interface DescriptionPreviewResponse {
+  items: DescriptionPreviewItem[];
+  mode: DescriptionEditMode;
+  model?: string;
+  inputTokens?: number; // zużycie tokenów (tryb AI) — do kontroli kosztu
+  outputTokens?: number;
+}
+
+export interface DescriptionApplyItem {
+  offerId: string;
+  description: AllegroDescription;
+}
+
+export interface DescriptionApplyRequest {
+  accountId?: string;
+  items: DescriptionApplyItem[];
+  dryRun: boolean;
+}
+
+export interface DescriptionApplyResult {
+  offerId: string;
+  status: "ok" | "dry-run" | "error" | "skipped";
+  message?: string;
+  sections?: number;
+  textItems?: number;
+  imageItems?: number;
+}
+
+export interface DescriptionApplyResponse {
+  results: DescriptionApplyResult[];
+  dryRun: boolean;
+}
+
+/** Kopia oryginalnego opisu oferty (do cofnięcia zmiany). */
+export interface DescriptionBackupEntry {
+  offerId: string;
+  accountId: string;
+  name?: string;
+  description: AllegroDescription;
+  timestamp: number;
+}
+
+export interface DescriptionBackupsResponse {
+  backups: DescriptionBackupEntry[];
+}
+
 // ---- Model wiersza w UI -----------------------------------------------------
 
 export interface ResultRow {

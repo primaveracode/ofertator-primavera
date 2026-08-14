@@ -119,13 +119,16 @@ przejścia przez dialog potwierdzenia; zestawy dodatkowo przez osobny checkbox.
 
 ---
 
-## Nowe i zmodyfikowane pliki (do commita)
+## Pliki funkcji — ✅ ZACOMMITOWANE (`500dd1a` na `main`, 2026-08-12)
 **Nowe:** `docs/dedup/{CONTEXT,PROGRESS,DECISIONS}.md`, `lib/dedup-detect.ts`,
 `lib/dedup-fetch.ts`, `lib/dedup-apply.ts`, `lib/dedup-store.ts`, `lib/export-duplicates.ts`,
 `components/offer-duplicates.tsx`, `app/api/dedup/{offers,end,allowlist,audit}/route.ts`,
 `tests/dedup-logic.test.js`
 **Zmodyfikowane (wyłącznie dopiski):** `types/index.ts`, `lib/allegro.ts` (mapowanie listy ofert),
 `components/main-tabs.tsx` (zakładka), `tests/tsconfig.json`, `CLAUDE.md`
+
+> Repozytorium **nie ma zdalnego remote'u** — commit jest lokalny, a wdrożenia idą z katalogu
+> przez Vercel CLI. Git ≠ produkcja: sprawdź tabelę „CO JEST GDZIE" w `CLAUDE.md`.
 
 ---
 
@@ -149,5 +152,13 @@ Testów: 137 → **149**. `tsc`, `lint`, `build` zielone, 111 testów opisów be
 zakładki sprawdzony w izolacji (brak błędów w konsoli).
 **Wdrożenie:** `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` — `readyState: READY`, alias
 `ofertator-primavera.vercel.app` potwierdzony przez `vercel inspect`, wszystkie 4 trasy
-`/api/dedup/*` w logach builda z chmury.
+`/api/dedup/*` w logach builda z chmury. **To jest wersja, która stoi dziś na produkcji.**
+
+### 2026-08-12 (sesja 1, cd. — audyt całej aplikacji)
+Po zakończeniu dedupu użytkownik zlecił audyt całego Ofertatora (tylko czytanie).
+Wynik i lista otwartych ustaleń: **`CLAUDE.md`, sekcja „Audyt 2026-08-12"** — nie powielam
+jej tutaj, bo dotyczy całej aplikacji, nie tylko duplikatów.
+Naprawione wtedy poprawki (bramka kosztu analizy, biała lista modeli tytułów, `withLock`
+na cache analizy, kopia stanów przed HARD_END + `RESTORE_STOCK`) są **w gicie, ale NIE na
+produkcji** — dedup ich nie dotyczy, więc zakładka Duplikaty działa na produkcji tak samo.
 **Następne:** Faza 6 — pierwszy skan na żywym koncie (kilkanaście ofert, potem kalibracja).

@@ -6,12 +6,13 @@ Ostatnia aktualizacja: **2026-08-12**.
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
 
-Pięć zakładek (`components/main-tabs.tsx`):
+**Sześć** zakładek (`components/main-tabs.tsx`):
 1. **Optymalizacja tytułów** — tytuły SEO przez Anthropic API (`components/title-optimizer.tsx`, `/api/optimize`).
 2. **Kopiowanie ofert** — duplikacja oferty między kontami z wyborem pól (`components/offer-copy.tsx`, `/api/allegro/copy`, `copyOffer` w `lib/allegro.ts`).
-3. **Wyłączanie ofert** — masowe kończenie / przywracanie / trwałe wyłączenie (`components/offer-disable.tsx`, `/api/allegro/publication` + `/offers`).
-4. **Analiza zaśmieconych ofert** — mimo nazwy to dziś **pełne zarządzanie zdjęciami oferty**: analiza modelem vision (płatna), a obok tego **darmowe** wczytanie galerii („Wczytaj zdjęcia (bez analizy)"), usuwanie checkboxami i **podmiana zdjęcia plikiem z dysku** — także zdjęcia z treści opisu (`components/offer-cleanup.tsx`, `/api/cleanup/*` + `/api/descriptions/replace-image`).
+3. **Wyłączanie ofert** — masowe kończenie / przywracanie / trwałe wyłączenie / **przywracanie stanów magazynowych** (`components/offer-disable.tsx`, `/api/allegro/publication` + `/offers`).
+4. **Analiza zaśmieconych ofert** — mimo nazwy to dziś **pełne zarządzanie zdjęciami oferty**: analiza modelem vision (płatna, za dialogiem kosztu), a obok tego **darmowe** wczytanie galerii („Wczytaj zdjęcia (bez analizy)"), usuwanie checkboxami i **podmiana zdjęcia plikiem z dysku** — także zdjęcia z treści opisu (`components/offer-cleanup.tsx`, `/api/cleanup/*` + `/api/descriptions/replace-image`).
 5. **Edycja opisów** — masowa edycja opisów: tryb bez API (znajdź-i-zamień, sekcje, szablon) albo tryb AI, z ochroną nazwy/linii/koloru (`components/offer-description-edit.tsx`, `/api/descriptions/*`).
+6. **Duplikaty ofert** — grupowanie ofert po EAN i **ręczne** wygaszanie zbędnych; zero AI, zero kosztów (`components/offer-duplicates.tsx`, `/api/dedup/*`, `lib/dedup-*.ts`). Szczegóły w sekcji „Duplikaty ofert — zasady stałe" na końcu pliku.
 
 ## Architektura
 - **Allegro = SERVER-ONLY** (`lib/allegro.ts`): OAuth2, wiele kont, tokeny NIGDY nie trafiają do przeglądarki.
@@ -285,11 +286,13 @@ na ścieżkach zapisu, zero sekretów w logach.
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **111 testów logiki** (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
+- **260 testów logiki** w DWÓCH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
   ```bash
-  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js
+  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js
   ```
-  Pokrywają: normalizację i walidację podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff oraz wklejanie ID z Excela. Uruchamiaj po KAŻDEJ zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`.
+  - `description-logic.test.js` (**111**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela. Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`.
+  - `dedup-logic.test.js` (**149**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
+  > `tests/tsconfig.json` ma **jawną listę `files:`** — nowy czysty moduł logiki trzeba tam dopisać, inaczej testy go nie zobaczą.
 - `npx next lint` łapie osierocone importy po usuwaniu kodu — tańsze niż szukanie ich ręcznie.
 - ⚠️ **Nie ufaj kolumnie „Age" w `vercel ls`** — dzisiejsze wdrożenia pokazywały się jako „6d", a `vercel inspect` podawał datę sprzed tygodnia (rozjazd zegarów).
 - 🔴 **Metoda „401 = trasa istnieje" jest BŁĘDNA** (sprawdzone 2026-08-12). `middleware.ts` odpowiada **przed** routingiem, więc **każda** ścieżka `/api/*` zwraca 401 bez sesji — również taka, której w ogóle nie ma (`/api/nieistniejaca-trasa` → też 401). Tym testem „potwierdzisz" wdrożenie, którego nie było.
@@ -299,12 +302,48 @@ na ścieżkach zapisu, zero sekretów w logach.
   ```
   i szukaj w wypisie `Route (app)` swojej trasy oraz `Build Completed`. Dodatkowo `GET /login` (jedyna ścieżka poza bramką) powinien zwrócić **200**.
 - **Panel podglądu NIE kompozytuje klatek** → `computer{screenshot}` i klik po współrzędnych ZAWODZĄ. Używaj `read_page`, `get_page_text`, `javascript_tool`. Klik po tekście: `[...document.querySelectorAll('button')].find(b=>b.textContent.includes('…')).click()`. W `javascript_tool` **owijaj kod w IIFE** — inaczej `Identifier 'x' has already been declared` między wywołaniami.
-- **Podgląd UI lokalnie** (apka za `APP_PASSWORD`): utwórz TYMCZASOWY `.env.development.local` (`APP_PASSWORD=` puste + atrapa `ALLEGRO_CLIENT_ID/SECRET/REDIRECT` + `ALLEGRO_ENV=sandbox`), sprawdź, **potem USUŃ**. Bez atrapy Allegro sekcje zależne od konta się chowają (to normalne). Analizy zdjęć ani kopiowania **nie przetestujesz lokalnie** (brak kont i klucza) — tylko render UI.
+- **Podgląd UI lokalnie** (apka za `APP_PASSWORD`): utwórz TYMCZASOWY `.env.development.local`, sprawdź, **potem USUŃ**.
+  ```bash
+  APP_PASSWORD=
+  ALLEGRO_CLIENT_ID=podglad-ui
+  ALLEGRO_CLIENT_SECRET=podglad-ui
+  ALLEGRO_REDIRECT_URI=http://localhost:3000/api/allegro/callback
+  ALLEGRO_ENV=sandbox
+  UPSTASH_REDIS_REST_URL=
+  UPSTASH_REDIS_REST_TOKEN=
+  ANTHROPIC_API_KEY=
+  ```
+  > 🔴 **PUSTE zmienne Upstash są tu najważniejsze.** `.env.local` wskazuje na PRODUKCYJNY Redis, więc bez ich wyzerowania dev server pracuje na prawdziwych kontach i ofertach. Puste = `lib/storage.ts` przełącza się na pliki w `.data/` i produkcja jest fizycznie odcięta. `sandbox` dokłada drugą barierę (konta produkcyjne mają `env: "production"`).
+
+- **Jak przetestować ścieżkę wymagającą zalogowanego konta** (bez dotykania produkcji): dopisz atrapę konta do `.data/allegro-accounts.json` — wtedy `allegro.connected = true` i przyciski się odblokowują:
+  ```json
+  {"accounts":[{"id":"atrapa","label":"ATRAPA","env":"sandbox","accessToken":"x","refreshToken":"x","expiresAt":99999999999999}],"activeId":"atrapa"}
+  ```
+  Żądania do Allegro zwrócą `invalid_token` — i to wystarcza, żeby sprawdzić, **czy kod w ogóle je wysłał** (np. że nieudana kopia stanów nie zablokowała wyłączania). **Skasuj plik po teście.**
+- ⚠️ **React IGNORUJE kliknięcia w przycisk wyłączony we właściwościach.** Ustawienie `btn.disabled = false` z konsoli i `click()` NIC nie da — handler się nie odpali (sprawdzone). Dlatego do testów UI potrzebna jest atrapa konta wyżej, a nie obchodzenie `disabled`.
+- **Co da się sprawdzić lokalnie BEZ konta i BEZ klucza API** (tanio, bez wdrażania):
+  - bramki walidacyjne tras — np. `/api/optimize` z podstawionym modelem (odmowa `model_not_allowed` przed wywołaniem modelu), limit długości promptu, limity paczek w `/api/dedup/*`;
+  - dialogi kosztu i potwierdzeń (otwierają się w całości po stronie klienta, zanim poleci żądanie);
+  - `RESTORE_STOCK` bez zapisanej kopii — ścieżka w pełni lokalna, nie dotyka Allegro;
+  - render każdej zakładki + brak błędów w konsoli.
+  Analizy zdjęć, kopiowania i realnych zapisów **nie przetestujesz lokalnie** (brak kont i klucza).
 - Dev server: `preview_start {name:"Next.js dev server"}`; **pierwszy `navigate` zwykle zawodzi** (kompilacja) — ponów.
 
 ## Stan i następne kroki
 
-**Wszystko poniżej JEST NA PRODUKCJI** (`ofertator-primavera.vercel.app`): fix tokenów, „Wyłączanie ofert", redesign, „Trwałe wyłączenie", naprawa Kopiowania, „Analiza zaśmieconych ofert" (definicja v2 + selektor modelu + diagnostyka `BLAD`), **zarządzanie zdjęciami** (darmowe wczytanie galerii, podmiana plikiem — galeria i opis, widok zdjęć katalogowych), **„Edycja opisów"** z edytorem wizualnym oraz **wklejanie ID z Excela** we wszystkich trzech polach.
+### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
+
+| Warstwa | Stan na 2026-08-12 |
+|---|---|
+| **Git (`main`)** | commit `500dd1a` — **najnowszy**, zawiera wszystko z tej listy |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` — ma zakładkę Duplikaty **wraz z sortowaniem**, ale **NIE MA poprawek z audytu** |
+| **Różnica prod ↔ git** | bramka kosztu analizy, biała lista modeli tytułów, `withLock` na cache, kopia stanów przed HARD_END + akcja `RESTORE_STOCK` |
+
+> Żeby zrównać: `vercel deploy --prod --yes` — **ale tylko za wyraźną zgodą użytkownika**.
+> Wdrożenie potwierdzaj logami builda z chmury (patrz „Weryfikacja i pułapki środowiska”),
+> NIE metodą „401 = trasa istnieje”.
+
+**NA PRODUKCJI (starsze, potwierdzone)**: fix tokenów, „Wyłączanie ofert", redesign, „Trwałe wyłączenie", naprawa Kopiowania, „Analiza zaśmieconych ofert" (definicja v2 + selektor modelu + diagnostyka `BLAD`), **zarządzanie zdjęciami** (darmowe wczytanie galerii, podmiana plikiem — galeria i opis, widok zdjęć katalogowych), **„Edycja opisów"** z edytorem wizualnym, **wklejanie ID z Excela** oraz **„Duplikaty ofert"**.
 
 **Co jest potwierdzone NA REALNYCH danych, a co nie:**
 | Funkcja | Stan |
@@ -318,19 +357,26 @@ na ścieżkach zapisu, zero sekretów w logach.
 | Usuwanie zdjęć poza dry-runem, „Opublikuj od razu" w Kopiowaniu | ⏳ nietestowane na produkcji |
 
 **Kolejność zadań ustalona z użytkownikiem:**
-1. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — odznaczyć „Zamroź nazwy kolorów" na ofercie `1818481194` i zapisać (tryb próbny → zapis). To domknie ostatnią nieprzetestowaną ścieżkę zapisu.
-2. ⏳ **Decyzja: checkbox „zapisz mimo utraty frazy"** przy wstrzymanej ofercie (szczegóły w sekcji 7). Zaproponowany, czeka na „tak/nie".
-3. ✅ **ZROBIONE 2026-08-12** — dialog potwierdzenia kosztu + limit N ofert przed analizą (patrz sekcja KOSZTY). Razem z tym: biała lista modeli tytułów i blokada cache analizy (niżej, „Audyt 2026-08-12").
-4. 🟠 **Prompt caching** dla analizy zdjęć — prompt systemowy (~1800 tokenów) jest identyczny przy każdym zdjęciu, a płacimy za niego od nowa. **~40% oszczędności, zero wpływu na jakość.** Zaproponowane, czeka na zgodę.
-5. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest.
-6. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
-7. ⚪ Niedociągnięcia Kopiowania z sekcji 4 (najpierw `editUrl` dla szkicu i status `ACTIVATING`; potem masowość).
-8. ⚪ Przelogować konto **28945267 (TagoMago)**.
-9. ⚪ Zdjęcie z **karty produktu** (np. stara fotka Maybelline widoczna obok naszej): nie da się zmienić przez API oferty. Do sprawdzenia, czy Allegro ma na to endpoint (propozycja zmiany danych produktu) — na razie robota w panelu Allegro.
+1. 🔵 **Wdrożyć poprawki z audytu** — git jest przed produkcją (tabela wyżej). Czeka na zgodę.
+2. 🔵 **Pierwszy skan Duplikatów na żywym koncie** — Faza 6 w `docs/dedup/PROGRESS.md`. Zacząć od kilkunastu ofert, sprawdzić rozkład „Źródło EAN-u", potem kalibracja progów.
+3. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — odznaczyć „Zamroź nazwy kolorów" na ofercie `1818481194` i zapisać (tryb próbny → zapis). To domknie ostatnią nieprzetestowaną ścieżkę zapisu.
+4. ⏳ **Decyzja: checkbox „zapisz mimo utraty frazy"** przy wstrzymanej ofercie (szczegóły w sekcji 7). Zaproponowany, czeka na „tak/nie".
+5. 🟠 **Prompt caching** dla analizy zdjęć — prompt systemowy (~1800 tokenów) jest identyczny przy każdym zdjęciu, a płacimy za niego od nowa. **~40% oszczędności, zero wpływu na jakość.** Zaproponowane, czeka na zgodę. **To jedyna duża oszczędność, jaka została** — bramka kosztu chroni przed pomyłką, ale nie obniża stawki.
+6. 🟠 **Pozostałe ustalenia audytu** — 9 punktów w sekcji „Audyt 2026-08-12" niżej.
+7. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest.
+8. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
+9. ⚪ Niedociągnięcia Kopiowania z sekcji 4 (najpierw `editUrl` dla szkicu i status `ACTIVATING`; potem masowość).
+10. ⚪ Przelogować konto **28945267 (TagoMago)**.
+11. ⚪ Zdjęcie z **karty produktu** (np. stara fotka Maybelline widoczna obok naszej): nie da się zmienić przez API oferty. Do sprawdzenia, czy Allegro ma na to endpoint (propozycja zmiany danych produktu) — na razie robota w panelu Allegro.
+
+**Preferencje użytkownika (potwierdzone w rozmowie):**
+- **„Wolę testować na żywym organizmie"** — akceptuje wdrażanie na produkcję zamiast długiego testowania lokalnie. Zgoda na wdrożenie jest jednak **za każdym razem osobna**, nie stała.
+- Przy funkcjach masowych liczy się, żeby **działały mimo wszystko**: dodatkowe zabezpieczenia (kopie, walidacje) nie mogą blokować głównej operacji. Stąd best-effort kopia stanów przy HARD_END.
+- Decyzje o wygaszaniu/usuwaniu ofert chce podejmować **ręcznie** — bez automatycznego typowania (patrz D-7 w `docs/dedup/DECISIONS.md`).
 
 **Uwagi:**
-- Kod **NIE jest zacommitowany w gicie** (wdrożenia idą z katalogu przez Vercel CLI, nie z repo) — jedyne kopie to ten katalog i wdrożenia na Vercelu. Nietrackowane: `CLAUDE.md`, `tests/`, `app/api/cleanup/`, `app/api/descriptions/`, `components/offer-cleanup.tsx`, `components/offer-description-edit.tsx`, `components/description-visual-editor.tsx`, `components/description-preview.tsx`, `lib/export-cleanup.ts`, `lib/image-analysis.ts`, `lib/image-backup-store.ts`, `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/description-*.ts`. Zmodyfikowane: `lib/allegro.ts`, `lib/parse-offer-ids.ts`, `config/models.ts`, `types/index.ts`, `components/main-tabs.tsx`, `components/offer-disable.tsx`, `.gitignore`. **Warto zaproponować commit na `main`.**
-- `README.md` jest nieaktualne (nie opisuje Kopiowania, Wyłączania, Analizy ani Edycji opisów).
+- ✅ **Wszystko jest w gicie** (commit `500dd1a` na `main`, 2026-08-12). Wcześniejsza notatka „kod nie jest zacommitowany" jest już nieaktualna — repo było wtedy ZA produkcją, dziś jest PRZED nią (patrz „Co jest gdzie" wyżej). Repozytorium nadal **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI.
+- `README.md` jest nieaktualne (nie opisuje Kopiowania, Wyłączania, Analizy, Edycji opisów ani Duplikatów).
 - `.env.development.local` (podgląd UI z wyłączonym hasłem) był używany wielokrotnie i **jest usunięty** — jeśli go zobaczysz, ktoś zapomniał posprzątać.
 
 ---
@@ -342,7 +388,7 @@ Szósta zakładka „Duplikaty ofert". 137 testów logiki + 111 istniejących pr
 `lint` i `build` zielone, render i limity sprawdzone w przeglądarce w izolacji od produkcji,
 wdrożenie potwierdzone logami builda z chmury (wszystkie 4 trasy `/api/dedup/*`).
 Zostaje **Faza 6**: pierwszy skan na żywym koncie + kalibracja progów na realnych nazwach.
-Pliki tej funkcji **nie są w gicie** (jak reszta nowszych zakładek).
+Pliki tej funkcji są **w gicie** (commit `500dd1a`).
 
 **Zanim tkniesz ten temat, przeczytaj `docs/dedup/CONTEXT.md`, `docs/dedup/PROGRESS.md`
 i `docs/dedup/DECISIONS.md` w całości** i kontynuuj od pierwszego niezakończonego punktu

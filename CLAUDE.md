@@ -227,6 +227,12 @@ OAuth ze `state`, XSS zamknięty normalizacją HTML, dry-run domyślny i wymusza
 na ścieżkach zapisu, zero sekretów w logach.
 
 ### ✅ Naprawione w tej sesji
+> Co ma dowód z uruchomienia, a co tylko przegląd kodu: punkty **1, 2, 4 i 5 sprawdzone
+> w przeglądarce / na trasach API** (liczby i komunikaty w opisach niżej). Punkt **3
+> (`withLock` na cache) NIE ma dowodu z uruchomienia** — wymagałby realnego klucza API
+> i analizy zdjęć; opiera się na przeglądzie kodu i wzorcu z `appendDedupAudit`.
+> Jeśli będziesz w okolicy tego kodu z działającym kluczem, warto to potwierdzić.
+
 1. **Bramka kosztu przed analizą zdjęć** — patrz sekcja KOSZTY wyżej.
 2. **Biała lista modeli tytułów + limit `systemPrompt`** — patrz sekcja Architektura („Modele").
 3. **`withLock` na cache analizy zdjęć** (`mergeIntoCache` w `lib/image-analysis.ts`).

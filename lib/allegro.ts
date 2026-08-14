@@ -9,10 +9,15 @@
  */
 import { randomUUID } from "node:crypto";
 
+import { runWithConcurrency } from "@/lib/concurrency";
 import {
   getLatestImageBackup,
   saveImageBackup,
 } from "@/lib/image-backup-store";
+import {
+  getLatestStockBackups,
+  saveStockBackups,
+} from "@/lib/stock-backup-store";
 import { withLock } from "@/lib/storage";
 import {
   getAccountById,
@@ -31,7 +36,9 @@ import type {
   OfferListItem,
   PublicationAction,
   PublicationErrorItem,
+  PublicationRequestAction,
   PublicationResult,
+  StockBackupEntry,
 } from "@/types";
 
 const ALLEGRO_MEDIA_TYPE = "application/vnd.allegro.public.v1+json";
@@ -1429,13 +1436,22 @@ export async function listOffersForAccount(
   }
   const data = await res.json();
   const raw: unknown[] = Array.isArray(data?.offers) ? data.offers : [];
+  const num = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  const str = (v: unknown): string | undefined => {
+    const text = String(v ?? "").trim();
+    return text ? text : undefined;
+  };
   const offers: OfferListItem[] = raw.map((o) => {
     const off = o as {
       id?: unknown;
       name?: unknown;
-      publication?: { status?: unknown };
+      publication?: { status?: unknown; startedAt?: unknown };
       sellingMode?: { price?: { amount?: unknown; currency?: unknown } };
-      stock?: { available?: unknown };
+      stock?: { available?: unknown; sold?: unknown };
+      stats?: { watchersCount?: unknown; visitsCount?: unknown };
+      external?: { id?: unknown };
+      primaryImage?: { url?: unknown };
     };
     const amount = off?.sellingMode?.price?.amount;
     const currency = off?.sellingMode?.price?.currency;
@@ -1449,6 +1465,17 @@ export async function listOffersForAccount(
         typeof off?.stock?.available === "number"
           ? off.stock.available
           : undefined,
+      // Poniżej pola DOKŁADANE dla zakładki „Duplikaty ofert" (kontekst do
+      // ręcznej oceny). Wszystkie opcjonalne — istniejące zakładki ich nie
+      // czytają, więc dopisek nie zmienia ich zachowania.
+      // ⚠️ `stock.sold` to sprzedaż z OSTATNICH 30 DNI (tak podaje Allegro),
+      // nie z całego życia oferty — stąd nazwa pola.
+      sold30d: num(off?.stock?.sold),
+      startedAt: str(off?.publication?.startedAt),
+      watchersCount: num(off?.stats?.watchersCount),
+      visitsCount: num(off?.stats?.visitsCount),
+      externalId: str(off?.external?.id),
+      thumbnail: str(off?.primaryImage?.url),
     };
   });
 
@@ -1642,9 +1669,86 @@ async function prepareOfferIds(
   return { token, ids };
 }
 
+// ---- Kopia stanów magazynowych (przed „twardym wyłączeniem") ----------------
+
+const STOCK_READ_CONCURRENCY = 6;
+/**
+ * Budżet czasu na odczyt stanów PRZED zerowaniem.
+ *
+ * Kopia nie może opóźnić właściwej operacji tak, żeby trasa padła na limicie
+ * czasu — użytkownik oczekuje, że wyłączanie zadziała. Po wyczerpaniu budżetu
+ * przestajemy czytać i idziemy dalej, raportując, dla ilu ofert kopii nie ma.
+ */
+const STOCK_BACKUP_BUDGET_MS = 30_000;
+
+/**
+ * Czyta bieżący stan magazynowy jednej oferty.
+ *
+ * Najpierw `GET /sale/product-offers/{id}/parts?include=stock` — jedyny endpoint
+ * Allegro przeznaczony do czytania samego stanu: odpowiada szybciej i ma WYŻSZY
+ * limit zapytań niż pełny GET oferty. Gdy zawiedzie, sięgamy po pełną ofertę:
+ * kopia stanu jest zbyt ważna, żeby z niej zrezygnować z powodu jednego
+ * nieudanego wariantu żądania.
+ */
+async function readOfferStock(
+  token: string,
+  offerId: string,
+): Promise<number | null> {
+  const encoded = encodeURIComponent(offerId);
+  const readAvailable = async (path: string): Promise<number | null> => {
+    const res = await allegroFetchByToken(token, path, { method: "GET" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const available = Number((data as { stock?: { available?: unknown } })?.stock?.available);
+    return Number.isFinite(available) ? available : null;
+  };
+
+  const fromParts = await readAvailable(
+    `/sale/product-offers/${encoded}/parts?include=stock`,
+  );
+  if (fromParts !== null) return fromParts;
+  return readAvailable(`/sale/product-offers/${encoded}`);
+}
+
+/**
+ * Zapisuje stany magazynowe ofert przed ich wyzerowaniem.
+ *
+ * 🔴 Best-effort z założenia: ani nieudany odczyt, ani nieudany zapis nie rzuca
+ * wyjątkiem i NIE przerywa wyłączania. Zwracamy liczby, żeby UI mogło
+ * powiedzieć wprost, dla ilu ofert nie da się później przywrócić ilości.
+ */
+async function backupOffersStock(
+  token: string,
+  accountId: string,
+  ids: string[],
+): Promise<{ saved: number; missing: number }> {
+  const deadline = Date.now() + STOCK_BACKUP_BUDGET_MS;
+  const timestamp = Date.now();
+
+  const read = await runWithConcurrency(
+    ids,
+    STOCK_READ_CONCURRENCY,
+    async (offerId): Promise<StockBackupEntry | null> => {
+      if (Date.now() > deadline) return null; // budżet czasu wyczerpany
+      try {
+        const available = await readOfferStock(token, offerId);
+        if (available === null) return null;
+        return { offerId, accountId, available, timestamp };
+      } catch {
+        return null;
+      }
+    },
+  );
+
+  const entries = read.filter((e): e is StockBackupEntry => e !== null);
+  const written = await saveStockBackups(entries);
+  const saved = written ? entries.length : 0;
+  return { saved, missing: ids.length - saved };
+}
+
 /** Składa BatchOutcome w odpowiedź API (dokłada „w toku" jako uwagę). */
 function summarizeOutcome(
-  action: PublicationAction,
+  action: PublicationRequestAction,
   requested: number,
   o: BatchOutcome,
 ): PublicationResult {
@@ -1704,6 +1808,12 @@ export async function hardEndOffers(
 ): Promise<PublicationResult> {
   const { token, ids } = await prepareOfferIds(accountId, offerIds);
 
+  // 0) KOPIA STANÓW przed zerowaniem — bez niej `FIXED 0` jest nieodwracalne,
+  //    bo Allegro nie przechowuje historii ilości. Krok jest best-effort:
+  //    nie rzuca, nie przerywa i nie ma prawa zablokować wyłączenia. Gdy się nie
+  //    uda, wyłączenie i tak idzie dalej, a wynik nosi `stockBackup.missing > 0`.
+  const stockBackup = await backupOffersStock(token, accountId, ids);
+
   // 1) Wyzeruj stan (kluczowe) — działa na aktywnych ofertach i je wyczerpuje.
   const zeroed = await runOfferCommand(
     token,
@@ -1722,7 +1832,77 @@ export async function hardEndOffers(
     offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
   }));
 
-  return summarizeOutcome("END", ids.length, zeroed);
+  const result = summarizeOutcome("HARD_END", ids.length, zeroed);
+  return { ...result, stockBackup };
+}
+
+/**
+ * PRZYWRACA stany magazynowe z kopii zapisanej przed „twardym wyłączeniem".
+ *
+ * Odwrotność zerowania — jedyna droga powrotu, bo Allegro nie pamięta, ile
+ * sztuk oferta miała przed `FIXED 0`.
+ *
+ * Oferty grupujemy po ZAPISANEJ ILOŚCI, ponieważ jedno polecenie
+ * `offer-quantity-change-commands` niesie JEDNĄ wartość `modification.value`
+ * dla wszystkich ofert w paczce. Trzy różne stany = trzy polecenia.
+ *
+ * Oferta bez kopii NIE jest zgadywana — trafia do błędów z jasnym komunikatem.
+ * Zgadnięcie ilości byłoby gorsze od braku akcji: przywróciłoby sprzedaż
+ * towaru, którego może nie być na stanie.
+ *
+ * Uwaga: to przywraca WYŁĄCZNIE ilości. Publikację wznawia się osobno akcją
+ * ACTIVATE („Przywróć oferty") — dwa niezależne kroki, tak jak dwa kroki
+ * składały się na wyłączenie.
+ */
+export async function restoreOfferQuantities(
+  accountId: string,
+  offerIds: string[],
+): Promise<PublicationResult> {
+  const { token, ids } = await prepareOfferIds(accountId, offerIds);
+  const saved = await getLatestStockBackups(ids, accountId);
+
+  const errors: PublicationErrorItem[] = [];
+  const groups = new Map<number, string[]>();
+  for (const id of ids) {
+    const available = saved.get(id);
+    if (available === undefined) {
+      errors.push({
+        offerId: id,
+        message:
+          "Brak zapisanej kopii stanu magazynowego — nie ma z czego przywrócić ilości. Uzupełnij stan ręcznie w Allegro.",
+      });
+      continue;
+    }
+    const list = groups.get(available);
+    if (list) list.push(id);
+    else groups.set(available, [id]);
+  }
+
+  let success = 0;
+  let failed = errors.length;
+  let pending = 0;
+  for (const [available, groupIds] of groups) {
+    const outcome = await runOfferCommand(
+      token,
+      groupIds,
+      "offer-quantity-change-commands",
+      (offers) => ({
+        modification: { changeType: "FIXED", value: available },
+        offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
+      }),
+    );
+    success += outcome.success;
+    failed += outcome.failed;
+    pending += outcome.pending;
+    errors.push(...outcome.errors);
+  }
+
+  return summarizeOutcome("RESTORE_STOCK", ids.length, {
+    success,
+    failed,
+    pending,
+    errors,
+  });
 }
 
 // ===================== PRYMITYWY DLA MODUŁÓW DODATKOWYCH =====================

@@ -19,7 +19,7 @@ import {
 } from "@/config/models";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { runWithConcurrency } from "@/lib/concurrency";
-import { readJson, writeJson } from "@/lib/storage";
+import { readJson, withLock, writeJson } from "@/lib/storage";
 import type {
   AnalysisSettings,
   AnalyzedImage,
@@ -258,6 +258,27 @@ async function writeCache(cache: CacheShape): Promise<void> {
   await writeJson(CACHE_KEY, cache);
 }
 
+/**
+ * Dopisuje NOWE wyniki do cache — pod blokadą i po ponownym odczycie.
+ *
+ * 🔴 DLACZEGO NIE WOLNO ZAPISAĆ WŁASNEJ MIGAWKI: UI wysyła oferty paczkami, więc
+ * kilka wywołań analizy biegnie równolegle. Każde odczytało cache na starcie i
+ * gdyby na końcu zapisało swoją (już nieaktualną) kopię, nadpisałoby wyniki
+ * paczek, które skończyły w międzyczasie. Te wyniki poszłyby do modelu PONOWNIE
+ * przy następnym przebiegu — czyli za pieniądze.
+ *
+ * To dokładnie ta sama pułapka „read-modify-write bez blokady", która przy
+ * tokenach Allegro dawała trwały `invalid_grant` (patrz `lib/token-store.ts`).
+ * Dlatego scalamy wpisy w sekcji krytycznej, tak jak pozostałe magazyny.
+ */
+async function mergeIntoCache(freshEntries: CacheShape["entries"]): Promise<void> {
+  await withLock(CACHE_KEY, async () => {
+    const current = await readCache();
+    Object.assign(current.entries, freshEntries);
+    await writeCache(current);
+  });
+}
+
 // ---- Wywołanie modelu -------------------------------------------------------
 
 /**
@@ -486,7 +507,13 @@ export async function analyzeOfferImages(
   let fromCache = 0;
   let analyzed = 0;
   let failures = 0;
-  let cacheDirty = false;
+  /**
+   * Wyniki policzone W TYM przebiegu — trzymane osobno, bo na końcu scalamy je
+   * ze ŚWIEŻYM odczytem cache, a nie zapisujemy własnej migawki (patrz
+   * `mergeIntoCache`). `cache` służy tylko do odczytu i do reużycia wewnątrz
+   * tego przebiegu (ta sama oferta może mieć powtórzone zdjęcie).
+   */
+  const freshEntries: CacheShape["entries"] = {};
 
   const results = await runWithConcurrency(
     urls,
@@ -519,8 +546,9 @@ export async function analyzeOfferImages(
       try {
         const fresh = await classifyImage(url, settings, apiKey);
         analyzed++;
-        cache.entries[key] = { c: fresh, t: Date.now() };
-        cacheDirty = true;
+        const entry = { c: fresh, t: Date.now() };
+        cache.entries[key] = entry; // reużycie w obrębie tego przebiegu
+        freshEntries[key] = entry; // do scalenia pod blokadą po zakończeniu
         return toAnalyzedImage(url, position, isThumbnail, fresh);
       } catch (err) {
         // WAŻNE: awaria analizy to NIE ocena zdjęcia. Zwracamy BLAD, żeby UI nie
@@ -539,9 +567,9 @@ export async function analyzeOfferImages(
     },
   );
 
-  if (cacheDirty) {
+  if (Object.keys(freshEntries).length > 0) {
     try {
-      await writeCache(cache);
+      await mergeIntoCache(freshEntries);
     } catch {
       // Cache jest optymalizacją — brak zapisu nie może wywrócić analizy.
     }

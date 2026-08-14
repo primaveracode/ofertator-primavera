@@ -1,0 +1,123 @@
+/**
+ * Eksport raportu duplikatów do CSV i XLSX — PO STRONIE KLIENTA.
+ * Jeden wiersz = jedna oferta w grupie, żeby w Excelu dało się sortować
+ * i filtrować po EAN-ie. Wzorowane na `lib/export-cleanup.ts`.
+ */
+import type { DuplicateGroup } from "@/types";
+
+const HEADERS = [
+  "EAN",
+  "Status grupy",
+  "ID oferty",
+  "Nazwa",
+  "Rodzaj",
+  "Sygnały zestawu",
+  "Podobieństwo tytułu (%)",
+  "Cena",
+  "Waluta",
+  "Stan",
+  "Sprzedaż 30 dni",
+  "Data publikacji",
+  "Obserwujący",
+  "Wizyty",
+  "Sygnatura",
+  "Źródło EAN",
+  "Uzasadnienie grupy",
+] as const;
+
+type Cell = string | number;
+
+function groupRows(group: DuplicateGroup): Cell[][] {
+  return group.offers.map((o) => [
+    group.ean,
+    group.status,
+    o.offerId,
+    o.name,
+    o.kind,
+    o.setSignals.map((s) => s.label).join("; "),
+    Math.round(o.titleSimilarity * 100),
+    o.price ?? "",
+    o.currency ?? "",
+    o.stockAvailable ?? "",
+    o.sold30d ?? "",
+    o.startedAt ?? "",
+    o.watchersCount ?? "",
+    o.visitsCount ?? "",
+    o.externalId ?? "",
+    o.eanSource,
+    group.reasons.join(" | "),
+  ]);
+}
+
+export function toDuplicateRows(groups: DuplicateGroup[]): Cell[][] {
+  return groups.flatMap(groupRows);
+}
+
+function triggerDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function csvCell(value: Cell): string {
+  const s = String(value ?? "");
+  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** CSV z separatorem `;` i BOM — Excel PL otwiera go poprawnie. */
+export function exportDuplicatesToCsv(
+  groups: DuplicateGroup[],
+  filename = "duplikaty-ofert.csv",
+): void {
+  const lines = [
+    HEADERS.join(";"),
+    ...toDuplicateRows(groups).map((r) => r.map(csvCell).join(";")),
+  ];
+  const blob = new Blob(["﻿" + lines.join("\r\n")], {
+    type: "text/csv;charset=utf-8;",
+  });
+  triggerDownload(blob, filename);
+}
+
+/** XLSX przez SheetJS (ładowany dynamicznie, by nie obciążać bundla). */
+export async function exportDuplicatesToXlsx(
+  groups: DuplicateGroup[],
+  filename = "duplikaty-ofert.xlsx",
+): Promise<void> {
+  const XLSX = await import("xlsx");
+  const data = [HEADERS as unknown as string[], ...toDuplicateRows(groups)];
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  ws["!cols"] = [
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 14 },
+    { wch: 46 },
+    { wch: 18 },
+    { wch: 44 },
+    { wch: 12 },
+    { wch: 10 },
+    { wch: 8 },
+    { wch: 7 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 12 },
+    { wch: 9 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 60 },
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Duplikaty");
+  const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  triggerDownload(
+    new Blob([buf], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }),
+    filename,
+  );
+}

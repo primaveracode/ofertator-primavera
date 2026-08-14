@@ -5,6 +5,7 @@ import {
   changeOffersPublication,
   getConnectionStatus,
   hardEndOffers,
+  restoreOfferQuantities,
 } from "@/lib/allegro";
 import type {
   ApiErrorBody,
@@ -13,14 +14,29 @@ import type {
 } from "@/types";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+/**
+ * 300 s (domyślny pułap platformy) zamiast 120 s. HARD_END wykonuje teraz trzy
+ * etapy — kopia stanów, zerowanie, END — a każde polecenie grupowe ma własne
+ * odpytywanie o status. Zapas czasu jest tu po to, żeby operacja DOKOŃCZYŁA się
+ * w jednym żądaniu; wcześniej dwa etapy mieściły się w 120 s bez marginesu.
+ */
+export const maxDuration = 300;
 
-const VALID_ACTIONS: PublicationRequestAction[] = ["END", "ACTIVATE", "HARD_END"];
+const VALID_ACTIONS: PublicationRequestAction[] = [
+  "END",
+  "ACTIVATE",
+  "HARD_END",
+  "RESTORE_STOCK",
+];
 
 /**
  * POST /api/allegro/publication
- * Kończy (END) lub przywraca (ACTIVATE) publikację ofert na wybranym koncie
- * (domyślnie aktywnym). Body: { accountId?, offerIds: string[], action }.
+ * Body: { accountId?, offerIds: string[], action }. Konto domyślnie aktywne.
+ *
+ *  - `END`           — kończy publikację (odwracalne przez ACTIVATE),
+ *  - `ACTIVATE`      — przywraca publikację,
+ *  - `HARD_END`      — kopia stanów + wyzerowanie stanu + END,
+ *  - `RESTORE_STOCK` — przywraca stany magazynowe z kopii sprzed HARD_END.
  */
 export async function POST(req: NextRequest) {
   let body: PublicationRequest;
@@ -38,7 +54,10 @@ export async function POST(req: NextRequest) {
 
   if (!action || !VALID_ACTIONS.includes(action)) {
     return NextResponse.json<ApiErrorBody>(
-      { error: "Nieprawidłowa akcja (oczekiwano END, ACTIVATE lub HARD_END)." },
+      {
+        error:
+          "Nieprawidłowa akcja (oczekiwano END, ACTIVATE, HARD_END lub RESTORE_STOCK).",
+      },
       { status: 400 },
     );
   }
@@ -65,7 +84,9 @@ export async function POST(req: NextRequest) {
     const result =
       action === "HARD_END"
         ? await hardEndOffers(accountId, offerIds)
-        : await changeOffersPublication(accountId, offerIds, action);
+        : action === "RESTORE_STOCK"
+          ? await restoreOfferQuantities(accountId, offerIds)
+          : await changeOffersPublication(accountId, offerIds, action);
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof AllegroError) {

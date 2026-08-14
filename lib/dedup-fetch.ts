@@ -1,0 +1,307 @@
+/**
+ * Pobieranie danych potrzebnych do wykrywania duplikatów — WARSTWA SERWEROWA.
+ *
+ * Oddzielona od `lib/dedup-detect.ts`, żeby logika wykrywania została czysta
+ * (bez sieci, bez AI) i testowalna czystym Nodem. Ten moduł robi dokładnie jedno:
+ * zamienia ID ofert na `DedupOfferInput[]`. Nie klasyfikuje, nie grupuje, nie
+ * wygasza. Korzysta z ISTNIEJĄCEJ integracji Allegro (`allegroFetchForAccount`),
+ * a nie z drugiego klienta.
+ *
+ * 🔴 DLACZEGO JEDNO ŻĄDANIE NA OFERTĘ: `GET /sale/offers` (lista) NIE zwraca ani
+ * `parameters`, ani `productSet`, więc nie ma tam EAN-u. Zbiorczego odpowiednika
+ * `GET /sale/product-offers` nie ma, a `/parts` obsługuje dziś tylko `stock`
+ * i `price`. Potwierdzone w dokumentacji Allegro — szczegóły i linki w
+ * `docs/dedup/CONTEXT.md`, sekcja 2.2.
+ */
+import { allegroFetchForAccount, readAllegroError } from "@/lib/allegro";
+import { runWithConcurrency } from "@/lib/concurrency";
+import { findEansInText } from "@/lib/dedup-detect";
+import { descriptionToPlainText } from "@/lib/description-edit";
+import type {
+  AllegroDescription,
+  DedupOfferInput,
+  DescriptionItem,
+  EanSource,
+  PublicationErrorItem,
+} from "@/types";
+
+/**
+ * Równoległość pobierania ofert. Zachowawczo — Allegro ponawia przy 429
+ * (`allegroFetchByToken`), ale lepiej w limit nie wchodzić: przy skanie całego
+ * konta jedno 30-sekundowe `Retry-After` kosztuje więcej niż spokojniejsze tempo.
+ */
+export const DEDUP_FETCH_CONCURRENCY = 6;
+
+/**
+ * Parametry Allegro niosące kod GTIN. Potwierdzone w dokumentacji („Parametr GTIN
+ * w ofertach oraz produktach"): EAN = 225693, ISBN = 245669, ISSN = 245673.
+ * Rozpoznajemy je też po fladze `options.isGTIN` i po nazwie — Allegro może
+ * dodać kolejne identyfikatory, a sztywna lista trzech id-ków by ich nie objęła.
+ */
+export const GTIN_PARAMETER_IDS = ["225693", "245669", "245673"];
+
+const GTIN_NAME_RE = /\b(ean|gtin|isbn|issn)\b/i;
+
+interface RawParameter {
+  id?: unknown;
+  name?: unknown;
+  values?: unknown;
+  valuesLabels?: unknown;
+  options?: { isGTIN?: unknown };
+}
+
+/** Czy ten parametr oferty/produktu niesie kod GTIN. */
+function isGtinParameter(param: RawParameter): boolean {
+  if (param?.options?.isGTIN === true) return true;
+  if (GTIN_PARAMETER_IDS.includes(String(param?.id ?? ""))) return true;
+  return GTIN_NAME_RE.test(String(param?.name ?? ""));
+}
+
+/** Pierwsza niepusta wartość parametru (`values` mają pierwszeństwo nad etykietami). */
+function firstParameterValue(param: RawParameter): string | null {
+  for (const key of ["values", "valuesLabels"] as const) {
+    const list = param?.[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const text = String(item ?? "").trim();
+      if (text) return text;
+    }
+  }
+  return null;
+}
+
+function findGtinInParameters(params: unknown): string | null {
+  if (!Array.isArray(params)) return null;
+  for (const param of params) {
+    const p = param as RawParameter;
+    if (isGtinParameter(p)) {
+      const value = firstParameterValue(p);
+      if (value) return value;
+    }
+  }
+  return null;
+}
+
+export interface EanCandidate {
+  raw: string;
+  source: EanSource;
+}
+
+/**
+ * Zbiera WSZYSTKIE możliwe źródła EAN-u z oferty, w kolejności zaufania.
+ *
+ * Czytamy wszystkie, a nie jedno, bo Allegro jest w trakcie migracji: stare pole
+ * `ean` jest już tylko do odczytu i ma zostać usunięte, a nowe oferty trzymają
+ * kod w parametrze. Wybranie jednego źródła „na wyczucie" oznaczałoby ciche
+ * pominięcie części ofert — a oferta bez rozpoznanego EAN-u jest dla dedupu
+ * niewidoczna (decyzja D-2 w docs/dedup/DECISIONS.md).
+ */
+export function collectEanCandidates(offer: unknown): EanCandidate[] {
+  const o = offer as {
+    parameters?: unknown;
+    ean?: unknown;
+    productSet?: unknown;
+  };
+  const candidates: EanCandidate[] = [];
+
+  const fromParameters = findGtinInParameters(o?.parameters);
+  if (fromParameters) candidates.push({ raw: fromParameters, source: "parameter" });
+
+  const legacy = String(o?.ean ?? "").trim();
+  if (legacy) candidates.push({ raw: legacy, source: "legacyField" });
+
+  if (Array.isArray(o?.productSet)) {
+    for (const entry of o.productSet) {
+      const product = (entry as { product?: unknown })?.product as
+        | { id?: unknown; idType?: unknown; parameters?: unknown }
+        | undefined;
+      if (!product) continue;
+
+      const fromProduct = findGtinInParameters(product.parameters);
+      if (fromProduct) {
+        candidates.push({ raw: fromProduct, source: "productParameter" });
+      }
+      // Gdy ofertę powiązano z produktem PO KODZIE GTIN, `product.id` JEST kodem.
+      if (String(product.idType ?? "").toUpperCase() === "GTIN") {
+        const id = String(product.id ?? "").trim();
+        if (id) candidates.push({ raw: id, source: "productId" });
+      }
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Zamienia surowy opis z Allegro w bezpieczną strukturę.
+ *
+ * Świadomie NIE używamy `parseDescription` z `lib/offer-description.ts` — ono
+ * ODMAWIA przy nieznanym typie elementu, co jest słuszne przy EDYCJI opisu, ale
+ * tutaj czytamy opis tylko po to, żeby poszukać w nim słowa „zestaw". Odmowa
+ * z powodu egzotycznego elementu pozbawiłaby nas sygnału ochronnego bez powodu.
+ */
+function toSafeDescription(raw: unknown): AllegroDescription | null {
+  const sections = (raw as { sections?: unknown })?.sections;
+  if (!Array.isArray(sections)) return null;
+  return {
+    sections: sections.map((section) => {
+      const rawItems = (section as { items?: unknown })?.items;
+      const items: DescriptionItem[] = [];
+      if (Array.isArray(rawItems)) {
+        for (const item of rawItems) {
+          const it = item as { type?: unknown; content?: unknown; url?: unknown };
+          const type = String(it?.type ?? "").toUpperCase();
+          if (type === "TEXT") {
+            items.push({ type: "TEXT", content: String(it?.content ?? "") });
+          } else if (type === "IMAGE") {
+            items.push({ type: "IMAGE", url: String(it?.url ?? "") });
+          }
+        }
+      }
+      return { items };
+    }),
+  };
+}
+
+function numberOrNull(value: unknown): number | null {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function stringOrNull(value: unknown): string | null {
+  const text = String(value ?? "").trim();
+  return text ? text : null;
+}
+
+/**
+ * Buduje wejście dla logiki wykrywania z surowej odpowiedzi
+ * `GET /sale/product-offers/{offerId}`.
+ *
+ * Wybieramy PIERWSZY kandydat, który wygląda na kod (same cyfry po odsianiu
+ * separatorów). Gdy żaden nie wygląda, zwracamy pierwszego jakiegokolwiek —
+ * dzięki temu raport pokaże, co dokładnie siedzi w ofercie i dlaczego zostało
+ * odrzucone, zamiast milczącego „brak EAN-u".
+ */
+export function offerToDedupInput(
+  raw: unknown,
+  opts: { includeDescription: boolean; fallbackId?: string },
+): DedupOfferInput {
+  const o = raw as {
+    id?: unknown;
+    name?: unknown;
+    publication?: { status?: unknown; startedAt?: unknown };
+    sellingMode?: { price?: { amount?: unknown; currency?: unknown } };
+    stock?: { available?: unknown; sold?: unknown };
+    stats?: { watchersCount?: unknown; visitsCount?: unknown };
+    external?: { id?: unknown };
+    images?: unknown;
+    primaryImage?: { url?: unknown };
+    description?: unknown;
+  };
+
+  const candidates = collectEanCandidates(raw);
+  const looksLikeCode = (value: string) => value.replace(/\D/g, "").length >= 8;
+  const chosen =
+    candidates.find((c) => looksLikeCode(c.raw)) ?? candidates[0] ?? null;
+
+  let descriptionText: string | null = null;
+  let eansInDescription: string[] = [];
+  if (opts.includeDescription) {
+    const description = toSafeDescription(o?.description);
+    descriptionText = descriptionToPlainText(description) || null;
+    if (descriptionText) {
+      const own = chosen ? chosen.raw.replace(/\D/g, "") : "";
+      // Własny EAN oferty często stoi w opisie („EAN: …") — nie jest sygnałem
+      // zestawu, więc go odliczamy. Bez tego każda oferta z EAN-em w opisie
+      // i jednym dodatkowym kodem wyglądałaby na komplet.
+      eansInDescription = findEansInText(descriptionText).filter((e) => e !== own);
+    }
+  }
+
+  const firstImage = Array.isArray(o?.images)
+    ? o.images
+        .map((img) =>
+          typeof img === "string"
+            ? img
+            : stringOrNull((img as { url?: unknown })?.url),
+        )
+        .find((url): url is string => Boolean(url)) ?? null
+    : null;
+
+  return {
+    id: String(o?.id ?? opts.fallbackId ?? ""),
+    name: String(o?.name ?? ""),
+    status: stringOrNull(o?.publication?.status) ?? undefined,
+    rawEan: chosen?.raw ?? null,
+    eanSource: chosen?.source ?? "none",
+    price: numberOrNull(o?.sellingMode?.price?.amount),
+    currency: stringOrNull(o?.sellingMode?.price?.currency) ?? undefined,
+    stockAvailable: numberOrNull(o?.stock?.available),
+    sold30d: numberOrNull(o?.stock?.sold),
+    startedAt: stringOrNull(o?.publication?.startedAt),
+    watchersCount: numberOrNull(o?.stats?.watchersCount),
+    visitsCount: numberOrNull(o?.stats?.visitsCount),
+    externalId: stringOrNull(o?.external?.id),
+    thumbnail: firstImage ?? stringOrNull(o?.primaryImage?.url),
+    descriptionText,
+    eansInDescription,
+  };
+}
+
+export interface DedupFetchResult {
+  offers: DedupOfferInput[];
+  errors: PublicationErrorItem[];
+}
+
+/**
+ * Pobiera dane ofert (z EAN-em) dla podanych ID. Operacja WYŁĄCZNIE CZYTAJĄCA —
+ * żadnego PATCH-a, żadnej zmiany w Allegro.
+ *
+ * Błąd jednej oferty nie przerywa całości: ląduje w `errors`, a reszta leci
+ * dalej (worker sam łapie wyjątki — wymaga tego `runWithConcurrency`).
+ */
+export async function fetchDedupOffers(opts: {
+  accountId: string;
+  offerIds: string[];
+  includeDescription?: boolean;
+  concurrency?: number;
+}): Promise<DedupFetchResult> {
+  const ids = Array.from(
+    new Set(opts.offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s))),
+  );
+  const includeDescription = opts.includeDescription !== false;
+  const errors: PublicationErrorItem[] = [];
+
+  const results = await runWithConcurrency(
+    ids,
+    opts.concurrency ?? DEDUP_FETCH_CONCURRENCY,
+    async (offerId): Promise<DedupOfferInput | null> => {
+      try {
+        const res = await allegroFetchForAccount(
+          opts.accountId,
+          `/sale/product-offers/${encodeURIComponent(offerId)}`,
+          { method: "GET" },
+        );
+        if (!res.ok) {
+          errors.push({ offerId, message: await readAllegroError(res) });
+          return null;
+        }
+        return offerToDedupInput(await res.json(), {
+          includeDescription,
+          fallbackId: offerId,
+        });
+      } catch (err) {
+        errors.push({
+          offerId,
+          message: err instanceof Error ? err.message : "Nieoczekiwany błąd pobierania oferty.",
+        });
+        return null;
+      }
+    },
+  );
+
+  return {
+    offers: results.filter((o): o is DedupOfferInput => o !== null),
+    errors,
+  };
+}

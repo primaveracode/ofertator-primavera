@@ -1,0 +1,1464 @@
+"use client";
+
+import * as React from "react";
+import { toast } from "sonner";
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  Info,
+  Loader2,
+  PowerOff,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Upload,
+  X,
+  XCircle,
+} from "lucide-react";
+
+import { useSettings } from "@/components/settings-provider";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  appendIds,
+  extractIdsFromFile,
+  extractIdsFromPastedText,
+  plOffers,
+  uniqueNonEmptyLines,
+} from "@/lib/parse-offer-ids";
+import {
+  buildDedupReport,
+  DEFAULT_DEDUP_CONFIG,
+  DUPLICATE_SORT_ORDERS,
+  sortDuplicateGroups,
+  type DedupConfig,
+  type DuplicateSortOrder,
+} from "@/lib/dedup-detect";
+import {
+  exportDuplicatesToCsv,
+  exportDuplicatesToXlsx,
+} from "@/lib/export-duplicates";
+import type {
+  DedupAuditEntry,
+  DedupEndResponse,
+  DedupOfferInput,
+  DedupOffersResponse,
+  DuplicateGroup,
+  DuplicateOffer,
+  ListOffersResponse,
+  OfferListItem,
+  PublicationErrorItem,
+  PublicationResult,
+} from "@/types";
+
+/** Ile ID leci w jednym żądaniu — musi zgadzać się z limitem trasy API. */
+const FETCH_BATCH = 200;
+/** Limit bezpieczeństwa wygaszeń na jedno uruchomienie (serwer wymusza to samo). */
+const MAX_PER_RUN = 20;
+const PICKER_PAGE = 100;
+
+/** Polska odmiana „grupa": 1 grupa / 2 grupy / 5 grup. */
+function plGroups(n: number): string {
+  if (n === 1) return "grupa";
+  const d = n % 10;
+  const h = n % 100;
+  if (d >= 2 && d <= 4 && !(h >= 12 && h <= 14)) return "grupy";
+  return "grup";
+}
+
+function fmtPrice(o: DuplicateOffer): string {
+  if (o.price == null) return "—";
+  return `${o.price.toFixed(2)} ${o.currency ?? "PLN"}`;
+}
+
+function fmtDate(iso?: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("pl-PL");
+}
+
+function statusBadge(status?: string) {
+  const s = (status ?? "").toUpperCase();
+  if (s === "ACTIVE") return <Badge variant="success">Aktywna</Badge>;
+  if (s === "ENDED") return <Badge variant="secondary">Zakończona</Badge>;
+  if (s === "INACTIVE") return <Badge variant="warning">Szkic</Badge>;
+  if (s === "ACTIVATING") return <Badge>Aktywuje się</Badge>;
+  return <Badge variant="secondary">{status || "—"}</Badge>;
+}
+
+export function OfferDuplicates() {
+  const { allegro, selectAccount } = useSettings();
+  const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
+  const activeId = allegro?.activeId ?? null;
+
+  const [text, setText] = React.useState("");
+  const [scanning, setScanning] = React.useState(false);
+  const [progress, setProgress] = React.useState({ done: 0, total: 0 });
+  const [offers, setOffers] = React.useState<DedupOfferInput[]>([]);
+  const [fetchErrors, setFetchErrors] = React.useState<PublicationErrorItem[]>([]);
+  const [selected, setSelected] = React.useState<Set<string>>(new Set());
+  const abortRef = React.useRef<AbortController | null>(null);
+  const fileRef = React.useRef<HTMLInputElement>(null);
+
+  // Ustawienia wykrywania — zmiana przelicza raport BEZ ponownego pobierania
+  // danych z Allegro (logika jest czysta i działa w przeglądarce).
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [threshold, setThreshold] = React.useState(
+    DEFAULT_DEDUP_CONFIG.titleSimilarityThreshold,
+  );
+  const [priceRatio, setPriceRatio] = React.useState(
+    DEFAULT_DEDUP_CONFIG.priceOutlierRatio,
+  );
+  const [scanDescription, setScanDescription] = React.useState(true);
+  const [extraSetWords, setExtraSetWords] = React.useState("");
+
+  // Wygaszanie
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [allowSetRemoval, setAllowSetRemoval] = React.useState(false);
+  const [applying, setApplying] = React.useState(false);
+  const [applyResult, setApplyResult] = React.useState<DedupEndResponse | null>(null);
+  const [restoring, setRestoring] = React.useState(false);
+
+  // Lista wyjątków i dziennik
+  const [allowlistOpen, setAllowlistOpen] = React.useState(false);
+  const [allowlistOfferIds, setAllowlistOfferIds] = React.useState("");
+  const [allowlistEans, setAllowlistEans] = React.useState("");
+  const [allowlistSaving, setAllowlistSaving] = React.useState(false);
+  const [auditOpen, setAuditOpen] = React.useState(false);
+  const [audit, setAudit] = React.useState<DedupAuditEntry[]>([]);
+
+  // Modal „Wybierz z listy"
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [pickerLoading, setPickerLoading] = React.useState(false);
+  const [pickerOffers, setPickerOffers] = React.useState<OfferListItem[]>([]);
+  const [pickerTotal, setPickerTotal] = React.useState(0);
+  const [pickerOffset, setPickerOffset] = React.useState(0);
+  const [phrase, setPhrase] = React.useState("");
+  const [picked, setPicked] = React.useState<Set<string>>(new Set());
+
+  const lines = React.useMemo(() => uniqueNonEmptyLines(text), [text]);
+  const validIds = React.useMemo(
+    () => lines.filter((l) => /^\d+$/.test(l)),
+    [lines],
+  );
+
+  const config: DedupConfig = React.useMemo(() => {
+    const extra = extraSetWords
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      titleSimilarityThreshold: threshold,
+      priceOutlierRatio: priceRatio,
+      set: {
+        ...DEFAULT_DEDUP_CONFIG.set,
+        setWords: [...DEFAULT_DEDUP_CONFIG.set.setWords, ...extra],
+        scanDescription,
+      },
+    };
+  }, [threshold, priceRatio, scanDescription, extraSetWords]);
+
+  const report = React.useMemo(
+    () => buildDedupReport(offers, config),
+    [offers, config],
+  );
+
+  // Sortowanie jest oddzielone od wykrywania: zmiana kolejności nie przelicza
+  // raportu, więc przestawianie listy jest natychmiastowe nawet przy setkach grup.
+  const [sortOrder, setSortOrder] = React.useState<DuplicateSortOrder>("cleanFirst");
+  const sortedGroups = React.useMemo(
+    () => sortDuplicateGroups(report.groups, sortOrder),
+    [report.groups, sortOrder],
+  );
+
+  const cleanCount = React.useMemo(
+    () => report.groups.filter((g) => g.status === "DUPLIKAT").length,
+    [report.groups],
+  );
+  const verifyCount = report.groups.length - cleanCount;
+
+  const selectedOffers = React.useMemo(() => {
+    const map = new Map<string, DuplicateOffer>();
+    for (const g of report.groups) {
+      for (const o of g.offers) if (selected.has(o.offerId)) map.set(o.offerId, o);
+    }
+    return Array.from(map.values());
+  }, [report, selected]);
+
+  const selectedSets = selectedOffers.filter((o) => o.kind === "ZESTAW");
+  const overLimit = selectedOffers.length > MAX_PER_RUN;
+
+  // --- Pobieranie ID ---------------------------------------------------------
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const ids = await extractIdsFromFile(file);
+      if (ids.length === 0) {
+        toast.warning("Nie znaleziono ID ofert w pliku.");
+        return;
+      }
+      setText((prev) => appendIds(prev, ids));
+      toast.success(`Dodano ${ids.length} ${plOffers(ids.length)} z pliku.`);
+    } catch {
+      toast.error("Nie udało się odczytać pliku.");
+    }
+  };
+
+  /** Wklejanie kolumny z Excela — wspólna logika z pozostałymi zakładkami. */
+  const handlePasteIds = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const raw = e.clipboardData.getData("text/plain");
+    if (!raw) return;
+    const { ids, skipped, scientific } = extractIdsFromPastedText(raw);
+    if (ids.length === 0 && scientific === 0) return;
+
+    e.preventDefault();
+    if (ids.length > 0) {
+      setText((prev) => appendIds(prev, ids));
+      toast.success(
+        `Wklejono ${ids.length} ${plOffers(ids.length)}` +
+          (skipped > 0 ? ` (pominięto ${skipped} pól bez ID).` : "."),
+      );
+    }
+    if (scientific > 0) {
+      toast.warning(
+        `${scientific} ${scientific === 1 ? "numer przyszedł" : "numerów przyszło"} w skróconym zapisie Excela (np. 1,23457E+10) — takiego ID nie da się odtworzyć. W Excelu ustaw kolumnie format TEKSTOWY i skopiuj ponownie.`,
+      );
+    }
+  };
+
+  const loadAllActiveIds = async (signal: AbortSignal): Promise<string[]> => {
+    if (!activeId) return [];
+    const ids: string[] = [];
+    let off = 0;
+    for (let page = 0; page < 100; page++) {
+      const params = new URLSearchParams({
+        accountId: activeId,
+        limit: "1000",
+        offset: String(off),
+        status: "ACTIVE",
+      });
+      const res = await fetch(`/api/allegro/offers?${params.toString()}`, { signal });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "Błąd pobierania ofert.");
+      const r = data as ListOffersResponse;
+      ids.push(...r.offers.map((o) => o.id).filter(Boolean));
+      off += r.offers.length;
+      if (r.offers.length === 0 || off >= r.totalCount) break;
+    }
+    return ids;
+  };
+
+  // --- Skanowanie -----------------------------------------------------------
+
+  /**
+   * Pobiera dane ofert porcjami. EAN wymaga jednego żądania NA OFERTĘ (lista
+   * ofert Allegro go nie zawiera), więc dzielimy pracę na porcje i pokazujemy
+   * postęp — inaczej skan całego konta rozbiłby się o limit czasu trasy.
+   */
+  const runScan = async (ids: string[]) => {
+    if (!allegro?.connected || !activeId) {
+      toast.error("Wybierz połączone konto Allegro.");
+      return;
+    }
+    if (ids.length === 0) {
+      toast.error("Brak prawidłowych ID ofert (każde ID to same cyfry, jedno w linii).");
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setScanning(true);
+    setOffers([]);
+    setFetchErrors([]);
+    setSelected(new Set());
+    setApplyResult(null);
+    setProgress({ done: 0, total: ids.length });
+
+    const collected: DedupOfferInput[] = [];
+    const errors: PublicationErrorItem[] = [];
+    try {
+      for (let i = 0; i < ids.length; i += FETCH_BATCH) {
+        const batch = ids.slice(i, i + FETCH_BATCH);
+        const res = await fetch("/api/dedup/offers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            accountId: activeId,
+            offerIds: batch,
+            includeDescription: scanDescription,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || "Błąd pobierania danych ofert.");
+        const r = data as DedupOffersResponse;
+        collected.push(...r.offers);
+        errors.push(...r.errors);
+        setOffers([...collected]);
+        setFetchErrors([...errors]);
+        setProgress({ done: Math.min(i + batch.length, ids.length), total: ids.length });
+      }
+      toast.success(
+        `Sprawdzono ${collected.length} ${plOffers(collected.length)}.` +
+          (errors.length > 0 ? ` Nie udało się pobrać ${errors.length}.` : ""),
+      );
+    } catch (err) {
+      if ((err as Error)?.name === "AbortError") {
+        toast.info("Przerwano. Pokazuję to, co udało się pobrać.");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Błąd skanowania.");
+      }
+    } finally {
+      setScanning(false);
+      abortRef.current = null;
+    }
+  };
+
+  const handleScanWholeAccount = async () => {
+    if (!allegro?.connected || !activeId) {
+      toast.error("Wybierz połączone konto Allegro.");
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      toast.info("Pobieram listę aktywnych ofert z konta…");
+      const ids = await loadAllActiveIds(controller.signal);
+      if (ids.length === 0) {
+        toast.warning("Konto nie ma aktywnych ofert.");
+        return;
+      }
+      setText(ids.join("\n"));
+      await runScan(ids);
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        toast.error(
+          err instanceof Error ? err.message : "Nie udało się pobrać ofert z konta.",
+        );
+      }
+    }
+  };
+
+  const stopScan = () => abortRef.current?.abort();
+
+  // --- Zaznaczanie ----------------------------------------------------------
+
+  const toggleOffer = (offerId: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(offerId)) n.delete(offerId);
+      else n.add(offerId);
+      return n;
+    });
+
+  const clearSelection = () => setSelected(new Set());
+
+  // --- Wygaszanie -----------------------------------------------------------
+
+  const callEnd = async (dryRun: boolean) => {
+    if (!activeId || selectedOffers.length === 0) return;
+    setApplying(true);
+    setApplyResult(null);
+    try {
+      const res = await fetch("/api/dedup/end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: activeId,
+          offerIds: selectedOffers.map((o) => o.offerId),
+          dryRun,
+          // Tryb próbny NIE podnosi tej flagi na siłę. Ma pokazać dokładnie to,
+          // co się stanie przy zatwierdzeniu — a domyślnie zestawy są pomijane.
+          // Podanie tu `true` zawyżałoby wynik: dry-run obiecywałby zakończenie
+          // ofert, których realny przebieg by nie ruszył.
+          allowSetRemoval,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.error || "Nie udało się wykonać operacji.");
+        return;
+      }
+      const r = data as DedupEndResponse;
+      setApplyResult(r);
+      if (dryRun) {
+        toast.info(r.message || "Tryb próbny zakończony — nic nie wysłano.");
+      } else {
+        if (r.ended > 0) {
+          toast.success(`Zakończono ${r.ended} ${plOffers(r.ended)}.`);
+          // Wygaszone oferty przestają być kandydatami — usuwamy je z raportu,
+          // żeby lista pokazywała stan faktyczny bez ponownego skanowania.
+          const endedIds = new Set(
+            r.results.filter((x) => x.status === "ok").map((x) => x.offerId),
+          );
+          setOffers((prev) => prev.filter((o) => !endedIds.has(o.id)));
+          setSelected(new Set());
+        } else {
+          toast.warning(r.message || "Nic nie zostało wygaszone.");
+        }
+      }
+    } catch {
+      toast.error("Błąd połączenia. Spróbuj ponownie.");
+    } finally {
+      setApplying(false);
+      setConfirmOpen(false);
+    }
+  };
+
+  /** Przywrócenie wygaszonych ofert — istniejąca trasa publikacji (ACTIVATE). */
+  const restoreEnded = async () => {
+    const ids = (applyResult?.results ?? [])
+      .filter((r) => r.status === "ok")
+      .map((r) => r.offerId);
+    if (ids.length === 0 || !activeId) return;
+    setRestoring(true);
+    try {
+      const res = await fetch("/api/allegro/publication", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: activeId, offerIds: ids, action: "ACTIVATE" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.error || "Nie udało się przywrócić ofert.");
+        return;
+      }
+      const r = data as PublicationResult;
+      if (r.ok) toast.success(`Przywrócono ${r.success} ${plOffers(r.success)}.`);
+      else toast.warning(r.message || "Przywracanie zakończone z problemami.");
+    } catch {
+      toast.error("Błąd połączenia. Spróbuj ponownie.");
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  // --- Lista wyjątków i dziennik -------------------------------------------
+
+  const openAllowlist = async () => {
+    setAllowlistOpen(true);
+    try {
+      const res = await fetch("/api/dedup/allowlist");
+      const data = await res.json();
+      if (res.ok) {
+        setAllowlistOfferIds((data?.offerIds ?? []).join("\n"));
+        setAllowlistEans((data?.eans ?? []).join("\n"));
+      }
+    } catch {
+      toast.error("Nie udało się odczytać listy wyjątków.");
+    }
+  };
+
+  const saveAllowlist = async () => {
+    setAllowlistSaving(true);
+    try {
+      const res = await fetch("/api/dedup/allowlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offerIds: uniqueNonEmptyLines(allowlistOfferIds),
+          eans: uniqueNonEmptyLines(allowlistEans),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.error || "Nie udało się zapisać listy wyjątków.");
+        return;
+      }
+      toast.success("Lista wyjątków zapisana.");
+      setAllowlistOpen(false);
+    } catch {
+      toast.error("Błąd połączenia. Spróbuj ponownie.");
+    } finally {
+      setAllowlistSaving(false);
+    }
+  };
+
+  const openAudit = async () => {
+    setAuditOpen(true);
+    try {
+      const params = activeId ? `?accountId=${encodeURIComponent(activeId)}` : "";
+      const res = await fetch(`/api/dedup/audit${params}`);
+      const data = await res.json();
+      if (res.ok) setAudit(data?.entries ?? []);
+    } catch {
+      toast.error("Nie udało się odczytać dziennika.");
+    }
+  };
+
+  // --- Modal „Wybierz z listy" ---------------------------------------------
+
+  const loadPicker = React.useCallback(
+    async (newOffset: number) => {
+      if (!activeId) return;
+      setPickerLoading(true);
+      try {
+        const params = new URLSearchParams({
+          accountId: activeId,
+          limit: String(PICKER_PAGE),
+          offset: String(newOffset),
+          status: "ACTIVE",
+        });
+        if (phrase.trim()) params.set("phrase", phrase.trim());
+        const res = await fetch(`/api/allegro/offers?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok) {
+          toast.error(data?.error || "Nie udało się pobrać ofert.");
+          return;
+        }
+        const r = data as ListOffersResponse;
+        setPickerOffers(r.offers);
+        setPickerTotal(r.totalCount);
+        setPickerOffset(newOffset);
+      } catch {
+        toast.error("Błąd pobierania ofert.");
+      } finally {
+        setPickerLoading(false);
+      }
+    },
+    [activeId, phrase],
+  );
+
+  const openPicker = () => {
+    setPicked(new Set());
+    setPickerOpen(true);
+    void loadPicker(0);
+  };
+
+  // --- Allegro niepodłączone -----------------------------------------------
+  if (!allegro?.configured) {
+    return (
+      <Card className="border-dashed">
+        <CardContent className="flex items-start gap-3 py-4 text-sm">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+          <p className="text-muted-foreground">
+            Wykrywanie duplikatów wymaga połączenia z Allegro. Skonfiguruj
+            integrację i zaloguj konto (szczegóły w README / ⚙️ Ustawienia).
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const hasScanned = offers.length > 0 || fetchErrors.length > 0;
+
+  return (
+    <div className="space-y-6">
+      {/* ---------------- Wejście ---------------- */}
+      <Card>
+        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="text-lg">Duplikaty ofert</CardTitle>
+            <CardDescription>
+              Znajduje oferty o tym samym numerze EAN, żeby dało się je porównać
+              i ręcznie zakończyć te zbędne. Nic nie jest zaznaczane ani
+              wygaszane automatycznie.
+            </CardDescription>
+          </div>
+          <div className="w-56 shrink-0">
+            <Select
+              value={activeId ?? undefined}
+              onValueChange={(id) => void selectAccount(id)}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Wybierz konto" />
+              </SelectTrigger>
+              <SelectContent>
+                {accounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <div className="rounded-lg border border-dashed bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+            <Info className="mr-1.5 inline h-3.5 w-3.5" />
+            EAN-u nie ma na liście ofert Allegro, więc trzeba pobrać{" "}
+            <strong className="text-foreground">każdą ofertę osobno</strong>. Skan
+            całego konta z ~2000 ofertami to kilka minut — możesz go przerwać, a
+            wynik policzy się z tego, co już pobrano.{" "}
+            <strong className="text-foreground">Nie kosztuje nic</strong> (API
+            Allegro jest darmowe, model AI nie jest tu używany).
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" onClick={openPicker} disabled={scanning}>
+              <Search className="mr-1.5 h-4 w-4" />
+              Wybierz z listy
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => fileRef.current?.click()}
+              disabled={scanning}
+            >
+              <Upload className="mr-1.5 h-4 w-4" />
+              Importuj z pliku
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setText("");
+                setOffers([]);
+                setFetchErrors([]);
+                setSelected(new Set());
+                setApplyResult(null);
+              }}
+              disabled={scanning}
+            >
+              Wyczyść
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,.xlsx,.xls,.txt"
+              className="hidden"
+              onChange={handleFile}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="dup-ids">ID ofert do sprawdzenia (jedno na linię):</Label>
+          </div>
+          <Textarea
+            id="dup-ids"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={handlePasteIds}
+            placeholder="Wklej kolumnę z Excela albo wpisz ID, każde w nowej linii — albo użyj przycisku »Skanuj całe konto«."
+            className="min-h-[160px] font-mono text-sm"
+            disabled={scanning}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">
+              💡 Wklej wprost kolumnę z Excela (Ctrl+V). Pliki: .csv, .xlsx, .xls, .txt
+            </span>
+            <span className="font-medium">
+              {validIds.length} {plOffers(validIds.length)}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <Button
+              disabled={scanning || validIds.length === 0}
+              onClick={() => void runScan(validIds)}
+            >
+              {scanning ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Copy className="mr-1.5 h-4 w-4" />
+              )}
+              Szukaj duplikatów w podanych ID
+            </Button>
+            <Button
+              variant="outline"
+              disabled={scanning}
+              onClick={() => void handleScanWholeAccount()}
+            >
+              <Search className="mr-1.5 h-4 w-4" />
+              Skanuj całe konto (aktywne oferty)
+            </Button>
+            {scanning && (
+              <Button variant="destructive" onClick={stopScan}>
+                <X className="mr-1.5 h-4 w-4" />
+                Przerwij
+              </Button>
+            )}
+            <Button variant="ghost" onClick={() => setSettingsOpen((v) => !v)}>
+              <SlidersHorizontal className="mr-1.5 h-4 w-4" />
+              Ustawienia wykrywania
+            </Button>
+          </div>
+
+          {scanning && (
+            <div className="space-y-1">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full bg-primary transition-all"
+                  style={{
+                    width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+              <p className="text-center text-xs text-muted-foreground">
+                Pobrano {progress.done} z {progress.total} {plOffers(progress.total)}…
+              </p>
+            </div>
+          )}
+
+          {settingsOpen && (
+            <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
+              <p className="text-xs text-muted-foreground">
+                Zmiana ustawień przelicza raport od razu — bez ponownego
+                pobierania danych z Allegro.
+              </p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dup-threshold">
+                    Próg podobieństwa tytułów: {Math.round(threshold * 100)}%
+                  </Label>
+                  <Input
+                    id="dup-threshold"
+                    type="range"
+                    min={50}
+                    max={100}
+                    step={1}
+                    value={Math.round(threshold * 100)}
+                    onChange={(e) => setThreshold(Number(e.target.value) / 100)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Poniżej progu grupa dostaje „do weryfikacji" — ten sam EAN przy
+                    różnych tytułach może oznaczać różne produkty.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dup-price">
+                    Cena odstająca: powyżej {priceRatio.toFixed(1)}× najtańszej w grupie
+                  </Label>
+                  <Input
+                    id="dup-price"
+                    type="range"
+                    min={11}
+                    max={40}
+                    step={1}
+                    value={Math.round(priceRatio * 10)}
+                    onChange={(e) => setPriceRatio(Number(e.target.value) / 10)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Wyraźnie wyższa cena bywa oznaką zestawu lub większego opakowania.
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox
+                  checked={scanDescription}
+                  onCheckedChange={(v) => setScanDescription(v === true)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Szukaj sygnałów zestawu także w <strong>opisach</strong> ofert
+                  <span className="block text-xs text-muted-foreground">
+                    Wyłapuje komplety, których nie widać w tytule. Zmiana wymaga
+                    ponownego skanowania (opis pobieramy razem z ofertą).
+                  </span>
+                </span>
+              </label>
+              <div className="space-y-1.5">
+                <Label htmlFor="dup-words">
+                  Dodatkowe słowa oznaczające zestaw (po przecinku lub w nowych liniach)
+                </Label>
+                <Textarea
+                  id="dup-words"
+                  value={extraSetWords}
+                  onChange={(e) => setExtraSetWords(e.target.value)}
+                  placeholder="kufer, walizka, torba prezentowa"
+                  className="min-h-[60px] text-sm"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Gwiazdka na końcu = rdzeń, np. <code>kufer*</code> złapie też
+                  „kufrze". Bez gwiazdki dopasowanie musi być dokładne.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-center gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={() => void openAllowlist()}>
+              <ShieldCheck className="mr-1.5 h-4 w-4" />
+              Lista wyjątków
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void openAudit()}>
+              <Info className="mr-1.5 h-4 w-4" />
+              Dziennik decyzji
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* ---------------- Podsumowanie ---------------- */}
+      {hasScanned && !scanning && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Podsumowanie</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              <Stat label="Sprawdzone oferty" value={report.totalOffers} />
+              <Stat label="Z poprawnym EAN" value={report.withValidEan} />
+              <Stat
+                label="Czyste duplikaty"
+                value={cleanCount}
+                accent={cleanCount > 0}
+              />
+              <Stat label="Do weryfikacji" value={verifyCount} />
+              <Stat label="Ofert w grupach" value={report.duplicateOffers} />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              <strong className="text-foreground">Czyste duplikaty</strong> to grupy
+              bez żadnych zastrzeżeń: zgodne tytuły, żadnej oferty-zestawu, żadnej
+              odstającej ceny. Domyślnie są na górze listy.
+            </p>
+
+            {(report.withoutEan > 0 || report.withInvalidEan > 0) && (
+              <p className="text-xs text-muted-foreground">
+                Pominięto: <strong>{report.withoutEan}</strong> bez EAN-u,{" "}
+                <strong>{report.withInvalidEan}</strong> z niepoprawnym EAN-em
+                (zła długość lub cyfra kontrolna). Oferty bez poprawnego kodu
+                nigdy nie są grupowane.
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              <span className="text-muted-foreground">Źródło EAN-u:</span>
+              {Object.entries(report.eanSources)
+                .filter(([, n]) => n > 0)
+                .map(([src, n]) => (
+                  <Badge key={src} variant="outline">
+                    {src}: {n}
+                  </Badge>
+                ))}
+            </div>
+
+            {fetchErrors.length > 0 && (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="mb-1 font-medium text-destructive">
+                  Nie udało się pobrać {fetchErrors.length}{" "}
+                  {plOffers(fetchErrors.length)}:
+                </p>
+                <ul className="max-h-32 space-y-0.5 overflow-y-auto font-mono">
+                  {fetchErrors.slice(0, 30).map((e, i) => (
+                    <li key={`${e.offerId}-${i}`}>
+                      {e.offerId}: {e.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {report.groups.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => exportDuplicatesToCsv(report.groups)}
+                >
+                  <Download className="mr-1.5 h-4 w-4" />
+                  Eksport CSV
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void exportDuplicatesToXlsx(report.groups)}
+                >
+                  <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+                  Eksport XLSX
+                </Button>
+              </div>
+            )}
+
+            {report.groups.length === 0 && report.withValidEan > 0 && (
+              <p className="flex items-center gap-2 text-sm text-success">
+                <CheckCircle2 className="h-4 w-4" />
+                Nie znaleziono ofert dzielących EAN — brak duplikatów.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ---------------- Pasek sortowania ---------------- */}
+      {report.groups.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2">
+          <p className="text-sm">
+            <strong>{report.groups.length}</strong> {plGroups(report.groups.length)}{" "}
+            <span className="text-muted-foreground">
+              · czyste: {cleanCount} · do weryfikacji: {verifyCount}
+            </span>
+          </p>
+          <div className="flex items-center gap-2">
+            <Label htmlFor="dup-sort" className="whitespace-nowrap text-xs text-muted-foreground">
+              Sortuj
+            </Label>
+            <Select
+              value={sortOrder}
+              onValueChange={(v) => setSortOrder(v as DuplicateSortOrder)}
+            >
+              <SelectTrigger id="dup-sort" className="w-60">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DUPLICATE_SORT_ORDERS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- Grupy ---------------- */}
+      {sortedGroups.map((group) => (
+        <GroupCard
+          key={group.key}
+          group={group}
+          selected={selected}
+          onToggle={toggleOffer}
+        />
+      ))}
+
+      {/* ---------------- Pasek akcji ---------------- */}
+      {selectedOffers.length > 0 && (
+        <Card className="sticky bottom-4 border-primary/40 shadow-lift">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <div className="space-y-1 text-sm">
+              <p className="font-medium">
+                Zaznaczono {selectedOffers.length} {plOffers(selectedOffers.length)}{" "}
+                do zakończenia
+              </p>
+              {selectedSets.length > 0 && (
+                <p className="flex items-center gap-1.5 text-xs text-warning">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Wśród nich {selectedSets.length}{" "}
+                  {selectedSets.length === 1 ? "oferta-zestaw" : "ofert-zestawów"} —
+                  wymaga osobnego potwierdzenia.
+                </p>
+              )}
+              {overLimit && (
+                <p className="flex items-center gap-1.5 text-xs text-destructive">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Limit bezpieczeństwa to {MAX_PER_RUN} ofert na jedno
+                  uruchomienie — odznacz {selectedOffers.length - MAX_PER_RUN}.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" onClick={clearSelection} disabled={applying}>
+                Odznacz wszystko
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => void callEnd(true)}
+                disabled={applying || overLimit}
+              >
+                {applying ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Info className="mr-1.5 h-4 w-4" />
+                )}
+                Tryb próbny
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  setAllowSetRemoval(false);
+                  setConfirmOpen(true);
+                }}
+                disabled={applying || overLimit}
+              >
+                <PowerOff className="mr-1.5 h-4 w-4" />
+                Zakończ zaznaczone
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ---------------- Wynik operacji ---------------- */}
+      {applyResult && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              {applyResult.dryRun ? "Tryb próbny — co by się stało" : "Wynik"}
+            </CardTitle>
+            <CardDescription>{applyResult.message}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {applyResult.results.map((r) => (
+              <div
+                key={r.offerId}
+                className="flex items-start gap-2 rounded-lg border p-2.5"
+              >
+                {r.status === "ok" && (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                )}
+                {r.status === "dry-run" && (
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                )}
+                {r.status === "skipped" && (
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                )}
+                {(r.status === "error" || r.status === "pending") && (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono text-xs">{r.offerId}</p>
+                  {r.name && <p className="truncate text-sm">{r.name}</p>}
+                  <p className="text-xs text-muted-foreground">{r.message}</p>
+                </div>
+              </div>
+            ))}
+            {!applyResult.dryRun && applyResult.ended > 0 && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-3">
+                <p className="flex-1 text-xs text-muted-foreground">
+                  Zakończenie jest <strong>odwracalne</strong>. Jeśli coś poszło
+                  nie tak, przywróć oferty jednym kliknięciem.
+                </p>
+                <Button
+                  variant="success"
+                  size="sm"
+                  onClick={() => void restoreEnded()}
+                  disabled={restoring}
+                >
+                  {restoring ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <RotateCcw className="mr-1.5 h-4 w-4" />
+                  )}
+                  Przywróć zakończone ({applyResult.ended})
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ---------------- Dialog potwierdzenia ---------------- */}
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              Zakończyć {selectedOffers.length} {plOffers(selectedOffers.length)}?
+            </DialogTitle>
+            <DialogDescription>
+              Oferty zostaną <strong>zakończone (END)</strong> na koncie Allegro.
+              Operacja jest odwracalna — ofertę można przywrócić. Allegro nie
+              pozwala trwale usunąć wystawionej oferty przez API.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="max-h-56 space-y-1.5 overflow-y-auto text-sm">
+            {selectedOffers.map((o) => (
+              <div key={o.offerId} className="rounded border p-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs">{o.offerId}</span>
+                  {o.kind === "ZESTAW" && (
+                    <Badge variant="warning">ZESTAW</Badge>
+                  )}
+                </div>
+                <p className="truncate text-xs">{o.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  EAN {o.ean} · {fmtPrice(o)}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {selectedSets.length > 0 && (
+            <label className="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm">
+              <Checkbox
+                checked={allowSetRemoval}
+                onCheckedChange={(v) => setAllowSetRemoval(v === true)}
+                className="mt-0.5"
+              />
+              <span>
+                Wśród zaznaczonych {selectedSets.length === 1 ? "jest" : "są"}{" "}
+                {selectedSets.length}{" "}
+                {selectedSets.length === 1 ? "oferta" : "oferty"} rozpoznana jako{" "}
+                <strong>zestaw/komplet</strong>. Potwierdzam świadomie, że mimo to
+                ma zostać zakończona.
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Bez tego potwierdzenia serwer pominie te oferty — zestaw dzieli
+                  EAN z pojedynczym produktem, więc łatwo skasować go przez pomyłkę.
+                </span>
+              </span>
+            </label>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void callEnd(false)}
+              disabled={
+                applying || (selectedSets.length > 0 && !allowSetRemoval)
+              }
+            >
+              {applying ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <PowerOff className="mr-1.5 h-4 w-4" />
+              )}
+              Tak, zakończ
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ---------------- Lista wyjątków ---------------- */}
+      <Dialog open={allowlistOpen} onOpenChange={setAllowlistOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Lista wyjątków</DialogTitle>
+            <DialogDescription>
+              Oferty i EAN-y, których <strong>nigdy</strong> nie wolno zakończyć.
+              Sprawdzane po stronie serwera — nawet gdy zostaną zaznaczone w UI.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="al-offers">ID ofert (jedno na linię)</Label>
+              <Textarea
+                id="al-offers"
+                value={allowlistOfferIds}
+                onChange={(e) => setAllowlistOfferIds(e.target.value)}
+                className="min-h-[100px] font-mono text-sm"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="al-eans">EAN-y (jeden na linię)</Label>
+              <Textarea
+                id="al-eans"
+                value={allowlistEans}
+                onChange={(e) => setAllowlistEans(e.target.value)}
+                className="min-h-[100px] font-mono text-sm"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAllowlistOpen(false)}>
+              Anuluj
+            </Button>
+            <Button onClick={() => void saveAllowlist()} disabled={allowlistSaving}>
+              {allowlistSaving && (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              )}
+              Zapisz
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ---------------- Dziennik decyzji ---------------- */}
+      <Dialog open={auditOpen} onOpenChange={setAuditOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Dziennik decyzji</DialogTitle>
+            <DialogDescription>
+              Każda decyzja o duplikacie — co, kiedy, dlaczego i z jakim wynikiem.
+              Najnowsze na górze.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[60vh] space-y-2 overflow-y-auto text-sm">
+            {audit.length === 0 && (
+              <p className="text-muted-foreground">Dziennik jest pusty.</p>
+            )}
+            {audit.map((e, i) => (
+              <div key={`${e.offerId}-${e.timestamp}-${i}`} className="rounded border p-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs">{e.offerId}</span>
+                  <Badge
+                    variant={
+                      e.decision === "END"
+                        ? "destructive"
+                        : e.decision === "SKIPPED"
+                          ? "warning"
+                          : "secondary"
+                    }
+                  >
+                    {e.decision}
+                  </Badge>
+                  {e.kind === "ZESTAW" && <Badge variant="warning">ZESTAW</Badge>}
+                  <span className="text-xs text-muted-foreground">
+                    {new Date(e.timestamp).toLocaleString("pl-PL")}
+                  </span>
+                  {e.ean && (
+                    <span className="font-mono text-xs text-muted-foreground">
+                      EAN {e.ean}
+                    </span>
+                  )}
+                  {e.hasSnapshot && <Badge variant="outline">kopia zapisana</Badge>}
+                </div>
+                {e.name && <p className="truncate text-xs">{e.name}</p>}
+                <p className="text-xs text-muted-foreground">{e.reason}</p>
+                {e.message && (
+                  <p className="text-xs text-destructive">{e.message}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ---------------- Modal „Wybierz z listy" ---------------- */}
+      <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Wybierz oferty</DialogTitle>
+            <DialogDescription>
+              Aktywne oferty konta. Zaznaczone ID trafią do pola powyżej.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex gap-2">
+            <Input
+              value={phrase}
+              onChange={(e) => setPhrase(e.target.value)}
+              placeholder="Filtruj po nazwie…"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void loadPicker(0);
+              }}
+            />
+            <Button variant="outline" onClick={() => void loadPicker(0)}>
+              <Search className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="max-h-[50vh] space-y-1 overflow-y-auto">
+            {pickerLoading && (
+              <p className="py-4 text-center text-sm text-muted-foreground">
+                <Loader2 className="mr-1.5 inline h-4 w-4 animate-spin" />
+                Wczytuję…
+              </p>
+            )}
+            {!pickerLoading &&
+              pickerOffers.map((o) => (
+                <label
+                  key={o.id}
+                  className="flex cursor-pointer items-center gap-2 rounded border p-2 text-sm hover:bg-accent/50"
+                >
+                  <Checkbox
+                    checked={picked.has(o.id)}
+                    onCheckedChange={() =>
+                      setPicked((s) => {
+                        const n = new Set(s);
+                        if (n.has(o.id)) n.delete(o.id);
+                        else n.add(o.id);
+                        return n;
+                      })
+                    }
+                  />
+                  <span className="font-mono text-xs">{o.id}</span>
+                  <span className="min-w-0 flex-1 truncate">{o.name}</span>
+                  {statusBadge(o.status)}
+                </label>
+              ))}
+          </div>
+          <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pickerOffset === 0 || pickerLoading}
+                onClick={() => void loadPicker(Math.max(0, pickerOffset - PICKER_PAGE))}
+              >
+                Poprzednie
+              </Button>
+              <span>
+                {pickerOffset + 1}–{pickerOffset + pickerOffers.length} z {pickerTotal}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  pickerOffset + pickerOffers.length >= pickerTotal || pickerLoading
+                }
+                onClick={() => void loadPicker(pickerOffset + PICKER_PAGE)}
+              >
+                Następne
+              </Button>
+            </div>
+            <Button
+              onClick={() => {
+                const list = Array.from(picked);
+                setText((prev) => appendIds(prev, list));
+                setPickerOpen(false);
+                toast.success(`Dodano ${list.length} ${plOffers(list.length)}.`);
+              }}
+              disabled={picked.size === 0}
+            >
+              Dodaj zaznaczone ({picked.size})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: number;
+  accent?: boolean;
+}) {
+  return (
+    <div className="rounded-lg border bg-card p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p
+        className={
+          accent
+            ? "font-mono text-2xl font-semibold text-primary"
+            : "font-mono text-2xl font-semibold"
+        }
+      >
+        {value}
+      </p>
+    </div>
+  );
+}
+
+/** Jedna grupa ofert o tym samym EAN. */
+function GroupCard({
+  group,
+  selected,
+  onToggle,
+}: {
+  group: DuplicateGroup;
+  selected: Set<string>;
+  onToggle: (offerId: string) => void;
+}) {
+  const verify = group.status === "DO_WERYFIKACJI";
+  return (
+    <Card className={verify ? "border-warning/50" : undefined}>
+      <CardHeader className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <CardTitle className="font-mono text-base">EAN {group.ean}</CardTitle>
+          {verify ? (
+            <Badge variant="warning">DO WERYFIKACJI</Badge>
+          ) : (
+            <Badge variant="secondary">DUPLIKAT</Badge>
+          )}
+          <Badge variant="outline">
+            {group.offers.length} {plOffers(group.offers.length)}
+          </Badge>
+          {group.hasSet && <Badge variant="destructive">zestaw w grupie</Badge>}
+        </div>
+        <div className="space-y-1">
+          {group.reasons.map((r, i) => (
+            <CardDescription key={i} className="text-xs">
+              {r}
+            </CardDescription>
+          ))}
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {group.offers.map((o) => {
+          const isSet = o.kind === "ZESTAW";
+          return (
+            <div
+              key={o.offerId}
+              className="flex items-start gap-3 rounded-lg border p-3"
+            >
+              <Checkbox
+                checked={selected.has(o.offerId)}
+                onCheckedChange={() => onToggle(o.offerId)}
+                className="mt-1"
+                aria-label={`Zaznacz ofertę ${o.offerId}`}
+              />
+              {o.thumbnail && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={o.thumbnail}
+                  alt=""
+                  className="h-16 w-16 shrink-0 rounded object-cover"
+                />
+              )}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={`https://allegro.pl/oferta/${o.offerId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-xs text-primary underline-offset-4 hover:underline"
+                  >
+                    {o.offerId}
+                  </a>
+                  {statusBadge(o.status)}
+                  {isSet ? (
+                    <Badge variant="warning">ZESTAW</Badge>
+                  ) : (
+                    <Badge variant="outline">pojedynczy produkt</Badge>
+                  )}
+                  <Badge variant="outline">
+                    tytuł {Math.round(o.titleSimilarity * 100)}%
+                  </Badge>
+                </div>
+                <p className="text-sm leading-snug">{o.name}</p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
+                  <span>{fmtPrice(o)}</span>
+                  <span>stan: {o.stockAvailable ?? "—"}</span>
+                  <span>sprzedaż 30 dni: {o.sold30d ?? "—"}</span>
+                  <span>od: {fmtDate(o.startedAt)}</span>
+                  {o.watchersCount != null && <span>obserw.: {o.watchersCount}</span>}
+                  {o.visitsCount != null && <span>wizyty: {o.visitsCount}</span>}
+                  {o.externalId && <span>sygn.: {o.externalId}</span>}
+                </div>
+                {o.setSignals.length > 0 && (
+                  <ul className="space-y-0.5 text-xs text-warning">
+                    {o.setSignals.map((s, i) => (
+                      <li key={i} className="flex items-start gap-1.5">
+                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                        {s.label}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        <Separator />
+        <p className="text-xs text-muted-foreground">
+          Nic nie jest zaznaczone z góry — wybierz sama, które oferty zakończyć.
+          Zakończenie (END) jest odwracalne.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}

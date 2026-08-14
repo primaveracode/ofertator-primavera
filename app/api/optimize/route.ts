@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { AnthropicError, optimizeTitle } from "@/lib/anthropic";
+import {
+  assertAllowedTitleModel,
+  AnthropicError,
+  optimizeTitle,
+} from "@/lib/anthropic";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/prompt";
 import { countChars, TITLE_MAX_LENGTH } from "@/lib/title";
 import type {
@@ -11,6 +15,17 @@ import type {
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+/**
+ * Górna granica długości promptu systemowego z przeglądarki.
+ *
+ * Prompt jest edytowalny w „Ustawieniach zaawansowanych" i leci do modelu przy
+ * KAŻDYM tytule, więc jego długość mnoży się przez liczbę ofert. Domyślny prompt
+ * ma ~3100 znaków; limit daje kilkukrotny zapas na własne rozbudowane reguły,
+ * a jednocześnie odcina przypadkowe wklejenie całego dokumentu (albo celowe
+ * napompowanie rachunku).
+ */
+const MAX_SYSTEM_PROMPT_CHARS = 12_000;
 
 /**
  * POST /api/optimize
@@ -44,9 +59,25 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
+  if (systemPrompt.length > MAX_SYSTEM_PROMPT_CHARS) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Prompt systemowy ma ${systemPrompt.length} znaków — limit to ${MAX_SYSTEM_PROMPT_CHARS}. Prompt leci do modelu przy każdym tytule, więc jego długość mnoży się przez liczbę ofert.`,
+        code: "system_prompt_too_long",
+      },
+      { status: 400 },
+    );
+  }
 
   try {
-    const optimized = await optimizeTitle({ title, model, systemPrompt });
+    // Biała lista modeli PO STRONIE SERWERA — bez niej dałoby się podstawić
+    // z przeglądarki dowolny identyfikator modelu.
+    const allowedModel = await assertAllowedTitleModel(model);
+    const optimized = await optimizeTitle({
+      title,
+      model: allowedModel,
+      systemPrompt,
+    });
     const charCount = countChars(optimized);
     // Walidacja po stronie serwera — informujemy, jeśli model przekroczył limit.
     const result: OptimizeResponseBody = { title: optimized, charCount };

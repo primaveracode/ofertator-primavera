@@ -1,16 +1,23 @@
 "use client";
 
 import * as React from "react";
-import { Copy, ImageOff, PenLine, PowerOff, Sparkles } from "lucide-react";
+import { Copy, CopyCheck, ImageOff, PenLine, PowerOff, Sparkles } from "lucide-react";
 
 import { TitleOptimizer } from "@/components/title-optimizer";
 import { OfferCopy } from "@/components/offer-copy";
 import { OfferDisable } from "@/components/offer-disable";
 import { OfferCleanup } from "@/components/offer-cleanup";
 import { OfferDescriptionEdit } from "@/components/offer-description-edit";
+import { OfferDuplicates } from "@/components/offer-duplicates";
 import { cn } from "@/lib/utils";
 
-type Tab = "optimize" | "copy" | "disable" | "cleanup" | "descriptions";
+type Tab =
+  | "optimize"
+  | "copy"
+  | "disable"
+  | "cleanup"
+  | "descriptions"
+  | "duplicates";
 
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "optimize", label: "Optymalizacja tytułów", icon: Sparkles },
@@ -18,6 +25,7 @@ const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "disable", label: "Wyłączanie ofert", icon: PowerOff },
   { id: "cleanup", label: "Analiza zaśmieconych ofert", icon: ImageOff },
   { id: "descriptions", label: "Edycja opisów", icon: PenLine },
+  { id: "duplicates", label: "Duplikaty ofert", icon: CopyCheck },
 ];
 
 export function MainTabs() {
@@ -58,6 +66,7 @@ export function MainTabs() {
       {tab === "disable" && <OfferDisable />}
       {tab === "cleanup" && <OfferCleanup />}
       {tab === "descriptions" && <OfferDescriptionEdit />}
+      {tab === "duplicates" && <OfferDuplicates />}
     </div>
   );
 }

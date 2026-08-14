@@ -26,6 +26,18 @@ export const STATIC_MODELS: ModelOption[] = [
 export const DEFAULT_MODEL_ID = "claude-sonnet-4-6";
 
 /**
+ * Czy podany identyfikator jest modelem z listy statycznej (tytuły).
+ *
+ * Odpowiednik `isAllowedVisionModel` / `isAllowedDescriptionModel`. Do tytułów
+ * dochodzi jeszcze lista pobierana dynamicznie z `GET /v1/models`, dlatego
+ * ostateczną decyzję podejmuje `assertAllowedTitleModel` w `lib/anthropic.ts` —
+ * ta funkcja odpowiada tylko za „czy to nasz model z konfiguracji".
+ */
+export function isAllowedTitleModel(id: string): boolean {
+  return STATIC_MODELS.some((m) => m.id === id);
+}
+
+/**
  * ⭐ MODELE DO ANALIZY ZDJĘĆ (vision) ⭐
  *
  * Osobna lista od modeli do tytułów: analiza zdjęć to jedno wywołanie NA ZDJĘCIE,

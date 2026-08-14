@@ -7,6 +7,7 @@ import {
   Ban,
   CheckCircle2,
   Loader2,
+  PackagePlus,
   PowerOff,
   RotateCcw,
   Search,
@@ -260,7 +261,9 @@ export function OfferDisable() {
             ? "Przywrócono"
             : action === "HARD_END"
               ? "Trwale wyłączono"
-              : "Zakończono";
+              : action === "RESTORE_STOCK"
+                ? "Przywrócono stany magazynowe"
+                : "Zakończono";
         toast.success(`${verb} ${r.success} ${plOffers(r.success)}.`);
       } else {
         toast.warning(r.message || "Zakończono z problemami.");
@@ -289,6 +292,7 @@ export function OfferDisable() {
 
   const isActivate = confirmAction === "ACTIVATE";
   const isHard = confirmAction === "HARD_END";
+  const isRestoreStock = confirmAction === "RESTORE_STOCK";
 
   return (
     <div className="space-y-6">
@@ -415,13 +419,30 @@ export function OfferDisable() {
               )}
               Trwałe wyłączenie
             </Button>
+            <Button
+              variant="outline"
+              disabled={loading || validIds.length === 0}
+              onClick={() => requestRun("RESTORE_STOCK")}
+            >
+              {loading ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <PackagePlus className="mr-1.5 h-4 w-4" />
+              )}
+              Przywróć stany magazynowe
+            </Button>
           </div>
           <p className="mx-auto max-w-2xl text-center text-xs leading-relaxed text-muted-foreground">
             <strong className="text-foreground">Zakończ oferty</strong> jest
             odwracalne — ofertę można wznowić.{" "}
             <strong className="text-destructive">Trwałe wyłączenie</strong> kończy
-            ofertę i zeruje stan, więc bez ręcznego uzupełnienia zapasu nic się nie
-            sprzeda (Allegro nie pozwala całkowicie usunąć wystawionej oferty).
+            ofertę i zeruje stan, więc bez uzupełnienia zapasu nic się nie sprzeda
+            (Allegro nie pozwala całkowicie usunąć wystawionej oferty). Przed
+            wyzerowaniem <strong className="text-foreground">zapisujemy stany</strong>,
+            więc ilości da się cofnąć przyciskiem{" "}
+            <strong className="text-foreground">Przywróć stany magazynowe</strong> —
+            a publikację osobno przyciskiem{" "}
+            <strong className="text-foreground">Przywróć oferty</strong>.
           </p>
         </CardContent>
       </Card>
@@ -438,7 +459,9 @@ export function OfferDisable() {
                     ? "Przywrócono"
                     : lastMode === "HARD_END"
                       ? "Trwale wyłączono"
-                      : "Zakończono"}
+                      : lastMode === "RESTORE_STOCK"
+                        ? "Przywrócono stany"
+                        : "Zakończono"}
                 </Badge>
               ) : (
                 <Badge variant="warning">Częściowo</Badge>
@@ -464,6 +487,41 @@ export function OfferDisable() {
 
             {result.message && (
               <p className="text-muted-foreground">{result.message}</p>
+            )}
+
+            {/* Stan kopii stanów magazynowych — mówimy wprost, czy da się cofnąć. */}
+            {result.stockBackup && (
+              <div
+                className={
+                  result.stockBackup.missing > 0
+                    ? "rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs"
+                    : "rounded-md border border-success/40 bg-success/5 p-2.5 text-xs"
+                }
+              >
+                {result.stockBackup.missing > 0 ? (
+                  <>
+                    <p className="font-medium text-destructive">
+                      Kopia stanów magazynowych: zapisano{" "}
+                      {result.stockBackup.saved}, BRAK dla{" "}
+                      {result.stockBackup.missing}.
+                    </p>
+                    <p className="mt-1 text-muted-foreground">
+                      Dla ofert bez kopii nie da się przywrócić ilości —
+                      trzeba je uzupełnić ręcznie w Allegro. Wyłączenie i tak
+                      zostało wykonane.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-muted-foreground">
+                    Zapisano stany magazynowe {result.stockBackup.saved} ofert
+                    przed wyzerowaniem — ilości można przywrócić przyciskiem{" "}
+                    <strong className="text-foreground">
+                      „Przywróć stany magazynowe"
+                    </strong>
+                    .
+                  </p>
+                )}
+              </div>
             )}
 
             {result.errors.length > 0 && (
@@ -500,7 +558,9 @@ export function OfferDisable() {
                 ? "Trwale wyłączyć oferty?"
                 : isActivate
                   ? "Przywrócić oferty?"
-                  : "Zakończyć oferty?"}
+                  : isRestoreStock
+                    ? "Przywrócić stany magazynowe?"
+                    : "Zakończyć oferty?"}
             </DialogTitle>
             <DialogDescription asChild>
               <div className="space-y-2">
@@ -509,7 +569,9 @@ export function OfferDisable() {
                     ? "Trwale wyłączonych"
                     : isActivate
                       ? "Przywróconych"
-                      : "Zakończonych"}{" "}
+                      : isRestoreStock
+                        ? "Objętych przywróceniem stanów"
+                        : "Zakończonych"}{" "}
                   zostanie{" "}
                   <strong>
                     {validIds.length} {plOffers(validIds.length)}
@@ -524,12 +586,29 @@ export function OfferDisable() {
                   </p>
                 )}
                 {isHard ? (
-                  <p className="font-medium text-destructive">
-                    Oferty zostaną zakończone, a ich stan magazynowy wyzerowany.
-                    Nawet po przypadkowym wznowieniu nic się nie sprzeda — powrót
-                    do sprzedaży wymaga ręcznego uzupełnienia zapasu. Allegro nie
-                    pozwala całkowicie usunąć wystawionej oferty; to najsilniejsza
-                    dostępna blokada.
+                  <>
+                    <p className="font-medium text-destructive">
+                      Oferty zostaną zakończone, a ich stan magazynowy wyzerowany.
+                      Nawet po przypadkowym wznowieniu nic się nie sprzeda — powrót
+                      do sprzedaży wymaga uzupełnienia zapasu. Allegro nie pozwala
+                      całkowicie usunąć wystawionej oferty; to najsilniejsza
+                      dostępna blokada.
+                    </p>
+                    <p>
+                      Przed wyzerowaniem <strong>zapisujemy obecne stany</strong>,
+                      więc ilości da się później cofnąć („Przywróć stany
+                      magazynowe"). Jeśli kopia się nie uda, wyłączenie i tak
+                      zostanie wykonane — wynik powie wtedy, dla ilu ofert kopii
+                      brakuje.
+                    </p>
+                  </>
+                ) : isRestoreStock ? (
+                  <p>
+                    Ilości zostaną ustawione na wartości{" "}
+                    <strong>zapisane przed trwałym wyłączeniem</strong>. Oferty bez
+                    zapisanej kopii zostaną pominięte i wypisane w wyniku — nie
+                    zgadujemy stanów, bo przywrócenie zmyślonej ilości uruchomiłoby
+                    sprzedaż towaru, którego może nie być.
                   </p>
                 ) : isActivate ? (
                   <p>Oferty zostaną ponownie aktywowane (o ile to możliwe).</p>
@@ -549,17 +628,27 @@ export function OfferDisable() {
               Anuluj
             </Button>
             <Button
-              variant={isActivate ? "success" : "destructive"}
+              // Przywracanie (publikacji albo stanów) to działanie naprawcze —
+              // nie może wyglądać jak operacja destrukcyjna.
+              variant={isActivate || isRestoreStock ? "success" : "destructive"}
               onClick={runAction}
             >
               {isActivate ? (
                 <RotateCcw className="mr-1.5 h-4 w-4" />
+              ) : isRestoreStock ? (
+                <PackagePlus className="mr-1.5 h-4 w-4" />
               ) : isHard ? (
                 <Ban className="mr-1.5 h-4 w-4" />
               ) : (
                 <PowerOff className="mr-1.5 h-4 w-4" />
               )}
-              {isHard ? "Trwale wyłącz" : isActivate ? "Przywróć" : "Zakończ"}
+              {isHard
+                ? "Trwale wyłącz"
+                : isActivate
+                  ? "Przywróć"
+                  : isRestoreStock
+                    ? "Przywróć stany"
+                    : "Zakończ"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,0 +1,199 @@
+# DECISIONS.md — Duplikaty ofert
+
+Ustalenia i decyzje projektowe. Każdy wpis ma status:
+**[PRZYJĘTE]** (uzgodnione z użytkownikiem), **[PROPOZYCJA]** (moja, czeka na „tak/nie"),
+**[OTWARTE]** (pytanie bez odpowiedzi — nie wolno na tym budować).
+
+Ostatnia aktualizacja: **2026-08-12** (koniec Fazy 1).
+
+---
+
+## D-1. Osobna zakładka, zmiany wyłącznie addytywne — [PROPOZYCJA]
+Funkcja trafia do **nowej, szóstej zakładki „Duplikaty ofert"** w `components/main-tabs.tsx`.
+Cały nowy kod w nowych plikach; w istniejących plikach wyłącznie dopiski (lista w `CONTEXT.md`,
+sekcja 2.5). Powód: `CLAUDE.md` i wymóg zadania — „nie ruszaj tego, co działa".
+
+## D-2. EAN czytamy ze WSZYSTKICH znanych źródeł i raportujemy, skąd — [PRZYJĘTE, wymóg techniczny]
+Dokumentacja Allegro pokazuje **cztery** możliwe lokalizacje kodu (parametr `225693`, stare pole
+`ean`, `productSet[].product.id` przy `idType: "GTIN"`, `productSet[].product.parameters`),
+a Allegro jest w trakcie migracji ze starego pola na parametr.
+**Decyzja:** ekstraktor sprawdza je w ustalonej kolejności, zwraca kod **oraz** `eanSource`
+(z którego pola pochodzi), a raport dry-run pokazuje rozkład źródeł.
+**Powód:** wybranie jednego źródła „na wyczucie" dałoby ciche pominięcie części ofert —
+a oferta bez rozpoznanego EAN-u jest niewidoczna dla dedupu (co jest bezpieczne, ale bezużyteczne).
+Rozkład źródeł z pierwszego dry-runu **rozstrzyga** pytania ❓ z `CONTEXT.md` 2.2.
+
+## D-3. Logika wykrywania = czyste funkcje, zero sieci, zero LLM — [PRZYJĘTE, twarde ograniczenie]
+Moduł wykrywania nie importuje `lib/allegro.ts` ani niczego z `lib/anthropic.ts` /
+`lib/description-ai.ts` / `lib/image-analysis.ts`. Wejście: tablica obiektów ofert. Wyjście:
+raport (dane). Żadnych efektów ubocznych.
+**Powód:** wymóg zadania (funkcja musi działać offline i bez kosztów) **oraz** warunek techniczny —
+tylko taki moduł skompiluje się przez `tests/tsconfig.json` i uruchomi czystym Nodem.
+Podział plików (planowany): `lib/dedup-detect.ts` (czysta logika) + `lib/dedup-fetch.ts`
+(pobranie danych z Allegro) + `lib/dedup-apply.ts` (wygaszanie). Granica jest twarda.
+
+## D-4. Grupowanie WYŁĄCZNIE w obrębie jednego konta — [PROPOZYCJA]
+Ten sam EAN na dwóch różnych kontach sklepu to normalna praktyka handlowa, nie duplikat.
+Dedup działa na jednym wybranym koncie naraz (jak wszystkie pozostałe zakładki).
+**Do potwierdzenia:** pytanie Q2.
+
+## D-5. Jedyna dopuszczona akcja: END (odwracalne) — [PROPOZYCJA]
+Wygaszanie przez istniejące `changeOffersPublication(accountId, ids, "END")`.
+**Wyłączone z zakresu:** `hardEndOffers` („trwałe wyłączenie" — zerowanie stanu) oraz
+jakakolwiek próba trwałego usunięcia (📗 w API Allegro **nie istnieje** dla wystawionych ofert).
+**Powód:** END jest w pełni odwracalny przez `ACTIVATE`, a zadanie każe wybierać operację
+bezpieczniejszą. Zerowanie stanu niszczy informację o stanie magazynowym — przy błędnej
+klasyfikacji duplikatu to szkoda trudna do naprawienia.
+
+## D-6. Dry-run wymuszany PO STRONIE SERWERA — [PRZYJĘTE, konwencja projektu]
+Wzorzec z `app/api/cleanup/remove` i `app/api/descriptions/apply`: `const dryRun = body.dryRun !== false`
+— czyli brak pola, `null`, `undefined` czy literówka **zawsze** znaczą „tryb próbny".
+Realne wygaszenie wymaga jawnego `dryRun: false`. UI nie jest zabezpieczeniem, tylko wygodą.
+
+## D-7. BRAK automatycznego „keepera" — decyzja zawsze ręczna — [PRZYJĘTE 2026-08-12]
+**Odpowiedź użytkownika (dosłownie):** „Zależy mi, żeby aplikacja pobierała sobie oferty
+z Allegro a następnie dawała znać, które oferty mają ten sam EAN z Allegro, żeby można było to
+sprawdzić i ewentualnie usunąć poszczególne oferty ręcznie z poziomu ofertatora."
+
+Wnioski wiążące dla implementacji:
+- **Nie ma reguły keepera i nie ma automatycznego wyboru ofert do wygaszenia.** Problem
+  „`stock.sold` = 30 dni" przestaje blokować cokolwiek — dane pokazujemy, nie wnioskujemy z nich.
+- Zadanie zakładki: **pobrać oferty, dopasować po EAN, pokazać grupy** z pełnym kontekstem
+  (nazwa, cena, stan, sprzedaż 30 dni, wiek, status, zdjęcie) i pozwolić **ręcznie** wygasić
+  wskazane pojedyncze oferty.
+- Kolumna „rekomendacja" (`ZACHOWAĆ` / `KANDYDAT_DO_USUNIĘCIA` / `DO_WERYFIKACJI`) zostaje,
+  ale **wyłącznie jako podpowiedź informacyjna** — patrz D-12.
+
+## D-8. Ochrona zestawów: jeden ZESTAW skaża CAŁĄ grupę — [PRZYJĘTE, wymóg zadania]
+Jeśli w grupie po EAN jest choć jedna oferta sklasyfikowana jako ZESTAW → cała grupa
+dostaje `DO_WERYFIKACJI`, żadna oferta z tej grupy nie może być kandydatem do wygaszenia
+w **żadnym** trybie. Zestaw nigdy nie jest kandydatem.
+Klasyfikacja przez konfigurowalne listy słów i wzorców + sygnały z danych (cena wyraźnie
+wyższa od pojedynczych w grupie, wiele EAN-ów w opisie, ilość/wielopak w tytule).
+Zasada rozstrzygająca: **w razie wątpliwości ZAWSZE `DO_WERYFIKACJI`, nigdy usuwanie.**
+
+## D-9. Kopia zapasowa przed każdym END — [PROPOZYCJA]
+Przed wygaszeniem: pełny zrzut JSON oferty do nowego klucza magazynu (`dedup-backups`),
+wzorowany na `lib/image-backup-store.ts` (`withLock`, najnowsze pierwsze, limit wpisów).
+Zapisujemy też decyzję i uzasadnienie — to jednocześnie dziennik audytu.
+**Uwaga:** END jest odwracalny (`ACTIVATE`), więc zrzut służy głównie audytowi i odtworzeniu
+kontekstu decyzji, a nie odtwarzaniu oferty od zera.
+
+## D-10. Limity i wyjątki — [PROPOZYCJA]
+- Górny limit wygaszeń **na jedno uruchomienie: 20** (konfigurowalny w UI, wymuszany na serwerze).
+- Allowlist ofert/EAN-ów, których nigdy nie wolno tknąć — trwała, w magazynie (`dedup-allowlist`).
+- Pobieranie danych stronicowane z przeglądarki, z `AbortController` (limit `maxDuration` tras).
+
+## D-11. Progi podobieństwa tytułów — [PROPOZYCJA]
+Domyślnie **≥ 0,90** (token-set + Jaccard, po normalizacji: małe litery, usunięcie znaków
+specjalnych, sortowanie tokenów), próg konfigurowalny w UI. Tytuły poniżej progu przy tym samym
+EAN → `DO_WERYFIKACJI`, nigdy `KANDYDAT_DO_USUNIĘCIA`. Kalibracja na realnych danych po
+pierwszym dry-runie — dopiero wtedy próg da się uczciwie dostroić.
+
+## D-12. NIC nie jest zaznaczone domyślnie — [PRZYJĘTE 2026-08-12, konsekwencja D-7]
+W raporcie **żaden checkbox nie jest wstępnie zaznaczony**, także przy ofertach z podpowiedzią
+`KANDYDAT_DO_USUNIĘCIA`. Użytkownik musi zaznaczyć każdą ofertę świadomie.
+**Powód:** wstępne zaznaczenie zamienia „ręczną decyzję" w „kliknięcie Zatwierdź" — dokładnie
+to, czego użytkownik nie chce, i najprostsza droga do wygaszenia niewłaściwej oferty.
+
+## D-13. Oferta-ZESTAW: ostrzeżenie + osobne potwierdzenie, nie twarda blokada — [PRZYJĘTE 2026-08-12]
+Skoro wybór jest ręczny (D-7), zakaz „nigdy automatycznie" jest spełniony z definicji.
+Zestaw dostaje w UI wyraźny badge i **osobne potwierdzenie** przed wygaszeniem — wzorem
+`allowThumbnailRemoval` przy usuwaniu zdjęć (`removeOfferImages`, `lib/allegro.ts:1124`).
+Serwer odrzuca wygaszenie oferty sklasyfikowanej jako ZESTAW, dopóki żądanie nie nosi jawnej
+flagi `allowSetRemoval: true`. Grupa z zestawem nadal dostaje `DO_WERYFIKACJI`.
+**Powód:** blokada absolutna uniemożliwiłaby uprawnioną, świadomą decyzję człowieka; brak
+blokady dopuszczałby przypadek. Osobna flaga wymusza świadomość.
+
+## D-14. Sygnały ZESTAWU raportujemy z podaniem źródła — [PRZYJĘTE 2026-08-12]
+Każdy sygnał zestawu nosi informację, **skąd** pochodzi („słowo »zestaw« w TYTULE",
+„wzorzec »2x« w TYTULE", „słowo »gratis« w OPISIE", „cena 2,1× wyższa od mediany grupy",
+„3 różne EAN-y w opisie"). Listy słów i wzorców są konfigurowalne.
+**Powód:** skanowanie opisów daje fałszywe alarmy (np. „idealny do zestawu prezentowego"),
+a przy ręcznej decyzji przejrzystość sygnału rozwiązuje problem lepiej niż jego usunięcie.
+
+## D-15. Cena odstająca NIE czyni z oferty zestawu — [PRZYJĘTE 2026-08-12]
+Sygnały TEKSTOWE (słowa, wielopaki, gratis, wiele EAN-ów w opisie) przestawiają
+ofertę na `ZESTAW`. Cena odstająca **tylko podnosi status grupy** do `DO_WERYFIKACJI`
+i pokazuje się jako sygnał, ale nie zmienia rodzaju oferty.
+**Powód:** `kind === "ZESTAW"` ma twardą konsekwencję na serwerze (wymaga flagi
+`allowSetRemoval`), a wysoka cena ma wiele niewinnych wytłumaczeń — inna marża,
+większe opakowanie, inna wersja zapachu. Opieranie twardej bramki na stosunku cen
+zalałoby raport ostrzeżeniami i nauczyłoby użytkownika je klikać na ślepo.
+Pokryte testem: „F: droższa oferta NIE jest zestawem".
+
+## D-16. Raport liczy się w PRZEGLĄDARCE — [PRZYJĘTE 2026-08-12]
+`lib/dedup-detect.ts` nie ma zależności serwerowych, więc grupowanie i klasyfikacja
+wykonują się po stronie klienta. Serwer dostarcza tylko dane (`/api/dedup/offers`).
+**Zysk:** zmiana progu podobieństwa albo dopisanie słowa do słownika przelicza
+raport **natychmiast**, bez ponownego pobierania — a pobranie EAN-ów całego konta
+to kilka minut. Kalibracja progów (której to zadanie wymaga) staje się wykonalna.
+**Granica bezpieczeństwa nie przesuwa się:** `/api/dedup/end` klasyfikuje ofertę
+PONOWNIE na serwerze i nie ufa niczemu, co przyszło z przeglądarki.
+
+## D-17. Brak kolumny „rekomendacja" per oferta — ODSTĘPSTWO od zadania — [PRZYJĘTE 2026-08-12]
+Sekcja 3 pkt 7 zadania przewidywała rekomendację `ZACHOWAĆ` / `KANDYDAT_DO_USUNIĘCIA`
+/ `DO_WERYFIKACJI` dla KAŻDEJ oferty. Zrezygnowano z tego świadomie, bo D-7
+(późniejsza, wyraźna decyzja użytkownika) usuwa regułę keepera — bez niej nie ma na
+czym oprzeć wskazania „ZACHOWAĆ", a wystawienie takiej kolumny „na czuja" byłoby
+cichym wprowadzeniem reguły, której użytkownik nie chciał.
+**Co jest zamiast:** status na poziomie GRUPY (`DUPLIKAT` / `DO_WERYFIKACJI`),
+lista `reasons` po polsku oraz per oferta: rodzaj, sygnały zestawu z podaniem
+źródła, podobieństwo tytułu i pełny kontekst handlowy. Wymóg „uzasadnienie każdej
+decyzji" jest spełniony — brakuje wyłącznie automatycznego typowania.
+
+## D-18. Akceptujemy GTIN-8/12/13/14, klucz kanoniczny to 14 cyfr — [PRZYJĘTE 2026-08-12]
+Zadanie mówiło o EAN-13 i EAN-8. Przyjmujemy dodatkowo UPC-12 (produkty z USA —
+w perfumerii występują) i GTIN-14, bo wszystkie używają tej samej cyfry kontrolnej
+mod 10, a więc walidacja jest równie ostra. Do grupowania kod jest **dopełniany
+zerami do 14 znaków** — tak porównuje się GTIN-y zgodnie ze standardem, dzięki czemu
+UPC-12 „036000291452" i EAN-13 „0036000291452" trafiają do JEDNEJ grupy (to fizycznie
+ten sam produkt). Pokryte testem: „UPC-12 i jego odpowiednik EAN-13 mają ten sam klucz".
+
+## D-19. Rdzeń z gwiazdką w słownikach; „set" celowo BEZ gwiazdki — [PRZYJĘTE 2026-08-12]
+Wpis kończący się gwiazdką dopasowuje słowo o dowolnej końcówce (`komplet*`).
+Wymusiła to polska odmiana: „w KOMPLECIE", „z ZESTAWEM", „dwa PAKIETY" — wypisywanie
+wszystkich form byłoby nie do utrzymania, a przeoczona forma to zestaw wpuszczony
+do grupy „czystych duplikatów", czyli najgroźniejsza pomyłka w tej funkcji.
+Osobny wpis `komplec*` obsługuje zmianę rdzenia (t → c) w celowniku.
+⚠️ **„set" nie ma gwiazdki** — jako rdzeń zapalałby się w „SETting spray", „SETka",
+„SETer". Pokryte testami fałszywych alarmów.
+
+## D-20. Zrzuty ofert pod osobnymi kluczami, dziennik kompaktowy — [PRZYJĘTE 2026-08-12]
+Pełny JSON oferty idzie do `dedup-snapshot:{konto}:{oferta}` (jeden klucz na ofertę),
+a dziennik `dedup-audit` trzyma tylko metadane (maks. 500 wpisów).
+**Powód:** opisy ofert bywają duże; upchnięcie kilkuset pełnych zrzutów w JEDNEJ
+wartości Redisa przekroczyłoby limit rozmiaru i wywróciłoby cały dziennik.
+Niepowodzenie zapisu kopii NIE blokuje operacji, ale jest widoczne w wyniku
+i w dzienniku (`hasSnapshot: false`) — awaria nie może udawać sukcesu.
+
+## D-21. Czyste duplikaty NA GÓRZE + wybór sortowania — [PRZYJĘTE 2026-08-12]
+**Prośba użytkownika:** „na samej górze były czyste duplikaty, tzn. bez żadnych warunków.
+Daj też możliwość sortowania."
+
+- **Domyślny porządek zmieniony na `cleanFirst`**: najpierw grupy `DUPLIKAT` (zgodne tytuły,
+  żadnej oferty-zestawu, żadnej odstającej ceny), potem `DO_WERYFIKACJI`.
+  Wcześniej dominowała liczba ofert w grupie, więc czysty duplikat 2-ofertowy spadał pod
+  grupę 3-ofertową wymagającą oglądania. Pokryte testem „S: czysty duplikat NA GÓRZE,
+  mimo że jest mniejszy".
+- **Sortowanie to OSOBNA czysta funkcja** `sortDuplicateGroups(groups, order)`, nie część
+  `buildDedupReport`. Przestawienie kolejności nie przelicza raportu — przy setkach grup
+  zmiana jest natychmiastowa.
+- Porządki: `cleanFirst` (domyślny), `verifyFirst`, `mostOffers`, `priceSpread`, `name`, `ean`.
+- **Każdy porządek kończy się tym samym rozstrzygnięciem remisów** (liczba ofert malejąco,
+  potem EAN). Bez tego lista przeskakiwałaby przy każdej zmianie progów, a użytkownik
+  czytający ją z góry na dół gubiłby miejsce.
+- Nieznana wartość porządku (np. stara z pamięci przeglądarki) → cichy powrót do domyślnego,
+  nie wyjątek. Sortowanie nie modyfikuje tablicy wejściowej (oba przypadki pokryte testami).
+- W podsumowaniu doszły liczniki **„Czyste duplikaty"** i **„Do weryfikacji"**.
+
+---
+
+## Odpowiedzi użytkownika (2026-08-12)
+
+| Pytanie | Odpowiedź |
+|---|---|
+| **Q1** keeper | **Brak automatu** — grupy po EAN do wglądu, wygaszanie ręczne z ofertatora (→ D-7, D-12) |
+| **Q2** zakres kont | **Jedno konto naraz** (→ D-4 potwierdzone) |
+| **Q3** statusy | **Tylko `ACTIVE`** |
+| **Q4** źródło ofert | **Całe konto** (skan z paskiem postępu) **+ lista ID** (import z pliku, wklejanie z Excela) |

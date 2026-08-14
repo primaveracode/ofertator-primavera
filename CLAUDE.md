@@ -21,7 +21,8 @@ Pięć zakładek (`components/main-tabs.tsx`):
 - **Współbieżność**: `lib/concurrency.ts`. **Parser ID**: `lib/parse-offer-ids.ts` — poza importem z pliku obsługuje też **wklejanie kolumny z Excela** (`extractIdsFromPastedText`, podpięte przez `onPaste` we WSZYSTKICH trzech polach ID: Wyłączanie, Analiza, Edycja opisów). Radzi sobie z nagłówkiem, wieloma kolumnami (tabulatory), separatorem tysięcy (w tym twardą spacją), cudzysłowami z CSV, kilkoma ID w linii i pełnymi adresami ofert (bierze OSTATNI ciąg ≥8 cyfr).
   > ⚠️ Skrócony zapis Excela (`1,23457E+10`) jest **rozpoznawany i ODRZUCANY z ostrzeżeniem**, nigdy odtwarzany — z takiego zapisu nie da się odzyskać pełnego numeru, a „prawie dobre" ID trafiłoby w CUDZĄ ofertę. Wykrywanie działa na poziomie całej linii, bo przecinek jest jednocześnie separatorem komórek (test: „zapis wykładniczy jest raportowany").
   > Gdy w schowku nie ma nic, co przypomina ID, `onPaste` **nie robi `preventDefault`** — zwykłe wklejanie tekstu działa normalnie. **Eksport CSV/XLSX**: `lib/export-cleanup.ts`.
-- **Modele**: `config/models.ts` — `STATIC_MODELS` (tytuły), `VISION_MODELS` (analiza zdjęć) i `DESCRIPTION_MODELS` (edycja opisów, domyślnie Haiku 4.5). Każda lista ma własną białą listę walidowaną na serwerze.
+- **Modele**: `config/models.ts` — `STATIC_MODELS` (tytuły), `VISION_MODELS` (analiza zdjęć) i `DESCRIPTION_MODELS` (edycja opisów, domyślnie Haiku 4.5). Każda lista ma własną białą listę walidowaną **na serwerze**: `isAllowedVisionModel`, `isAllowedDescriptionModel` oraz — od 2026-08-12 — `isAllowedTitleModel` + `assertAllowedTitleModel` (`lib/anthropic.ts`).
+  > Tytuły były do 2026-08-12 JEDYNYM torem bez walidacji: `/api/optimize` brało dowolny string jako `model`. Bramka tytułów dopuszcza `STATIC_MODELS` **oraz** modele faktycznie zwrócone przez `GET /v1/models` (UI pokazuje scaloną listę, więc użytkownik może wybrać nowy model przed dopisaniem go do konfiguracji); lista dynamiczna jest cache'owana w pamięci procesu na 10 minut, żeby nie dokładać żądania do każdego tytułu. Dodatkowo `systemPrompt` z przeglądarki ma limit **12 000 znaków** (domyślny prompt ma ~3100) — leci do modelu przy KAŻDYM tytule, więc jego długość mnoży się przez liczbę ofert.
 - **Opisy ofert**: `lib/allegro-description-html.ts` (podzbiór HTML Allegro — normalizacja + walidacja), `lib/offer-description.ts` (GET/PATCH `description`), `lib/description-edit.ts` (tryb bez API + ochrona wariantów), `lib/description-ai.ts` (tryb AI), `lib/description-diff.ts` (diff), `lib/description-backup-store.ts` (kopie opisów).
 
 ---
@@ -41,7 +42,20 @@ Kredyty Anthropic **skończyły się raz** przez masową analizę. Co płatne:
 
 Skala: analiza **jednej oferty** (~6 zdjęć) ≈ koszt **40 tytułów**. Jedno zdjęcie to ~1400 tokenów obrazu + ~1800 tokenów promptu.
 
-> ⚠️ **NIEROZWIĄZANE RYZYKO**: przycisk „Analizuj wszystkie oferty z konta" (`handleAnalyzeWholeAccount`) wczytuje wszystkie aktywne oferty i **NATYCHMIAST startuje analizę** — bez potwierdzenia, bez pokazania kosztu, bez limitu. 500 ofert = ~$39, 2000 ofert = ~$155. **To pierwszy punkt do naprawy.**
+> ✅ **NAPRAWIONE 2026-08-12 — bramka kosztu przed analizą.** Obie drogi do płatnej analizy
+> („Analizuj oferty" i „Analizuj wszystkie oferty z konta") przechodzą przez JEDNĄ funkcję
+> `requestAnalysis` w `components/offer-cleanup.tsx`. Powyżej `COST_CONFIRM_MIN_OFFERS` (5 ofert)
+> otwiera się dialog z liczbą ofert, liczbą zdjęć (~6/ofertę), **szacowanym kosztem** dla wybranego
+> modelu i polem „analizuj maksymalnie N ofert" (skróty 25/100/250/wszystkie). Bez potwierdzenia
+> nie leci ani jedno żądanie.
+> Sprawdzone w przeglądarce: 300 ofert → 1800 zdjęć → ~$16,20; po zawężeniu do 25 → ~$1,35;
+> licznik żądań do `/api/cleanup/*` przez cały czas = 0.
+> Poniżej progu 5 ofert dialogu nie ma celowo — spot-check jednej oferty to grosze, a tarcie
+> zniechęcałoby do korzystania z narzędzia.
+>
+> ⚠️ Czego bramka NIE robi: nie ma **serwerowego** limitu wydatków. Limit 5 ofert na żądanie
+> w `app/api/cleanup/analyze/route.ts` dzieli pracę, ale nie chroni budżetu, bo klient pętli po
+> paczkach. Prawdziwy pułap wymagałby licznika wydatków w magazynie — świadomie poza zakresem.
 
 ---
 
@@ -54,7 +68,11 @@ Refresh tokeny Allegro są JEDNORAZOWE (rotacja). Zapis całego store'a (read-mo
 ### 2. Sekcja „Wyłączanie ofert"
 - `listOffersForAccount` → `GET /sale/offers` (filtr statusu/nazwy, paginacja) — modal „Wybierz z listy".
 - `changeOffersPublication(END|ACTIVATE)` → `PUT /sale/offer-publication-commands/{uuid}`.
-- `hardEndOffers` („Trwałe wyłączenie") → zeruje stan (`PUT /sale/offer-quantity-change-commands`, `FIXED 0`) **+** END.
+- `hardEndOffers` („Trwałe wyłączenie") → **kopia stanów** + zerowanie stanu (`PUT /sale/offer-quantity-change-commands`, `FIXED 0`) **+** END.
+  > **Kopia stanów magazynowych (od 2026-08-12).** Zerowanie było wcześniej NIEODWRACALNE: Allegro nie przechowuje historii ilości, a my nigdzie ich nie zapisywaliśmy. Teraz przed zerowaniem czytamy stan każdej oferty przez `GET /sale/product-offers/{id}/parts?include=stock` (endpoint przeznaczony do czytania samego stanu — szybszy i z wyższym limitem zapytań; zapasowo pełny GET oferty) i zapisujemy do `lib/stock-backup-store.ts`.
+  > 🔴 **Krok jest best-effort i NIE MOŻE zablokować wyłączania** — taki był wyraźny warunek użytkownika („zależy mi, żeby funkcja działała mimo wszystko"). Nieudany odczyt/zapis nie rzuca wyjątkiem; wynik nosi `stockBackup: { saved, missing }`, a UI mówi wprost, dla ilu ofert nie da się cofnąć ilości. Budżet czasu na kopię: 30 s, współbieżność 6; po jego wyczerpaniu przestajemy czytać i idziemy dalej. `maxDuration` trasy podniesione 120 → 300 s, bo HARD_END ma teraz trzy etapy.
+  > Sprawdzone na uruchomionej aplikacji: przy niedziałającym tokenie kopia zwróciła `saved: 0, missing: 2`, a polecenia zerowania i END **i tak zostały wysłane**.
+- `restoreOfferQuantities` („Przywróć stany magazynowe", akcja `RESTORE_STOCK`) → przywraca ilości z kopii. Oferty grupujemy **po zapisanej ilości**, bo jedno polecenie `offer-quantity-change-commands` niesie JEDNĄ wartość `modification.value` dla całej paczki (trzy różne stany = trzy polecenia). Oferta bez kopii jest pomijana z jasnym komunikatem — **nie zgadujemy ilości**, bo przywrócenie zmyślonego stanu uruchomiłoby sprzedaż towaru, którego może nie być. Przywraca WYŁĄCZNIE ilości; publikację wznawia się osobno akcją `ACTIVATE`.
 - Wspólny silnik `runOfferCommand` (paczki po 1000, polling `taskCount` + `/tasks`, budżet czasu 90 s pod `maxDuration`); `allegroFetchByToken` ponawia przy 429 (Retry-After).
 - Import ID: `.csv/.txt` własny parser (detekcja separatora/nagłówka), `.xlsx/.xls` przez **SheetJS**. Polska odmiana `plOffers`.
 
@@ -200,6 +218,61 @@ Pliki: `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/descr
 
 ---
 
+## 🔍 Audyt całej aplikacji — 2026-08-12
+
+Pełny przegląd kodu (tylko czytanie): bezpieczeństwo, poprawność, koszty. Wynik: rdzeń
+bezpieczeństwa jest solidny — tokeny Allegro nie wychodzą na klienta, rotacja pod blokadą,
+OAuth ze `state`, XSS zamknięty normalizacją HTML, dry-run domyślny i wymuszany serwerowo
+na ścieżkach zapisu, zero sekretów w logach.
+
+### ✅ Naprawione w tej sesji
+1. **Bramka kosztu przed analizą zdjęć** — patrz sekcja KOSZTY wyżej.
+2. **Biała lista modeli tytułów + limit `systemPrompt`** — patrz sekcja Architektura („Modele").
+3. **`withLock` na cache analizy zdjęć** (`mergeIntoCache` w `lib/image-analysis.ts`).
+   Wcześniej każde wywołanie zapisywało WŁASNĄ migawkę cache; równoległe paczki nadpisywały
+   sobie wyniki, więc te same zdjęcia szły do modelu ponownie — **za pieniądze**. Teraz nowe
+   wpisy scalają się ze świeżym odczytem w sekcji krytycznej. Ta sama pułapka
+   „read-modify-write bez blokady", która przy tokenach dawała `invalid_grant`.
+4. **Kopia stanów magazynowych przed „Trwałym wyłączeniem"** — patrz sekcja 2 („Wyłączanie ofert").
+5. **Zawężenie limitu w dialogu kosztu nie kasuje reszty ID.** Pierwsza wersja nadpisywała pole
+   ID zawężoną listą (2000 ofert + limit 100 → znikało 1900 numerów), czyli odwrotnie niż
+   obiecuje sam dialog („resztę przeanalizujesz później"). Teraz pole zachowuje pełną listę,
+   a analiza obejmuje pierwsze N.
+
+### 🔴 ZNANE, NIENAPRAWIONE (kolejność wg wagi)
+1. **`/api/allegro/save` bez limitu paczki** — dowolnie długa lista, sekwencyjnie, do 6×1200 ms
+   na ofertę przy `maxDuration = 120`. Od ~16 tytułów żądanie ginie w timeoucie i klient NIE
+   wie, które tytuły zapisały się → cichy częściowy zapis.
+2. **`/api/allegro/publication` bez trybu próbnego i bez limitu liczby ofert** — paczki po 1000,
+   bez górnego pułapu. Kopia stanów przy HARD_END jest już zrobiona (patrz „Naprawione"), ale
+   sama trasa nadal pozwala jednym żądaniem zakończyć tysiące ofert, mając za osłonę tylko
+   dialog w UI. Dla porównania dedup ma serwerowy limit 20 na przebieg.
+3. **Brak ograniczenia prób logowania** (`app/api/login`) i **ciasteczko = SHA-256(hasło)** bez
+   soli i KDF (`lib/auth.ts`) — wyciek ciasteczka działa do zmiany hasła, słabe hasło da się
+   odzyskać offline.
+4. **Dwa klienty HTTP Allegro z niespójnymi ponowieniami**: `allegroFetch` ponawia 401 ale nie
+   429, `allegroFetchByToken` odwrotnie → zapis tytułów nie obsługuje limitu 429. Retry 401
+   w `allegroFetch` jest przy tym **martwy**: `refreshActiveTokens` robi double-check po zegarku
+   i zwraca ten sam, odrzucony token.
+5. **Brak nagłówków bezpieczeństwa** w `next.config.mjs` (CSP, anty-framing, `Referrer-Policy`).
+6. **Słaba weryfikacja hosta** w `isAllegroHostedImage` (`lib/offer-description.ts`):
+   `host.includes("allegroimg.com")` przechodzi dla `allegroimg.com.zly.net`, a
+   `endsWith("allegro.pl")` dla `niealegro.pl` (brak kropki granicznej).
+7. **ReDoS** — wzorce użytkownika (`useRegex`, `frozenRegexes`) kompilowane bez ochrony przed
+   katastrofalnym nawrotem; `(a+)+$` zajmie funkcję na pełne 300 s.
+8. **Martwa, destrukcyjna trasa** `/api/allegro/disconnect` — usuwa WSZYSTKIE konta jednym
+   POST-em bez potwierdzenia i nikt jej nie woła (UI używa `/api/allegro/accounts`).
+9. Drobne: `settings-store` bez `withLock`; typ pliku brany z nagłówka klienta w
+   `/api/cleanup/replace`; brak walidacji ID w `/api/allegro/offer/[offerId]` (neutralizowane
+   przez `encodeURIComponent`); CSRF stoi wyłącznie na `SameSite=Lax`; `identifyAccount`
+   z fallbackiem `Math.random()` tworzy NOWE konto, gdy JWT nie ma `sub`/`user_name`/`jti`.
+
+> Audyt nie obejmował: uruchomienia ścieżek na realnym koncie, testów penetracyjnych bramki
+> hasła, `npm audit` ani konfiguracji projektu na Vercelu (zmienne, Deployment Protection,
+> uprawnienia aplikacji w panelu Allegro Developer).
+
+---
+
 ## Deploy (WAŻNE)
 - **Vercel CLI** z katalogu: `vercel deploy --yes` (preview), `vercel deploy --prod --yes` (produkcja). **BRAK remote git.**
 - Projekt podlinkowany (`.vercel`), user `oskarpiwowar-9951`, alias produkcyjny **ofertator-primavera.vercel.app**.
@@ -218,7 +291,13 @@ Pliki: `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/descr
   ```
   Pokrywają: normalizację i walidację podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff oraz wklejanie ID z Excela. Uruchamiaj po KAŻDEJ zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`.
 - `npx next lint` łapie osierocone importy po usuwaniu kodu — tańsze niż szukanie ich ręcznie.
-- ⚠️ **Nie ufaj kolumnie „Age" w `vercel ls`** — dzisiejsze wdrożenia pokazywały się jako „6d", a `vercel inspect` podawał datę sprzed tygodnia (rozjazd zegarów). Wdrożenie potwierdzaj **obecnością nowej trasy** na produkcji: `fetch('/api/…')` powinien zwrócić **401** (istnieje, chroniony hasłem), a nie 404.
+- ⚠️ **Nie ufaj kolumnie „Age" w `vercel ls`** — dzisiejsze wdrożenia pokazywały się jako „6d", a `vercel inspect` podawał datę sprzed tygodnia (rozjazd zegarów).
+- 🔴 **Metoda „401 = trasa istnieje" jest BŁĘDNA** (sprawdzone 2026-08-12). `middleware.ts` odpowiada **przed** routingiem, więc **każda** ścieżka `/api/*` zwraca 401 bez sesji — również taka, której w ogóle nie ma (`/api/nieistniejaca-trasa` → też 401). Tym testem „potwierdzisz" wdrożenie, którego nie było.
+  Wdrożenie potwierdzaj **logami builda z chmury**:
+  ```bash
+  vercel inspect <url-wdrozenia> --logs
+  ```
+  i szukaj w wypisie `Route (app)` swojej trasy oraz `Build Completed`. Dodatkowo `GET /login` (jedyna ścieżka poza bramką) powinien zwrócić **200**.
 - **Panel podglądu NIE kompozytuje klatek** → `computer{screenshot}` i klik po współrzędnych ZAWODZĄ. Używaj `read_page`, `get_page_text`, `javascript_tool`. Klik po tekście: `[...document.querySelectorAll('button')].find(b=>b.textContent.includes('…')).click()`. W `javascript_tool` **owijaj kod w IIFE** — inaczej `Identifier 'x' has already been declared` między wywołaniami.
 - **Podgląd UI lokalnie** (apka za `APP_PASSWORD`): utwórz TYMCZASOWY `.env.development.local` (`APP_PASSWORD=` puste + atrapa `ALLEGRO_CLIENT_ID/SECRET/REDIRECT` + `ALLEGRO_ENV=sandbox`), sprawdź, **potem USUŃ**. Bez atrapy Allegro sekcje zależne od konta się chowają (to normalne). Analizy zdjęć ani kopiowania **nie przetestujesz lokalnie** (brak kont i klucza) — tylko render UI.
 - Dev server: `preview_start {name:"Next.js dev server"}`; **pierwszy `navigate` zwykle zawodzi** (kompilacja) — ponów.
@@ -241,7 +320,7 @@ Pliki: `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/descr
 **Kolejność zadań ustalona z użytkownikiem:**
 1. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — odznaczyć „Zamroź nazwy kolorów" na ofercie `1818481194` i zapisać (tryb próbny → zapis). To domknie ostatnią nieprzetestowaną ścieżkę zapisu.
 2. ⏳ **Decyzja: checkbox „zapisz mimo utraty frazy"** przy wstrzymanej ofercie (szczegóły w sekcji 7). Zaproponowany, czeka na „tak/nie".
-3. 🔴 **Dialog potwierdzenia kosztu przed „Analizuj wszystkie oferty z konta"** + opcja limitu N ofert. Chroni budżet — patrz sekcja KOSZTY. **Wciąż nierozwiązane.**
+3. ✅ **ZROBIONE 2026-08-12** — dialog potwierdzenia kosztu + limit N ofert przed analizą (patrz sekcja KOSZTY). Razem z tym: biała lista modeli tytułów i blokada cache analizy (niżej, „Audyt 2026-08-12").
 4. 🟠 **Prompt caching** dla analizy zdjęć — prompt systemowy (~1800 tokenów) jest identyczny przy każdym zdjęciu, a płacimy za niego od nowa. **~40% oszczędności, zero wpływu na jakość.** Zaproponowane, czeka na zgodę.
 5. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest.
 6. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
@@ -253,3 +332,69 @@ Pliki: `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/descr
 - Kod **NIE jest zacommitowany w gicie** (wdrożenia idą z katalogu przez Vercel CLI, nie z repo) — jedyne kopie to ten katalog i wdrożenia na Vercelu. Nietrackowane: `CLAUDE.md`, `tests/`, `app/api/cleanup/`, `app/api/descriptions/`, `components/offer-cleanup.tsx`, `components/offer-description-edit.tsx`, `components/description-visual-editor.tsx`, `components/description-preview.tsx`, `lib/export-cleanup.ts`, `lib/image-analysis.ts`, `lib/image-backup-store.ts`, `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/description-*.ts`. Zmodyfikowane: `lib/allegro.ts`, `lib/parse-offer-ids.ts`, `config/models.ts`, `types/index.ts`, `components/main-tabs.tsx`, `components/offer-disable.tsx`, `.gitignore`. **Warto zaproponować commit na `main`.**
 - `README.md` jest nieaktualne (nie opisuje Kopiowania, Wyłączania, Analizy ani Edycji opisów).
 - `.env.development.local` (podgląd UI z wyłączonym hasłem) był używany wielokrotnie i **jest usunięty** — jeśli go zobaczysz, ktoś zapomniał posprzątać.
+
+---
+
+## 🧬 Duplikaty ofert — zasady stałe
+
+**Stan (2026-08-12): NA PRODUKCJI**, ale jeszcze NIE URUCHOMIONA na realnym koncie.
+Szósta zakładka „Duplikaty ofert". 137 testów logiki + 111 istniejących przechodzi, `tsc`,
+`lint` i `build` zielone, render i limity sprawdzone w przeglądarce w izolacji od produkcji,
+wdrożenie potwierdzone logami builda z chmury (wszystkie 4 trasy `/api/dedup/*`).
+Zostaje **Faza 6**: pierwszy skan na żywym koncie + kalibracja progów na realnych nazwach.
+Pliki tej funkcji **nie są w gicie** (jak reszta nowszych zakładek).
+
+**Zanim tkniesz ten temat, przeczytaj `docs/dedup/CONTEXT.md`, `docs/dedup/PROGRESS.md`
+i `docs/dedup/DECISIONS.md` w całości** i kontynuuj od pierwszego niezakończonego punktu
+z `PROGRESS.md`. Te pliki są źródłem prawdy — nie pamięć rozmowy. Po każdym istotnym kroku
+je aktualizuj.
+
+**Pliki funkcji:** `lib/dedup-detect.ts` (czysta logika — tu NIE wolno wnieść sieci ani AI),
+`lib/dedup-fetch.ts` (pobranie EAN-u), `lib/dedup-apply.ts` (wygaszanie + zabezpieczenia),
+`lib/dedup-store.ts` (wyjątki, dziennik, kopie), `lib/export-duplicates.ts`,
+`components/offer-duplicates.tsx`, `app/api/dedup/{offers,end,allowlist,audit}/route.ts`,
+`tests/dedup-logic.test.js`.
+
+**Cel:** wykrywanie zduplikowanych ofert (duplikat = ≥2 oferty na ten sam poprawny EAN, będące
+tym samym POJEDYNCZYM produktem) i — po zatwierdzeniu przez człowieka — ich bezpieczne wygaszenie.
+
+### Twarde ograniczenia (nie do złamania)
+1. **ZERO API Anthropic, ZERO LLM w działaniu.** Wykrywanie to deterministyczny kod offline
+   (normalizacja, regexy, Levenshtein / token-set / Jaccard). AI tylko pisze i testuje ten kod.
+   Moduł logiki **nie importuje** `lib/anthropic.ts`, `lib/image-analysis.ts`, `lib/description-ai.ts`.
+2. **Bezpieczeństwo ponad wszystko.** Dry-run domyślny i wymuszany na serwerze
+   (`dryRun !== false`). Nic nie jest wygaszane bez jawnego potwierdzenia użytkownika.
+3. **Nie ruszaj tego, co działa.** Żadnych refaktorów „przy okazji". Zmiany w istniejących
+   plikach tylko addytywne i tylko te wypisane w `CONTEXT.md` 2.5.
+4. **Ochrona zestawów.** Oferta będąca zestawem/kompletem/wielopakiem **NIGDY** nie może zostać
+   wygaszona automatycznie, choćby dzieliła EAN z ofertą pojedynczego produktu. Jeden ZESTAW
+   w grupie → **cała grupa** do ręcznej weryfikacji. W razie wątpliwości: `DO_WERYFIKACJI`.
+5. **Tylko END (odwracalne).** Wygaszanie przez istniejące `changeOffersPublication(…, "END")`.
+   `hardEndOffers` (zerowanie stanu) i próby trwałego usunięcia są **poza zakresem** — Allegro
+   i tak nie pozwala trwale usunąć wystawionej oferty przez API.
+6. **Pytaj przed:** jakimkolwiek realnym wygaszeniem; zmianą w plikach z listy poniżej;
+   przyjęciem reguły „keepera" lub progów klasyfikacji zestawu; gdy integracja Allegro okaże się
+   działać inaczej niż zakłada plan.
+
+### Czego NIE wolno dotykać (skrót — pełna tabela w `CONTEXT.md` 2.5)
+`middleware.ts`, `lib/auth.ts`, `app/api/{login,logout}`, `app/login` · `lib/token-store.ts`,
+`lib/storage.ts`, `app/api/allegro/{auth,callback,accounts,disconnect,status}` oraz logika
+odświeżania tokenów w `lib/allegro.ts` · istniejące funkcje `lib/allegro.ts` (`copyOffer`,
+`getOfferImages`, `removeOfferImages`, `patchOfferImages`, `replaceOfferImage`,
+`changeOffersPublication`, `hardEndOffers`, `runOfferCommand`, `allegroFetchByToken`) —
+wolno **tylko dodawać** nowe eksporty · `app/api/allegro/copy` + `components/offer-copy.tsx` ·
+`app/api/cleanup/*`, `lib/image-*.ts`, `components/offer-cleanup.tsx` ·
+`lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/description-*.ts`,
+`app/api/descriptions/*`, `components/offer-description-edit.tsx`,
+`components/description-visual-editor.tsx` · wszystkie ścieżki AI i `config/models.ts` ·
+`tests/description-logic.test.js` (wolno tylko dopisywać).
+
+### Trzy fakty, o których łatwo zapomnieć
+- **`GET /sale/offers` NIE zwraca EAN-u** (ani `parameters`, ani `productSet`). EAN wymaga
+  **1 żądania `GET /sale/product-offers/{id}` na ofertę**; zbiorczego endpointu nie ma,
+  a `/parts` obsługuje dziś tylko `stock` i `price`. EAN żyje w parametrze **`id: "225693"`**
+  (stare pole `ean` jest już tylko do odczytu i będzie usunięte).
+- **`stock.sold` to sprzedaż z ostatnich 30 dni**, nie z całego życia oferty — reguła keepera
+  „najwięcej sprzedaży" nie ma prostego pokrycia w API.
+- **Lokalny `.env.local` wskazuje na produkcyjny Redis** → `npm run dev` na tym komputerze pracuje
+  na PRAWDZIWYCH kontach i ofertach. Lokalnie wyłącznie odczyt i dry-run.

@@ -233,6 +233,62 @@ export function OfferCleanup() {
   // nie fakturę — realny koszt zależy od liczby zdjęć i trafień w cache.
   const estimatedCost = (validIds.length * 6 * selectedModel.costPer1k) / 1000;
 
+  /**
+   * Od ilu ofert analiza wymaga świadomego potwierdzenia kosztu.
+   *
+   * Poniżej tego progu (kilka ofert = kilkadziesiąt groszy) dialog byłby tylko
+   * tarciem przy zwykłym sprawdzeniu jednej oferty. Powyżej — rachunek rośnie
+   * liniowo z liczbą ZDJĘĆ, a kredyty Anthropic skończyły się już raz właśnie
+   * na masowej analizie puszczonej bez zastanowienia.
+   */
+  const COST_CONFIRM_MIN_OFFERS = 5;
+
+  /** Oferty czekające na potwierdzenie kosztu (null = dialog zamknięty). */
+  const [costConfirm, setCostConfirm] = React.useState<string[] | null>(null);
+  const [limitText, setLimitText] = React.useState("");
+
+  /**
+   * Jedyne wejście do PŁATNEJ analizy. Obie drogi (przycisk „Analizuj oferty"
+   * i „Analizuj wszystkie oferty z konta") przechodzą tędy, więc nie da się
+   * ominąć potwierdzenia jedną z nich.
+   */
+  const requestAnalysis = (ids: string[]) => {
+    if (ids.length === 0) {
+      toast.error("Brak prawidłowych ID ofert.");
+      return;
+    }
+    if (ids.length <= COST_CONFIRM_MIN_OFFERS) {
+      void runAnalysis(ids);
+      return;
+    }
+    setLimitText(String(ids.length));
+    setCostConfirm(ids);
+  };
+
+  /** Liczba ofert wynikająca z pola „limit" (przycięta do dostępnych). */
+  const confirmCount = React.useMemo(() => {
+    if (!costConfirm) return 0;
+    const parsed = Number.parseInt(limitText, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return costConfirm.length;
+    return Math.min(parsed, costConfirm.length);
+  }, [costConfirm, limitText]);
+
+  const confirmCost = (confirmCount * 6 * selectedModel.costPer1k) / 1000;
+
+  const startConfirmedAnalysis = () => {
+    if (!costConfirm) return;
+    const picked = costConfirm.slice(0, confirmCount);
+    setCostConfirm(null);
+    // ⚠️ NIE nadpisujemy pola ID zawężoną listą. Pierwsza wersja to robiła, żeby
+    // licznik nad polem zgadzał się z liczbą przeanalizowanych ofert — kosztem
+    // SKASOWANIA reszty numerów. Przy skanie konta (2000 ofert, limit 100)
+    // znikało 1900 ID i dokończenie roboty wymagało pobierania konta od nowa,
+    // czyli dokładnie odwrotnie niż obiecuje dialog („resztę przeanalizujesz
+    // później"). Pole opisane jest „ID ofert do sprawdzenia", więc pełna lista
+    // jest w nim na miejscu; analiza obejmuje pierwsze N.
+    void runAnalysis(picked);
+  };
+
   const handleClear = () => {
     setText("");
     setResults([]);
@@ -366,8 +422,10 @@ export function OfferCleanup() {
         return;
       }
       setText(ids.join("\n"));
-      toast.success(`Wczytano ${ids.length} ${plOffers(ids.length)}. Startuję analizę.`);
-      void runAnalysis(ids);
+      toast.success(`Wczytano ${ids.length} ${plOffers(ids.length)}.`);
+      // NIE startujemy od razu: przy całym koncie użytkownik nie zna liczby
+      // ofert, dopóki ich nie pobierzemy, więc koszt musi zobaczyć TERAZ.
+      requestAnalysis(ids);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Nie udało się pobrać ofert z konta.",
@@ -1195,7 +1253,7 @@ export function OfferCleanup() {
               <>
                 <Button
                   disabled={validIds.length === 0 || !allegro?.connected}
-                  onClick={() => void runAnalysis()}
+                  onClick={() => requestAnalysis(validIds)}
                 >
                   <Eye className="mr-1.5 h-4 w-4" />
                   Analizuj oferty
@@ -1749,6 +1807,121 @@ export function OfferCleanup() {
           </CardContent>
         </Card>
       )}
+
+      {/* Dialog potwierdzenia KOSZTU analizy — jedyna bramka przed wydaniem pieniędzy */}
+      <Dialog
+        open={costConfirm !== null}
+        onOpenChange={(o) => !o && setCostConfirm(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Analiza modelem jest płatna — potwierdź zakres</DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  Wybrano{" "}
+                  <strong>
+                    {costConfirm?.length ?? 0} {plOffers(costConfirm?.length ?? 0)}
+                  </strong>
+                  . Model dostaje <strong>jedno wywołanie na każde zdjęcie</strong>,
+                  więc rachunek rośnie z liczbą zdjęć, nie ofert.
+                </p>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="rounded-lg border bg-muted/40 p-3">
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div>
+                  <p className="text-xs text-muted-foreground">Oferty</p>
+                  <p className="font-mono text-lg font-semibold">{confirmCount}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Zdjęcia (~6/ofertę)</p>
+                  <p className="font-mono text-lg font-semibold">
+                    {confirmCount * 6}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Szacowany koszt</p>
+                  <p className="font-mono text-lg font-semibold text-warning">
+                    ~${confirmCost.toFixed(2)}
+                  </p>
+                </div>
+              </div>
+              <p className="mt-2 text-center text-xs text-muted-foreground">
+                Model: {selectedModel.label} (~${selectedModel.costPer1k}/1000 zdjęć)
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="cost-limit">Analizuj maksymalnie ofert:</Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  id="cost-limit"
+                  type="number"
+                  min={1}
+                  max={costConfirm?.length ?? 1}
+                  value={limitText}
+                  onChange={(e) => setLimitText(e.target.value)}
+                  className="w-28 font-mono"
+                />
+                {[25, 100, 250].map((n) =>
+                  (costConfirm?.length ?? 0) > n ? (
+                    <Button
+                      key={n}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setLimitText(String(n))}
+                    >
+                      {n}
+                    </Button>
+                  ) : null,
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setLimitText(String(costConfirm?.length ?? 0))}
+                >
+                  wszystkie ({costConfirm?.length ?? 0})
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Zawężenie zakresu bierze pierwsze N ofert z listy — resztę
+                przeanalizujesz później, gdy ocenisz wyniki na próbce.
+              </p>
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+              Szacunek to <strong>górna granica</strong>: zdjęcia policzone
+              wcześniej przy tych samych ustawieniach idą z pamięci i są darmowe.
+              Zmiana modelu, czułości albo kryteriów unieważnia pamięć i każe
+              zapłacić od nowa.{" "}
+              <strong className="text-foreground">
+                „Wczytaj zdjęcia (bez analizy)"
+              </strong>{" "}
+              nie kosztuje nic — użyj tego, jeśli chcesz tylko podmienić zdjęcia.
+            </p>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCostConfirm(null)}>
+              Anuluj
+            </Button>
+            <Button
+              onClick={startConfirmedAnalysis}
+              disabled={confirmCount < 1}
+            >
+              <Eye className="mr-1.5 h-4 w-4" />
+              Analizuj {confirmCount} {plOffers(confirmCount)} (~$
+              {confirmCost.toFixed(2)})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Dialog potwierdzenia usuwania */}
       <Dialog open={confirmRemove} onOpenChange={(o) => !o && setConfirmRemove(false)}>

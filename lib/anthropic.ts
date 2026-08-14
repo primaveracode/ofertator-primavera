@@ -2,7 +2,11 @@
  * Klient Anthropic API — WYWOŁYWANY WYŁĄCZNIE PO STRONIE SERWERA.
  * Klucz API nigdy nie trafia do przeglądarki.
  */
-import { STATIC_MODELS, type ModelOption } from "@/config/models";
+import {
+  isAllowedTitleModel,
+  STATIC_MODELS,
+  type ModelOption,
+} from "@/config/models";
 import { getStoredAnthropicKey } from "@/lib/settings-store";
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -166,6 +170,68 @@ export async function listModels(): Promise<ModelOption[]> {
   }
 
   return Array.from(merged.values());
+}
+
+// ---- Biała lista modeli do optymalizacji tytułów -----------------------------
+
+/**
+ * Jak długo trzymamy listę modeli z Anthropic w pamięci procesu. Bez tego
+ * walidacja modelu dokładałaby jedno żądanie HTTP do KAŻDEGO tytułu.
+ * `GET /v1/models` nie zużywa tokenów, ale kosztuje czas.
+ */
+const MODEL_LIST_TTL_MS = 10 * 60_000;
+
+let knownModelsCache: { ids: Set<string>; at: number } | null = null;
+
+async function knownAnthropicModelIds(): Promise<Set<string>> {
+  if (knownModelsCache && Date.now() - knownModelsCache.at < MODEL_LIST_TTL_MS) {
+    return knownModelsCache.ids;
+  }
+  const ids = new Set((await listModels()).map((m) => m.id));
+  knownModelsCache = { ids, at: Date.now() };
+  return ids;
+}
+
+/**
+ * Sprawdza, czy model wolno użyć do optymalizacji tytułów, i zwraca go.
+ *
+ * 🔴 PO CO TO JEST: bez tej bramki trasa `/api/optimize` przyjmowała DOWOLNY
+ * string jako `model` i wysyłała go prosto do Anthropic. Analiza zdjęć i edycja
+ * opisów miały białe listy (`isAllowedVisionModel`, `isAllowedDescriptionModel`)
+ * od początku — tytuły były jedynym torem bez walidacji.
+ *
+ * Dopuszczamy DWA źródła, żeby nie zabrać istniejącej funkcji: modele z
+ * `config/models.ts` oraz te, które faktycznie zwraca `GET /v1/models` (UI
+ * pokazuje scaloną listę, więc użytkownik może wybrać nowy model, zanim ktoś
+ * dopisze go do konfiguracji). Cokolwiek innego jest odrzucane.
+ */
+export async function assertAllowedTitleModel(requested: string): Promise<string> {
+  const id = String(requested ?? "").trim();
+  if (!id) {
+    throw new AnthropicError(
+      "Nie wybrano modelu Anthropic.",
+      400,
+      "model_missing",
+    );
+  }
+  if (isAllowedTitleModel(id)) return id;
+
+  // Lista dynamiczna — gdy jej nie da się pobrać (brak klucza / brak sieci),
+  // zostajemy przy liście statycznej. Lepiej odmówić z czytelnym komunikatem
+  // niż wysłać do Anthropic nieznany identyfikator.
+  let known: Set<string> | null = null;
+  try {
+    known = await knownAnthropicModelIds();
+  } catch {
+    known = null;
+  }
+  if (known?.has(id)) return id;
+
+  throw new AnthropicError(
+    `Model „${id}" nie jest dozwolony. Wybierz model z listy w aplikacji (dozwolone: ${STATIC_MODELS.map((m) => m.id).join(", ")}).`,
+    400,
+    "model_not_allowed",
+  );
 }
 
 function extractTitle(data: unknown): string {

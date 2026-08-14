@@ -1,0 +1,92 @@
+import { NextRequest, NextResponse } from "next/server";
+
+import { AllegroError, getConnectionStatus } from "@/lib/allegro";
+import { DEDUP_MAX_PER_RUN, endDuplicateOffers } from "@/lib/dedup-apply";
+import type { ApiErrorBody, DedupEndRequest } from "@/types";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+/**
+ * POST /api/dedup/end
+ * Kończy publikację (END) wskazanych ofert-duplikatów.
+ *
+ * 🔴 `dryRun` jest DOMYŚLNY: `body.dryRun !== false`. Brak pola, `null` czy
+ * literówka w nazwie → tryb próbny. Realne wygaszenie wymaga jawnego
+ * `dryRun: false` — tak samo jak w `/api/cleanup/remove` i `/api/descriptions/apply`.
+ *
+ * Wszystkie pozostałe zabezpieczenia (ponowna klasyfikacja zestawu na serwerze,
+ * lista wyjątków, kopia przed zmianą, dziennik audytu, limit na przebieg)
+ * siedzą w `lib/dedup-apply.ts` i nie da się ich pominąć z przeglądarki.
+ */
+export async function POST(req: NextRequest) {
+  let body: DedupEndRequest;
+  try {
+    body = (await req.json()) as DedupEndRequest;
+  } catch {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Nieprawidłowe dane wejściowe (oczekiwano JSON)." },
+      { status: 400 },
+    );
+  }
+
+  const offerIds = Array.isArray(body?.offerIds) ? body.offerIds : [];
+  if (offerIds.length === 0) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Brak ID ofert do wygaszenia." },
+      { status: 400 },
+    );
+  }
+
+  // Limit sprawdzamy TUTAJ, przed ustalaniem konta: walidacja, która nie wymaga
+  // żadnego zapytania, powinna odrzucać żądanie najwcześniej. Ta sama stała jest
+  // egzekwowana ponownie w `endDuplicateOffers` — to ona jest wiążąca, tutaj
+  // chodzi o czytelny, tani komunikat.
+  const uniqueIds = new Set(offerIds.map((s) => String(s).trim()).filter(Boolean));
+  if (uniqueIds.size > DEDUP_MAX_PER_RUN) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Limit bezpieczeństwa: maksymalnie ${DEDUP_MAX_PER_RUN} ofert na jedno uruchomienie (wskazano ${uniqueIds.size}). Podziel listę na mniejsze porcje — łatwiej je sprawdzić przed zatwierdzeniem.`,
+        code: "too_many_offers",
+      },
+      { status: 400 },
+    );
+  }
+
+  // Tryb próbny domyślnie — patrz komentarz nad funkcją.
+  const dryRun = body.dryRun !== false;
+  const allowSetRemoval = body.allowSetRemoval === true;
+
+  try {
+    let accountId = body.accountId;
+    if (!accountId) {
+      const status = await getConnectionStatus();
+      accountId = status.activeId ?? undefined;
+    }
+    if (!accountId) {
+      return NextResponse.json<ApiErrorBody>(
+        { error: "Nie wybrano konta Allegro.", code: "no_account" },
+        { status: 400 },
+      );
+    }
+
+    const result = await endDuplicateOffers({
+      accountId,
+      offerIds,
+      dryRun,
+      allowSetRemoval,
+    });
+    return NextResponse.json(result);
+  } catch (err) {
+    if (err instanceof AllegroError) {
+      return NextResponse.json<ApiErrorBody>(
+        { error: err.message, code: err.code },
+        { status: err.status },
+      );
+    }
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Nieoczekiwany błąd podczas wygaszania ofert." },
+      { status: 500 },
+    );
+  }
+}

@@ -1,0 +1,797 @@
+/**
+ * Wykrywanie zduplikowanych ofert Allegro — CZYSTA, DETERMINISTYCZNA LOGIKA.
+ *
+ * 🔴 ZERO wywołań sieciowych, ZERO modeli AI, ZERO importów z `lib/allegro.ts`.
+ * Wejście: tablica ofert (dane już pobrane). Wyjście: RAPORT (dane, nie akcje).
+ * Ten podział jest twardy — dzięki niemu moduł kompiluje się przez
+ * `tests/tsconfig.json` i uruchamia czystym Nodem, bez atrap i bez kosztów.
+ *
+ * Duplikat = dwie lub więcej ofert na TEN SAM poprawny EAN, będące tym samym
+ * POJEDYNCZYM produktem. Zestawy i komplety są chronione — patrz `detectSetSignals`.
+ *
+ * Moduł NIE wybiera oferty „do zachowania" i NIE proponuje, którą wygasić.
+ * Ustalenie z użytkownikiem (D-7 w docs/dedup/DECISIONS.md): aplikacja pokazuje
+ * grupy po EAN wraz z kontekstem, a decyzję podejmuje człowiek.
+ */
+import type {
+  DedupOfferInput,
+  DedupReport,
+  DedupSkippedOffer,
+  DuplicateGroup,
+  DuplicateGroupStatus,
+  DuplicateOffer,
+  DuplicateOfferKind,
+  EanSource,
+  SetSignal,
+} from "@/types";
+
+// ===================== NORMALIZACJA I WALIDACJA EAN =====================
+
+/**
+ * Długości akceptowanych kodów GTIN. Wszystkie używają tej samej cyfry
+ * kontrolnej (mod 10), więc walidacja jest wspólna:
+ *   8  = GTIN-8  (EAN-8)
+ *   12 = GTIN-12 (UPC-A — trafia się przy produktach z USA)
+ *   13 = GTIN-13 (EAN-13, najczęstszy)
+ *   14 = GTIN-14 (opakowania zbiorcze)
+ */
+export const ACCEPTED_GTIN_LENGTHS = [8, 12, 13, 14];
+
+/**
+ * Sprawdza cyfrę kontrolną GTIN (mod 10). Idąc od PRAWEJ strony ładunku
+ * (bez cyfry kontrolnej), wagi to naprzemiennie 3 i 1, zaczynając od 3.
+ * Cyfra kontrolna = (10 − suma mod 10) mod 10.
+ *
+ * To jedyne zabezpieczenie przed zgrupowaniem ofert po literówce w kodzie —
+ * a zgrupowanie po błędnym EAN-ie oznaczałoby wskazanie CUDZEGO produktu
+ * jako duplikatu.
+ */
+export function gtinChecksumValid(digits: string): boolean {
+  if (!/^\d+$/.test(digits) || digits.length < 8) return false;
+  const payload = digits.slice(0, -1);
+  const check = Number(digits[digits.length - 1]);
+  let sum = 0;
+  for (let i = payload.length - 1, weight = 3; i >= 0; i--, weight = weight === 3 ? 1 : 3) {
+    sum += Number(payload[i]) * weight;
+  }
+  return (10 - (sum % 10)) % 10 === check;
+}
+
+export interface EanNormalization {
+  /**
+   * Kanoniczny klucz do porównań: cyfry dopełnione zerami do 14 znaków.
+   * Tak porównuje się GTIN-y zgodnie ze standardem — dzięki temu UPC-12
+   * „036000291452" i jego 13-cyfrowy odpowiednik „0036000291452" trafiają
+   * do tej samej grupy (to fizycznie ten sam produkt).
+   */
+  key: string | null;
+  /** Postać do pokazania człowiekowi: same cyfry, bez dopełnienia. */
+  ean: string | null;
+  valid: boolean;
+  /** Dlaczego odrzucono (komunikat po polsku, gotowy do raportu). */
+  reason?: string;
+}
+
+/**
+ * Normalizuje EAN: przycina odstępy, usuwa wszystko poza cyframi, sprawdza
+ * długość i cyfrę kontrolną.
+ *
+ * Oferta bez POPRAWNEGO EAN-u jest z analizy POMIJANA — nigdy nie grupujemy
+ * po pustej ani niepoprawnej wartości.
+ */
+export function normalizeEan(raw: string | null | undefined): EanNormalization {
+  const text = String(raw ?? "").trim();
+  if (!text) {
+    return { key: null, ean: null, valid: false, reason: "brak EAN-u w ofercie" };
+  }
+  const digits = text.replace(/\D/g, "");
+  if (!digits) {
+    return { key: null, ean: null, valid: false, reason: "EAN nie zawiera cyfr" };
+  }
+  if (!ACCEPTED_GTIN_LENGTHS.includes(digits.length)) {
+    return {
+      key: null,
+      ean: digits,
+      valid: false,
+      reason: `nieprawidłowa długość EAN-u (${digits.length} cyfr — oczekiwano 8, 12, 13 lub 14)`,
+    };
+  }
+  if (!gtinChecksumValid(digits)) {
+    return {
+      key: null,
+      ean: digits,
+      valid: false,
+      reason: "błędna cyfra kontrolna EAN-u",
+    };
+  }
+  return { key: digits.padStart(14, "0"), ean: digits, valid: true };
+}
+
+/** Czy ciąg cyfr jest poprawnym kodem GTIN (długość + cyfra kontrolna). */
+function isValidGtin(digits: string): boolean {
+  return ACCEPTED_GTIN_LENGTHS.includes(digits.length) && gtinChecksumValid(digits);
+}
+
+/**
+ * Wyszukuje w tekście (np. w opisie oferty) POPRAWNE kody EAN.
+ *
+ * Świadomie NIE przesuwamy okna po długich ciągach cyfr. Cyfra kontrolna zgadza
+ * się przypadkiem w co dziesiątym oknie, więc jeden numer telefonu albo długi
+ * numer katalogowy „wyprodukowałby" kilka fałszywych EAN-ów — a to zapaliłoby
+ * sygnał „wiele EAN-ów w opisie" i oznaczyło zwykłą ofertę jako zestaw.
+ *
+ * Sprawdzamy więc tylko:
+ *  1. cały ciąg (obsługuje zapis z odstępami, np. „5 901234 123457"),
+ *  2. jego fragmenty rozdzielone odstępami (dwa kody obok siebie).
+ */
+export function findEansInText(text: string | null | undefined): string[] {
+  const found = new Set<string>();
+  for (const match of String(text ?? "").matchAll(/\d[\d\s-]{6,}\d/g)) {
+    const run = match[0];
+    const whole = run.replace(/\D/g, "");
+    if (isValidGtin(whole)) {
+      found.add(whole);
+      continue;
+    }
+    for (const chunk of run.split(/[\s-]+/)) {
+      const digits = chunk.replace(/\D/g, "");
+      if (isValidGtin(digits)) found.add(digits);
+    }
+  }
+  return Array.from(found);
+}
+
+// ===================== NORMALIZACJA TEKSTU I PODOBIEŃSTWO =====================
+
+/**
+ * Zdejmuje znaki łączące (U+0300–U+036F), które zostają po rozkładzie NFD —
+ * ogonki, kreski i kropki polskich liter.
+ *
+ * Zapisane przez kody, NIE przez zakres w wyrażeniu regularnym, bo te znaki są
+ * w edytorze NIEWIDZIALNE: `/[ ̀- ͯ]/` wygląda jak puste nawiasy i przy pierwszej
+ * edycji pliku ktoś by je skasował, nie wiedząc, że tam były. Ta sama zasada,
+ * co przy `THOUSAND_SEPARATORS` w `lib/parse-offer-ids.ts`.
+ * (Nie używamy `\p{M}` — wymaga ES2018, a projekt celuje w ES2017.)
+ */
+const COMBINING_MARK_FROM = 0x0300;
+const COMBINING_MARK_TO = 0x036f;
+
+function stripCombiningMarks(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < COMBINING_MARK_FROM || code > COMBINING_MARK_TO) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Sprowadza tekst do postaci porównywalnej: małe litery, bez polskich znaków
+ * diakrytycznych, bez znaków specjalnych, z rozdzieleniem liczby od jednostki
+ * („50ml" → „50 ml"), żeby „50 ml" i „50ml" dawały te same tokeny.
+ *
+ * UWAGA: „ł" NIE rozkłada się przez NFD (to osobny znak Unicode), dlatego
+ * podmieniamy je ręcznie. Bez tego „żel" i „zel" pasowały do siebie,
+ * ale „miłość" i „milosc" już nie.
+ */
+function foldWith(value: string | null | undefined, extraAllowed: string): string {
+  const keep = extraAllowed.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
+  return stripCombiningMarks(
+    String(value ?? "")
+      .toLowerCase()
+      .replace(/ł/g, "l")
+      .normalize("NFD"),
+  )
+    .replace(/(\d)([a-z])/g, "$1 $2")
+    .replace(/([a-z])(\d)/g, "$1 $2")
+    .replace(new RegExp(`[^a-z0-9${keep}]+`, "g"), " ")
+    .trim();
+}
+
+export function foldText(value: string | null | undefined): string {
+  return foldWith(value, "");
+}
+
+/**
+ * Jak `foldText`, ale ZACHOWUJE znak „+". Potrzebne wyłącznie do rozpoznania
+ * układu „produkt + produkt" — zwykłe zwinięcie tekstu wycina „+" razem z resztą
+ * znaków specjalnych, więc wzorzec nigdy by się nie dopasował.
+ */
+function foldTextWithPlus(value: string | null | undefined): string {
+  return foldWith(value, "+");
+}
+
+/** Tokeny tytułu — unikalne, w postaci znormalizowanej. */
+export function tokenize(value: string | null | undefined): string[] {
+  const folded = foldText(value);
+  if (!folded) return [];
+  return Array.from(new Set(folded.split(" ").filter(Boolean)));
+}
+
+/** Podobieństwo zbiorów tokenów (Jaccard): |A ∩ B| / |A ∪ B|. */
+export function jaccardTokens(a: string[], b: string[]): number {
+  if (a.length === 0 && b.length === 0) return 1;
+  if (a.length === 0 || b.length === 0) return 0;
+  const setB = new Set(b);
+  let intersection = 0;
+  for (const token of a) if (setB.has(token)) intersection++;
+  const union = a.length + b.length - intersection;
+  return union === 0 ? 1 : intersection / union;
+}
+
+/** Odległość Levenshteina (dwa wiersze DP — wystarczy dla tytułów ofert). */
+export function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  let curr = new Array<number>(b.length + 1);
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    const swap = prev;
+    prev = curr;
+    curr = swap;
+  }
+  return prev[b.length];
+}
+
+/**
+ * Podobieństwo tytułów (0–1) — bierzemy WIĘKSZĄ z dwóch miar:
+ *  - Jaccard na zbiorach tokenów (odporny na kolejność słów),
+ *  - Levenshtein na tokenach posortowanych alfabetycznie (odporny na literówki
+ *    i końcówki fleksyjne, których Jaccard nie wybacza).
+ * Jedna miara sama w sobie zaniża wynik dla oczywistych duplikatów: Jaccard
+ * karze każde dodatkowe słowo, a Levenshtein — inną kolejność słów.
+ */
+export function titleSimilarity(a: string, b: string): number {
+  const tokensA = tokenize(a);
+  const tokensB = tokenize(b);
+  if (tokensA.length === 0 && tokensB.length === 0) return 1;
+  const jaccard = jaccardTokens(tokensA, tokensB);
+  const sortedA = [...tokensA].sort().join(" ");
+  const sortedB = [...tokensB].sort().join(" ");
+  const maxLen = Math.max(sortedA.length, sortedB.length);
+  const lev = maxLen === 0 ? 1 : 1 - levenshtein(sortedA, sortedB) / maxLen;
+  return Math.max(jaccard, lev);
+}
+
+// ===================== KLASYFIKACJA: ZESTAW CZY POJEDYNCZY PRODUKT =====================
+
+/**
+ * Słowa wskazujące na zestaw/komplet. Dopasowanie na tekście znormalizowanym
+ * przez `foldText`, zawsze od granicy słowa.
+ *
+ * KONWENCJA: końcowa **gwiazdka = rdzeń** (dopasuj słowo zaczynające się tak
+ * samo). Bez niej wpis musi zgadzać się w CAŁOŚCI.
+ *
+ * Gwiazdka jest tu konieczna, bo polska odmiana zmienia końcówki: „w KOMPLECIE",
+ * „z ZESTAWEM", „dwa PAKIETY". Wypisywanie wszystkich form byłoby nie do
+ * utrzymania, a przeoczona forma to zestaw wpuszczony do grupy „czystych
+ * duplikatów" — najgroźniejszy rodzaj pomyłki w tej funkcji.
+ *
+ * ⚠️ „set" NIE ma gwiazdki celowo. Jako rdzeń zapalałby się w „SETting spray",
+ * „SETka", „SETer" — a takich nazw w perfumerii jest pełno.
+ */
+export const DEFAULT_SET_WORDS = [
+  "zestaw*", // zestaw, zestawy, zestawie, zestawem, zestawow
+  "komplet*", // komplet, kompletu, komplety, kompletem
+  "komplec*", // „w komplecie" — polski celownik zmienia rdzeń (t → c)
+  "pakiet*", // pakiet, pakiety, pakietem
+  "pakiec*", // „w pakiecie"
+  "combo",
+  "duopack",
+  "duo pack",
+  "twinpack",
+  "tripack",
+  "multipack",
+  "bundle",
+  "set", // BEZ gwiazdki — patrz ostrzeżenie wyżej
+  "dwupak*",
+  "trojpak*",
+  "wielopak*",
+  "2w1",
+  "3w1",
+  "4w1",
+  "2 w 1",
+  "3 w 1",
+];
+
+/**
+ * Wzorce ilości i wielopaków (źródła wyrażeń regularnych, stosowane do tekstu
+ * po `foldText`). Konfigurowalne, bo to najczęstsze źródło fałszywych alarmów:
+ * „100 szt" bywa JEDNYM opakowaniem płatków, a nie zestawem stu produktów.
+ * Fałszywy alarm kieruje ofertę do ręcznej weryfikacji — czyli myli się
+ * w stronę bezpieczną.
+ */
+export const DEFAULT_QUANTITY_PATTERNS = [
+  "\\b\\d+\\s*x\\s*\\d", // „2x50 ml", „2 x 50"
+  "\\b\\d+\\s*x\\b", // „2x", „3 x"
+  "\\bx\\s*\\d+\\b", // „x2"
+  "\\b\\d+\\s*szt\\b", // „3 szt"
+  "\\bsztuk\\w*\\b",
+  "\\bopak\\w*\\b",
+  "\\bzgrzewk\\w*\\b",
+  "\\bkarton\\w*\\b",
+  "\\bpalet\\w*\\b",
+];
+
+/**
+ * Słowa oznaczające dodatek/gratis. Świadomie BEZ samego „prezent" —
+ * „idealny na prezent" to zwrot marketingowy obecny w połowie opisów
+ * w perfumerii i zalałby raport fałszywymi zestawami.
+ */
+export const DEFAULT_BONUS_WORDS = ["gratis*", "bonus*", "w prezencie"];
+
+/** Jednostki miary — używane do rozpoznania „produkt + produkt". */
+const UNIT_GROUP = "(?:ml|l|g|kg|mg|szt|caps|kaps|tabl)";
+
+/**
+ * „Krem 50 ml + Serum 30 ml" — dwa produkty połączone plusem. Wymagamy
+ * jednostki po OBU stronach plusa, bo samo „+" jest w kosmetykach częścią
+ * nazw („Vitamin C + E", „Anti-Age+") i bez tego warunku zapalałoby się ciągle.
+ */
+const PLUS_TWO_PRODUCTS_RE = new RegExp(
+  `\\d+\\s*${UNIT_GROUP}\\b[^+]*\\+[^+]*\\d+\\s*${UNIT_GROUP}\\b`,
+);
+
+export interface SetDetectionConfig {
+  setWords: string[];
+  /** Źródła wyrażeń regularnych; niepoprawne są pomijane, nie wywalają analizy. */
+  quantityPatterns: string[];
+  bonusWords: string[];
+  /** Czy skanować także treść opisu (więcej trafień, ale i więcej szumu). */
+  scanDescription: boolean;
+  /** Od ilu różnych EAN-ów w opisie uznajemy to za sygnał zestawu. */
+  descriptionEanSignalCount: number;
+}
+
+export interface DedupConfig {
+  /** Poniżej tego progu tytuły uznajemy za rozjeżdżające się (0–1). */
+  titleSimilarityThreshold: number;
+  /**
+   * Ile razy cena musi przewyższyć NAJTAŃSZĄ ofertę w grupie, by uznać ją za
+   * odstającą. Baza to minimum, nie mediana: w grupie „pojedynczy + zestaw"
+   * mediana leży między nimi i sygnał nigdy by nie zapalił.
+   */
+  priceOutlierRatio: number;
+  set: SetDetectionConfig;
+}
+
+export const DEFAULT_DEDUP_CONFIG: DedupConfig = {
+  titleSimilarityThreshold: 0.9,
+  priceOutlierRatio: 1.8,
+  set: {
+    setWords: DEFAULT_SET_WORDS,
+    quantityPatterns: DEFAULT_QUANTITY_PATTERNS,
+    bonusWords: DEFAULT_BONUS_WORDS,
+    scanDescription: true,
+    descriptionEanSignalCount: 2,
+  },
+};
+
+/**
+ * Buduje wyrażenie dla wpisu słownikowego. Końcowa gwiazdka oznacza rdzeń
+ * (dowolna końcówka), jej brak — dopasowanie całego słowa.
+ *
+ * Gwiazdkę zdejmujemy PRZED zwinięciem tekstu, bo `foldText` zamieniłby ją
+ * na odstęp i informacja o rdzeniu by przepadła.
+ */
+function wholeWordRegex(phrase: string): RegExp | null {
+  const raw = String(phrase ?? "").trim();
+  const isStem = raw.endsWith("*");
+  const folded = foldText(isStem ? raw.slice(0, -1) : raw);
+  if (!folded) return null;
+  const escaped = folded.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  try {
+    return new RegExp(`(?:^|\\s)${escaped}${isStem ? "[a-z0-9]*" : ""}(?:\\s|$)`);
+  } catch {
+    return null;
+  }
+}
+
+function safeRegex(source: string): RegExp | null {
+  try {
+    return new RegExp(source);
+  } catch {
+    return null; // błędny wzorzec z konfiguracji nie może wywalić całej analizy
+  }
+}
+
+const SOURCE_LABEL: Record<"title" | "description" | "data", string> = {
+  title: "TYTULE",
+  description: "OPISIE",
+  data: "danych oferty",
+};
+
+/**
+ * Wykrywa sygnały zestawu w tytule i (opcjonalnie) w opisie.
+ *
+ * Zgodnie z wymaganiem: KAŻDY sygnał tekstowy wystarcza, by uznać ofertę za
+ * ZESTAW — a więc objąć ją ochroną. Każdy sygnał nosi informację, skąd
+ * pochodzi, bo przy ręcznej decyzji przejrzystość sygnału jest ważniejsza
+ * niż jego wyciszanie.
+ */
+export function detectSetSignals(
+  offer: DedupOfferInput,
+  config: SetDetectionConfig = DEFAULT_DEDUP_CONFIG.set,
+): SetSignal[] {
+  const signals: SetSignal[] = [];
+  const haystacks: Array<{
+    source: "title" | "description";
+    text: string;
+    plusText: string;
+  }> = [
+    {
+      source: "title",
+      text: foldText(offer.name),
+      plusText: foldTextWithPlus(offer.name),
+    },
+  ];
+  if (config.scanDescription && offer.descriptionText) {
+    haystacks.push({
+      source: "description",
+      text: foldText(offer.descriptionText),
+      plusText: foldTextWithPlus(offer.descriptionText),
+    });
+  }
+
+  for (const { source, text, plusText } of haystacks) {
+    if (!text) continue;
+    const padded = ` ${text} `;
+
+    for (const word of config.setWords) {
+      // Pokazujemy słowo ZNALEZIONE w ofercie, nie wpis ze słownika: „komplecie"
+      // niesie więcej informacji niż „komplec*" i nie zmusza użytkownika do
+      // domyślania się, dlaczego wpis pasował.
+      const match = wholeWordRegex(word)?.exec(padded);
+      if (match) {
+        signals.push({
+          kind: "word",
+          source,
+          label: `słowo »${match[0].trim()}« w ${SOURCE_LABEL[source]}`,
+        });
+      }
+    }
+
+    for (const pattern of config.quantityPatterns) {
+      const re = safeRegex(pattern);
+      const match = re?.exec(text);
+      if (match) {
+        signals.push({
+          kind: "quantity",
+          source,
+          label: `wielopak/ilość »${match[0].trim()}« w ${SOURCE_LABEL[source]}`,
+        });
+      }
+    }
+
+    for (const word of config.bonusWords) {
+      const match = wholeWordRegex(word)?.exec(padded);
+      if (match) {
+        signals.push({
+          kind: "bonus",
+          source,
+          label: `dodatek »${match[0].trim()}« w ${SOURCE_LABEL[source]}`,
+        });
+      }
+    }
+
+    const plus = PLUS_TWO_PRODUCTS_RE.exec(plusText);
+    if (plus) {
+      signals.push({
+        kind: "bonus",
+        source,
+        label: `dwa produkty połączone znakiem »+« w ${SOURCE_LABEL[source]} (»${plus[0].trim()}«)`,
+      });
+    }
+  }
+
+  const descriptionEans = offer.eansInDescription ?? [];
+  if (descriptionEans.length >= config.descriptionEanSignalCount) {
+    signals.push({
+      kind: "descriptionEans",
+      source: "description",
+      label: `${descriptionEans.length} różnych EAN-ów w opisie`,
+    });
+  }
+
+  return signals;
+}
+
+// ===================== SORTOWANIE GRUP =====================
+
+/**
+ * Kolejność wyświetlania grup duplikatów.
+ *
+ * `cleanFirst` jest domyślna: na górze grupy o statusie `DUPLIKAT`, czyli takie,
+ * przy których nie ma NIC do rozważania — zgodne tytuły, żadnego zestawu, żadnej
+ * odstającej ceny. To od nich praca idzie najszybciej. Grupy `DO_WERYFIKACJI`
+ * (wymagające obejrzenia) czekają niżej.
+ */
+export type DuplicateSortOrder =
+  | "cleanFirst"
+  | "verifyFirst"
+  | "mostOffers"
+  | "priceSpread"
+  | "name"
+  | "ean";
+
+/** Etykiety do selektora w UI — trzymane obok typu, żeby listy nie rozjechały się. */
+export const DUPLICATE_SORT_ORDERS: {
+  value: DuplicateSortOrder;
+  label: string;
+}[] = [
+  { value: "cleanFirst", label: "Czyste duplikaty najpierw" },
+  { value: "verifyFirst", label: "Do weryfikacji najpierw" },
+  { value: "mostOffers", label: "Najwięcej ofert w grupie" },
+  { value: "priceSpread", label: "Największy rozrzut cen" },
+  { value: "name", label: "Nazwa produktu (A→Z)" },
+  { value: "ean", label: "EAN rosnąco" },
+];
+
+/** Ile razy najdroższa oferta w grupie przewyższa najtańszą (1 = brak różnicy). */
+function priceSpread(group: DuplicateGroup): number {
+  const prices = group.offers
+    .map((o) => o.price)
+    .filter((p): p is number => typeof p === "number" && p > 0);
+  if (prices.length < 2) return 0; // brak danych → na koniec listy
+  return Math.max(...prices) / Math.min(...prices);
+}
+
+/** 0 = czysty duplikat, 1 = do weryfikacji. */
+function cleanRank(group: DuplicateGroup): number {
+  return group.status === "DUPLIKAT" ? 0 : 1;
+}
+
+/**
+ * Sortuje grupy do wyświetlenia. Zwraca NOWĄ tablicę — raport zostaje nietknięty.
+ *
+ * Każdy porządek kończy się tym samym rozstrzygnięciem remisów (liczba ofert
+ * malejąco, potem EAN), żeby kolejność była w pełni deterministyczna. Bez tego
+ * lista przeskakiwałaby przy każdym przeliczeniu progów, a użytkownik czytający
+ * ją z góry na dół gubiłby miejsce.
+ */
+export function sortDuplicateGroups(
+  groups: DuplicateGroup[],
+  order: DuplicateSortOrder = "cleanFirst",
+): DuplicateGroup[] {
+  const tieBreak = (a: DuplicateGroup, b: DuplicateGroup): number =>
+    b.offers.length - a.offers.length || a.ean.localeCompare(b.ean);
+
+  const comparators: Record<
+    DuplicateSortOrder,
+    (a: DuplicateGroup, b: DuplicateGroup) => number
+  > = {
+    cleanFirst: (a, b) => cleanRank(a) - cleanRank(b) || tieBreak(a, b),
+    verifyFirst: (a, b) => cleanRank(b) - cleanRank(a) || tieBreak(a, b),
+    mostOffers: tieBreak,
+    priceSpread: (a, b) => priceSpread(b) - priceSpread(a) || tieBreak(a, b),
+    name: (a, b) =>
+      (a.offers[0]?.name ?? "").localeCompare(b.offers[0]?.name ?? "", "pl") ||
+      tieBreak(a, b),
+    ean: (a, b) => a.ean.localeCompare(b.ean),
+  };
+
+  // Nieznana wartość (np. stara wartość z pamięci przeglądarki) → domyślny porządek.
+  const cmp = comparators[order] ?? comparators.cleanFirst;
+  return [...groups].sort(cmp);
+}
+
+// ===================== GRUPOWANIE I RAPORT =====================
+
+function toNumberOrUndefined(value: number | null | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function toStringOrUndefined(value: string | null | undefined): string | undefined {
+  const text = String(value ?? "").trim();
+  return text ? text : undefined;
+}
+
+/**
+ * Buduje raport duplikatów.
+ *
+ * Kolejność działań:
+ *  1. normalizacja EAN — oferty bez poprawnego kodu POMIJAMY (z uzasadnieniem),
+ *  2. grupowanie po kanonicznym kluczu GTIN, tylko grupy ≥ 2 oferty,
+ *  3. klasyfikacja każdej oferty (POJEDYNCZY_PRODUKT / ZESTAW),
+ *  4. podobieństwo tytułów wewnątrz grupy (najniższa para),
+ *  5. cena odstająca względem najtańszej oferty w grupie,
+ *  6. status grupy + uzasadnienia,
+ *  7. sortowanie — domyślnie CZYSTE DUPLIKATY NA GÓRZE (`sortDuplicateGroups`).
+ *
+ * Funkcja NIE typuje oferty do wygaszenia — to decyzja człowieka (D-7).
+ */
+export function buildDedupReport(
+  offers: DedupOfferInput[],
+  config: DedupConfig = DEFAULT_DEDUP_CONFIG,
+): DedupReport {
+  const skipped: DedupSkippedOffer[] = [];
+  const eanSources: Record<EanSource, number> = {
+    parameter: 0,
+    legacyField: 0,
+    productParameter: 0,
+    productId: 0,
+    none: 0,
+  };
+
+  interface Candidate {
+    input: DedupOfferInput;
+    key: string;
+    ean: string;
+  }
+  const buckets = new Map<string, Candidate[]>();
+  let withValidEan = 0;
+  let withoutEan = 0;
+  let withInvalidEan = 0;
+
+  for (const offer of offers) {
+    const source: EanSource = offer.eanSource ?? "none";
+    const normalized = normalizeEan(offer.rawEan);
+
+    if (!normalized.valid || !normalized.key) {
+      const hadSomething = Boolean(String(offer.rawEan ?? "").trim());
+      if (hadSomething) withInvalidEan++;
+      else withoutEan++;
+      eanSources.none++;
+      skipped.push({
+        offerId: offer.id,
+        name: offer.name,
+        raw: toStringOrUndefined(offer.rawEan),
+        reason: normalized.reason ?? "brak poprawnego EAN-u",
+      });
+      continue;
+    }
+
+    withValidEan++;
+    eanSources[source] = (eanSources[source] ?? 0) + 1;
+    const list = buckets.get(normalized.key);
+    const candidate: Candidate = {
+      input: offer,
+      key: normalized.key,
+      ean: normalized.ean ?? "",
+    };
+    if (list) list.push(candidate);
+    else buckets.set(normalized.key, [candidate]);
+  }
+
+  const groups: DuplicateGroup[] = [];
+  let duplicateOffers = 0;
+
+  for (const [key, candidates] of buckets) {
+    if (candidates.length < 2) continue;
+    duplicateOffers += candidates.length;
+
+    const prices = candidates
+      .map((c) => toNumberOrUndefined(c.input.price))
+      .filter((p): p is number => p !== undefined && p > 0);
+    const minPrice = prices.length ? Math.min(...prices) : undefined;
+
+    // Podobieństwo tytułu do NAJLEPIEJ pasującej innej oferty w grupie
+    // („czy ta oferta ma w grupie bliźniaka?").
+    //
+    // Świadomie NIE bierzemy tu minimum. W grupie {A, A, B} minimum dałoby
+    // wszystkim trzem ofertom tę samą niską wartość i nie dałoby się wskazać,
+    // KTÓRA oferta odstaje — a to jest jedyna informacja, po którą użytkownik
+    // sięga w tej kolumnie.
+    const similarities = candidates.map((c, i) => {
+      let best = 0;
+      candidates.forEach((other, j) => {
+        if (i === j) return;
+        best = Math.max(best, titleSimilarity(c.input.name, other.input.name));
+      });
+      return best;
+    });
+
+    const offersOut: DuplicateOffer[] = candidates.map((c, i) => {
+      const signals = detectSetSignals(c.input, config.set);
+      const price = toNumberOrUndefined(c.input.price);
+
+      // Cena odstająca to sygnał POMOCNICZY: podnosi status grupy do
+      // „DO_WERYFIKACJI", ale sama NIE czyni z oferty zestawu. Powód: wysoka
+      // cena ma wiele niewinnych wytłumaczeń (marża, inne opakowanie), a flaga
+      // ZESTAW pociąga za sobą twardą konsekwencję po stronie serwera.
+      if (
+        price !== undefined &&
+        minPrice !== undefined &&
+        price > minPrice * config.priceOutlierRatio
+      ) {
+        signals.push({
+          kind: "priceOutlier",
+          source: "data",
+          label: `cena ${(price / minPrice).toFixed(1)}× wyższa od najtańszej oferty w grupie`,
+        });
+      }
+
+      const kind: DuplicateOfferKind = signals.some((s) => s.kind !== "priceOutlier")
+        ? "ZESTAW"
+        : "POJEDYNCZY_PRODUKT";
+
+      return {
+        offerId: c.input.id,
+        name: c.input.name,
+        status: toStringOrUndefined(c.input.status),
+        kind,
+        setSignals: signals,
+        titleSimilarity: Number(similarities[i].toFixed(4)),
+        ean: c.ean,
+        eanSource: c.input.eanSource ?? "none",
+        price,
+        currency: toStringOrUndefined(c.input.currency),
+        stockAvailable: toNumberOrUndefined(c.input.stockAvailable),
+        sold30d: toNumberOrUndefined(c.input.sold30d),
+        startedAt: toStringOrUndefined(c.input.startedAt),
+        watchersCount: toNumberOrUndefined(c.input.watchersCount),
+        visitsCount: toNumberOrUndefined(c.input.visitsCount),
+        externalId: toStringOrUndefined(c.input.externalId),
+        thumbnail: toStringOrUndefined(c.input.thumbnail),
+      };
+    });
+
+    const hasSet = offersOut.some((o) => o.kind === "ZESTAW");
+    // Najsłabiej dopasowana oferta w grupie: jeśli choć jedna nie ma bliźniaka,
+    // grupa idzie do weryfikacji.
+    const minTitleSimilarity = Math.min(...offersOut.map((o) => o.titleSimilarity));
+    const titlesDiverge = minTitleSimilarity < config.titleSimilarityThreshold;
+    const hasPriceOutlier = offersOut.some((o) =>
+      o.setSignals.some((s) => s.kind === "priceOutlier"),
+    );
+
+    const reasons: string[] = [];
+    if (hasSet) {
+      const setOffers = offersOut.filter((o) => o.kind === "ZESTAW");
+      reasons.push(
+        `W grupie jest ${setOffers.length === 1 ? "oferta" : `${setOffers.length} ofert`} rozpoznana jako ZESTAW/komplet — cała grupa wymaga ręcznej weryfikacji, żadna z tych ofert nie jest kandydatem do wygaszenia.`,
+      );
+    }
+    if (titlesDiverge) {
+      reasons.push(
+        `Tytuły w grupie różnią się (najniższe podobieństwo ${(minTitleSimilarity * 100).toFixed(0)}%, próg ${(config.titleSimilarityThreshold * 100).toFixed(0)}%) — ten sam EAN przy różnych tytułach może oznaczać różne produkty.`,
+      );
+    }
+    if (hasPriceOutlier) {
+      reasons.push(
+        "Ceny w grupie znacznie się różnią — sprawdź, czy droższa oferta nie jest zestawem lub większym opakowaniem.",
+      );
+    }
+    if (reasons.length === 0) {
+      reasons.push(
+        `${offersOut.length} oferty na ten sam EAN, zgodne tytuły, brak sygnałów zestawu — wygląda na duplikat tego samego produktu.`,
+      );
+    }
+
+    const status: DuplicateGroupStatus =
+      hasSet || titlesDiverge || hasPriceOutlier ? "DO_WERYFIKACJI" : "DUPLIKAT";
+
+    groups.push({
+      key,
+      ean: offersOut[0].ean,
+      offers: offersOut,
+      status,
+      hasSet,
+      titlesDiverge,
+      minTitleSimilarity: Number(minTitleSimilarity.toFixed(4)),
+      reasons,
+    });
+  }
+
+  return {
+    // Domyślnie CZYSTE DUPLIKATY NA GÓRZE — to grupy, przy których nie ma nic
+    // do rozważania (zgodne tytuły, brak zestawu, brak odstającej ceny), więc
+    // od nich najszybciej się pracuje. Grupy „do weryfikacji" czekają niżej.
+    groups: sortDuplicateGroups(groups, "cleanFirst"),
+    totalOffers: offers.length,
+    withValidEan,
+    withoutEan,
+    withInvalidEan,
+    duplicateOffers,
+    eanSources,
+    skipped,
+  };
+}

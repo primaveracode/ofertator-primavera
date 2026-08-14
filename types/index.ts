@@ -112,7 +112,13 @@ export interface AllegroSaveResponseBody {
 
 // ---- Wyłączanie / wznawianie ofert (publikacja) -----------------------------
 
-/** Oferta na liście wyboru (z GET /sale/offers). */
+/**
+ * Oferta na liście wyboru (z GET /sale/offers).
+ *
+ * Pola od `sold30d` w dół są OPCJONALNE i dokładane wyłącznie dla zakładki
+ * „Duplikaty ofert" (kontekst do ręcznej oceny, którą ofertę zachować).
+ * Istniejące zakładki ich nie czytają — dopisek jest czysto addytywny.
+ */
 export interface OfferListItem {
   id: string;
   name: string;
@@ -120,6 +126,17 @@ export interface OfferListItem {
   price?: string; // sformatowana kwota
   currency?: string;
   stockAvailable?: number;
+  /**
+   * ⚠️ `stock.sold` z API Allegro to sprzedaż z OSTATNICH 30 DNI, nie z całego
+   * życia oferty. Nazwa pola mówi to wprost, żeby nikt nie policzył tego jako
+   * sprzedaży całkowitej (API Allegro jej w liście ofert nie udostępnia).
+   */
+  sold30d?: number;
+  startedAt?: string; // publication.startedAt — faktyczna data publikacji (wiek oferty)
+  watchersCount?: number; // stats.watchersCount
+  visitsCount?: number; // stats.visitsCount
+  externalId?: string; // external.id — własna sygnatura sprzedawcy (NIE jest to EAN)
+  thumbnail?: string; // primaryImage.url — miniatura do wizualnego porównania duplikatów
 }
 
 export interface ListOffersResponse {
@@ -132,10 +149,17 @@ export interface ListOffersResponse {
 export type PublicationAction = "END" | "ACTIVATE";
 
 /**
- * Akcja żądania z UI. Poza END/ACTIVATE obsługuje HARD_END („twarde wyłączenie":
- * zakończenie + wyzerowanie stanu — Allegro nie pozwala trwale usunąć oferty).
+ * Akcja żądania z UI. Poza END/ACTIVATE obsługuje:
+ *  - HARD_END — „twarde wyłączenie": zakończenie + wyzerowanie stanu (Allegro nie
+ *    pozwala trwale usunąć wystawionej oferty),
+ *  - RESTORE_STOCK — przywrócenie stanów magazynowych z kopii zapisanej PRZED
+ *    zerowaniem. Bez tego „twarde wyłączenie" było nieodwracalne: ilości nie były
+ *    nigdzie zapisywane, więc nie było z czego ich odtworzyć.
  */
-export type PublicationRequestAction = PublicationAction | "HARD_END";
+export type PublicationRequestAction =
+  | PublicationAction
+  | "HARD_END"
+  | "RESTORE_STOCK";
 
 export interface PublicationRequest {
   accountId?: string; // gdy brak → konto aktywne
@@ -150,12 +174,40 @@ export interface PublicationErrorItem {
 
 export interface PublicationResult {
   ok: boolean;
-  action: PublicationAction;
+  action: PublicationRequestAction;
   requested: number; // ile ID wysłano (po odsianiu pustych/duplikatów)
   success: number;
   failed: number;
   errors: PublicationErrorItem[];
   message?: string; // ogólny komunikat (np. częściowe niepowodzenie)
+  /**
+   * Wynik zapisu kopii stanów magazynowych (tylko HARD_END).
+   *
+   * `missing > 0` znaczy, że dla części ofert NIE ma z czego przywrócić ilości —
+   * i UI musi to powiedzieć wprost. Nieudana kopia NIGDY nie blokuje wyłączenia:
+   * użytkownik oczekuje, że funkcja zadziała, więc brak kopii jest ostrzeżeniem,
+   * nie odmową.
+   */
+  stockBackup?: {
+    saved: number; // dla ilu ofert zapisano stan
+    missing: number; // dla ilu nie udało się go odczytać / zapisać
+  };
+}
+
+/**
+ * Kopia stanu magazynowego oferty sprzed „twardego wyłączenia".
+ * Bez niej zerowanie stanu (`FIXED 0`) jest nieodwracalne — Allegro nie
+ * przechowuje historii ilości.
+ */
+export interface StockBackupEntry {
+  offerId: string;
+  accountId: string;
+  available: number;
+  timestamp: number;
+}
+
+export interface StockBackupsResponse {
+  backups: StockBackupEntry[];
 }
 
 // ---- Analiza zaśmieconych ofert ---------------------------------------------
@@ -548,6 +600,211 @@ export interface DescriptionBackupEntry {
 
 export interface DescriptionBackupsResponse {
   backups: DescriptionBackupEntry[];
+}
+
+// ---- Duplikaty ofert (wykrywanie po EAN) ------------------------------------
+// WAŻNE: cała ta funkcja działa BEZ modelu AI. Wykrywanie to deterministyczna
+// logika w `lib/dedup-detect.ts` (normalizacja EAN, regexy, miary podobieństwa).
+
+/** Klasyfikacja oferty w grupie: pojedynczy produkt czy zestaw/komplet. */
+export type DuplicateOfferKind = "POJEDYNCZY_PRODUKT" | "ZESTAW";
+
+/**
+ * Skąd pochodzi odczytany EAN. Allegro migruje ze starego pola `ean` (dziś
+ * tylko do odczytu) na parametr o id 225693, dlatego czytamy WSZYSTKIE znane
+ * źródła i raportujemy użyte — inaczej po cichu pomijalibyśmy część ofert.
+ */
+export type EanSource =
+  | "parameter" // parameters[] → id 225693 albo options.isGTIN
+  | "legacyField" // stare pole `ean` oferty
+  | "productParameter" // productSet[].product.parameters[]
+  | "productId" // productSet[].product.id przy idType === "GTIN"
+  | "none";
+
+/** Status grupy duplikatów — podpowiedź informacyjna, NIE automatyczna akcja. */
+export type DuplicateGroupStatus =
+  | "DUPLIKAT" // ten sam EAN, zgodne tytuły, brak sygnałów zestawu
+  | "DO_WERYFIKACJI"; // zestaw w grupie / rozjeżdżające się tytuły / cena odstająca
+
+/** Pojedynczy sygnał świadczący o zestawie — z podaniem, skąd pochodzi. */
+export interface SetSignal {
+  /** Rodzaj sygnału (do filtrowania i statystyk). */
+  kind: "word" | "quantity" | "bonus" | "descriptionEans" | "priceOutlier";
+  /** Gdzie znaleziono: tytuł, opis albo dane oferty. */
+  source: "title" | "description" | "data";
+  /** Czytelny opis po polsku, np. „słowo »zestaw« w TYTULE". */
+  label: string;
+}
+
+/** Oferta w grupie duplikatów — dane + wynik klasyfikacji. */
+export interface DuplicateOffer {
+  offerId: string;
+  name: string;
+  status?: string;
+  kind: DuplicateOfferKind;
+  setSignals: SetSignal[];
+  /**
+   * Podobieństwo tytułu do NAJLEPIEJ pasującej innej oferty w grupie (0–1) —
+   * czyli „czy ta oferta ma w grupie bliźniaka". Niska wartość wskazuje ofertę,
+   * która odstaje od pozostałych i wymaga uwagi.
+   */
+  titleSimilarity: number;
+  ean: string; // postać czytelna (same cyfry, bez dopełnienia)
+  eanSource: EanSource;
+  price?: number;
+  currency?: string;
+  stockAvailable?: number;
+  sold30d?: number; // ⚠️ 30 dni, nie sprzedaż całkowita
+  startedAt?: string;
+  watchersCount?: number;
+  visitsCount?: number;
+  externalId?: string;
+  thumbnail?: string;
+}
+
+/** Grupa ofert o tym samym, poprawnym EAN (zawsze ≥ 2 oferty). */
+export interface DuplicateGroup {
+  /** Kanoniczny klucz GTIN (14 cyfr z dopełnieniem) — do porównań. */
+  key: string;
+  /** EAN w postaci czytelnej dla człowieka. */
+  ean: string;
+  offers: DuplicateOffer[];
+  status: DuplicateGroupStatus;
+  hasSet: boolean;
+  titlesDiverge: boolean;
+  /**
+   * Najsłabiej dopasowana oferta w grupie — minimum z `titleSimilarity`
+   * wszystkich ofert. Poniżej progu grupa idzie do ręcznej weryfikacji.
+   */
+  minTitleSimilarity: number;
+  /** Uzasadnienia statusu grupy — po polsku, gotowe do pokazania. */
+  reasons: string[];
+}
+
+/** Oferta pominięta w analizie (bez poprawnego EAN) — do pełnego rozliczenia. */
+export interface DedupSkippedOffer {
+  offerId: string;
+  name: string;
+  /** Surowa wartość, jeśli w ofercie coś było (np. EAN z literówką). */
+  raw?: string;
+  reason: string;
+}
+
+/** Raport wykrywania duplikatów. */
+export interface DedupReport {
+  groups: DuplicateGroup[];
+  totalOffers: number;
+  withValidEan: number;
+  /** Oferty bez żadnego EAN-u. */
+  withoutEan: number;
+  /** Oferty z EAN-em, który nie przeszedł walidacji (długość / cyfra kontrolna). */
+  withInvalidEan: number;
+  /** Ile ofert siedzi w grupach ≥ 2. */
+  duplicateOffers: number;
+  /** Rozkład źródeł EAN-u — rozstrzyga, czy sklep jest już po migracji na parametr. */
+  eanSources: Record<EanSource, number>;
+  skipped: DedupSkippedOffer[];
+}
+
+// ---- Duplikaty: pobieranie danych i wygaszanie -------------------------------
+
+export interface DedupOffersRequest {
+  accountId?: string;
+  offerIds: string[];
+  /** Czy pobierać treść opisu (sygnały zestawu w opisie). Domyślnie tak. */
+  includeDescription?: boolean;
+}
+
+export interface DedupOffersResponse {
+  offers: DedupOfferInput[];
+  errors: PublicationErrorItem[];
+}
+
+/**
+ * Żądanie wygaszenia (END) wskazanych ofert.
+ *
+ * `dryRun` domyślnie TAK — serwer traktuje brak pola jako tryb próbny
+ * (`dryRun !== false`), więc literówka po stronie klienta nie kończy się
+ * wysłaniem polecenia do Allegro.
+ */
+export interface DedupEndRequest {
+  accountId?: string;
+  offerIds: string[];
+  dryRun?: boolean;
+  /**
+   * Świadoma zgoda na wygaszenie oferty rozpoznanej jako ZESTAW. Bez tej flagi
+   * serwer takie oferty POMIJA — nawet jeśli użytkownik je zaznaczył.
+   */
+  allowSetRemoval?: boolean;
+}
+
+export interface DedupEndItemResult {
+  offerId: string;
+  name?: string;
+  status: "ok" | "dry-run" | "skipped" | "error" | "pending";
+  message?: string;
+  kind?: DuplicateOfferKind;
+  /** Sygnały zestawu wykryte PONOWNIE na serwerze (nie zaufanie do UI). */
+  setSignals?: SetSignal[];
+}
+
+export interface DedupEndResponse {
+  results: DedupEndItemResult[];
+  dryRun: boolean;
+  requested: number;
+  ended: number;
+  skipped: number;
+  failed: number;
+  message?: string;
+}
+
+/** Wpis dziennika audytu — jedna decyzja o jednej ofercie. */
+export interface DedupAuditEntry {
+  timestamp: number;
+  accountId: string;
+  offerId: string;
+  name?: string;
+  ean?: string;
+  kind: DuplicateOfferKind;
+  decision: "END" | "SKIPPED" | "DRY_RUN";
+  reason: string;
+  result: "ok" | "error" | "pending" | "none";
+  message?: string;
+  /** Czy zapisano pełny zrzut oferty (osobny klucz magazynu). */
+  hasSnapshot: boolean;
+}
+
+export interface DedupAuditResponse {
+  entries: DedupAuditEntry[];
+}
+
+/** Lista wyjątków — ofert i EAN-ów, których nigdy nie wolno tknąć. */
+export interface DedupAllowlist {
+  offerIds: string[];
+  eans: string[];
+}
+
+/** Wejście dla logiki wykrywania — dane oferty, już pobrane z Allegro. */
+export interface DedupOfferInput {
+  id: string;
+  name: string;
+  status?: string;
+  /** Surowy EAN, jak przyszedł z Allegro (walidacja jest w `normalizeEan`). */
+  rawEan?: string | null;
+  eanSource?: EanSource;
+  price?: number | null;
+  currency?: string;
+  stockAvailable?: number | null;
+  sold30d?: number | null;
+  startedAt?: string | null;
+  watchersCount?: number | null;
+  visitsCount?: number | null;
+  externalId?: string | null;
+  thumbnail?: string | null;
+  /** Tekst opisu (bez HTML) — skanowany pod kątem sygnałów zestawu. */
+  descriptionText?: string | null;
+  /** Poprawne EAN-y znalezione w treści opisu — wiele z nich sugeruje zestaw. */
+  eansInDescription?: string[];
 }
 
 // ---- Model wiersza w UI -----------------------------------------------------

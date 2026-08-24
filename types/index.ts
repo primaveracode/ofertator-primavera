@@ -165,6 +165,11 @@ export interface PublicationRequest {
   accountId?: string; // gdy brak → konto aktywne
   offerIds: string[];
   action: PublicationRequestAction;
+  /**
+   * Tryb próbny. Serwer traktuje BRAK tego pola jak `true` — realna zmiana
+   * publikacji wymaga jawnego `false`.
+   */
+  dryRun?: boolean;
 }
 
 export interface PublicationErrorItem {
@@ -180,6 +185,8 @@ export interface PublicationResult {
   failed: number;
   errors: PublicationErrorItem[];
   message?: string; // ogólny komunikat (np. częściowe niepowodzenie)
+  /** `true`, gdy nic nie zostało wysłane do Allegro (tryb próbny). */
+  dryRun?: boolean;
   /**
    * Wynik zapisu kopii stanów magazynowych (tylko HARD_END).
    *
@@ -551,6 +558,19 @@ export interface DescriptionPreviewItem {
   textItems: number;
   imageItems: number; // itemy IMAGE — muszą przejść przez edycję bez zmian
   protectedPhrases: string[];
+  /**
+   * Chronione fragmenty, które ZNIKNĘŁY po edycji. Niepusta lista przy włączonej
+   * weryfikacji oznacza bramkę MIĘKKĄ — użytkownik może ją świadomie nadpisać
+   * dla pojedynczej oferty (patrz `okIfPhraseLossAccepted`).
+   */
+  lostPhrases: string[];
+  /**
+   * Czy oferta byłaby gotowa do zapisu, GDYBY zaakceptować utratę chronionych
+   * fraz. Bramki TWARDE (format Allegro, zmiana obrazów w opisie) są tu nadal
+   * uwzględnione — ich nadpisać nie można i `/api/descriptions/apply`
+   * sprawdza je ponownie po stronie serwera.
+   */
+  okIfPhraseLossAccepted: boolean;
   warnings: string[];
   error?: string;
   aiNote?: string; // komentarz modelu (tryb AI)

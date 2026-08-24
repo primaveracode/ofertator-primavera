@@ -246,7 +246,13 @@ export function OfferDisable() {
       const res = await fetch("/api/allegro/publication", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ accountId: activeId, offerIds: validIds, action }),
+        // `dryRun: false` świadomie — trasa domyślnie NIC nie zmienia.
+        body: JSON.stringify({
+          accountId: activeId,
+          offerIds: validIds,
+          action,
+          dryRun: false,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -255,7 +261,12 @@ export function OfferDisable() {
       }
       const r = data as PublicationResult;
       setResult(r);
-      if (r.ok) {
+      if (r.dryRun) {
+        // Trasa domyślnie NIC nie zmienia. Gdyby żądanie kiedykolwiek poleciało
+        // bez `dryRun: false`, komunikat musi to powiedzieć wprost, a nie
+        // zameldować „zakończono 0 ofert".
+        toast.warning(r.message || "Tryb próbny — nic nie zostało zmienione.");
+      } else if (r.ok) {
         const verb =
           action === "ACTIVATE"
             ? "Przywrócono"

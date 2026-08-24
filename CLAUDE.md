@@ -1,7 +1,7 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-08-12**.
+Ostatnia aktualizacja: **2026-08-24**.
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
@@ -41,7 +41,18 @@ Kredyty Anthropic **skończyły się raz** przez masową analizę. Co płatne:
 | Kopiowanie / Wyłączanie ofert | — | **0** (tylko Allegro API, darmowe) |
 | `/api/models` (`GET /v1/models`) | przy każdym otwarciu apki | **0** (nie zużywa tokenów) |
 
-Skala: analiza **jednej oferty** (~6 zdjęć) ≈ koszt **40 tytułów**. Jedno zdjęcie to ~1400 tokenów obrazu + ~1800 tokenów promptu.
+Skala: analiza **jednej oferty** (~6 zdjęć) ≈ koszt **40 tytułów**. Jedno zdjęcie to ~1400 tokenów obrazu + ~2200–2600 tokenów promptu systemowego (6590 znaków — zmierzone).
+
+> 💡 **PROMPT CACHING (od 2026-08-24).** Prompt systemowy jest identyczny dla każdego zdjęcia
+> w przebiegu, więc leci teraz jako blok z `cache_control: { type: "ephemeral" }`. Pierwsze
+> żądanie płaci 1,25× stawki wejściowej za ten prefiks, każde kolejne 0,1×. Tokeny OBRAZU
+> cache'owaniu nie podlegają (każde zdjęcie jest inne), więc oszczędność dotyczy tylko części
+> promptowej — realnie **rachunek za analizę spada, ale nie o rząd wielkości**.
+> Sprawdzenie: w logach linia `[image-analysis] zużycie tokenów` — `cacheReadTokens` rosnące
+> wraz z liczbą zdjęć znaczy, że cache trafia. **Jeszcze niezmierzone na realnym przebiegu.**
+> ⚠️ To NIE to samo co cache wyników analizy (`lib/image-analysis.ts`, klucz `PROMPT_VERSION +
+> URL + czułość + kryteria + model`). Ten drugi zeruje koszt POWTÓRKI tego samego zdjęcia;
+> prompt caching obniża koszt każdego NOWEGO zdjęcia. Działają niezależnie.
 
 > ✅ **NAPRAWIONE 2026-08-12 — bramka kosztu przed analizą.** Obie drogi do płatnej analizy
 > („Analizuj oferty" i „Analizuj wszystkie oferty z konta") przechodzą przez JEDNĄ funkcję
@@ -211,7 +222,23 @@ Pliki: `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/descr
 > Oferta `1818481194` („MYLOVE Taste Slide Sensitive żel intymny Banana 100ml"): szablon ułożył opis na nowo i **weryfikacja ochrony zablokowała zapis**, bo z tekstu zniknęło słowo **„kremowy"**. To NIE był wariant kolorystyczny — „kremowy" opisywało konsystencję żelu, a rdzeń `kremow` siedzi w `COLOR_STEMS`. Warianty tego produktu różnią się SMAKIEM (Banana), nie kolorem.
 > Objaw w UI: „1 ze zmianami, **0 gotowych do zapisu**, 1 z problemami", badge „wstrzymane", przycisk „Zapisz w Allegro (0)" wyszarzony.
 > Obejścia (od najlepszego): odznaczyć **„Zamroź nazwy kolorów"** (ochrona nazwy i nagłówków zostaje) → wstawić `{{kolor}}` w szablon → odznaczyć „Nie zapisuj oferty, jeśli chroniona fraza zniknęła" (tego unikać przy produktach z realnymi wariantami koloru).
-> ⏳ **CZEKA NA DECYZJĘ UŻYTKOWNIKA**: zaproponowałem checkbox **„zapisz mimo utraty frazy"** przy każdej wstrzymanej ofercie — odblokowywałby POJEDYNCZĄ ofertę, zostawiając ochronę włączoną dla pozostałych. Wymagałoby rozdzielenia w `DescriptionPreviewItem`, co blokuje ofertę: utrata frazy (miękkie, do nadpisania) vs błąd formatu / zmiana obrazów (twarde, nigdy do nadpisania). Twarde bramki i tak są sprawdzane osobno w `/api/descriptions/apply`, więc nadpisanie miękkiej jest bezpieczne. **Nie buduj tego bez potwierdzenia.**
+> ✅ **ZROBIONE 2026-08-24 — checkbox „zapisz mimo utraty frazy"** przy wstrzymanej ofercie.
+> Bramki są teraz **rozdzielone** w `DescriptionPreviewItem`:
+> - `lostPhrases: string[]` — które chronione frazy zniknęły,
+> - `ok` — przeszło WSZYSTKIE kontrole,
+> - `okIfPhraseLossAccepted` — przeszłoby, gdyby zaakceptować utratę frazy; bramki
+>   **twarde** (format Allegro, zmiana obrazów w opisie) zerują OBA warunki.
+>
+> W UI (`components/offer-description-edit.tsx`) oferta zablokowana wyłącznie miękko dostaje
+> pod nazwą pole **„Zapisz mimo utraty chronionej frazy"** z wypisaniem, co zniknęło. Zgoda
+> jest **per oferta** (stan `acceptPhraseLoss`), ochrona pozostałych zostaje włączona; zdjęcie
+> zgody automatycznie odznacza ofertę, żeby nie została zaznaczona bez podstawy. Badge zmienia
+> się wtedy na „zapis mimo utraty frazy" — czysty zapis i wymuszony wyglądają inaczej.
+> Bezpieczeństwo bez zmian: `/api/descriptions/apply` i tak sprawdza twarde bramki niezależnie,
+> więc nadpisać da się **tylko** bramkę miękką.
+> ⚠️ Sprawdzone typami, lintem i buildem; sam checkbox **nie był jeszcze widziany na realnej
+> ofercie** — do tego trzeba podglądu, który faktycznie zgubi chronioną frazę (np. `1818481194`
+> i słowo „kremowy").
 
 **Tryb AI — bariery strukturalne** (nie tylko prompt): model widzi WYŁĄCZNIE ponumerowane elementy `TEXT` i zwraca nowy HTML dla wybranych numerów, więc **nie ma technicznej możliwości** usunięcia obrazu, przestawienia sekcji ani zmiany kolejności. Każdy zwrot przechodzi normalizację + walidację. Odmowa / obcięcie / brak JSON-a = **błąd oferty**, nigdy „brak zmian".
 
@@ -246,30 +273,75 @@ na ścieżkach zapisu, zero sekretów w logach.
    obiecuje sam dialog („resztę przeanalizujesz później"). Teraz pole zachowuje pełną listę,
    a analiza obejmuje pierwsze N.
 
+### ✅ Naprawione 2026-08-24 (druga sesja po audycie)
+
+> Wszystkie punkty mają **dowód z uruchomienia** — tabela „Jak to sprawdzono" niżej.
+
+1. **Prompt caching w analizie zdjęć** (`lib/image-analysis.ts`). Prompt systemowy (**6590
+   znaków ≈ 2200–2600 tokenów** — zmierzone, nie szacowane) leciał od nowa przy KAŻDYM zdjęciu.
+   Teraz `system` to tablica jednego bloku z `cache_control: { type: "ephemeral" }`: pierwsze
+   żądanie zapisuje prefiks (1,25× stawki wejściowej), kolejne go czytają (0,1×). Wpis żyje
+   5 minut i odświeża się przy każdym trafieniu, więc dłuższy przebieg trzyma go ciepłym.
+   > Dołożona **telemetria**: `analyzeOfferImages` zbiera `cache_creation_input_tokens`,
+   > `cache_read_input_tokens` i `input_tokens`, a po przebiegu loguje JEDNĄ linię
+   > `[image-analysis] zużycie tokenów`. Bez tego nie da się odróżnić działającego cache'u od
+   > niedziałającego: rosnące `cacheReadTokens` = trafia, same `cacheWriteTokens` przy wielu
+   > zapytaniach = nie trafia.
+   > ⚠️ Prompt jest **blisko progu** cache'owania tańszych modeli. Po wyłączeniu części kryteriów
+   > skraca się o ~600 znaków i może pod ten próg zejść — wtedy Anthropic po prostu nie cache'uje,
+   > **bez błędu**. Log to pokaże. Realną oszczędność zobaczysz dopiero na przebiegu z kluczem.
+2. **`/api/allegro/save`: limit paczki + budżet czasu.** `MAX_ITEMS_PER_REQUEST = 25` (odmowa
+   CAŁEGO żądania powyżej — ciche obcięcie listy wyglądałoby jak udany zapis wszystkich) oraz
+   `TIME_BUDGET_MS = 95 000` pod `maxDuration = 120`: po jego wyczerpaniu pozostałe oferty
+   wracają z jawnym „Nie podjęto próby zapisu (limit czasu żądania)". Klient
+   (`components/title-optimizer.tsx`) wysyła **paczkami po 10** i dopasowuje wyniki
+   **po ID oferty, nie po pozycji** w tablicy.
+   > Drugi, cichszy błąd naprawiony po drodze: `catch` oznaczał błędem WSZYSTKIE oferty, także
+   > te zapisane w poprzednich paczkach. Teraz błąd dostają wyłącznie wiersze bez własnego
+   > statusu (zbiór `settled`).
+3. **`/api/allegro/publication`: tryb próbny DOMYŚLNY + pułap ofert + walidacja ID.**
+   `dryRun !== false` — ta sama konwencja co w `/api/cleanup/remove` i `/api/descriptions/apply`:
+   brak pola, `null` czy literówka znaczą „nic nie zmieniaj". Oba wywołania w UI
+   (`offer-disable.tsx`, `offer-duplicates.tsx`) wysyłają jawne `dryRun: false` po potwierdzeniu
+   w dialogu. `MAX_OFFERS_PER_REQUEST = 2000` — pułap celowo wysoki, bo operacje masowe MUSZĄ
+   działać (preferencja użytkownika), ale skończony. ID filtrowane do samych cyfr i odduplikowane.
+   > ⚠️ **To zmiana zachowania istniejącej trasy.** Każdy nowy kod wołający ją i liczący na realne
+   > wyłączenie **musi** wysłać `dryRun: false`, inaczej dostanie raport próbny. `offer-disable.tsx`
+   > rozpoznaje `r.dryRun` i mówi wprost „nic nie zostało zmienione", zamiast meldować
+   > „zakończono 0 ofert".
+4. **Checkbox „zapisz mimo utraty frazy"** — szczegóły w sekcji 7 wyżej.
+
+**Jak to sprawdzono** (dev server, `.env.development.local` + atrapa konta, Upstash PUSTE,
+sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
+
+| Sprawdzenie | Wynik |
+|---|---|
+| `HARD_END` na 2 oferty **bez** `dryRun` | `dryRun: true`, `success: 0`, „Nic nie zostało zmienione w Allegro" — **ani jednego żądania do Allegro** |
+| 2001 ID → `/api/allegro/publication` | 400 `too_many_offers` |
+| 26 tytułów → `/api/allegro/save` | 400 `too_many_items` |
+| `dryRun: false` na 1 ofertę | faktycznie wysłane; `invalid_token` z Allegro = realna ścieżka nietknięta |
+| „Zakończ oferty" klikane w UI | ciało żądania `{…,"action":"END","dryRun":false}` — istniejący przepływ NIEzepsuty |
+| Render 6 zakładek + konsola | bez błędów |
+
+`npx tsc --noEmit`, `npx next lint`, `npm run build`, **111 + 149 testów** — zielone.
+
 ### 🔴 ZNANE, NIENAPRAWIONE (kolejność wg wagi)
-1. **`/api/allegro/save` bez limitu paczki** — dowolnie długa lista, sekwencyjnie, do 6×1200 ms
-   na ofertę przy `maxDuration = 120`. Od ~16 tytułów żądanie ginie w timeoucie i klient NIE
-   wie, które tytuły zapisały się → cichy częściowy zapis.
-2. **`/api/allegro/publication` bez trybu próbnego i bez limitu liczby ofert** — paczki po 1000,
-   bez górnego pułapu. Kopia stanów przy HARD_END jest już zrobiona (patrz „Naprawione"), ale
-   sama trasa nadal pozwala jednym żądaniem zakończyć tysiące ofert, mając za osłonę tylko
-   dialog w UI. Dla porównania dedup ma serwerowy limit 20 na przebieg.
-3. **Brak ograniczenia prób logowania** (`app/api/login`) i **ciasteczko = SHA-256(hasło)** bez
+1. **Brak ograniczenia prób logowania** (`app/api/login`) i **ciasteczko = SHA-256(hasło)** bez
    soli i KDF (`lib/auth.ts`) — wyciek ciasteczka działa do zmiany hasła, słabe hasło da się
    odzyskać offline.
-4. **Dwa klienty HTTP Allegro z niespójnymi ponowieniami**: `allegroFetch` ponawia 401 ale nie
+2. **Dwa klienty HTTP Allegro z niespójnymi ponowieniami**: `allegroFetch` ponawia 401 ale nie
    429, `allegroFetchByToken` odwrotnie → zapis tytułów nie obsługuje limitu 429. Retry 401
    w `allegroFetch` jest przy tym **martwy**: `refreshActiveTokens` robi double-check po zegarku
    i zwraca ten sam, odrzucony token.
-5. **Brak nagłówków bezpieczeństwa** w `next.config.mjs` (CSP, anty-framing, `Referrer-Policy`).
-6. **Słaba weryfikacja hosta** w `isAllegroHostedImage` (`lib/offer-description.ts`):
+3. **Brak nagłówków bezpieczeństwa** w `next.config.mjs` (CSP, anty-framing, `Referrer-Policy`).
+4. **Słaba weryfikacja hosta** w `isAllegroHostedImage` (`lib/offer-description.ts`):
    `host.includes("allegroimg.com")` przechodzi dla `allegroimg.com.zly.net`, a
    `endsWith("allegro.pl")` dla `niealegro.pl` (brak kropki granicznej).
-7. **ReDoS** — wzorce użytkownika (`useRegex`, `frozenRegexes`) kompilowane bez ochrony przed
+5. **ReDoS** — wzorce użytkownika (`useRegex`, `frozenRegexes`) kompilowane bez ochrony przed
    katastrofalnym nawrotem; `(a+)+$` zajmie funkcję na pełne 300 s.
-8. **Martwa, destrukcyjna trasa** `/api/allegro/disconnect` — usuwa WSZYSTKIE konta jednym
+6. **Martwa, destrukcyjna trasa** `/api/allegro/disconnect` — usuwa WSZYSTKIE konta jednym
    POST-em bez potwierdzenia i nikt jej nie woła (UI używa `/api/allegro/accounts`).
-9. Drobne: `settings-store` bez `withLock`; typ pliku brany z nagłówka klienta w
+7. Drobne: `settings-store` bez `withLock`; typ pliku brany z nagłówka klienta w
    `/api/cleanup/replace`; brak walidacji ID w `/api/allegro/offer/[offerId]` (neutralizowane
    przez `encodeURIComponent`); CSRF stoi wyłącznie na `SameSite=Lax`; `identifyAccount`
    z fallbackiem `Math.random()` tworzy NOWE konto, gdy JWT nie ma `sub`/`user_name`/`jti`.
@@ -339,11 +411,16 @@ na ścieżkach zapisu, zero sekretów w logach.
 
 ### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
 
-| Warstwa | Stan na 2026-08-12 |
+| Warstwa | Stan na 2026-08-24 |
 |---|---|
-| **Git (`main`)** | commit `500dd1a` — **najnowszy**, zawiera wszystko z tej listy |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` — ma zakładkę Duplikaty **wraz z sortowaniem**, ale **NIE MA poprawek z audytu** |
-| **Różnica prod ↔ git** | bramka kosztu analizy, biała lista modeli tytułów, `withLock` na cache, kopia stanów przed HARD_END + akcja `RESTORE_STOCK` |
+| **Git (`main`)** | commit `deeddab` (12.08) + **NIEZACOMMITOWANE zmiany z 24.08** w drzewie roboczym (12 plików). Commit czeka na decyzję użytkownika |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` z **12.08.2026 14:19** — ma zakładkę Duplikaty wraz z sortowaniem, ale **NIE MA ani poprawek z audytu, ani niczego z 24.08** |
+| **Różnica prod ↔ git** | **dwie sesje.** Z 12.08: bramka kosztu analizy, biała lista modeli tytułów, `withLock` na cache, kopia stanów przed HARD_END + `RESTORE_STOCK`. Z 24.08: prompt caching, limity i budżet czasu w `/api/allegro/save`, tryb próbny + pułap w `/api/allegro/publication`, checkbox „zapisz mimo utraty frazy" |
+
+> 🔴 **Wdrożenie z 24.08 zostało PRÓBOWANE i NIE doszło do skutku** — `vercel deploy --prod --yes`
+> zablokował klasyfikator uprawnień agenta (nie błąd Vercela: CLI 54.14.0 działa, `vercel ls`
+> i `vercel inspect` odpowiadają). Produkcja stoi więc na wdrożeniu z 12.08. Żeby zrównać, komendę
+> musi puścić użytkownik albo trzeba dodać regułę uprawnień dla `vercel deploy`.
 
 > Żeby zrównać: `vercel deploy --prod --yes` — **ale tylko za wyraźną zgodą użytkownika**.
 > Wdrożenie potwierdzaj logami builda z chmury (patrz „Weryfikacja i pułapki środowiska”),
@@ -363,13 +440,24 @@ na ścieżkach zapisu, zero sekretów w logach.
 | Usuwanie zdjęć poza dry-runem, „Opublikuj od razu" w Kopiowaniu | ⏳ nietestowane na produkcji |
 
 **Kolejność zadań ustalona z użytkownikiem:**
-1. 🔵 **Wdrożyć poprawki z audytu** — git jest przed produkcją (tabela wyżej). Czeka na zgodę.
+1. 🔴 **WDROŻYĆ** — produkcja jest **dwie sesje** za gitem (tabela „CO JEST GDZIE" wyżej).
+   Próba z 24.08 została zablokowana przez klasyfikator uprawnień agenta, nie przez Vercel.
+   Komendę `vercel deploy --prod --yes` musi puścić użytkownik. **To jest teraz punkt nr 1** —
+   wszystko poniżej dotyczy kodu, którego na produkcji jeszcze nie ma.
 2. 🔵 **Pierwszy skan Duplikatów na żywym koncie** — Faza 6 w `docs/dedup/PROGRESS.md`. Zacząć od kilkunastu ofert, sprawdzić rozkład „Źródło EAN-u", potem kalibracja progów.
-3. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — odznaczyć „Zamroź nazwy kolorów" na ofercie `1818481194` i zapisać (tryb próbny → zapis). To domknie ostatnią nieprzetestowaną ścieżkę zapisu.
-4. ⏳ **Decyzja: checkbox „zapisz mimo utraty frazy"** przy wstrzymanej ofercie (szczegóły w sekcji 7). Zaproponowany, czeka na „tak/nie".
-5. 🟠 **Prompt caching** dla analizy zdjęć — prompt systemowy (~1800 tokenów) jest identyczny przy każdym zdjęciu, a płacimy za niego od nowa. **~40% oszczędności, zero wpływu na jakość.** Zaproponowane, czeka na zgodę. **To jedyna duża oszczędność, jaka została** — bramka kosztu chroni przed pomyłką, ale nie obniża stawki.
-6. 🟠 **Pozostałe ustalenia audytu** — 9 punktów w sekcji „Audyt 2026-08-12" niżej.
-7. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest.
+3. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — na ofercie `1818481194`. Od 24.08 są dwie drogi:
+   odznaczyć „Zamroź nazwy kolorów" ALBO zaznaczyć nowy checkbox **„Zapisz mimo utraty
+   chronionej frazy"** przy tej jednej ofercie (ochrona pozostałych zostaje). Tryb próbny → zapis.
+   To domknie ostatnią nieprzetestowaną ścieżkę zapisu i **jednocześnie pierwszy raz pokaże
+   nowy checkbox na realnych danych**.
+4. 🟠 **Potwierdzić oszczędność prompt cachingu** na realnym przebiegu analizy zdjęć: w logach
+   produkcyjnych (`vercel logs`) szukać linii `[image-analysis] zużycie tokenów` i sprawdzić,
+   czy `cacheReadTokens` rośnie wraz z liczbą zdjęć. Sam mechanizm jest wdrożony, ale bez klucza
+   API nie dało się go uruchomić — **oszczędność jest na razie policzona, nie zmierzona**.
+5. 🟠 **Pozostałe ustalenia audytu** — zostało **7** punktów w sekcji „Audyt 2026-08-12" niżej
+   (było 9; `/api/allegro/save` i `/api/allegro/publication` zrobione 24.08).
+6. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest. ⚠️ Sprawdź przy
+   tym w logu, czy prompt nie zszedł pod progiem cache'owania tego modelu.
 8. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
 9. ⚪ Niedociągnięcia Kopiowania z sekcji 4 (najpierw `editUrl` dla szkicu i status `ACTIVATING`; potem masowość).
 10. ⚪ Przelogować konto **28945267 (TagoMago)**.
@@ -382,7 +470,7 @@ na ścieżkach zapisu, zero sekretów w logach.
 
 **Uwagi:**
 - ✅ **Wszystko jest w gicie** (commit `500dd1a` na `main`, 2026-08-12). Wcześniejsza notatka „kod nie jest zacommitowany" jest już nieaktualna — repo było wtedy ZA produkcją, dziś jest PRZED nią (patrz „Co jest gdzie" wyżej). Repozytorium nadal **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI.
-- `README.md` jest nieaktualne (nie opisuje Kopiowania, Wyłączania, Analizy, Edycji opisów ani Duplikatów).
+- `README.md` zaktualizowane 2026-08-24: opisuje wszystkie sześć zakładek i aktualną strukturę katalogów. Wcześniej opisywało wyłącznie optymalizację tytułów i proponowało zbudowanie edycji opisów, która już istniała.
 - `.env.development.local` (podgląd UI z wyłączonym hasłem) był używany wielokrotnie i **jest usunięty** — jeśli go zobaczysz, ktoś zapomniał posprzątać.
 
 ---

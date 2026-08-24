@@ -167,6 +167,8 @@ export async function POST(req: NextRequest) {
           textItems: 0,
           imageItems: 0,
           protectedPhrases: [],
+          lostPhrases: [],
+          okIfPhraseLossAccepted: false,
           warnings: [],
           error:
             err instanceof AllegroError || err instanceof AnthropicError
@@ -213,7 +215,10 @@ interface PreviewOneArgs {
 async function previewOne(args: PreviewOneArgs): Promise<DescriptionPreviewItem> {
   const info = await getOfferDescription(args.accountId, args.offerId);
   const counts = countDescription(info.description);
-  const base: Omit<DescriptionPreviewItem, "ok" | "changed"> = {
+  const base: Omit<
+    DescriptionPreviewItem,
+    "ok" | "changed" | "okIfPhraseLossAccepted"
+  > = {
     offerId: info.offerId,
     name: info.name,
     status: info.status,
@@ -223,11 +228,18 @@ async function previewOne(args: PreviewOneArgs): Promise<DescriptionPreviewItem>
     textItems: counts.textItems,
     imageItems: counts.imageItems,
     protectedPhrases: [],
+    lostPhrases: [],
     warnings: [],
   };
 
   if (info.unsupported) {
-    return { ...base, ok: false, changed: false, error: info.unsupported };
+    return {
+      ...base,
+      ok: false,
+      changed: false,
+      okIfPhraseLossAccepted: false,
+      error: info.unsupported,
+    };
   }
 
   // Oferta bez opisu: da się go DODAĆ, ale tylko operacją, która tworzy treść.
@@ -243,6 +255,7 @@ async function previewOne(args: PreviewOneArgs): Promise<DescriptionPreviewItem>
         ...base,
         ok: false,
         changed: false,
+        okIfPhraseLossAccepted: false,
         error: "Oferta nie ma opisu — nie ma czego zmieniać.",
       };
     }
@@ -307,6 +320,14 @@ async function previewOne(args: PreviewOneArgs): Promise<DescriptionPreviewItem>
   // Ochrona wariantów — sprawdzana ZAWSZE, blokuje zapis tylko gdy włączona.
   const lost = findLostPhrases(original, proposed, protectedPhrases);
   let ok = true;
+  /**
+   * To samo co `ok`, ale BEZ bramki utraty chronionych fraz. Rozdzielenie jest
+   * potrzebne, żeby UI mógł zaproponować „zapisz mimo utraty frazy" dla jednej
+   * oferty, nie osłabiając ochrony pozostałych. Bramki twarde (zmiana obrazów,
+   * format Allegro) zerują OBA warunki — ich użytkownik nadpisać nie może,
+   * a `/api/descriptions/apply` sprawdza je jeszcze raz po stronie serwera.
+   */
+  let okIgnoringPhraseLoss = true;
   if (lost.length > 0) {
     const msg = `Zmiana usunęła chronione fragmenty: ${lost.slice(0, 5).map((p) => `„${p}"`).join(", ")}${lost.length > 5 ? "…" : ""}.`;
     if (args.protection.verifyAfterEdit) {
@@ -326,6 +347,7 @@ async function previewOne(args: PreviewOneArgs): Promise<DescriptionPreviewItem>
   ) {
     warnings.push("Propozycja zmienia obrazy w opisie — zapis zablokowany.");
     ok = false;
+    okIgnoringPhraseLoss = false;
   }
 
   // Walidacja formatu Allegro — ostatnia bramka przed pokazaniem „można zapisać".
@@ -334,6 +356,7 @@ async function previewOne(args: PreviewOneArgs): Promise<DescriptionPreviewItem>
     if (problems.length > 0) {
       warnings.push(...problems.slice(0, 5).map((p) => `Format Allegro: ${p}`));
       ok = false;
+      okIgnoringPhraseLoss = false;
     }
   }
 
@@ -345,9 +368,11 @@ async function previewOne(args: PreviewOneArgs): Promise<DescriptionPreviewItem>
     diffs,
     changed,
     ok: ok && changed,
+    okIfPhraseLossAccepted: okIgnoringPhraseLoss && changed,
     textItems: proposedCounts.textItems,
     imageItems: proposedCounts.imageItems,
     protectedPhrases,
+    lostPhrases: lost,
     warnings,
     aiNote,
   };

@@ -16,6 +16,22 @@ import type {
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
+/**
+ * Górny limit ofert na JEDNO żądanie. Zapis idzie sekwencyjnie, a jedna oferta
+ * może zająć do ~8 s (PATCH + do 6 prób pollingu po 1200 ms), więc długa lista
+ * nie zmieści się w `maxDuration`. Klient dzieli zapis na paczki — ten limit
+ * jest zabezpieczeniem serwera, nie mechanizmem roboczym.
+ */
+const MAX_ITEMS_PER_REQUEST = 25;
+
+/**
+ * Budżet czasu na całe żądanie, z zapasem pod `maxDuration = 120`.
+ * Po jego wyczerpaniu NIE zaczynamy kolejnej oferty i raportujemy pozostałe
+ * jako niepodjęte. Bez tego żądanie ginęło w timeoucie, a klient nie dowiadywał
+ * się, które tytuły zdążyły się zapisać — czyli cichy zapis częściowy.
+ */
+const TIME_BUDGET_MS = 95_000;
+
 // Kody błędów Allegro, przy których nie ma sensu kontynuować zapisu reszty.
 const FATAL_CODES = new Set([
   "not_connected",
@@ -48,10 +64,37 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (items.length > MAX_ITEMS_PER_REQUEST) {
+    // Odmawiamy CAŁEGO żądania, zamiast po cichu obciąć listę: obcięcie
+    // wyglądałoby dla użytkownika jak udany zapis wszystkich tytułów.
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Zbyt wiele ofert w jednym żądaniu (${items.length}). Maksimum to ${MAX_ITEMS_PER_REQUEST} — podziel zapis na mniejsze paczki.`,
+        code: "too_many_items",
+      },
+      { status: 400 },
+    );
+  }
+
   const results: AllegroSaveResultItem[] = [];
+  const startedAt = Date.now();
 
   // Przetwarzamy sekwencyjnie — bezpieczniej dla odświeżania tokenu i limitów.
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
+    // Budżet czasu: lepiej zwrócić uczciwy raport częściowy niż dać żądaniu
+    // zginąć w timeoucie, po którym nie wiadomo, co się zapisało.
+    if (Date.now() - startedAt > TIME_BUDGET_MS) {
+      for (const rest of items.slice(index)) {
+        results.push({
+          offerId: String(rest.offerId ?? "").trim(),
+          status: "error",
+          message:
+            "Nie podjęto próby zapisu (limit czasu żądania) — ponów zapis dla tych ofert.",
+        });
+      }
+      break;
+    }
+
     const offerId = String(item.offerId ?? "").trim();
     const title = String(item.title ?? "").trim();
 

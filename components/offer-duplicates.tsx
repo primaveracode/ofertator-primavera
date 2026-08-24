@@ -451,7 +451,13 @@ export function OfferDuplicates() {
       const res = await fetch("/api/allegro/publication", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId: activeId, offerIds: ids, action: "ACTIVATE" }),
+        // `dryRun: false` świadomie — trasa domyślnie NIC nie zmienia.
+        body: JSON.stringify({
+          accountId: activeId,
+          offerIds: ids,
+          action: "ACTIVATE",
+          dryRun: false,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {

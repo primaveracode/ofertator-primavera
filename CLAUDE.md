@@ -413,7 +413,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 | Warstwa | Stan na 2026-08-24 |
 |---|---|
-| **Git (`main`)** | commit `36c6f2d` — **najnowszy**, drzewo czyste |
+| **Git (`main`)** | drzewo czyste. Ostatni commit z KODEM: `36c6f2d` (24.08) — dokładnie ten jest na produkcji. Nowsze commity, jeśli są, dotyczą tylko dokumentacji |
 | **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` z **24.08.2026 14:57**, `Ready`, alias potwierdzony |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja jest zrównana z gitem. Pierwszy raz od 12.08. |
 

@@ -413,18 +413,20 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 | Warstwa | Stan na 2026-08-24 |
 |---|---|
-| **Git (`main`)** | commit `deeddab` (12.08) + **NIEZACOMMITOWANE zmiany z 24.08** w drzewie roboczym (12 plików). Commit czeka na decyzję użytkownika |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` z **12.08.2026 14:19** — ma zakładkę Duplikaty wraz z sortowaniem, ale **NIE MA ani poprawek z audytu, ani niczego z 24.08** |
-| **Różnica prod ↔ git** | **dwie sesje.** Z 12.08: bramka kosztu analizy, biała lista modeli tytułów, `withLock` na cache, kopia stanów przed HARD_END + `RESTORE_STOCK`. Z 24.08: prompt caching, limity i budżet czasu w `/api/allegro/save`, tryb próbny + pułap w `/api/allegro/publication`, checkbox „zapisz mimo utraty frazy" |
+| **Git (`main`)** | commit `36c6f2d` — **najnowszy**, drzewo czyste |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` z **24.08.2026 14:57**, `Ready`, alias potwierdzony |
+| **Różnica prod ↔ git** | ✅ **BRAK** — produkcja jest zrównana z gitem. Pierwszy raz od 12.08. |
 
-> 🔴 **Wdrożenie z 24.08 zostało PRÓBOWANE i NIE doszło do skutku** — `vercel deploy --prod --yes`
-> zablokował klasyfikator uprawnień agenta (nie błąd Vercela: CLI 54.14.0 działa, `vercel ls`
-> i `vercel inspect` odpowiadają). Produkcja stoi więc na wdrożeniu z 12.08. Żeby zrównać, komendę
-> musi puścić użytkownik albo trzeba dodać regułę uprawnień dla `vercel deploy`.
-
-> Żeby zrównać: `vercel deploy --prod --yes` — **ale tylko za wyraźną zgodą użytkownika**.
-> Wdrożenie potwierdzaj logami builda z chmury (patrz „Weryfikacja i pułapki środowiska”),
+> Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
+> `Compiled successfully`, w wypisie `Route (app)` obecne `/api/allegro/publication`,
+> `/api/allegro/save` i `/api/descriptions/preview`, `Build Completed in /vercel/output [28s]`.
+> `GET /login` → **200**, `GET /` → **307** (bramka hasła działa).
+>
+> Przy kolejnych wdrożeniach: `vercel deploy --prod --yes` — **tylko za wyraźną zgodą
+> użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
+
+**NA PRODUKCJI — najnowsze (24.08)**: prompt caching analizy zdjęć, limit paczki i budżet czasu w `/api/allegro/save`, tryb próbny + pułap ofert w `/api/allegro/publication`, checkbox „zapisz mimo utraty frazy" w Edycji opisów, a także wszystkie poprawki z audytu 12.08 (bramka kosztu analizy, biała lista modeli tytułów, `withLock` na cache, kopia stanów przed HARD_END + `RESTORE_STOCK`).
 
 **NA PRODUKCJI (starsze, potwierdzone)**: fix tokenów, „Wyłączanie ofert", redesign, „Trwałe wyłączenie", naprawa Kopiowania, „Analiza zaśmieconych ofert" (definicja v2 + selektor modelu + diagnostyka `BLAD`), **zarządzanie zdjęciami** (darmowe wczytanie galerii, podmiana plikiem — galeria i opis, widok zdjęć katalogowych), **„Edycja opisów"** z edytorem wizualnym, **wklejanie ID z Excela** oraz **„Duplikaty ofert"**.
 
@@ -440,28 +442,27 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 | Usuwanie zdjęć poza dry-runem, „Opublikuj od razu" w Kopiowaniu | ⏳ nietestowane na produkcji |
 
 **Kolejność zadań ustalona z użytkownikiem:**
-1. 🔴 **WDROŻYĆ** — produkcja jest **dwie sesje** za gitem (tabela „CO JEST GDZIE" wyżej).
-   Próba z 24.08 została zablokowana przez klasyfikator uprawnień agenta, nie przez Vercel.
-   Komendę `vercel deploy --prod --yes` musi puścić użytkownik. **To jest teraz punkt nr 1** —
-   wszystko poniżej dotyczy kodu, którego na produkcji jeszcze nie ma.
-2. 🔵 **Pierwszy skan Duplikatów na żywym koncie** — Faza 6 w `docs/dedup/PROGRESS.md`. Zacząć od kilkunastu ofert, sprawdzić rozkład „Źródło EAN-u", potem kalibracja progów.
-3. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — na ofercie `1818481194`. Od 24.08 są dwie drogi:
+> ✅ Wdrożenie z 24.08 **zrobione i potwierdzone** — produkcja jest zrównana z gitem
+> (tabela „CO JEST GDZIE" wyżej). Wszystkie punkty poniżej dotyczą kodu, który JEST na produkcji.
+
+1. 🔵 **Pierwszy skan Duplikatów na żywym koncie** — Faza 6 w `docs/dedup/PROGRESS.md`. Zacząć od kilkunastu ofert, sprawdzić rozkład „Źródło EAN-u", potem kalibracja progów.
+2. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — na ofercie `1818481194`. Od 24.08 są dwie drogi:
    odznaczyć „Zamroź nazwy kolorów" ALBO zaznaczyć nowy checkbox **„Zapisz mimo utraty
    chronionej frazy"** przy tej jednej ofercie (ochrona pozostałych zostaje). Tryb próbny → zapis.
    To domknie ostatnią nieprzetestowaną ścieżkę zapisu i **jednocześnie pierwszy raz pokaże
    nowy checkbox na realnych danych**.
-4. 🟠 **Potwierdzić oszczędność prompt cachingu** na realnym przebiegu analizy zdjęć: w logach
+3. 🟠 **Potwierdzić oszczędność prompt cachingu** na realnym przebiegu analizy zdjęć: w logach
    produkcyjnych (`vercel logs`) szukać linii `[image-analysis] zużycie tokenów` i sprawdzić,
-   czy `cacheReadTokens` rośnie wraz z liczbą zdjęć. Sam mechanizm jest wdrożony, ale bez klucza
-   API nie dało się go uruchomić — **oszczędność jest na razie policzona, nie zmierzona**.
-5. 🟠 **Pozostałe ustalenia audytu** — zostało **7** punktów w sekcji „Audyt 2026-08-12" niżej
+   czy `cacheReadTokens` rośnie wraz z liczbą zdjęć. Mechanizm jest na produkcji, ale bez klucza
+   API nie dało się go uruchomić lokalnie — **oszczędność jest policzona, nie zmierzona**.
+4. 🟠 **Pozostałe ustalenia audytu** — zostało **7** punktów w sekcji „Audyt 2026-08-12" niżej
    (było 9; `/api/allegro/save` i `/api/allegro/publication` zrobione 24.08).
-6. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest. ⚠️ Sprawdź przy
+5. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest. ⚠️ Sprawdź przy
    tym w logu, czy prompt nie zszedł pod progiem cache'owania tego modelu.
-8. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
-9. ⚪ Niedociągnięcia Kopiowania z sekcji 4 (najpierw `editUrl` dla szkicu i status `ACTIVATING`; potem masowość).
-10. ⚪ Przelogować konto **28945267 (TagoMago)**.
-11. ⚪ Zdjęcie z **karty produktu** (np. stara fotka Maybelline widoczna obok naszej): nie da się zmienić przez API oferty. Do sprawdzenia, czy Allegro ma na to endpoint (propozycja zmiany danych produktu) — na razie robota w panelu Allegro.
+6. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
+7. ⚪ Niedociągnięcia Kopiowania z sekcji 4 (najpierw `editUrl` dla szkicu i status `ACTIVATING`; potem masowość).
+8. ⚪ Przelogować konto **28945267 (TagoMago)**.
+9. ⚪ Zdjęcie z **karty produktu** (np. stara fotka Maybelline widoczna obok naszej): nie da się zmienić przez API oferty. Do sprawdzenia, czy Allegro ma na to endpoint (propozycja zmiany danych produktu) — na razie robota w panelu Allegro.
 
 **Preferencje użytkownika (potwierdzone w rozmowie):**
 - **„Wolę testować na żywym organizmie"** — akceptuje wdrażanie na produkcję zamiast długiego testowania lokalnie. Zgoda na wdrożenie jest jednak **za każdym razem osobna**, nie stała.
@@ -469,7 +470,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 - Decyzje o wygaszaniu/usuwaniu ofert chce podejmować **ręcznie** — bez automatycznego typowania (patrz D-7 w `docs/dedup/DECISIONS.md`).
 
 **Uwagi:**
-- ✅ **Wszystko jest w gicie** (commit `500dd1a` na `main`, 2026-08-12). Wcześniejsza notatka „kod nie jest zacommitowany" jest już nieaktualna — repo było wtedy ZA produkcją, dziś jest PRZED nią (patrz „Co jest gdzie" wyżej). Repozytorium nadal **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI.
+- ✅ **Git i produkcja są zrównane** (commit `36c6f2d` na `main` = wdrożenie `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q`, 2026-08-24). Repozytorium **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI — dlatego te dwa stany trzeba sprawdzać osobno i potrafią się rozjechać w obie strony.
 - `README.md` zaktualizowane 2026-08-24: opisuje wszystkie sześć zakładek i aktualną strukturę katalogów. Wcześniej opisywało wyłącznie optymalizację tytułów i proponowało zbudowanie edycji opisów, która już istniała.
 - `.env.development.local` (podgląd UI z wyłączonym hasłem) był używany wielokrotnie i **jest usunięty** — jeśli go zobaczysz, ktoś zapomniał posprzątać.
 

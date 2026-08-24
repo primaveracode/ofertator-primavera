@@ -152,7 +152,7 @@ Testów: 137 → **149**. `tsc`, `lint`, `build` zielone, 111 testów opisów be
 zakładki sprawdzony w izolacji (brak błędów w konsoli).
 **Wdrożenie:** `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` — `readyState: READY`, alias
 `ofertator-primavera.vercel.app` potwierdzony przez `vercel inspect`, wszystkie 4 trasy
-`/api/dedup/*` w logach builda z chmury. **To jest wersja, która stoi dziś na produkcji.**
+`/api/dedup/*` w logach builda z chmury. Zakładka Duplikaty od tego wdrożenia się nie zmieniła, ale **produkcja stoi dziś na `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` (24.08)** — patrz tabela „CO JEST GDZIE" w `CLAUDE.md`.
 
 ### 2026-08-12 (sesja 1, cd. — audyt całej aplikacji)
 Po zakończeniu dedupu użytkownik zlecił audyt całego Ofertatora (tylko czytanie).

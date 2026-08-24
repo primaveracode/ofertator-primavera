@@ -11,6 +11,7 @@ import type {
   ApiErrorBody,
   PublicationRequest,
   PublicationRequestAction,
+  PublicationResult,
 } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +22,16 @@ export const dynamic = "force-dynamic";
  * w jednym żądaniu; wcześniej dwa etapy mieściły się w 120 s bez marginesu.
  */
 export const maxDuration = 300;
+
+/**
+ * Górny pułap ofert na JEDNO żądanie. Wcześniej trasa nie miała żadnego —
+ * jednym POST-em można było zakończyć dowolnie dużo ofert, mając za osłonę
+ * wyłącznie dialog w przeglądarce. Pułap jest celowo wysoki (operacje masowe
+ * MUSZĄ dalej działać), ale skończony: to zabezpieczenie przed pomyłką i przed
+ * żądaniem wysłanym poza UI, nie limit codziennej pracy. Powyżej odmawiamy
+ * CAŁEGO żądania — ciche obcięcie listy wyglądałoby jak pełne wykonanie.
+ */
+const MAX_OFFERS_PER_REQUEST = 2000;
 
 const VALID_ACTIONS: PublicationRequestAction[] = [
   "END",
@@ -50,7 +61,23 @@ export async function POST(req: NextRequest) {
   }
 
   const action = body?.action;
-  const offerIds = Array.isArray(body?.offerIds) ? body.offerIds : [];
+  // Tylko cyfry i bez powtórzeń — walidacja na granicy trasy, tak jak w
+  // /api/allegro/save i /api/descriptions/apply.
+  const offerIds = Array.from(
+    new Set(
+      (Array.isArray(body?.offerIds) ? body.offerIds : [])
+        .map((id) => String(id ?? "").trim())
+        .filter((id) => /^\d+$/.test(id)),
+    ),
+  );
+  /**
+   * TRYB PRÓBNY JEST DOMYŚLNY — realna zmiana publikacji wymaga jawnego
+   * `dryRun: false`. To ta sama konwencja co w /api/cleanup/remove
+   * i /api/descriptions/apply: brak pola, `null` czy literówka znaczą
+   * „nic nie zmieniaj". UI wysyła `dryRun: false` świadomie, po potwierdzeniu
+   * w dialogu.
+   */
+  const dryRun = body?.dryRun !== false;
 
   if (!action || !VALID_ACTIONS.includes(action)) {
     return NextResponse.json<ApiErrorBody>(
@@ -67,6 +94,15 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
+  if (offerIds.length > MAX_OFFERS_PER_REQUEST) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Zbyt wiele ofert w jednym żądaniu (${offerIds.length}). Maksimum to ${MAX_OFFERS_PER_REQUEST} — podziel operację na mniejsze części.`,
+        code: "too_many_offers",
+      },
+      { status: 400 },
+    );
+  }
 
   try {
     let accountId = body.accountId;
@@ -79,6 +115,27 @@ export async function POST(req: NextRequest) {
         { error: "Nie wybrano konta Allegro.", code: "no_account" },
         { status: 400 },
       );
+    }
+
+    if (dryRun) {
+      // Nic nie wysyłamy do Allegro. Raport ma ten sam kształt co realny wynik,
+      // żeby UI nie musiał obsługiwać drugiego formatu odpowiedzi.
+      const labels: Record<PublicationRequestAction, string> = {
+        END: "zakończenie publikacji",
+        ACTIVATE: "przywrócenie publikacji",
+        HARD_END: "kopia stanów + wyzerowanie stanu + zakończenie publikacji",
+        RESTORE_STOCK: "przywrócenie stanów magazynowych z kopii",
+      };
+      return NextResponse.json<PublicationResult>({
+        ok: true,
+        action,
+        requested: offerIds.length,
+        success: 0,
+        failed: 0,
+        errors: [],
+        dryRun: true,
+        message: `Tryb próbny: ${offerIds.length} ofert do przetworzenia (${labels[action]}). Nic nie zostało zmienione w Allegro.`,
+      });
     }
 
     const result =

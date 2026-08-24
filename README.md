@@ -1,13 +1,22 @@
 # Ofertator Primavera
 
-Aplikacja webowa do **optymalizacji tytułów ofert Allegro pod kątem SEO** z wykorzystaniem **Anthropic API (Claude)**.
+Wewnętrzne narzędzie webowe do **zarządzania ofertami Allegro** — od tytułów SEO przez zdjęcia
+i opisy aż po wykrywanie duplikatów. Część funkcji korzysta z **Anthropic API (Claude)**, część
+działa całkowicie offline i **nie generuje żadnych kosztów**.
 
-Wklejasz listę ofert (`ID <TAB> tytuł`), aplikacja generuje dla każdej najlepszy możliwy tytuł zgodny z aktualnymi zasadami SEO Allegro, pokazuje porównanie „przed/po", pozwala poprawić wynik ręcznie i — opcjonalnie, po połączeniu z kontem Allegro — zapisać nowy tytuł bezpośrednio w ofercie.
+Aplikacja ma **sześć zakładek** (szczegóły niżej). Integracja z Allegro jest opcjonalna dla
+optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
+
+> 📌 **Pełny kontekst techniczny — decyzje, pułapki, koszty API, stan wdrożeń — jest w
+> `CLAUDE.md`** w katalogu głównym. To README opisuje instalację i użycie; `CLAUDE.md` opisuje,
+> dlaczego rzeczy są zrobione tak, jak są. Funkcja „Duplikaty ofert" ma dodatkowo własną
+> dokumentację w `docs/dedup/`.
 
 ---
 
 ## Spis treści
 
+- [Co potrafi aplikacja](#co-potrafi-aplikacja)
 - [Wymagania](#wymagania)
 - [Szybki start](#szybki-start)
 - [Konfiguracja Anthropic](#konfiguracja-anthropic)
@@ -18,16 +27,39 @@ Wklejasz listę ofert (`ID <TAB> tytuł`), aplikacja generuje dla każdej najlep
 - [Bezpieczeństwo](#bezpieczeństwo)
 - [Wdrożenie (dostęp dla zespołu)](#wdrożenie-dostęp-dla-zespołu-przez-internet)
 - [Struktura projektu](#struktura-projektu)
-- [Rozbudowa o opisy ofert](#rozbudowa-o-opisy-ofert)
+- [Testy](#testy)
 - [Rozwiązywanie problemów](#rozwiązywanie-problemów)
 
 ---
 
+## Co potrafi aplikacja
+
+| Zakładka | Co robi | Koszt API |
+|---|---|---|
+| **Optymalizacja tytułów** | Generuje tytuły SEO dla wklejonej listy ofert, pokazuje „przed/po", pozwala poprawić ręcznie i zapisać w Allegro. | 1 wywołanie na tytuł (grosze) |
+| **Kopiowanie ofert** | Duplikuje ofertę **między kontami**, z wyborem przenoszonych pól. Jedno ID na raz. | **0** — tylko Allegro API |
+| **Wyłączanie ofert** | Masowe kończenie i przywracanie publikacji, „Trwałe wyłączenie" (wyzerowanie stanu + END, z kopią stanów) oraz przywracanie stanów magazynowych z kopii. | **0** |
+| **Analiza zaśmieconych ofert** | Mimo nazwy to pełne **zarządzanie zdjęciami oferty**: darmowe wczytanie galerii, usuwanie zaznaczonych zdjęć, podmiana zdjęcia plikiem z dysku (także zdjęć w treści opisu), a opcjonalnie **płatna** analiza modelem vision wykrywająca plansze, logotypy, nakładki i kolaże. | Wczytanie i podmiana: **0**. Analiza: 1 wywołanie **na każde ZDJĘCIE** |
+| **Edycja opisów** | Masowa edycja opisów: tryb bez API (znajdź-i-zamień, sekcje, edytor wizualny „jak na Allegro") albo tryb AI, w obu z ochroną nazwy, nagłówków i nazw kolorów. | Tryb bez API: **0**. Tryb AI: 1 wywołanie na ofertę |
+| **Duplikaty ofert** | Grupuje oferty po EAN i pozwala **ręcznie** wygasić zbędne. Zero AI — wykrywanie to deterministyczny kod offline. | **0** |
+
+> 💰 **Analiza zdjęć jest jedyną funkcją, która potrafi kosztować dużo** — płacisz za każde
+> zdjęcie, a oferta ma ich zwykle ~6. Powyżej 5 ofert aplikacja pokazuje dialog z szacowanym
+> kosztem i pozwala zawęzić zakres; bez potwierdzenia nie leci ani jedno żądanie.
+> Pełna tabela kosztów jest w `CLAUDE.md`.
+
+> 🛡️ **Operacje nieodwracalne wymagają potwierdzenia, a ścieżki zapisu mają tryb próbny
+> wymuszany po stronie serwera.** Brak jawnego `dryRun: false` w żądaniu zawsze znaczy
+> „nic nie zmieniaj". Dotyczy to usuwania zdjęć, zapisu opisów, wygaszania duplikatów
+> i zmiany publikacji ofert.
+
 ## Wymagania
 
 - **Node.js 18.18+** (zalecane 20 lub 22) oraz **npm**.
-- Klucz **Anthropic API** (`ANTHROPIC_API_KEY`) — wymagany.
-- (Opcjonalnie) własna aplikacja w panelu **Allegro Developer** — tylko jeśli chcesz zapisywać tytuły bezpośrednio na Allegro.
+- Klucz **Anthropic API** (`ANTHROPIC_API_KEY`) — wymagany dla optymalizacji tytułów, analizy
+  zdjęć i trybu AI w opisach. Pozostałe zakładki działają bez niego.
+- Własna aplikacja w panelu **Allegro Developer** — wymagana dla wszystkich zakładek poza
+  optymalizacją tytułów (ta działa też bez Allegro, w trybie „wklej i wyeksportuj").
 
 ## Szybki start
 
@@ -108,6 +140,10 @@ Po skonfigurowaniu otwórz **⚙️ Ustawienia** w aplikacji i kliknij **„Zalo
 **Wiele kont:** możesz zalogować kilka kont Allegro. W Ustawieniach wybierasz, które konto jest **aktywne** — cała aplikacja (odczyt i zapis ofert) działa na aktywnym koncie. Konta możesz nazywać i usuwać. Aby dodać *inne* konto, najpierw wyloguj się z Allegro w przeglądarce (lub użyj okna prywatnego), bo inaczej Allegro zaloguje ponownie to samo konto. Konta i tokeny są trzymane po stronie serwera (`.data/allegro-accounts.json`).
 
 ## Jak używać
+
+Poniżej opisana jest zakładka **Optymalizacja tytułów**. Pozostałe pięć zakładek ma
+własne instrukcje wprost w interfejsie (opisy pól, dialogi potwierdzeń, kalkulator kosztu),
+a ich zasady działania i ograniczenia są udokumentowane w `CLAUDE.md`.
 
 1. **Wklej oferty** do dużego pola tekstowego — każdy wiersz w formacie `ID <TAB> tytuł`. Możesz wkleić wiele wierszy naraz, również prosto z Excela/Arkuszy Google (kolumny rozdzielone tabulatorem).
    ```
@@ -190,55 +226,114 @@ Postaw przed aplikacją reverse proxy z HTTPS (np. Caddy, Nginx) i ustaw `ALLEGR
 
 ## Struktura projektu
 
+Zasada porządkująca: **cała komunikacja z Allegro i Anthropic jest server-only.** Tokeny
+i klucze nigdy nie trafiają do przeglądarki.
+
 ```
-config/models.ts        ← edytowalna lista modeli { id, label }
+config/models.ts        ← edytowalne listy modeli: tytuły, vision, opisy + białe listy
+types/index.ts          ← współdzielone typy
+middleware.ts           ← bramka dostępu (wspólne hasło + strona /login)
+Dockerfile              ← obraz produkcyjny (wariant z własnym serwerem)
+
 lib/
+  ── wspólne ──
   anthropic.ts          ← klient Anthropic (server-only): /v1/messages, /v1/models, retry
-  allegro.ts            ← klient Allegro (server-only): OAuth + REST + operacje async
+  allegro.ts            ← klient Allegro (server-only): OAuth, REST, operacje async, zdjęcia
   token-store.ts        ← konta/tokeny Allegro (wiele kont) po stronie serwera
   settings-store.ts     ← klucz API zapisany po stronie serwera
-  storage.ts            ← magazyn JSON: Upstash Redis (hosting) lub pliki .data/
+  storage.ts            ← magazyn JSON: Upstash Redis (hosting) lub pliki .data/ + withLock
+  auth.ts               ← hasło dostępu i sesja w ciasteczku
+  concurrency.ts        ← pula współbieżności
+  utils.ts              ← cn() dla shadcn/ui
+  ── tytuły ──
   prompt.ts             ← domyślny system prompt (zasady SEO)
   parse.ts              ← parsowanie "ID <TAB> tytuł" (też z Excela)
   title.ts              ← liczenie znaków + walidacja (limit 75)
   csv.ts                ← eksport CSV (separator ; + BOM, pod polski Excel)
-  concurrency.ts        ← pula współbieżności (limit 5)
-  utils.ts              ← cn() dla shadcn/ui
-types/index.ts          ← współdzielone typy
+  parse-offer-ids.ts    ← import ID z pliku i wklejanie kolumny z Excela
+  ── zdjęcia ──
+  image-analysis.ts     ← analiza vision + cache wyników + prompt caching
+  image-backup-store.ts ← kopie list URL-i przed każdą zmianą zdjęć
+  export-cleanup.ts     ← eksport raportu analizy (CSV/XLSX)
+  ── opisy ──
+  allegro-description-html.ts ← podzbiór HTML Allegro: normalizacja + walidacja
+  offer-description.ts  ← GET/PATCH pola `description`, podmiana zdjęcia w opisie
+  description-edit.ts   ← tryb bez API + ochrona wariantów (nazwa/nagłówki/kolory)
+  description-ai.ts     ← tryb AI (model widzi tylko elementy TEXT)
+  description-diff.ts   ← różnice „przed → po"
+  description-template.ts ← szablon układu sekcji
+  description-backup-store.ts ← kopie opisów przed zapisem
+  ── stany magazynowe ──
+  stock-backup-store.ts ← kopie ilości przed „Trwałym wyłączeniem"
+  ── duplikaty ──
+  dedup-detect.ts       ← CZYSTA logika: EAN, podobieństwo tytułów, zestawy (zero sieci, zero AI)
+  dedup-fetch.ts        ← pobranie EAN-u z 4 możliwych źródeł w ofercie
+  dedup-apply.ts        ← wygaszanie z ponowną klasyfikacją na serwerze
+  dedup-store.ts        ← lista wyjątków, dziennik decyzji, zrzuty ofert
+  export-duplicates.ts  ← eksport grup (CSV/XLSX)
+
 app/
-  layout.tsx, page.tsx, globals.css
+  layout.tsx, page.tsx, globals.css, login/page.tsx
   api/
-    models/route.ts             ← GET: statyczne + dynamiczne modele
-    optimize/route.ts           ← POST: optymalizacja 1 tytułu
-    allegro/auth/route.ts       ← start OAuth (redirect na zgodę)
-    allegro/callback/route.ts   ← wymiana code → token
-    allegro/status/route.ts     ← stan połączenia
-    allegro/disconnect/route.ts ← rozłączenie
-    allegro/offer/[offerId]/route.ts ← GET tytułu oferty
-    allegro/save/route.ts       ← PATCH tytułu + śledzenie operacji
-    allegro/accounts/route.ts   ← akcje na kontach (wybór/nazwa/usunięcie)
-    settings/anthropic-key/route.ts ← zapis/odczyt/usuwanie klucza API
+    models/                     ← GET: statyczne + dynamiczne modele
+    optimize/                   ← POST: optymalizacja 1 tytułu
+    login/, logout/             ← bramka hasła
+    settings/anthropic-key/     ← zapis/odczyt/usuwanie klucza API
+    allegro/auth/, callback/    ← OAuth
+    allegro/status/, accounts/  ← stan połączenia i akcje na kontach
+    allegro/offer/[offerId]/    ← GET tytułu oferty
+    allegro/save/               ← PATCH tytułu + śledzenie operacji
+    allegro/copy/               ← kopiowanie oferty między kontami
+    allegro/publication/        ← END / ACTIVATE / HARD_END / RESTORE_STOCK
+    cleanup/analyze/            ← płatna analiza zdjęć modelem vision
+    cleanup/images/             ← wczytanie galerii BEZ modelu (koszt 0)
+    cleanup/remove/, replace/   ← usuwanie i podmiana zdjęć
+    cleanup/backups/            ← przywracanie poprzednich zdjęć
+    descriptions/preview/       ← podgląd „przed → po" (bez zapisu)
+    descriptions/apply/         ← zapis opisów (tryb próbny domyślny)
+    descriptions/restore/       ← przywracanie poprzednich opisów
+    descriptions/replace-image/ ← podmiana zdjęcia w treści opisu
+    dedup/offers/               ← pobranie danych do wykrywania duplikatów
+    dedup/end/                  ← wygaszanie duplikatów (tryb próbny domyślny)
+    dedup/allowlist/, audit/    ← lista wyjątków i dziennik decyzji
+
 components/
-  ui/…                  ← komponenty shadcn/ui
-  title-optimizer.tsx   ← główny komponent (orkiestracja)
-  results-table.tsx     ← tabela wyników + licznik znaków
-  advanced-settings.tsx ← edytor system promptu
-  settings-provider.tsx ← kontekst ustawień (model, klucz API, konta Allegro)
-  settings-dialog.tsx   ← okno ⚙️ Ustawienia (klucz, model, logowanie Allegro)
-  header-actions.tsx    ← nagłówek: aktywne konto + Ustawienia + motyw
-  theme-provider.tsx, theme-toggle.tsx, app-header.tsx
-middleware.ts           ← bramka dostępu (wspólne hasło + strona /login)
-app/login/page.tsx      ← stylowana strona logowania
-Dockerfile              ← obraz produkcyjny (wariant z własnym serwerem)
+  ui/…                      ← komponenty shadcn/ui
+  main-tabs.tsx             ← sześć zakładek
+  title-optimizer.tsx       ← Optymalizacja tytułów (orkiestracja)
+  results-table.tsx         ← tabela wyników + licznik znaków
+  advanced-settings.tsx     ← edytor system promptu
+  offer-copy.tsx            ← Kopiowanie ofert
+  offer-disable.tsx         ← Wyłączanie ofert
+  offer-cleanup.tsx         ← Analiza / zarządzanie zdjęciami
+  offer-description-edit.tsx ← Edycja opisów
+  description-visual-editor.tsx ← edytor opisu „jak na Allegro"
+  description-preview.tsx   ← podgląd opisu w układzie Allegro
+  offer-duplicates.tsx      ← Duplikaty ofert
+  settings-provider.tsx     ← kontekst ustawień (model, klucz API, konta Allegro)
+  settings-dialog.tsx       ← okno ⚙️ Ustawienia
+  account-bar.tsx, header-actions.tsx, app-header.tsx
+  theme-provider.tsx, theme-toggle.tsx
+
+tests/
+  description-logic.test.js ← 111 testów: HTML Allegro, ochrona wariantów, szablon, diff
+  dedup-logic.test.js       ← 149 testów: EAN, podobieństwo tytułów, wykrywanie zestawów
+docs/dedup/                 ← kontekst, decyzje i postęp funkcji „Duplikaty ofert"
 ```
 
-## Rozbudowa o opisy ofert
+## Testy
 
-Projekt jest celowo przygotowany pod analogiczną optymalizację **opisów**:
+Logika jest pokryta **260 testami bez żadnego frameworka** (czysty Node) — to najtańszy sposób
+sprawdzenia rdzenia po zmianie:
 
-1. Dodaj `lib/prompt-description.ts` z osobnym system promptem dla opisów.
-2. Dodaj route `app/api/optimize-description/route.ts` (analogicznie do `optimize`), korzystając z tego samego `lib/anthropic.ts`.
-3. Dodaj zakładkę/sekcję w UI obok optymalizacji tytułów (logika współbieżności, tabela, eksport są już wspólne i gotowe do ponownego użycia).
+```bash
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js
+```
+
+Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.
+
+> `tests/tsconfig.json` ma **jawną listę `files:`** — nowy czysty moduł logiki trzeba tam dopisać,
+> inaczej testy go nie zobaczą.
 
 ## Rozwiązywanie problemów
 

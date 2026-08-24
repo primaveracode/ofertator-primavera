@@ -3,7 +3,7 @@
 Checklista odporna na `/clear`. **Kontynuuj od pierwszego niezakończonego punktu.**
 Statusy: `[x]` zrobione · `[~]` w toku · `[ ]` nietknięte · `[!]` zablokowane (czeka na decyzję)
 
-Ostatnia aktualizacja: **2026-08-12**
+Ostatnia aktualizacja: **2026-08-24**
 
 ---
 
@@ -107,7 +107,7 @@ przejścia przez dialog potwierdzenia; zestawy dodatkowo przez osobny checkbox.
       > 🔴 Odkryte przy tej okazji: dotychczasowa metoda „401 = trasa istnieje" jest **BŁĘDNA** —
       > middleware odpowiada przed routingiem, więc nieistniejąca ścieżka też zwraca 401.
       > Poprawka wpisana do `CLAUDE.md`, sekcja „Weryfikacja i pułapki środowiska".
-- [ ] Commit na `main` — nowe pliki są NIETRACKOWANE (lista niżej); do decyzji użytkownika
+- [x] Commit na `main` — zrobiony (`500dd1a`, 2026-08-12); lista plików niżej
 
 ## Faza 6 — Pierwszy skan na realnych danych — `[!]` DO ZROBIENIA (funkcja jest już na produkcji)
 - [ ] Skan próbny (kilkanaście ofert) — **tylko odczyt, nic nie zmienia**

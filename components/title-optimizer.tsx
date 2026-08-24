@@ -295,46 +295,78 @@ export function TitleOptimizer() {
       updateRow(r.key, { allegroStatus: "saving", allegroMessage: undefined }),
     );
 
+    /**
+     * Zapis idzie PACZKAMI. Serwer zapisuje oferty sekwencyjnie (PATCH + polling
+     * statusu operacji), więc jedna oferta zajmuje do ~8 s — długa lista w jednym
+     * żądaniu przekraczała `maxDuration` i ginęła w timeoucie. Wtedy zapisana
+     * część była już na Allegro, a UI pokazywał błąd dla WSZYSTKICH ofert.
+     * Mała paczka mieści się w limicie i każda kończy się własnym raportem.
+     */
+    const BATCH_SIZE = 10;
+    /** Wiersze, które dostały już ostateczny status z serwera. */
+    const settled = new Set<string>();
+    let saved = 0;
+    let pendingTotal = 0;
+    let failed = 0;
+
     try {
-      const res = await fetch("/api/allegro/save", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          items: targets.map((r) => ({ offerId: r.id, title: r.newTitle })),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error((data as ApiErrorBody)?.error || "Błąd zapisu.");
-      }
-      const results = (data as AllegroSaveResponseBody).results ?? [];
-      targets.forEach((row, i) => {
-        const r = results[i];
-        if (!r) {
-          updateRow(row.key, {
-            allegroStatus: "error",
-            allegroMessage: "Brak odpowiedzi.",
-          });
-          return;
-        }
-        updateRow(row.key, {
-          allegroStatus: r.status,
-          allegroMessage: r.message,
+      for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+        const batch = targets.slice(i, i + BATCH_SIZE);
+        const res = await fetch("/api/allegro/save", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            items: batch.map((r) => ({ offerId: r.id, title: r.newTitle })),
+          }),
         });
-      });
-      const ok = results.filter((r) => r.status === "saved").length;
-      const pending = results.filter((r) => r.status === "pending").length;
-      toast.success(
-        `Zapis na Allegro: ${ok} gotowych${pending ? `, ${pending} w toku` : ""}.`,
-      );
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error((data as ApiErrorBody)?.error || "Błąd zapisu.");
+        }
+        const results = (data as AllegroSaveResponseBody).results ?? [];
+        // Dopasowanie po ID OFERTY, nie po pozycji w tablicy: przy raporcie
+        // częściowym pozycje się rozjeżdżają i status trafiałby do złego wiersza.
+        const byOfferId = new Map(results.map((r) => [r.offerId, r]));
+        batch.forEach((row) => {
+          settled.add(row.key);
+          const r = byOfferId.get(row.id);
+          if (!r) {
+            updateRow(row.key, {
+              allegroStatus: "error",
+              allegroMessage: "Brak odpowiedzi dla tej oferty.",
+            });
+            failed++;
+            return;
+          }
+          updateRow(row.key, {
+            allegroStatus: r.status,
+            allegroMessage: r.message,
+          });
+          if (r.status === "saved") saved++;
+          else if (r.status === "pending") pendingTotal++;
+          else failed++;
+        });
+      }
+
+      const parts = [`${saved} gotowych`];
+      if (pendingTotal) parts.push(`${pendingTotal} w toku`);
+      if (failed) parts.push(`${failed} z błędem`);
+      const summary = `Zapis na Allegro: ${parts.join(", ")}.`;
+      if (failed) toast.warning(summary);
+      else toast.success(summary);
     } catch (err) {
-      targets.forEach((r) =>
-        updateRow(r.key, {
-          allegroStatus: "error",
-          allegroMessage:
-            err instanceof Error ? err.message : "Nieznany błąd zapisu.",
-        }),
-      );
+      // Błędem oznaczamy WYŁĄCZNIE oferty bez własnego statusu. Nadpisanie
+      // wszystkich kłamałoby o tych, które w poprzednich paczkach zapisały się
+      // na Allegro — dokładnie ten fałszywy komunikat był tu problemem.
+      targets
+        .filter((r) => !settled.has(r.key))
+        .forEach((r) =>
+          updateRow(r.key, {
+            allegroStatus: "error",
+            allegroMessage:
+              err instanceof Error ? err.message : "Nieznany błąd zapisu.",
+          }),
+        );
       toast.error(
         err instanceof Error ? err.message : "Nie udało się zapisać na Allegro.",
       );

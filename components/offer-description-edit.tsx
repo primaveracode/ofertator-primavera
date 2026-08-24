@@ -279,6 +279,16 @@ export function OfferDescriptionEdit() {
   const [tokens, setTokens] = React.useState({ input: 0, output: 0 });
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
+  /**
+   * Oferty, dla których użytkownik ŚWIADOMIE zaakceptował utratę chronionej
+   * frazy. Bramka utraty frazy jest miękka (patrz `okIfPhraseLossAccepted`),
+   * więc nadpisanie dotyczy POJEDYNCZEJ oferty i nie osłabia ochrony
+   * pozostałych. Bramek twardych — format Allegro i zmiana obrazów w opisie —
+   * to nie dotyczy; serwer sprawdza je ponownie przy zapisie.
+   */
+  const [acceptPhraseLoss, setAcceptPhraseLoss] = React.useState<Set<string>>(
+    new Set(),
+  );
   const [showHtml, setShowHtml] = React.useState<Set<string>>(new Set());
   /** Jak pokazać wynik: układ jak na Allegro albo różnice słowo po słowie. */
   const [previewMode, setPreviewMode] = React.useState<"visual" | "diff">("visual");
@@ -396,6 +406,7 @@ export function OfferDescriptionEdit() {
     setItems([]);
     setApplyResults(null);
     setSelected(new Set());
+    setAcceptPhraseLoss(new Set());
     setExpanded(new Set());
   };
 
@@ -517,6 +528,7 @@ export function OfferDescriptionEdit() {
     setItems([]);
     setApplyResults(null);
     setSelected(new Set());
+    setAcceptPhraseLoss(new Set());
     setExpanded(new Set());
     setTokens({ input: 0, output: 0 });
     setProgress({ done: 0, total: validIds.length });
@@ -587,6 +599,32 @@ export function OfferDescriptionEdit() {
       return next;
     });
 
+  /**
+   * Czy ofertę wolno zapisać: albo przeszła wszystkie kontrole, albo jedyną
+   * przeszkodą była utrata chronionej frazy i użytkownik ją zaakceptował.
+   */
+  const isSaveable = (item: DescriptionPreviewItem) =>
+    item.ok ||
+    (item.okIfPhraseLossAccepted && acceptPhraseLoss.has(item.offerId));
+
+  const togglePhraseLoss = (offerId: string) =>
+    setAcceptPhraseLoss((prev) => {
+      const next = new Set(prev);
+      if (next.has(offerId)) {
+        next.delete(offerId);
+        // Zdjęcie zgody musi też odznaczyć ofertę — inaczej zostałaby
+        // zaznaczona do zapisu bez podstawy, która ją odblokowała.
+        setSelected((sel) => {
+          const s2 = new Set(sel);
+          s2.delete(offerId);
+          return s2;
+        });
+      } else {
+        next.add(offerId);
+      }
+      return next;
+    });
+
   const toggleExpanded = (offerId: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -604,8 +642,10 @@ export function OfferDescriptionEdit() {
     });
 
   const changedCount = items.filter((i) => i.changed).length;
-  const readyCount = items.filter((i) => i.ok).length;
-  const problemCount = items.filter((i) => i.error || (!i.ok && i.changed)).length;
+  const readyCount = items.filter((i) => isSaveable(i)).length;
+  const problemCount = items.filter(
+    (i) => i.error || (!isSaveable(i) && i.changed),
+  ).length;
 
   // --- Zapis ---
   const requestApply = () => {
@@ -621,7 +661,7 @@ export function OfferDescriptionEdit() {
     if (!activeId) return;
 
     const payload = items
-      .filter((i) => selected.has(i.offerId) && i.proposed && i.ok)
+      .filter((i) => selected.has(i.offerId) && i.proposed && isSaveable(i))
       .map((i) => ({ offerId: i.offerId, description: i.proposed! }));
 
     if (payload.length === 0) {
@@ -1388,7 +1428,7 @@ export function OfferDescriptionEdit() {
                     <Checkbox
                       className="mt-1"
                       checked={selected.has(item.offerId)}
-                      disabled={!item.ok}
+                      disabled={!isSaveable(item)}
                       onCheckedChange={() => toggleSelected(item.offerId)}
                       aria-label="Zapisz tę ofertę"
                     />
@@ -1404,6 +1444,8 @@ export function OfferDescriptionEdit() {
                           <Badge variant="secondary">bez zmian</Badge>
                         ) : item.ok ? (
                           <Badge variant="success">gotowe do zapisu</Badge>
+                        ) : isSaveable(item) ? (
+                          <Badge variant="warning">zapis mimo utraty frazy</Badge>
                         ) : (
                           <Badge variant="warning">wstrzymane</Badge>
                         )}
@@ -1428,6 +1470,37 @@ export function OfferDescriptionEdit() {
                           obrazów (bez zmian)
                         </span>
                       </div>
+                      {!item.ok &&
+                        item.okIfPhraseLossAccepted &&
+                        item.lostPhrases.length > 0 && (
+                          <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-md border border-warning/40 bg-warning/5 p-2 text-xs">
+                            <Checkbox
+                              className="mt-0.5"
+                              checked={acceptPhraseLoss.has(item.offerId)}
+                              onCheckedChange={() =>
+                                togglePhraseLoss(item.offerId)
+                              }
+                              aria-label="Zapisz tę ofertę mimo utraty chronionej frazy"
+                            />
+                            <span className="min-w-0">
+                              <span className="font-medium">
+                                Zapisz mimo utraty chronionej frazy
+                              </span>{" "}
+                              <span className="text-muted-foreground">
+                                — zniknęło:{" "}
+                                {item.lostPhrases
+                                  .slice(0, 5)
+                                  .map((ph) => `„${ph}"`)
+                                  .join(", ")}
+                                {item.lostPhrases.length > 5 ? "…" : ""}. Zgoda
+                                dotyczy TYLKO tej oferty — ochrona pozostałych
+                                zostaje włączona. Format opisu i niezmienność
+                                obrazów są sprawdzane osobno i tego nadpisać
+                                nie można.
+                              </span>
+                            </span>
+                          </label>
+                        )}
                     </div>
                     <Button
                       type="button"

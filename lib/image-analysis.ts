@@ -66,6 +66,11 @@ const CACHE_MAX_ENTRIES = 5000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Bezpieczna liczba z odpowiedzi API — brak pola nie może dać NaN w liczniku. */
+function numberOr0(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
 // ---- Prompt -----------------------------------------------------------------
 
 /**
@@ -352,18 +357,49 @@ function parseClassification(text: string): RawImageClassification | null {
   return null;
 }
 
+/**
+ * Zużycie tokenów zebrane w jednym przebiegu — służy WYŁĄCZNIE do potwierdzenia,
+ * że prompt caching faktycznie działa. Bez tego oszczędność jest niewidoczna
+ * i nie da się jej odróżnić od jej braku.
+ */
+interface TokenUsage {
+  requests: number;
+  cacheWriteTokens: number;
+  cacheReadTokens: number;
+  uncachedInputTokens: number;
+}
+
 /** Klasyfikuje jedno zdjęcie (bez cache). */
 async function classifyImage(
   url: string,
   settings: AnalysisSettings,
   apiKey: string,
+  usage?: TokenUsage,
 ): Promise<RawImageClassification> {
   const payload = {
     model: resolveVisionModel(settings),
     // Zapas na wypadek, gdy model poprzedzi JSON krótkim rozumowaniem —
     // przy zbyt małym limicie odpowiedź bywa obcięta i JSON nie da się odczytać.
     max_tokens: 2048,
-    system: buildSystemPrompt(settings),
+    // PROMPT CACHING. Prompt systemowy jest IDENTYCZNY dla każdego zdjęcia
+    // w przebiegu (~6,6 tys. znaków), a bez cache'u płacimy za niego od nowa
+    // przy KAŻDYM wywołaniu — przy 6 zdjęciach na ofertę to 6 razy ten sam
+    // rachunek. Blok z `cache_control` sprawia, że pierwsze żądanie zapisuje
+    // prefiks (1,25x stawki wejściowej), a każde następne go czyta (0,1x).
+    // Wpis żyje 5 minut i odświeża się przy każdym trafieniu, więc dłuższy
+    // przebieg utrzymuje go ciepłym sam z siebie.
+    // ⚠️ Gdy prompt nie osiągnie progu cache'owania danego modelu, Anthropic
+    // po prostu NIE cache'uje — żądanie działa normalnie, bez błędu. Dlatego
+    // zmiana jest bezpieczna także dla tańszych modeli o wyższym progu.
+    // ⚠️ Treść bloku musi być bajt w bajt identyczna, więc `buildSystemPrompt`
+    // nie może zawierać niczego zmiennego (znacznika czasu, ID oferty, URL-a).
+    system: [
+      {
+        type: "text",
+        text: buildSystemPrompt(settings),
+        cache_control: { type: "ephemeral" },
+      },
+    ],
     messages: [
       {
         role: "user",
@@ -406,6 +442,15 @@ async function classifyImage(
 
     if (res.ok) {
       const data = await res.json();
+      if (usage) {
+        // Liczniki zbieramy PRZED parsowaniem JSON-a: tokeny są zużyte (i płatne)
+        // niezależnie od tego, czy odpowiedź da się odczytać.
+        const u = data?.usage ?? {};
+        usage.requests++;
+        usage.cacheWriteTokens += numberOr0(u.cache_creation_input_tokens);
+        usage.cacheReadTokens += numberOr0(u.cache_read_input_tokens);
+        usage.uncachedInputTokens += numberOr0(u.input_tokens);
+      }
       const parts: unknown[] = Array.isArray(data?.content) ? data.content : [];
       const blockTypes = parts.map(
         (p) => String((p as { type?: unknown })?.type ?? "?"),
@@ -515,6 +560,14 @@ export async function analyzeOfferImages(
    */
   const freshEntries: CacheShape["entries"] = {};
 
+  /** Zużycie tokenów w tym przebiegu — do potwierdzenia działania cache'u. */
+  const usage: TokenUsage = {
+    requests: 0,
+    cacheWriteTokens: 0,
+    cacheReadTokens: 0,
+    uncachedInputTokens: 0,
+  };
+
   const results = await runWithConcurrency(
     urls,
     VISION_CONCURRENCY,
@@ -544,7 +597,7 @@ export async function analyzeOfferImages(
       }
 
       try {
-        const fresh = await classifyImage(url, settings, apiKey);
+        const fresh = await classifyImage(url, settings, apiKey, usage);
         analyzed++;
         const entry = { c: fresh, t: Date.now() };
         cache.entries[key] = entry; // reużycie w obrębie tego przebiegu
@@ -573,6 +626,20 @@ export async function analyzeOfferImages(
     } catch {
       // Cache jest optymalizacją — brak zapisu nie może wywrócić analizy.
     }
+  }
+
+  // Jedna linia na żądanie (nie na zdjęcie) — tyle wystarczy, żeby w logach
+  // produkcyjnych sprawdzić, czy prompt caching trafia. `cacheReadTokens`
+  // rosnące wraz z liczbą zdjęć = cache działa; same `cacheWriteTokens` przy
+  // wielu zapytaniach = nie trafia (np. prompt poniżej progu modelu).
+  if (usage.requests > 0) {
+    console.log("[image-analysis] zużycie tokenów", {
+      model: resolveVisionModel(settings),
+      requests: usage.requests,
+      cacheWriteTokens: usage.cacheWriteTokens,
+      cacheReadTokens: usage.cacheReadTokens,
+      uncachedInputTokens: usage.uncachedInputTokens,
+    });
   }
 
   return { images: results, fromCache, analyzed, failed: failures };

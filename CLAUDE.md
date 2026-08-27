@@ -1,14 +1,14 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-08-24**.
+Ostatnia aktualizacja: **2026-08-27**.
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
 
 **Sześć** zakładek (`components/main-tabs.tsx`):
 1. **Optymalizacja tytułów** — tytuły SEO przez Anthropic API (`components/title-optimizer.tsx`, `/api/optimize`).
-2. **Kopiowanie ofert** — duplikacja oferty między kontami z wyborem pól (`components/offer-copy.tsx`, `/api/allegro/copy`, `copyOffer` w `lib/allegro.ts`).
+2. **Kopiowanie ofert** — **masowa** duplikacja ofert między kontami z wyborem pól i podstawieniem ustawień konta docelowego (`components/offer-copy.tsx`, `/api/allegro/copy` + `/api/allegro/copy-settings`, `copyOffers` w `lib/allegro.ts`). Szczegóły w sekcji 4b.
 3. **Wyłączanie ofert** — masowe kończenie / przywracanie / trwałe wyłączenie / **przywracanie stanów magazynowych** (`components/offer-disable.tsx`, `/api/allegro/publication` + `/offers`).
 4. **Analiza zaśmieconych ofert** — mimo nazwy to dziś **pełne zarządzanie zdjęciami oferty**: analiza modelem vision (płatna, za dialogiem kosztu), a obok tego **darmowe** wczytanie galerii („Wczytaj zdjęcia (bez analizy)"), usuwanie checkboxami i **podmiana zdjęcia plikiem z dysku** — także zdjęcia z treści opisu (`components/offer-cleanup.tsx`, `/api/cleanup/*` + `/api/descriptions/replace-image`).
 5. **Edycja opisów** — masowa edycja opisów: tryb bez API (znajdź-i-zamień, sekcje, szablon) albo tryb AI, z ochroną nazwy/linii/koloru (`components/offer-description-edit.tsx`, `/api/descriptions/*`).
@@ -103,15 +103,95 @@ Mechanizm `copyOffer` to „GET oferty → okrój → POST": odsyłał surowe da
 
 Dodatkowo: `COPY_STRIP_FIELDS` rozszerzone o `warnings`, `aiCoCreatedContent`, `additionalMarketplaces`, `sizeTable`, `compatibilityList`, `promotion`, `external`, `b2b`; `sellingMode`/`stock` okrojone do pól wejściowych (bez read-only jak `stock.sold`); `extractAllegroErrors`/`formatAllegroErrors` zachowują `path` do pola + `console.error` z pełnym kontekstem (to dało diagnozę).
 
-**Zdiagnozowane, ale NIENAPRAWIONE niedociągnięcia kopiowania:**
-- `editUrl` = `allegro.pl/oferta/{id}` → **404 dla szkicu** (szkic nie ma strony publicznej).
-- Przy „Opublikuj od razu" Allegro zwraca często `INACTIVE`/`ACTIVATING` (aktywacja jest asynchroniczna) → UI kłamie „Utworzono jako szkic". Ta ścieżka jest **nieprzetestowana**.
-- Gdy WSZYSTKIE uploady obrazów padną, leci `images: []` → Allegro odrzuci (min. 1 zdjęcie). Brak zabezpieczenia.
-- `delivery` ginie całkowicie bez `shippingRates.id` (razem z czasem wysyłki).
-- `fetchNamedCollection` **nie stronicuje** → dopasowanie po nazwie może chybić przy długiej liście cenników/polityk.
-- Obrazki w opisie: gdy przeładowanie padnie, zostaje **stary URL** z konta źródłowego, bez ostrzeżenia.
-- Wszystko sekwencyjnie (GET + N uploadów + do 8 pobrań kolekcji + POST), mimo dostępnego `lib/concurrency.ts`.
-- **Brak masowości** — jedno ID na raz (w odróżnieniu od „Wyłączania").
+### 4b. ✅ PRZEBUDOWA „Kopiowania ofert" — masowość + aktywne oferty (2026-08-27)
+
+**Zlecenie użytkownika:** „zbypassuj niezgodności z opisami dostaw, żeby pomimo innych nazw
+był w stanie przenieść AKTYWNE oferty, a nie szkice" + „bardzo istotną kwestią jest kopiowanie
+WIELU ofert".
+
+**Dlaczego wychodziły szkice — mechanizm.** Aktywna oferta musi przejść walidację Allegro,
+a ta wymaga czterech ustawień **należących do konta docelowego**: cennika dostawy, polityki
+zwrotów, rękojmi i (opcjonalnie) gwarancji. Wszystkie cztery były rozwiązywane WYŁĄCZNIE przez
+dopasowanie **identycznej nazwy** z konta źródłowego. Gdy konta nazwały cennik inaczej,
+dopasowanie zawodziło, pole **wypadało z payloadu** i Allegro nie miało jak wystawić oferty.
+Do tego trzy usterki tej samej ścieżki: `fetchNamedCollection` **nie stronicował** (pozycja
+z dalszej strony wyglądała jak nieistniejąca), porównanie nazw było dosłowne (wielkość liter,
+podwójne spacje), a `delivery` przenosiło `shipmentDate` — konkretną datę, która na nowej
+ofercie bywa już przeszłością i wywraca walidację.
+
+**Co jest teraz (`lib/allegro.ts`, sekcja „USTAWIENIA KONTA…" + `copyOffers`):**
+- **`resolveTargetSetting` — cztery szczeble rozstrzygania:** ID wskazane wprost przez
+  użytkownika → dopasowanie po nazwie (znormalizowanej) → **jedyna pozycja na koncie** →
+  odmowa z komunikatem mówiącym ILE jest opcji. **Nigdy nie bierzemy „pierwszej z wielu"** —
+  inny cennik dostawy to inne koszty na żywej ofercie, a taka pomyłka kosztuje pieniądze.
+  Wskazanie ID jest właściwym obejściem różnych nazw: przy „Cennik A" i „Wysyłka 2026" żaden
+  automat nie odgadnie, że to odpowiedniki.
+- **`GET /api/allegro/copy-settings?accountId=`** (nowa trasa, tylko odczyt) zwraca listy
+  ustawień konta docelowego; UI pokazuje je w sekcji „Ustawienia konta docelowego". Wybór
+  obowiązuje dla CAŁEJ paczki.
+- **`fetchNamedCollection` stronicuje** (limit 100, sufit 20 stron) i ma zabezpieczenia przed
+  zapętleniem: gdy endpoint nie przyjmuje `limit/offset`, wraca do gołej ścieżki; gdy strona nie
+  wnosi nowych ID — kończy.
+- **`copyOffers` przyjmuje LISTĘ ofert.** Kolekcje ustawień pobierane są RAZ na paczkę
+  (`SettingsCache`), więc kopiowanie 20 ofert nie generuje 80 zbędnych żądań o te same listy.
+- **Aktywacja jest dobijana.** Po utworzeniu czytamy PRAWDZIWY `publication.status`. Gdy
+  poproszono o publikację, oferta powstała nieaktywna i Allegro **nie** zgłosiło błędów
+  walidacji, wysyłamy JEDNO zbiorcze polecenie `ACTIVATE` (przez istniejący `runOfferCommand`
+  z tokenem konta docelowego). Przy `pending > 0` meldujemy `ACTIVATING`, nie `ACTIVE` —
+  niedoszacowanie użytkownik zweryfikuje, przeszacowanie by go oszukało.
+- **Tryb próbny mówi, DLACZEGO wyjdzie szkic:** brak cennika dostawy, brak rękojmi,
+  niekopiowana ilość albo stan magazynowy 0. To najczęstsze przyczyny i wcześniej trzeba było
+  ich szukać po fakcie.
+- `shipmentDate` przenosimy tylko gdy jest **datą przyszłą** (`isFutureDate`).
+- Gdy padną WSZYSTKIE uploady zdjęć, **nie wysyłamy `images: []`** (gwarantowana odmowa) —
+  pomijamy pole i ostrzegamy; oferta ma jeszcze szansę na zdjęciach z karty produktu.
+- Obrazy galerii I opisu lecą **równolegle** (`COPY_IMAGE_CONCURRENCY = 4`), z zachowaniem
+  kolejności (pozycja 1 = miniatura). Nieudane przeładowanie zdjęcia w opisie jest teraz
+  **raportowane** (zostaje adres z konta źródłowego — wcześniej po cichu).
+- `editUrl` tylko dla oferty **wystawionej**; dla szkicu UI mówi wprost, że publicznej strony
+  nie ma (wcześniej link dawał 404).
+
+**Zabezpieczenia trasy `/api/allegro/copy`:** `dryRun !== false` (**tryb próbny domyślny** —
+oferty wystawionej nie da się przez API usunąć, można ją tylko zakończyć), pułap
+`COPY_MAX_OFFERS_PER_REQUEST = 20` z odmową całego żądania, budżet czasu 265 s pod
+`maxDuration = 300`, błąd jednej oferty nie zatrzymuje pozostałych. Klient wysyła paczkami
+po 5, pokazuje postęp, ma „Przerwij" i „Ponów tylko nieudane".
+
+**Pułap JEDNEGO PRZEBIEGU: 30 ofert** (`MAX_OFFERS_PER_RUN` w `components/offer-copy.tsx`) —
+na wyraźne życzenie użytkownika: „nie chcę tak dużej ilości, ogranicz do jakichś 20–30, żeby
+nie było niepotrzebnych błędów". Przy setkach ofert w jednym podejściu rośnie tylko liczba
+błędów do rozplątania, a każda utworzona oferta jest nieodwracalna.
+> Nadwyżki **NIE usuwamy z pola ID** — przebieg bierze pierwsze 30, resztę użytkownik kopiuje
+> następnym. Kasowanie reszty listy byłoby cichą utratą danych; to dokładnie ta pułapka, którą
+> naprawiono w dialogu kosztu analizy zdjęć (audyt 12.08, punkt 5). Licznik na przyciskach,
+> ostrzeżenie nad polem i dialog potwierdzenia pokazują LICZBĘ EFEKTYWNĄ (30), nie długość listy.
+> Sprawdzone w przeglądarce: 35 ID + 1 linia śmieciowa → „30 ofert w tym przebiegu", ostrzeżenie
+> „pozostałe 5 zostaje w polu", przyciski „(30)", dialog „Skopiować 30 ofert?", a pole ID nadal
+> ma wszystkie 36 linii.
+
+**Jak to sprawdzono** (dev server, dwie ATRAPY kont, sandbox, Upstash puste — zero kontaktu
+z produkcją; pliki testowe usunięte):
+
+| Sprawdzenie | Wynik |
+|---|---|
+| 21 ofert → `/api/allegro/copy` | 400 `too_many_offers` |
+| to samo konto źródłowe i docelowe | odmowa |
+| żądanie **bez** `dryRun` | `dryRun: true` — nic nie utworzono |
+| `copy-settings` przy niedziałającym tokenie | puste listy + 4 ostrzeżenia, **bez wywrócenia trasy** |
+| UI: „Sprawdź bez kopiowania" / „Kopiuj" | ciała żądań `dryRun: true` / `dryRun: false` |
+| UI: 4 ID w tym jedno błędne | „3 oferty do skopiowania · 1 linia bez poprawnego ID" |
+| UI: selektor konta docelowego | konto źródłowe wykluczone z listy |
+| raport per oferta | prawdziwy błąd z Allegro na ofertę, paczka nieprzerwana |
+
+> ⏳ **CZEGO NIE DA SIĘ SPRAWDZIĆ BEZ REALNYCH KONT:** samego utworzenia oferty, podstawienia
+> cennika i dobicia aktywacji. To wymaga dwóch prawdziwych kont z ustawieniami — atrapa zwraca
+> `invalid_token` już na `GET` oferty. **Pierwszy realny przebieg rób w trybie próbnym**, na
+> JEDNEJ ofercie, i sprawdź sekcję „Ustawienia podstawione na koncie docelowym".
+
+> ⚠️ Świadomie NIE tknięte: `uploadImageByToken` nadal wysyła na `api.allegro.pl/sale/images`,
+> nie na dedykowaną domenę `upload.allegro.pl`. Działa na produkcji, więc nie ruszam — ale
+> kopiowanie masowe zwielokrotnia liczbę uploadów, więc jeśli zdjęcia zaczną ginąć, to jest
+> pierwsze miejsce do sprawdzenia.
 
 ### 5. ✅ NOWA zakładka „Analiza zaśmieconych ofert" (na produkcji)
 Pliki: `lib/image-analysis.ts`, `lib/image-backup-store.ts`, `lib/export-cleanup.ts`, `components/offer-cleanup.tsx`, `app/api/cleanup/{analyze,images,remove,replace,backups}/route.ts` + sekcje „ZDJĘCIA OFERT" i „PODMIANA ZDJĘCIA" w `lib/allegro.ts`.
@@ -406,6 +486,13 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
   - render każdej zakładki + brak błędów w konsoli.
   Analizy zdjęć, kopiowania i realnych zapisów **nie przetestujesz lokalnie** (brak kont i klucza).
 - Dev server: `preview_start {name:"Next.js dev server"}`; **pierwszy `navigate` zwykle zawodzi** (kompilacja) — ponów.
+- 🔴 **NIE uruchamiaj `npm run build` przy działającym serwerze dev** (sprawdzone 2026-08-27).
+  Produkcyjny build nadpisuje `.next`, z którego dev server właśnie korzysta, i strona zaczyna
+  zwracać `TypeError: e[o] is not a function` oraz `ENOENT … .next/server/vendor-chunks/clsx.js`.
+  Objaw jest MYLĄCY — wygląda jak błąd świeżo napisanego komponentu (zakładki przestają
+  przełączać się, znika pasek konta), a to tylko kolizja artefaktów builda.
+  Naprawa: zatrzymaj dev server, `rm -rf .next`, uruchom ponownie. Kolejność pracy: najpierw
+  testy w przeglądarce, `npm run build` DOPIERO po zatrzymaniu serwera.
 
 ## Stan i następne kroki
 
@@ -460,7 +547,11 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 5. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest. ⚠️ Sprawdź przy
    tym w logu, czy prompt nie zszedł pod progiem cache'owania tego modelu.
 6. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
-7. ⚪ Niedociągnięcia Kopiowania z sekcji 4 (najpierw `editUrl` dla szkicu i status `ACTIVATING`; potem masowość).
+7. 🔵 **Pierwszy realny przebieg NOWEGO kopiowania** (przebudowa z 27.08 — sekcja 4b). Dwa
+   prawdziwe konta, „Sprawdź bez kopiowania" na JEDNEJ ofercie, przeczytać sekcję „Ustawienia
+   podstawione na koncie docelowym" i listę przyczyn szkicu, dopiero potem realne kopiowanie
+   i weryfikacja, czy oferta wyszła AKTYWNA. Bez realnych kont tej ścieżki nie da się sprawdzić
+   (atrapa zwraca `invalid_token` już na GET oferty).
 8. ⚪ Przelogować konto **28945267 (TagoMago)**.
 9. ⚪ Zdjęcie z **karty produktu** (np. stara fotka Maybelline widoczna obok naszej): nie da się zmienić przez API oferty. Do sprawdzenia, czy Allegro ma na to endpoint (propozycja zmiany danych produktu) — na razie robota w panelu Allegro.
 

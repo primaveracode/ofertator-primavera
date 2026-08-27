@@ -71,23 +71,99 @@ export interface CopyOfferFields {
   quantity: boolean;
 }
 
+/**
+ * Jedna pozycja ustawień konta: cennik dostawy, polityka zwrotów, gwarancja
+ * albo rękojmia. Te obiekty **należą do konta** — ID z konta źródłowego jest
+ * na koncie docelowym bezwartościowe, dlatego trzeba je podstawić.
+ */
+export interface AccountSettingOption {
+  id: string;
+  name: string;
+}
+
+/** Ustawienia konta docelowego do wyboru w UI (`GET /api/allegro/copy-settings`). */
+export interface CopyTargetSettings {
+  shippingRates: AccountSettingOption[];
+  returnPolicies: AccountSettingOption[];
+  warranties: AccountSettingOption[];
+  impliedWarranties: AccountSettingOption[];
+  /** Ostrzeżenia z pobierania (np. brak uprawnień do którejś kolekcji). */
+  warnings: string[];
+}
+
+/**
+ * WYMUSZONE ustawienia konta docelowego. Puste / brak = „dopasuj automatycznie".
+ *
+ * To jest obejście problemu różnych nazw: gdy konta nazwały cenniki inaczej,
+ * dopasowanie po nazwie nie ma czego znaleźć, a zgadywanie byłoby groźne
+ * (inny cennik = inne koszty dostawy na żywej ofercie). Wskazanie ID przez
+ * użytkownika rozstrzyga to jednoznacznie i działa dla całej paczki.
+ */
+export interface CopyOverrides {
+  shippingRatesId?: string;
+  returnPolicyId?: string;
+  warrantyId?: string;
+  impliedWarrantyId?: string;
+}
+
+/** Jak ustalono konkretne ustawienie na koncie docelowym — do raportu. */
+export interface ResolvedSetting {
+  id?: string;
+  name?: string;
+  how:
+    | "wymuszone" // użytkownik wskazał ID wprost
+    | "po nazwie" // znaleziono odpowiednik o tej samej nazwie
+    | "jedyne na koncie" // konto ma dokładnie jedną pozycję, więc nie ma czego zgadywać
+    | "nie znaleziono"; // pole zostanie pominięte
+  detail?: string;
+}
+
+export interface CopyResolvedSettings {
+  shippingRates?: ResolvedSetting;
+  returnPolicy?: ResolvedSetting;
+  warranty?: ResolvedSetting;
+  impliedWarranty?: ResolvedSetting;
+}
+
 export interface CopyOfferRequest {
-  offerId: string;
+  /** Lista ofert do skopiowania (kopiowanie jest masowe). */
+  offerIds: string[];
   sourceAccountId: string;
   targetAccountId: string;
   publish: boolean;
   fields: CopyOfferFields;
+  overrides?: CopyOverrides;
+  /**
+   * Tryb próbny. Serwer traktuje BRAK tego pola jak `true` — realne tworzenie
+   * ofert wymaga jawnego `false`. Przy kopiowaniu masowym to istotne
+   * zabezpieczenie: nadprogramowych ofert nie da się z Allegro usunąć,
+   * można je tylko zakończyć.
+   */
+  dryRun?: boolean;
 }
 
-export interface CopyOfferResult {
+/** Wynik dla JEDNEJ kopiowanej oferty. */
+export interface CopyOfferResultItem {
+  /** ID oferty ŹRÓDŁOWEJ (klucz raportu). */
+  offerId: string;
   ok: boolean;
+  /** ACTIVE / ACTIVATING / INACTIVE (szkic) / dry-run / error */
+  status?: string;
   newOfferId?: string;
-  status?: string; // ACTIVE / INACTIVE (szkic) / error
+  /** Nazwa oferty — przy paczce kilkuset pozycji samo ID nic nie mówi. */
+  name?: string;
   copied: string[];
   skipped: string[];
   warnings: string[];
   message?: string;
   editUrl?: string;
+}
+
+export interface CopyOfferResponse {
+  results: CopyOfferResultItem[];
+  dryRun: boolean;
+  /** Co podstawiono na koncie docelowym — ustalane RAZ dla całej paczki. */
+  resolved: CopyResolvedSettings;
 }
 
 export interface AllegroSaveRequestItem {

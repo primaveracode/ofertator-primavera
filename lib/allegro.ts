@@ -28,9 +28,13 @@ import {
   type AllegroAccount,
 } from "@/lib/token-store";
 import type {
+  AccountSettingOption,
   AllegroStatusResponse,
   CopyOfferFields,
-  CopyOfferResult,
+  CopyOfferResultItem,
+  CopyOverrides,
+  CopyResolvedSettings,
+  CopyTargetSettings,
   ListOffersResponse,
   OfferImagesInfo,
   OfferListItem,
@@ -38,6 +42,7 @@ import type {
   PublicationErrorItem,
   PublicationRequestAction,
   PublicationResult,
+  ResolvedSetting,
   StockBackupEntry,
 } from "@/types";
 
@@ -647,58 +652,305 @@ async function uploadImageByToken(
   }
 }
 
-/** Pobiera kolekcję ustawień konta jako pary {id, name} (cenniki, zwroty, gwarancje). */
+/**
+ * USTAWIENIA KONTA, KTÓRE TRZEBA PODSTAWIĆ PRZY KOPIOWANIU.
+ *
+ * Cennik dostawy, polityka zwrotów, gwarancja i rękojmia **należą do konta**.
+ * ID z konta źródłowego jest na koncie docelowym bezwartościowe, a bez cennika
+ * dostawy (i zwykle rękojmi) Allegro NIE opublikuje oferty — dlatego brak
+ * podstawienia kończy się szkicem, nie ofertą aktywną.
+ */
+type CopySettingKey =
+  | "shippingRates"
+  | "returnPolicies"
+  | "warranties"
+  | "impliedWarranties";
+
+const COPY_SETTINGS: Record<
+  CopySettingKey,
+  { path: string; itemsKey: string; label: string }
+> = {
+  shippingRates: {
+    path: "/sale/shipping-rates",
+    itemsKey: "shippingRates",
+    label: "cennik dostawy",
+  },
+  returnPolicies: {
+    path: "/sale/return-policies",
+    itemsKey: "returnPolicies",
+    label: "polityka zwrotów",
+  },
+  warranties: {
+    path: "/sale/warranties",
+    itemsKey: "warranties",
+    label: "gwarancja",
+  },
+  impliedWarranties: {
+    path: "/sale/implied-warranties",
+    itemsKey: "impliedWarranties",
+    label: "rękojmia",
+  },
+};
+
+const SETTINGS_PAGE = 100;
+/** Sufit stron — zabezpieczenie przed zapętleniem, nie realny limit. */
+const SETTINGS_MAX_PAGES = 20;
+
+/**
+ * Pobiera kolekcję ustawień konta jako pary {id, name}, **ze stronicowaniem**.
+ *
+ * Wcześniej pobierana była jedna, domyślna strona — przy koncie z kilkudziesięcioma
+ * cennikami dopasowanie po nazwie chybiało, mimo że pozycja istniała (leżała na
+ * dalszej stronie). Objaw był nie do odróżnienia od „nie ma takiej nazwy".
+ */
 async function fetchNamedCollection(
   token: string,
   path: string,
   itemsKey: string,
-): Promise<Array<{ id: string; name: string }>> {
-  try {
-    const res = await allegroFetchByToken(token, path, { method: "GET" });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const items: unknown[] = Array.isArray(data?.[itemsKey]) ? data[itemsKey] : [];
-    return items.map((i) => ({
-      id: String((i as { id?: unknown })?.id ?? ""),
-      name: String((i as { name?: unknown })?.name ?? ""),
-    }));
-  } catch {
-    return [];
+): Promise<AccountSettingOption[]> {
+  const out: AccountSettingOption[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+
+  for (let page = 0; page < SETTINGS_MAX_PAGES; page++) {
+    try {
+      const sep = path.includes("?") ? "&" : "?";
+      let res = await allegroFetchByToken(
+        token,
+        `${path}${sep}limit=${SETTINGS_PAGE}&offset=${offset}`,
+        { method: "GET" },
+      );
+      // Nie każda kolekcja ustawień Allegro przyjmuje limit/offset. Gdy odrzuci
+      // parametry, wracamy do gołej ścieżki (dotychczasowe zachowanie) i traktujemy
+      // odpowiedź jako jedną, pełną stronę — lepiej mieć część niż nic.
+      let paged = true;
+      if (!res.ok && page === 0) {
+        res = await allegroFetchByToken(token, path, { method: "GET" });
+        paged = false;
+      }
+      if (!res.ok) break;
+
+      const data = await res.json().catch(() => null);
+      const items: unknown[] = Array.isArray(
+        (data as Record<string, unknown> | null)?.[itemsKey],
+      )
+        ? ((data as Record<string, unknown>)[itemsKey] as unknown[])
+        : [];
+
+      const before = out.length;
+      for (const i of items) {
+        const id = String((i as { id?: unknown })?.id ?? "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push({ id, name: String((i as { name?: unknown })?.name ?? "") });
+      }
+
+      // Koniec, gdy: brak stronicowania, niepełna strona albo strona nie wniosła
+      // nic nowego (endpoint zignorował offset i oddaje wciąż to samo).
+      if (!paged || items.length < SETTINGS_PAGE || out.length === before) break;
+      offset += SETTINGS_PAGE;
+    } catch {
+      break;
+    }
   }
+  return out;
 }
 
-/** Dopasowuje ustawienie po NAZWIE: id ze źródła → id odpowiednika na koncie docelowym. */
-async function matchByName(
-  sourceToken: string,
-  targetToken: string,
-  path: string,
-  itemsKey: string,
-  sourceId: string | undefined,
-): Promise<string | null> {
-  if (!sourceId) return null;
-  const sourceItems = await fetchNamedCollection(sourceToken, path, itemsKey);
-  const srcName = sourceItems.find((i) => i.id === sourceId)?.name;
-  if (!srcName) return null;
-  const targetItems = await fetchNamedCollection(targetToken, path, itemsKey);
-  return targetItems.find((i) => i.name === srcName)?.id ?? null;
+/**
+ * Nazwa do porównań: bez różnic wielkości liter, wielokrotnych spacji i formy
+ * unikodowej. „Cennik podstawowy" i „cennik  podstawowy " to dla sprzedawcy ta
+ * sama pozycja; wcześniej porównanie było dosłowne i takie pary rozjeżdżały się.
+ */
+function normalizeSettingName(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-/** Przeładowuje obrazki osadzone w opisie oferty do konta docelowego. */
+/**
+ * Kolekcje ustawień pobrane RAZ na paczkę kopiowania (per konto).
+ * Bez tego kopiowanie 200 ofert oznaczałoby 800+ zbędnych żądań o te same listy.
+ */
+interface SettingsCache {
+  source: Partial<Record<CopySettingKey, AccountSettingOption[]>>;
+  target: Partial<Record<CopySettingKey, AccountSettingOption[]>>;
+}
+
+async function getSettingCollection(
+  cache: SettingsCache,
+  side: "source" | "target",
+  token: string,
+  key: CopySettingKey,
+): Promise<AccountSettingOption[]> {
+  const bucket = cache[side];
+  const cached = bucket[key];
+  if (cached) return cached;
+  const spec = COPY_SETTINGS[key];
+  const items = await fetchNamedCollection(token, spec.path, spec.itemsKey);
+  bucket[key] = items;
+  return items;
+}
+
+/**
+ * Ustala, które ustawienie konta DOCELOWEGO podstawić. Kolejność rozstrzygania:
+ *
+ *  1. **ID wymuszone przez użytkownika** — wygrywa zawsze (weryfikujemy tylko, że
+ *     istnieje na koncie docelowym, żeby nie wysłać do Allegro śmiecia z przeglądarki).
+ *     To jest obejście różnych nazw: przy nazwach „Cennik A" i „Wysyłka 2026"
+ *     żaden automat nie odgadnie, że to odpowiedniki — człowiek wie.
+ *  2. **Dopasowanie po nazwie** (znormalizowanej) — dotychczasowe zachowanie.
+ *  3. **Jedyna pozycja na koncie** — gdy konto docelowe ma dokładnie jedno
+ *     ustawienie tego typu, nie ma czego zgadywać.
+ *  4. **Nie znaleziono** — pole zostanie pominięte, a komunikat mówi ILE jest
+ *     opcji, żeby użytkownik wiedział, że wystarczy wskazać właściwą.
+ *
+ * Nigdy nie wybieramy „pierwszego z wielu" — inny cennik dostawy to inne koszty
+ * na żywej ofercie, a taka pomyłka kosztuje pieniądze.
+ */
+async function resolveTargetSetting(args: {
+  cache: SettingsCache;
+  sourceToken: string;
+  targetToken: string;
+  key: CopySettingKey;
+  sourceId?: string;
+  forcedId?: string;
+}): Promise<ResolvedSetting> {
+  const spec = COPY_SETTINGS[args.key];
+  const targetItems = await getSettingCollection(
+    args.cache,
+    "target",
+    args.targetToken,
+    args.key,
+  );
+
+  // 1) wymuszone
+  const forced = args.forcedId?.trim();
+  if (forced) {
+    const hit = targetItems.find((i) => i.id === forced);
+    if (hit) return { id: hit.id, name: hit.name, how: "wymuszone" };
+    return {
+      how: "nie znaleziono",
+      detail: `wskazany ${spec.label} nie istnieje na koncie docelowym`,
+    };
+  }
+
+  // 2) po nazwie
+  if (args.sourceId) {
+    const sourceItems = await getSettingCollection(
+      args.cache,
+      "source",
+      args.sourceToken,
+      args.key,
+    );
+    const srcName = sourceItems.find((i) => i.id === args.sourceId)?.name;
+    if (srcName) {
+      const wanted = normalizeSettingName(srcName);
+      const hit = targetItems.find(
+        (i) => normalizeSettingName(i.name) === wanted,
+      );
+      if (hit) return { id: hit.id, name: hit.name, how: "po nazwie" };
+    }
+  }
+
+  // 3) jedyna pozycja na koncie docelowym
+  if (targetItems.length === 1) {
+    return {
+      id: targetItems[0].id,
+      name: targetItems[0].name,
+      how: "jedyne na koncie",
+    };
+  }
+
+  // 4) nie da się ustalić bez decyzji człowieka
+  return {
+    how: "nie znaleziono",
+    detail: targetItems.length
+      ? `konto docelowe ma ${targetItems.length} pozycji „${spec.label}" o innych nazwach — wskaż właściwą w ustawieniach kopiowania`
+      : `konto docelowe nie ma ani jednej pozycji „${spec.label}"`,
+  };
+}
+
+/**
+ * Listy ustawień konta — do wyboru w UI. Awaria jednej kolekcji nie przewraca
+ * pozostałych: zwracamy, co się udało, i dopisujemy ostrzeżenie.
+ */
+export async function listAccountCopySettings(
+  accountId: string,
+): Promise<CopyTargetSettings> {
+  const cfg = getAllegroConfig();
+  const account = await getAccountById(accountId, cfg.env);
+  if (!account) {
+    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
+  }
+  const token = await getValidTokenForAccount(account);
+  const warnings: string[] = [];
+
+  const load = async (key: CopySettingKey) => {
+    const spec = COPY_SETTINGS[key];
+    const items = await fetchNamedCollection(token, spec.path, spec.itemsKey);
+    if (items.length === 0) {
+      warnings.push(
+        `Nie udało się pobrać listy „${spec.label}" (albo konto jej nie ma).`,
+      );
+    }
+    return items;
+  };
+
+  const [shippingRates, returnPolicies, warranties, impliedWarranties] =
+    await Promise.all([
+      load("shippingRates"),
+      load("returnPolicies"),
+      load("warranties"),
+      load("impliedWarranties"),
+    ]);
+
+  return {
+    shippingRates,
+    returnPolicies,
+    warranties,
+    impliedWarranties,
+    warnings,
+  };
+}
+
+/**
+ * Przeładowuje obrazki osadzone w OPISIE oferty do konta docelowego.
+ *
+ * Opis bywa długi (kilkanaście zdjęć), a przy kopiowaniu masowym to się mnoży
+ * przez liczbę ofert — dlatego uploady lecą równolegle. Podmieniamy URL-e
+ * w miejscu, więc struktura i kolejność opisu pozostają nietknięte; gdy upload
+ * konkretnego zdjęcia padnie, zostaje STARY adres z konta źródłowego
+ * (zachowanie bez zmian) i sygnalizujemy to liczbą nieudanych.
+ */
 async function remapDescriptionImages(
   description: { sections?: Array<{ items?: Array<Record<string, unknown>> }> },
   targetToken: string,
-): Promise<unknown> {
-  if (!description?.sections) return description;
+): Promise<{ description: unknown; failed: number }> {
+  if (!description?.sections) return { description, failed: 0 };
+
+  const targets: Array<Record<string, unknown>> = [];
   for (const section of description.sections) {
     if (!Array.isArray(section?.items)) continue;
     for (const item of section.items) {
       if (item?.type === "IMAGE" && typeof item.url === "string") {
-        const nu = await uploadImageByToken(targetToken, item.url);
-        if (nu) item.url = nu;
+        targets.push(item);
       }
     }
   }
-  return description;
+  if (targets.length === 0) return { description, failed: 0 };
+
+  const uploaded = await runWithConcurrency(
+    targets,
+    COPY_IMAGE_CONCURRENCY,
+    async (item) => uploadImageByToken(targetToken, String(item.url)),
+  );
+
+  let failed = 0;
+  targets.forEach((item, i) => {
+    const nu = uploaded[i];
+    if (nu) item.url = nu;
+    else failed++;
+  });
+
+  return { description, failed };
 }
 
 // Pola tylko-do-odczytu lub przypisane do konta (nie przenosimy 1:1).
@@ -753,24 +1005,438 @@ function sanitizeProductSetForCreate(productSet: unknown): unknown {
   });
 }
 
+/** Ile obrazów jednej oferty przeładowujemy równolegle. */
+const COPY_IMAGE_CONCURRENCY = 4;
+
 /**
- * Kopiuje ofertę z konta źródłowego na docelowe. Treść (obrazy, opis, parametry,
- * cena, ilość) przenosi 1:1 (obrazy przez przeładowanie). Dostawę/zwroty/gwarancję
- * dopasowuje po nazwie do konta docelowego. Tworzy ofertę aktywną lub szkic.
+ * Przeładowuje obrazy galerii na konto docelowe, ZACHOWUJĄC kolejność.
+ * Kolejność ma znaczenie: pozycja 1 to miniatura oferty.
  */
-export async function copyOffer(opts: {
+async function reuploadGalleryImages(
+  images: unknown[],
+  targetToken: string,
+): Promise<{ urls: string[]; total: number }> {
+  const sourceUrls = images
+    .map((img) => (typeof img === "string" ? img : (img as { url?: string })?.url))
+    .filter((u): u is string => typeof u === "string" && u.length > 0);
+
+  const uploaded = await runWithConcurrency(
+    sourceUrls,
+    COPY_IMAGE_CONCURRENCY,
+    async (url) => uploadImageByToken(targetToken, url),
+  );
+
+  return {
+    urls: uploaded.filter((u): u is string => typeof u === "string" && !!u),
+    total: sourceUrls.length,
+  };
+}
+
+/**
+ * Czy wartość jest datą w PRZYSZŁOŚCI. Służy do decyzji, czy przenieść
+ * `delivery.shipmentDate` — data przeszła wywraca walidację nowej oferty,
+ * przyszła jest prawidłową cechą przedsprzedaży i warto ją zachować.
+ */
+function isFutureDate(value: unknown): boolean {
+  if (typeof value !== "string" || !value) return false;
+  const t = Date.parse(value);
+  return Number.isFinite(t) && t > Date.now();
+}
+
+/** Czy status publikacji zwrócony przez Allegro znaczy „oferta jest wystawiona". */
+function isPublishedStatus(status: unknown): boolean {
+  const s = String(status ?? "").toUpperCase();
+  return s === "ACTIVE" || s === "ACTIVATING";
+}
+
+/** Wyciąga czytelne komunikaty walidacji oferty zwrócone przez Allegro. */
+function collectValidationMessages(created: unknown): string[] {
+  const errors = (created as { validation?: { errors?: unknown } })?.validation
+    ?.errors;
+  if (!Array.isArray(errors)) return [];
+  const out: string[] = [];
+  for (const e of errors) {
+    const m =
+      (e as { userMessage?: string })?.userMessage ||
+      (e as { message?: string })?.message ||
+      (e as { code?: string })?.code;
+    if (m) out.push(String(m));
+  }
+  return out;
+}
+
+/**
+ * Kopiuje JEDNĄ ofertę. Ustawienia konta docelowego (cennik dostawy, zwroty,
+ * gwarancja, rękojmia) rozstrzyga `resolveTargetSetting` — korzystając z kolekcji
+ * pobranych raz na całą paczkę, więc tu nie ma już żądań o listy ustawień.
+ */
+async function copyOneOffer(args: {
   offerId: string;
+  sourceToken: string;
+  targetToken: string;
+  publish: boolean;
+  fields: CopyOfferFields;
+  overrides: CopyOverrides;
+  cache: SettingsCache;
+  dryRun: boolean;
+}): Promise<{
+  item: CopyOfferResultItem;
+  /** Ustalone ustawienia — do zbiorczego raportu paczki. */
+  resolved: CopyResolvedSettings;
+  /** Nowa oferta wymaga jeszcze jawnej aktywacji (utworzona, ale nieaktywna). */
+  needsActivation?: string;
+}> {
+  const copied: string[] = [];
+  const skipped: string[] = [];
+  const warnings: string[] = [];
+  const resolved: CopyResolvedSettings = {};
+
+  // 1) Pobierz ofertę źródłową
+  const getRes = await allegroFetchByToken(
+    args.sourceToken,
+    `/sale/product-offers/${encodeURIComponent(args.offerId)}`,
+    { method: "GET" },
+  );
+  if (!getRes.ok) {
+    return {
+      item: {
+        offerId: args.offerId,
+        ok: false,
+        status: "error",
+        copied,
+        skipped,
+        warnings,
+        message: `Nie udało się pobrać oferty: ${await safeError(getRes)}`,
+      },
+      resolved,
+    };
+  }
+  const offer = await getRes.json();
+  const offerName =
+    typeof offer?.name === "string" ? (offer.name as string) : undefined;
+
+  // 2) Zbuduj payload (kopiuj i usuń pola nieprzenoszalne)
+  const payload: Record<string, unknown> = JSON.parse(JSON.stringify(offer));
+  for (const k of COPY_STRIP_FIELDS) delete payload[k];
+  if (payload.productSet) {
+    payload.productSet = sanitizeProductSetForCreate(payload.productSet);
+  }
+  copied.push("nazwa", "kategoria/produkt");
+
+  if (args.fields.parameters) copied.push("parametry");
+  else delete payload.parameters;
+
+  // obrazy — przeładuj na konto docelowe. POST /sale/product-offers oczekuje
+  // w `images` tablicy URL-i (STRINGÓW), nie obiektów { url }.
+  if (args.fields.images && Array.isArray(offer.images) && offer.images.length) {
+    const { urls, total } = await reuploadGalleryImages(
+      offer.images as unknown[],
+      args.targetToken,
+    );
+    if (urls.length === 0) {
+      // NIE wysyłamy `images: []` — Allegro wymaga co najmniej jednego zdjęcia,
+      // więc pusta tablica to gwarantowana odmowa. Bez tego pola oferta ma
+      // jeszcze szansę przejść na zdjęciach z karty produktu.
+      delete payload.images;
+      warnings.push(
+        `Nie udało się przenieść ANI JEDNEGO z ${total} zdjęć — pole zdjęć pominięto.`,
+      );
+    } else {
+      payload.images = urls;
+      copied.push(`obrazy (${urls.length}/${total})`);
+      if (urls.length < total) {
+        warnings.push(`Nie przeniesiono ${total - urls.length} z ${total} zdjęć.`);
+      }
+    }
+  } else {
+    delete payload.images;
+  }
+
+  // opis — przeładuj obrazki osadzone w opisie
+  if (args.fields.description && offer.description) {
+    const remapped = await remapDescriptionImages(
+      JSON.parse(JSON.stringify(offer.description)),
+      args.targetToken,
+    );
+    payload.description = remapped.description;
+    copied.push("opis");
+    if (remapped.failed > 0) {
+      // Bez tego ostrzeżenia w opisie zostawał po cichu adres z konta
+      // źródłowego — zdjęcie widoczne, ale wiszące na cudzym koncie.
+      warnings.push(
+        `W opisie nie przeniesiono ${remapped.failed} zdjęć — zostały adresy z konta źródłowego.`,
+      );
+    }
+  } else {
+    delete payload.description;
+  }
+
+  if (args.fields.price && offer.sellingMode) {
+    const sm = offer.sellingMode as Record<string, unknown>;
+    payload.sellingMode = {
+      ...(sm.format ? { format: sm.format } : {}),
+      ...(sm.price ? { price: sm.price } : {}),
+      ...(sm.startingPrice ? { startingPrice: sm.startingPrice } : {}),
+      ...(sm.minimalPrice ? { minimalPrice: sm.minimalPrice } : {}),
+    };
+    copied.push("cena");
+  }
+  if (args.fields.quantity && offer.stock) {
+    const st = offer.stock as Record<string, unknown>;
+    payload.stock = {
+      ...(st.available != null ? { available: st.available } : {}),
+      ...(st.unit ? { unit: st.unit } : {}),
+    };
+    copied.push("ilość");
+  }
+
+  // ---- DOSTAWA -------------------------------------------------------------
+  // Cennik dostawy należy do konta, więc podstawiamy ID z konta docelowego.
+  // Bez tego pola Allegro nie ma jak opublikować oferty i powstaje szkic.
+  if (args.fields.delivery) {
+    const r = await resolveTargetSetting({
+      cache: args.cache,
+      sourceToken: args.sourceToken,
+      targetToken: args.targetToken,
+      key: "shippingRates",
+      sourceId: offer.delivery?.shippingRates?.id
+        ? String(offer.delivery.shippingRates.id)
+        : undefined,
+      forcedId: args.overrides.shippingRatesId,
+    });
+    resolved.shippingRates = r;
+
+    if (r.id) {
+      const src = (offer.delivery ?? {}) as Record<string, unknown>;
+      const delivery: Record<string, unknown> = {
+        ...src,
+        shippingRates: { id: r.id },
+      };
+      // `shipmentDate` to KONKRETNA data wysyłki ze starej oferty (przedsprzedaż).
+      // Datę z przeszłości Allegro odrzuci przy walidacji nowej oferty, więc ją
+      // usuwamy; datę przyszłą przenosimy, bo to prawidłowa cecha oferty.
+      if (!isFutureDate(delivery.shipmentDate)) delete delivery.shipmentDate;
+      payload.delivery = delivery;
+      copied.push(`dostawa (${r.how}: ${r.name ?? r.id})`);
+    } else {
+      delete payload.delivery;
+      skipped.push(`dostawa — ${r.detail ?? "nie ustalono cennika"}`);
+    }
+  } else {
+    delete payload.delivery;
+  }
+
+  // ---- ZWROTY / GWARANCJA / RĘKOJMIA --------------------------------------
+  const after: Record<string, unknown> = {};
+  if (args.fields.returns) {
+    const r = await resolveTargetSetting({
+      cache: args.cache,
+      sourceToken: args.sourceToken,
+      targetToken: args.targetToken,
+      key: "returnPolicies",
+      sourceId: offer.afterSalesServices?.returnPolicy?.id
+        ? String(offer.afterSalesServices.returnPolicy.id)
+        : undefined,
+      forcedId: args.overrides.returnPolicyId,
+    });
+    resolved.returnPolicy = r;
+    if (r.id) {
+      after.returnPolicy = { id: r.id };
+      copied.push(`zwroty (${r.how}: ${r.name ?? r.id})`);
+    } else {
+      skipped.push(`zwroty — ${r.detail ?? "nie ustalono polityki"}`);
+    }
+  }
+  if (args.fields.warranty) {
+    const r = await resolveTargetSetting({
+      cache: args.cache,
+      sourceToken: args.sourceToken,
+      targetToken: args.targetToken,
+      key: "warranties",
+      sourceId: offer.afterSalesServices?.warranty?.id
+        ? String(offer.afterSalesServices.warranty.id)
+        : undefined,
+      forcedId: args.overrides.warrantyId,
+    });
+    resolved.warranty = r;
+    if (r.id) {
+      after.warranty = { id: r.id };
+      copied.push(`gwarancja (${r.how}: ${r.name ?? r.id})`);
+    } else {
+      skipped.push(`gwarancja — ${r.detail ?? "nie ustalono gwarancji"}`);
+    }
+  }
+  // Rękojmia jest wymagana do publikacji (konta firmowe), a użytkownik rzadko
+  // o niej myśli — dlatego ustalamy ją, gdy kopiujemy zwroty ALBO gwarancję,
+  // albo gdy wskazano ją wprost.
+  if (args.fields.returns || args.fields.warranty || args.overrides.impliedWarrantyId) {
+    const r = await resolveTargetSetting({
+      cache: args.cache,
+      sourceToken: args.sourceToken,
+      targetToken: args.targetToken,
+      key: "impliedWarranties",
+      sourceId: offer.afterSalesServices?.impliedWarranty?.id
+        ? String(offer.afterSalesServices.impliedWarranty.id)
+        : undefined,
+      forcedId: args.overrides.impliedWarrantyId,
+    });
+    resolved.impliedWarranty = r;
+    if (r.id) {
+      after.impliedWarranty = { id: r.id };
+      copied.push(`rękojmia (${r.how}: ${r.name ?? r.id})`);
+    } else {
+      skipped.push(`rękojmia — ${r.detail ?? "nie ustalono rękojmi"}`);
+    }
+  }
+  if (Object.keys(after).length) payload.afterSalesServices = after;
+
+  // 3) Status publikacji
+  payload.publication = { status: args.publish ? "ACTIVE" : "INACTIVE" };
+
+  // 4) Tryb próbny — pokazujemy, co POWSTAŁO BY, nie tworząc niczego.
+  if (args.dryRun) {
+    // Tryb próbny ma powiedzieć WPROST, dlaczego oferta nie wyjdzie aktywna —
+    // to najczęstsze rozczarowanie przy kopiowaniu.
+    const blockers: string[] = [];
+    if (args.publish && !payload.delivery) {
+      blockers.push(
+        "brak cennika dostawy → oferta powstanie jako SZKIC (wskaż cennik konta docelowego)",
+      );
+    }
+    if (args.publish && !(after as { impliedWarranty?: unknown }).impliedWarranty) {
+      blockers.push("brak rękojmi → Allegro może odmówić publikacji");
+    }
+    if (args.publish) {
+      // Aktywna oferta musi mieć co sprzedawać. Gdy nie kopiujemy ilości albo
+      // stan źródłowy to 0, publikacja się nie uda — lepiej wiedzieć teraz.
+      const available = Number(
+        (payload.stock as { available?: unknown } | undefined)?.available ?? NaN,
+      );
+      if (!args.fields.quantity) {
+        blockers.push(
+          "nie kopiujesz ILOŚCI → nowa oferta nie ma stanu magazynowego i nie da się jej wystawić",
+        );
+      } else if (!Number.isFinite(available) || available <= 0) {
+        blockers.push(
+          "stan magazynowy oferty źródłowej to 0 → aktywna oferta wymaga dostępnej ilości",
+        );
+      }
+    }
+    return {
+      item: {
+        offerId: args.offerId,
+        name: offerName,
+        ok: true,
+        status: "dry-run",
+        copied,
+        skipped,
+        warnings: [...warnings, ...blockers],
+        message: `POST /sale/product-offers → ${
+          args.publish ? "ACTIVE" : "INACTIVE"
+        }, pola: ${Object.keys(payload).join(", ")}`,
+      },
+      resolved,
+    };
+  }
+
+  // 5) Utwórz ofertę na koncie docelowym
+  const createRes = await allegroFetchByToken(
+    args.targetToken,
+    "/sale/product-offers",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+  const created = await createRes.json().catch(() => ({}));
+
+  if (!createRes.ok) {
+    const details = extractAllegroErrors(created);
+    const lines = formatAllegroErrors(details);
+    console.error("[copyOffers] Allegro odrzuciło utworzenie oferty", {
+      status: createRes.status,
+      sourceOfferId: args.offerId,
+      payloadKeys: Object.keys(payload),
+      errors: details,
+    });
+    return {
+      item: {
+        offerId: args.offerId,
+        name: offerName,
+        ok: false,
+        status: "error",
+        copied,
+        skipped,
+        warnings: lines.length ? [...warnings, ...lines] : warnings,
+        message: lines.length ? lines.join(" • ") : describeErrors(created),
+      },
+      resolved,
+    };
+  }
+
+  const newOfferId = created?.id ? String(created.id) : undefined;
+  const realStatus = String(created?.publication?.status ?? "").toUpperCase();
+  const validation = collectValidationMessages(created);
+  warnings.push(...validation);
+
+  // Czy trzeba dobić aktywacją? Tylko gdy prosiliśmy o publikację, oferta
+  // powstała, NIE jest wystawiona i Allegro nie zgłosiło braków (przy brakach
+  // aktywacja i tak odmówi, a komunikat walidacji jest znacznie bardziej pomocny).
+  const needsActivation =
+    args.publish && newOfferId && !isPublishedStatus(realStatus) && validation.length === 0
+      ? newOfferId
+      : undefined;
+
+  return {
+    item: {
+      offerId: args.offerId,
+      name: offerName,
+      ok: true,
+      newOfferId,
+      // Raportujemy PRAWDZIWY status z Allegro, nie życzenie użytkownika.
+      status: realStatus || (args.publish ? "ACTIVE" : "INACTIVE"),
+      copied,
+      skipped,
+      warnings,
+      // Publiczny adres oferty istnieje tylko dla oferty wystawionej — dla
+      // szkicu zwracał 404, więc linku wtedy nie dajemy.
+      editUrl:
+        newOfferId && isPublishedStatus(realStatus)
+          ? `https://allegro.pl/oferta/${newOfferId}`
+          : undefined,
+    },
+    resolved,
+    needsActivation,
+  };
+}
+
+/** Ile ofert wolno skopiować w JEDNYM żądaniu (klient dzieli na paczki). */
+export const COPY_MAX_OFFERS_PER_REQUEST = 20;
+
+/**
+ * Kopiuje WIELE ofert z konta źródłowego na docelowe.
+ *
+ * Treść (obrazy, opis, parametry, cena, ilość) przenosi 1:1, obrazy przez
+ * przeładowanie na konto docelowe. Ustawienia należące do konta — cennik
+ * dostawy, zwroty, gwarancja, rękojmia — podstawia z konta DOCELOWEGO:
+ * najpierw wskazane wprost przez użytkownika, potem po nazwie, a gdy konto ma
+ * tylko jedną pozycję danego typu, to właśnie ją. Kolekcje ustawień pobiera
+ * RAZ na całą paczkę.
+ *
+ * Gdy poproszono o publikację, a oferta powstała nieaktywna bez błędów
+ * walidacji, dobija ją JEDNYM zbiorczym poleceniem aktywacji.
+ */
+export async function copyOffers(opts: {
+  offerIds: string[];
   sourceAccountId: string;
   targetAccountId: string;
   publish: boolean;
   fields: CopyOfferFields;
-}): Promise<CopyOfferResult> {
+  overrides?: CopyOverrides;
+  dryRun: boolean;
+  /** Po wyczerpaniu budżetu nie zaczynamy kolejnej oferty (patrz `maxDuration`). */
+  timeBudgetMs?: number;
+}): Promise<{ results: CopyOfferResultItem[]; resolved: CopyResolvedSettings }> {
   const cfg = getAllegroConfig();
   const source = await getAccountById(opts.sourceAccountId, cfg.env);
   const target = await getAccountById(opts.targetAccountId, cfg.env);
-  const copied: string[] = [];
-  const skipped: string[] = [];
-  const warnings: string[] = [];
 
   if (!source)
     throw new AllegroError("Nie znaleziono konta źródłowego.", 400, "no_source");
@@ -783,218 +1449,122 @@ export async function copyOffer(opts: {
       "same_account",
     );
 
+  const ids = Array.from(
+    new Set(opts.offerIds.map((i) => String(i ?? "").trim()).filter((i) => /^\d+$/.test(i))),
+  );
+  if (ids.length === 0) {
+    throw new AllegroError("Brak poprawnych ID ofert.", 400, "no_offers");
+  }
+
   const sourceToken = await getValidTokenForAccount(source);
   const targetToken = await getValidTokenForAccount(target);
+  const cache: SettingsCache = { source: {}, target: {} };
+  const overrides = opts.overrides ?? {};
 
-  // 1) Pobierz ofertę źródłową
-  const getRes = await allegroFetchByToken(
-    sourceToken,
-    `/sale/product-offers/${encodeURIComponent(opts.offerId)}`,
-    { method: "GET" },
-  );
-  if (!getRes.ok) {
-    throw new AllegroError(
-      `Nie udało się pobrać oferty ${opts.offerId}: ${await safeError(getRes)}`,
-      getRes.status,
-      "get_offer_failed",
-    );
-  }
-  const offer = await getRes.json();
+  const results: CopyOfferResultItem[] = [];
+  const resolvedSummary: CopyResolvedSettings = {};
+  const toActivate: Array<{ sourceOfferId: string; newOfferId: string }> = [];
 
-  // 2) Zbuduj payload (kopiuj i usuń pola nieprzenoszalne)
-  const payload: Record<string, unknown> = JSON.parse(JSON.stringify(offer));
-  for (const k of COPY_STRIP_FIELDS) delete payload[k];
-  // productSet: zredukuj produkty katalogowe do referencji { id } (patrz wyżej).
-  if (payload.productSet) {
-    payload.productSet = sanitizeProductSetForCreate(payload.productSet);
-  }
-  copied.push("nazwa", "kategoria/produkt");
+  const startedAt = Date.now();
+  const budget = opts.timeBudgetMs ?? Number.POSITIVE_INFINITY;
 
-  if (opts.fields.parameters) copied.push("parametry");
-  else delete payload.parameters;
-
-  // obrazy — przeładuj na konto docelowe. POST /sale/product-offers oczekuje w
-  // `images` tablicy URL-i (STRINGÓW), nie obiektów { url } — obiekt daje
-  // JsonMappingException („Message is not readable", path images[0]).
-  if (opts.fields.images && Array.isArray(offer.images) && offer.images.length) {
-    const newImgs: string[] = [];
-    for (const img of offer.images) {
-      const u = typeof img === "string" ? img : img?.url;
-      if (!u) continue;
-      const nu = await uploadImageByToken(targetToken, u);
-      if (nu) newImgs.push(nu);
+  for (const [index, offerId] of ids.entries()) {
+    if (Date.now() - startedAt > budget) {
+      // Uczciwy raport częściowy zamiast żądania, które ginie w timeoucie.
+      for (const rest of ids.slice(index)) {
+        results.push({
+          offerId: rest,
+          ok: false,
+          status: "error",
+          copied: [],
+          skipped: [],
+          warnings: [],
+          message:
+            "Nie podjęto próby kopiowania (limit czasu żądania) — ponów dla tych ofert.",
+        });
+      }
+      break;
     }
-    payload.images = newImgs;
-    copied.push(`obrazy (${newImgs.length}/${offer.images.length})`);
-    if (newImgs.length < offer.images.length)
-      warnings.push("Nie wszystkie obrazy udało się przenieść.");
-  } else {
-    delete payload.images;
-  }
 
-  // opis — przeładuj obrazki osadzone w opisie
-  if (opts.fields.description && offer.description) {
-    payload.description = await remapDescriptionImages(
-      JSON.parse(JSON.stringify(offer.description)),
-      targetToken,
-    );
-    copied.push("opis");
-  } else {
-    delete payload.description;
-  }
-
-  if (opts.fields.price && offer.sellingMode) {
-    // Wyślij tylko pola wejściowe cennika (bez ewentualnych read-only z GET).
-    const sm = offer.sellingMode as Record<string, unknown>;
-    payload.sellingMode = {
-      ...(sm.format ? { format: sm.format } : {}),
-      ...(sm.price ? { price: sm.price } : {}),
-      ...(sm.startingPrice ? { startingPrice: sm.startingPrice } : {}),
-      ...(sm.minimalPrice ? { minimalPrice: sm.minimalPrice } : {}),
-    };
-    copied.push("cena");
-  }
-  if (opts.fields.quantity && offer.stock) {
-    // Sam stan dostępny i jednostka — bez read-only (np. stock.sold).
-    const st = offer.stock as Record<string, unknown>;
-    payload.stock = {
-      ...(st.available != null ? { available: st.available } : {}),
-      ...(st.unit ? { unit: st.unit } : {}),
-    };
-    copied.push("ilość");
-  }
-
-  // dostawa — dopasuj cennik po nazwie
-  if (opts.fields.delivery && offer.delivery?.shippingRates?.id) {
-    const matchedId = await matchByName(
-      sourceToken,
-      targetToken,
-      "/sale/shipping-rates",
-      "shippingRates",
-      offer.delivery.shippingRates.id,
-    );
-    if (matchedId) {
-      payload.delivery = {
-        ...offer.delivery,
-        shippingRates: { id: matchedId },
-      };
-      copied.push("dostawa");
-    } else {
-      skipped.push(
-        "dostawa — brak cennika o tej samej nazwie na koncie docelowym",
-      );
+    try {
+      const out = await copyOneOffer({
+        offerId,
+        sourceToken,
+        targetToken,
+        publish: opts.publish,
+        fields: opts.fields,
+        overrides,
+        cache,
+        dryRun: opts.dryRun,
+      });
+      results.push(out.item);
+      // Podsumowanie paczki: pierwsze ustalenie każdego typu (przy wymuszeniu
+      // jest identyczne dla wszystkich ofert, przy dopasowaniu po nazwie może
+      // się różnić — wtedy prawdę niesie raport per oferta).
+      for (const key of ["shippingRates", "returnPolicy", "warranty", "impliedWarranty"] as const) {
+        if (!resolvedSummary[key] && out.resolved[key]) {
+          resolvedSummary[key] = out.resolved[key];
+        }
+      }
+      if (out.needsActivation) {
+        toActivate.push({
+          sourceOfferId: offerId,
+          newOfferId: out.needsActivation,
+        });
+      }
+    } catch (err) {
+      results.push({
+        offerId,
+        ok: false,
+        status: "error",
+        copied: [],
+        skipped: [],
+        warnings: [],
+        message:
+          err instanceof AllegroError
+            ? err.message
+            : "Nieoczekiwany błąd kopiowania tej oferty.",
+      });
     }
   }
 
-  // zwroty + gwarancja — dopasuj po nazwie
-  const after: Record<string, unknown> = {};
-  if (opts.fields.returns && offer.afterSalesServices?.returnPolicy?.id) {
-    const id = await matchByName(
-      sourceToken,
+  // Dobicie aktywacją — JEDNO zbiorcze polecenie dla wszystkich ofert, które
+  // powstały nieaktywne, choć poproszono o publikację i nie ma błędów walidacji.
+  if (!opts.dryRun && toActivate.length > 0) {
+    const outcome = await runOfferCommand(
       targetToken,
-      "/sale/return-policies",
-      "returnPolicies",
-      offer.afterSalesServices.returnPolicy.id,
+      toActivate.map((t) => t.newOfferId),
+      "offer-publication-commands",
+      (offers) => ({
+        publication: { action: "ACTIVATE" },
+        offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
+      }),
     );
-    if (id) {
-      after.returnPolicy = { id };
-      copied.push("zwroty");
-    } else {
-      skipped.push("zwroty — brak polityki o tej samej nazwie na koncie docelowym");
-    }
-  }
-  if (opts.fields.warranty && offer.afterSalesServices?.warranty?.id) {
-    const id = await matchByName(
-      sourceToken,
-      targetToken,
-      "/sale/warranties",
-      "warranties",
-      offer.afterSalesServices.warranty.id,
-    );
-    if (id) {
-      after.warranty = { id };
-      copied.push("gwarancja");
-    } else {
-      skipped.push("gwarancja — brak gwarancji o tej samej nazwie na koncie docelowym");
-    }
-  }
-  // rękojmia — best-effort (często wymagana do publikacji), gdy kopiujemy zwroty/gwarancję
-  if (
-    (opts.fields.returns || opts.fields.warranty) &&
-    offer.afterSalesServices?.impliedWarranty?.id
-  ) {
-    const id = await matchByName(
-      sourceToken,
-      targetToken,
-      "/sale/implied-warranties",
-      "impliedWarranties",
-      offer.afterSalesServices.impliedWarranty.id,
-    );
-    if (id) after.impliedWarranty = { id };
-  }
-  if (Object.keys(after).length) payload.afterSalesServices = after;
+    const failedById = new Map(outcome.errors.map((e) => [e.offerId, e.message]));
 
-  // 3) Status publikacji
-  payload.publication = { status: opts.publish ? "ACTIVE" : "INACTIVE" };
-
-  // 4) Utwórz ofertę na koncie docelowym
-  const createRes = await allegroFetchByToken(targetToken, "/sale/product-offers", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  const created = await createRes.json().catch(() => ({}));
-
-  if (!createRes.ok) {
-    // Zachowaj ścieżki do pól (path) — bez tego „Request contains invalid data"
-    // nie mówi, KTÓRE pole odrzucono. Pełny kontekst leci też do logów serwera.
-    const details = extractAllegroErrors(created);
-    const lines = formatAllegroErrors(details);
-    console.error("[copyOffer] Allegro odrzuciło utworzenie oferty", {
-      status: createRes.status,
-      sourceOfferId: opts.offerId,
-      targetAccount: target.id,
-      payloadKeys: Object.keys(payload),
-      productSetShape: Array.isArray(payload.productSet)
-        ? (payload.productSet as unknown[]).map((e) =>
-            Object.keys((e ?? {}) as Record<string, unknown>),
-          )
-        : null,
-      errors: details,
-    });
-    return {
-      ok: false,
-      copied,
-      skipped,
-      warnings: lines.length ? [...warnings, ...lines] : warnings,
-      status: "error",
-      message: lines.length ? lines.join(" • ") : describeErrors(created),
-    };
-  }
-
-  const newOfferId = created?.id ? String(created.id) : undefined;
-  const status =
-    created?.publication?.status ?? (opts.publish ? "ACTIVE" : "INACTIVE");
-  const valErrors = created?.validation?.errors;
-  if (Array.isArray(valErrors)) {
-    for (const e of valErrors) {
-      const m =
-        (e as { userMessage?: string; message?: string; code?: string })
-          ?.userMessage ||
-        (e as { message?: string })?.message ||
-        (e as { code?: string })?.code;
-      if (m) warnings.push(String(m));
+    for (const t of toActivate) {
+      const item = results.find((r) => r.offerId === t.sourceOfferId);
+      if (!item) continue;
+      const err = failedById.get(t.newOfferId);
+      if (err) {
+        item.status = "INACTIVE";
+        item.warnings.push(`Nie udało się aktywować oferty: ${err}`);
+      } else if (outcome.pending > 0) {
+        // `waitForCommand` nie dobiegł do końca w swoim budżecie. Nie wiemy
+        // per oferta, które już weszły, więc meldujemy stan słabszy —
+        // niedoszacowanie użytkownik zweryfikuje, przeszacowanie by go oszukało.
+        item.status = "ACTIVATING";
+        item.warnings.push(
+          "Aktywacja zlecona, ale Allegro jeszcze jej nie potwierdziło — sprawdź ofertę za chwilę.",
+        );
+      } else {
+        item.status = "ACTIVE";
+        item.editUrl = `https://allegro.pl/oferta/${t.newOfferId}`;
+      }
     }
   }
 
-  return {
-    ok: true,
-    newOfferId,
-    status,
-    copied,
-    skipped,
-    warnings,
-    editUrl: newOfferId ? `https://allegro.pl/oferta/${newOfferId}` : undefined,
-  };
+  return { results, resolved: resolvedSummary };
 }
 
 // ===================== ZDJĘCIA OFERT (analiza / czyszczenie) =====================

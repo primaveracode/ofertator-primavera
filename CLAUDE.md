@@ -1,7 +1,7 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-08-27**.
+Ostatnia aktualizacja: **2026-08-31**.
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
@@ -325,7 +325,7 @@ Pliki: `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/descr
 
 **Zabezpieczenia zapisu (po stronie serwera)**: `dryRun` domyślny (`dryRun !== false`), walidacja podzbioru HTML, obrazy muszą być identyczne (liczba i kolejność), kopia opisu przed PATCH-em + „Przywróć poprzednie opisy", raport per oferta + „Ponów tylko nieudane". Koszt trybu AI potwierdzany dialogiem przed startem.
 
-### 8. ✅ Optymalizacja tytułów: tryb RĘCZNY + import „ID + tytuł" z pliku (2026-08-27)
+### 8. ✅ Optymalizacja tytułów: tryb RĘCZNY + import „ID + tytuł" z pliku (2026-08-31)
 
 **Zlecenie użytkownika:** „daj możliwość optymalizacji RĘCZNEJ (oddzielny button)" oraz
 „żeby można było zaimportować do optymalizacji tytułów… ID OFERTY (bądź numer oferty,
@@ -553,18 +553,19 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
 
-| Warstwa | Stan na 2026-08-27 |
+| Warstwa | Stan na 2026-08-31 |
 |---|---|
-| **Git (`main`)** | drzewo czyste. Ostatni commit z KODEM: `88e6ec3` (27.08) — dokładnie ten jest na produkcji. Nowsze commity, jeśli są, dotyczą tylko dokumentacji |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_DxQsTWW5YAV1jCApS9Pzwzh5mPmG` z **27.08.2026 11:10**, `Ready`, alias potwierdzony |
+| **Git (`main`)** | drzewo czyste. Ostatni commit z KODEM: `8dcbc20` (31.08) — dokładnie ten jest na produkcji. Nowsze commity, jeśli są, dotyczą tylko dokumentacji |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_DJeh6FJRJe3Qk75LTVZoAJbo88AZ` z **31.08.2026 15:10**, `Ready`, alias potwierdzony |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem. |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
-> `Compiled successfully`, w wypisie `Route (app)` obecne `/api/allegro/copy` **oraz nowe
-> `/api/allegro/copy-settings`**, `Build Completed in /vercel/output [52s]`.
+> `Compiled successfully`, w wypisie `Route (app)` obecne `/api/optimize`,
+> `Build Completed in /vercel/output [37s]`.
 > `GET /login` → **200**, `GET /` → **307** (bramka hasła działa).
 >
-> Poprzednie wdrożenia dla orientacji: `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` (24.08, commit
+> Poprzednie wdrożenia dla orientacji: `dpl_DxQsTWW5YAV1jCApS9Pzwzh5mPmG` (27.08, commit
+> `88e6ec3` — przebudowa Kopiowania ofert), `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` (24.08, commit
 > `36c6f2d` — prompt caching, limity tras zapisu, checkbox utraty frazy),
 > `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` (12.08, zakładka Duplikaty + sortowanie).
 >
@@ -572,7 +573,9 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 > użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
 
-**NA PRODUKCJI — najnowsze (27.08)**: przebudowane **Kopiowanie ofert** — masowość, podstawianie ustawień konta docelowego (nowa trasa `/api/allegro/copy-settings`), dobijanie aktywacji, tryb próbny domyślny, pułap 30 ofert na przebieg (sekcja 4b).
+**NA PRODUKCJI — najnowsze (31.08)**: w „Optymalizacji tytułów" **tryb ręczny bez AI** (koszt 0) oraz **import par „ID oferty + tytuł" z pliku** z rozpoznawaniem nagłówków (sekcja 8).
+
+**NA PRODUKCJI (27.08)**: przebudowane **Kopiowanie ofert** — masowość, podstawianie ustawień konta docelowego (nowa trasa `/api/allegro/copy-settings`), dobijanie aktywacji, tryb próbny domyślny, pułap 30 ofert na przebieg (sekcja 4b).
 
 **NA PRODUKCJI (24.08)**: prompt caching analizy zdjęć, limit paczki i budżet czasu w `/api/allegro/save`, tryb próbny + pułap ofert w `/api/allegro/publication`, checkbox „zapisz mimo utraty frazy" w Edycji opisów, a także wszystkie poprawki z audytu 12.08 (bramka kosztu analizy, biała lista modeli tytułów, `withLock` na cache, kopia stanów przed HARD_END + `RESTORE_STOCK`).
 

@@ -537,6 +537,213 @@ check(
   "14587412589\n14587412590",
 );
 
+
+// ---------- 8. Import „ID oferty + tytuł" z pliku (lib/parse-offer-titles.ts) ----------
+// Import opiera się na NAGŁÓWKU, bo para ID+tytuł wymaga wiedzy, która kolumna
+// jest którą. Zgadywanie po kształcie mogłoby przypisać tytuł do złej oferty.
+const titles = require(path.join(OUT, "parse-offer-titles.js"));
+const pf = (rows) => titles.parseOfferTitleRows(rows);
+
+// --- rozpoznawanie nagłówka ---
+check(
+  'A: nagłówek „ID oferty" + „Tytuł"',
+  pf([
+    ["ID oferty", "Tytuł"],
+    ["18467972677", "JESSUP zestaw pędzli T292"],
+  ]).rows,
+  [{ id: "18467972677", title: "JESSUP zestaw pędzli T292" }],
+);
+check(
+  'A: nagłówek „Numer oferty" + „Nazwa"',
+  pf([
+    ["Numer oferty", "Nazwa"],
+    ["18467972783", "SOLVERX krem do twarzy 50ml"],
+  ]).rows,
+  [{ id: "18467972783", title: "SOLVERX krem do twarzy 50ml" }],
+);
+check(
+  "A: nagłówek bez ogonków i z wielkich liter",
+  pf([
+    ["ID OFERTY", "TYTUL"],
+    ["18467972677", "Test"],
+  ]).rows,
+  [{ id: "18467972677", title: "Test" }],
+);
+check(
+  "A: kolumny w odwrotnej kolejności",
+  pf([
+    ["Tytuł", "ID oferty"],
+    ["Perfumy Dior 100ml", "14587412592"],
+  ]).rows,
+  [{ id: "14587412592", title: "Perfumy Dior 100ml" }],
+);
+check(
+  "A: nagłówek w drugim wierszu (nad tabelą wiersz raportu)",
+  pf([
+    ["Raport ofert 2026-08-27", ""],
+    ["ID oferty", "Tytuł"],
+    ["18467972677", "Test"],
+  ]).rows,
+  [{ id: "18467972677", title: "Test" }],
+);
+check(
+  "A: dodatkowe kolumny nie przeszkadzają",
+  pf([
+    ["Cena", "ID oferty", "Stan", "Tytuł"],
+    ["19,99", "18467972677", "5", "Test produktu"],
+  ]).rows,
+  [{ id: "18467972677", title: "Test produktu" }],
+);
+
+// --- ranking nazw: „Nr" jako liczba porządkowa NIE może wygrać z „ID oferty" ---
+check(
+  'B: „Nr" (porządkowy) przegrywa z „ID oferty"',
+  pf([
+    ["Nr", "ID oferty", "Tytuł"],
+    ["1", "18467972677", "Pierwszy"],
+    ["2", "18467972783", "Drugi"],
+  ]).rows,
+  [
+    { id: "18467972677", title: "Pierwszy" },
+    { id: "18467972783", title: "Drugi" },
+  ],
+);
+check(
+  'B: „Tytuł oferty" wygrywa z „Nazwa"',
+  pf([
+    ["ID oferty", "Nazwa", "Tytuł oferty"],
+    ["18467972677", "marka", "Prawdziwy tytuł"],
+  ]).rows,
+  [{ id: "18467972677", title: "Prawdziwy tytuł" }],
+);
+
+// --- odmowa importu, gdy nagłówka nie ma (wybór użytkownika: tylko nagłówki) ---
+checkTrue(
+  "C: brak nagłówka = odmowa importu",
+  !!pf([
+    ["18467972677", "Jakiś tytuł"],
+    ["18467972783", "Inny tytuł"],
+  ]).error,
+);
+checkTrue(
+  "C: brak kolumny z tytułem = odmowa z konkretnym komunikatem",
+  (pf([["ID oferty", "Cena"], ["18467972677", "19,99"]]).error ?? "").includes(
+    "tytułem",
+  ),
+);
+checkTrue(
+  "C: brak kolumny z ID = odmowa z konkretnym komunikatem",
+  (pf([["Tytuł", "Cena"], ["Coś", "19,99"]]).error ?? "").includes("ID oferty"),
+);
+checkTrue("C: pusty plik = odmowa", !!pf([]).error);
+
+// --- sygnatura/SKU to NIE numer oferty Allegro (external.id) ---
+checkTrue(
+  'D: „Sygnatura" nie jest brana jako ID oferty',
+  !!pf([
+    ["Sygnatura", "Tytuł"],
+    ["ABC-123", "Produkt"],
+  ]).error,
+);
+
+// --- zapis wykładniczy Excela: ODRZUCANY, nigdy odtwarzany ---
+const sci = pf([
+  ["ID oferty", "Tytuł"],
+  ["1,23457E+10", "Zepsute ID"],
+  ["18467972677", "Dobre ID"],
+]);
+check("E: wykładnicze ID odrzucone, dobre zostaje", sci.rows, [
+  { id: "18467972677", title: "Dobre ID" },
+]);
+check("E: licznik zapisu wykładniczego", sci.scientific, 1);
+checkTrue(
+  "E: same wykładnicze ID = odmowa całego importu",
+  !!pf([
+    ["ID oferty", "Tytuł"],
+    ["1,23457E+10", "Zepsute"],
+  ]).error,
+);
+
+// --- pomijanie wierszy niekompletnych, z raportem ---
+const part = pf([
+  ["ID oferty", "Tytuł"],
+  ["18467972677", "Ma jedno i drugie"],
+  ["", "Brak ID"],
+  ["18467972783", ""],
+  ["", ""],
+]);
+check("F: tylko kompletny wiersz wchodzi", part.rows, [
+  { id: "18467972677", title: "Ma jedno i drugie" },
+]);
+check("F: pusty wiersz nie jest raportowany jako pominięty", part.skipped.length, 2);
+checkTrue(
+  "F: powód pominięcia mówi, czego brakuje",
+  part.skipped.some((s) => s.reason.includes("ID")) &&
+    part.skipped.some((s) => s.reason.includes("tytułu")),
+);
+
+// --- duplikaty ID: pierwszy wygrywa, kolejny raportowany ---
+const dup = pf([
+  ["ID oferty", "Tytuł"],
+  ["18467972677", "Pierwszy"],
+  ["18467972677", "Powtórka"],
+]);
+check("G: duplikat ID pominięty", dup.rows, [
+  { id: "18467972677", title: "Pierwszy" },
+]);
+checkTrue(
+  "G: duplikat zaraportowany",
+  dup.skipped.some((s) => s.reason.includes("powtarza")),
+);
+
+// --- ID wyciągane z pełnego adresu oferty (OSTATNI długi ciąg cyfr) ---
+check(
+  "H: ID z adresu oferty",
+  pf([
+    ["ID oferty", "Tytuł"],
+    ["https://allegro.pl/oferta/perfumy-12345-18467972677", "Z adresu"],
+  ]).rows,
+  [{ id: "18467972677", title: "Z adresu" }],
+);
+check(
+  "H: separator tysięcy w ID",
+  pf([
+    ["ID oferty", "Tytuł"],
+    ["18 467 972 677", "Ze spacjami"],
+  ]).rows,
+  [{ id: "18467972677", title: "Ze spacjami" }],
+);
+
+// --- rozpoznane kolumny wracają do UI (użytkownik weryfikuje wzrokiem) ---
+check(
+  "I: raport rozpoznanych kolumn",
+  pf([
+    ["ID oferty", "Tytuł"],
+    ["18467972677", "Test"],
+  ]).columns,
+  { id: "id oferty", title: "tytul" },
+);
+
+// --- konwersja na format wejściowy zakładki ---
+check(
+  "J: toIdTitleLines daje ID + TAB + tytuł",
+  titles.toIdTitleLines([
+    { id: "111", title: "Pierwszy" },
+    { id: "222", title: "Drugi" },
+  ]),
+  "111\tPierwszy\n222\tDrugi",
+);
+
+// --- tytuł ze zwielokrotnionymi spacjami / złamaniami linii jest czyszczony ---
+check(
+  "K: białe znaki w tytule normalizowane",
+  pf([
+    ["ID oferty", "Tytuł"],
+    ["18467972677", "  Dużo   spacji \n i nowa linia  "],
+  ]).rows,
+  [{ id: "18467972677", title: "Dużo spacji i nowa linia" }],
+);
+
 // ---------- Podsumowanie ----------
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

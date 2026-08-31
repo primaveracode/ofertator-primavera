@@ -19,6 +19,7 @@
     "../lib/description-diff.ts",
     "../lib/description-template.ts",
     "../lib/parse-offer-ids.ts",
+    "../lib/parse-offer-titles.ts",
     "../lib/dedup-detect.ts"
   ]
 }

@@ -7,7 +7,7 @@ Ostatnia aktualizacja: **2026-08-27**.
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
 
 **Sześć** zakładek (`components/main-tabs.tsx`):
-1. **Optymalizacja tytułów** — tytuły SEO przez Anthropic API (`components/title-optimizer.tsx`, `/api/optimize`).
+1. **Optymalizacja tytułów** — tytuły SEO przez Anthropic API **albo ręcznie (bez AI, koszt 0)**, z importem par „ID oferty + tytuł" z pliku (`components/title-optimizer.tsx`, `lib/parse-offer-titles.ts`, `/api/optimize`). Szczegóły w sekcji 8.
 2. **Kopiowanie ofert** — **masowa** duplikacja ofert między kontami z wyborem pól i podstawieniem ustawień konta docelowego (`components/offer-copy.tsx`, `/api/allegro/copy` + `/api/allegro/copy-settings`, `copyOffers` w `lib/allegro.ts`). Szczegóły w sekcji 4b.
 3. **Wyłączanie ofert** — masowe kończenie / przywracanie / trwałe wyłączenie / **przywracanie stanów magazynowych** (`components/offer-disable.tsx`, `/api/allegro/publication` + `/offers`).
 4. **Analiza zaśmieconych ofert** — mimo nazwy to dziś **pełne zarządzanie zdjęciami oferty**: analiza modelem vision (płatna, za dialogiem kosztu), a obok tego **darmowe** wczytanie galerii („Wczytaj zdjęcia (bez analizy)"), usuwanie checkboxami i **podmiana zdjęcia plikiem z dysku** — także zdjęcia z treści opisu (`components/offer-cleanup.tsx`, `/api/cleanup/*` + `/api/descriptions/replace-image`).
@@ -38,6 +38,7 @@ Kredyty Anthropic **skończyły się raz** przez masową analizę. Co płatne:
 | **Edycja opisów — tryb AI** | 1 **na OFERTĘ** (tylko podgląd) | ~$0,80/100 ofert (Haiku 4.5), ~$1,60/100 (Sonnet 5), ~$4/100 (Opus 4.8) |
 | **Edycja opisów — tryb bez API** | — | **0** (czysta logika lokalna) |
 | **Optymalizacja tytułów** | 1 na tytuł | ~$0,002/tytuł |
+| **Optymalizacja tytułów — tryb RĘCZNY** | — | **0** (AI nie jest wołane) |
 | Kopiowanie / Wyłączanie ofert | — | **0** (tylko Allegro API, darmowe) |
 | `/api/models` (`GET /v1/models`) | przy każdym otwarciu apki | **0** (nie zużywa tokenów) |
 
@@ -324,6 +325,60 @@ Pliki: `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/descr
 
 **Zabezpieczenia zapisu (po stronie serwera)**: `dryRun` domyślny (`dryRun !== false`), walidacja podzbioru HTML, obrazy muszą być identyczne (liczba i kolejność), kopia opisu przed PATCH-em + „Przywróć poprzednie opisy", raport per oferta + „Ponów tylko nieudane". Koszt trybu AI potwierdzany dialogiem przed startem.
 
+### 8. ✅ Optymalizacja tytułów: tryb RĘCZNY + import „ID + tytuł" z pliku (2026-08-27)
+
+**Zlecenie użytkownika:** „daj możliwość optymalizacji RĘCZNEJ (oddzielny button)" oraz
+„żeby można było zaimportować do optymalizacji tytułów… ID OFERTY (bądź numer oferty,
+w zależności jak będzie nazwane w pliku) oraz tytuł".
+
+**Trzy przyciski zamiast jednego** (`components/title-optimizer.tsx`):
+- **„Optymalizuj tytuły (AI)"** — bez zmian, 1 wywołanie modelu na tytuł (płatne).
+- **„Edytuj ręcznie (bez AI)"** — wczytuje oferty do tabeli **bez żadnego wywołania API**.
+  Pole „Tytuł nowy" dostaje KOPIĘ starego (poprawia się, nie przepisuje od zera), a status
+  zostaje `idle` → badge **„—"**, nie „gotowe". To rozróżnienie jest celowe: ręczna kopia
+  wyglądałaby w tabeli identycznie jak propozycja modelu.
+  > Sprawdzone w przeglądarce z podsłuchem `fetch`: **zero wywołań** `/api/optimize`.
+  > Edycja przelicza licznik znaków na żywo (16/75 → 60/75), zapis na Allegro idzie tą samą
+  > ścieżką co po optymalizacji AI.
+- **„Importuj z pliku"** — `.csv/.txt/.xlsx/.xls`.
+
+**Import opiera się na NAGŁÓWKU** (`lib/parse-offer-titles.ts`) — i to jest kluczowa różnica
+wobec `lib/parse-offer-ids.ts`. Tam zbieramy same ID i wolno je łowić z dowolnej komórki;
+tutaj potrzebujemy PARY, a para wymaga wiedzy, która kolumna jest którą. Zgadywanie „po
+kształcie" (długa liczba = ID, długi tekst = tytuł) mogłoby przypisać tytuł do złej oferty —
+stąd krok do nadpisania tytułu w CUDZEJ ofercie. Dlatego brak nagłówka = **odmowa importu**
+z komunikatem, jakich nazw szukamy.
+
+Rozpoznawane nazwy (bez czułości na wielkość liter i ogonki), w kolejności rankingowej:
+- **ID**: „ID oferty", „Numer oferty", „Nr oferty", „Identyfikator oferty", „Offer ID",
+  „ID Allegro", „ID aukcji" → potem „ID", „Oferta", „Offer" → na końcu „Numer", „Nr".
+- **Tytuł**: „Tytuł oferty", „Nazwa oferty", „Tytuł", „Title" → „Nazwa", „Name" → „Produkt".
+
+> 🔴 **Ranking nazw NIE jest ozdobą.** Eksporty mają często obok siebie „Nr" (liczba
+> porządkowa wiersza) i „ID oferty". Bez rankingu wygrałaby pierwsza kolumna i do optymalizacji
+> poszłyby numery 1, 2, 3… jako ID ofert. Pokryte testem „B: »Nr« przegrywa z »ID oferty«".
+> ⚠️ Świadomie NIE akceptujemy **„sygnatura"** ani **„SKU"** — to `external.id`, własne
+> oznaczenie sprzedawcy, a nie numer oferty Allegro.
+
+**Pozostałe zasady importu:**
+- Nagłówek szukany w **pierwszych 5 wierszach** (eksporty mają nad tabelą wiersz z nazwą raportu).
+- Wynik wstawiany do pola tekstowego jako `ID <TAB> tytuł` — format, który zakładka już rozumie.
+  Dzięki temu użytkownik WIDZI, co zaimportował, i może poprawić przed uruchomieniem czegokolwiek.
+- Import **dokłada** do pola, nie nadpisuje.
+- Wiersz bez ID albo bez tytułu → pominięty z podaniem numeru wiersza i powodu.
+- Zapis wykładniczy Excela (`1,23457E+10`) → **odrzucony** z instrukcją („ustaw format TEKSTOWY"),
+  nigdy odtwarzany — ta sama zasada co przy wklejaniu w pozostałych zakładkach.
+- Duplikat ID w JEDNYM pliku → pominięty; duplikat **w polu** (np. po dwóch importach) →
+  ostrzeżenie, nie blokada: „Przy zapisie wygra ostatni wiersz — usuń zbędne".
+  > To wyszło dopiero w testach w przeglądarce: import dokłada wiersze, więc dwa importy tego
+  > samego pliku dają dwa wiersze na tę samą ofertę, a zapis nadpisałby ją po cichu.
+
+**Testy:** **26 nowych** w `tests/description-logic.test.js` (111 → **137**): rozpoznawanie
+nagłówków i ich synonimów, kolumny w odwrotnej kolejności, nagłówek w drugim wierszu, ranking
+nazw, odmowa bez nagłówka, odrzucenie sygnatury, zapis wykładniczy, wiersze niekompletne,
+duplikaty, ID z pełnego adresu oferty, separator tysięcy, normalizacja białych znaków.
+`lib/parse-offer-titles.ts` dopisany do `tests/tsconfig.json`.
+
 ---
 
 ## 🔍 Audyt całej aplikacji — 2026-08-12
@@ -444,11 +499,11 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **260 testów logiki** w DWÓCH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
+- **286 testów logiki** w DWÓCH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
   ```bash
   npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js
   ```
-  - `description-logic.test.js` (**111**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela. Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`.
+  - `description-logic.test.js` (**137**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela oraz **import par „ID oferty + tytuł" z pliku** (rozpoznawanie nagłówków). Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`, `lib/parse-offer-titles.ts`.
   - `dedup-logic.test.js` (**149**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
   > `tests/tsconfig.json` ma **jawną listę `files:`** — nowy czysty moduł logiki trzeba tam dopisać, inaczej testy go nie zobaczą.
 - `npx next lint` łapie osierocone importy po usuwaniu kodu — tańsze niż szukanie ich ręcznie.

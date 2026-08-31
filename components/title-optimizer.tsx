@@ -6,7 +6,9 @@ import {
   ClipboardCopy,
   Download,
   Eraser,
+  FileUp,
   Loader2,
+  PencilLine,
   Save,
   Sparkles,
 } from "lucide-react";
@@ -42,6 +44,13 @@ import { ResultsTable } from "@/components/results-table";
 import { useSettings } from "@/components/settings-provider";
 
 import { parseInput } from "@/lib/parse";
+import {
+  extractOfferTitlesFromFile,
+  findDuplicateIds,
+  plRows,
+  plTitles,
+  toIdTitleLines,
+} from "@/lib/parse-offer-titles";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { toCsv } from "@/lib/csv";
 import { countChars, isValidForSave } from "@/lib/title";
@@ -77,6 +86,7 @@ export function TitleOptimizer() {
   const [isSaving, setIsSaving] = React.useState(false);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const hydrated = React.useRef(false);
+  const fileRef = React.useRef<HTMLInputElement>(null);
 
   const updateRow = React.useCallback(
     (key: string, patch: Partial<ResultRow>) => {
@@ -185,6 +195,8 @@ export function TitleOptimizer() {
       return;
     }
 
+    warnDuplicateIds(parsed);
+
     const stamp = Date.now();
     const newRows: ResultRow[] = parsed.map((p, i) => ({
       key: `${stamp}-${i}`,
@@ -209,9 +221,118 @@ export function TitleOptimizer() {
           currentPrompt,
         ),
       );
-      toast.success(`Zoptymalizowano ${newRows.length} tytuł(ów).`);
+      toast.success(`Zoptymalizowano ${newRows.length} ${plTitles(newRows.length)}.`);
     } finally {
       setIsOptimizing(false);
+    }
+  };
+
+  /**
+   * OPTYMALIZACJA RĘCZNA — wczytuje oferty do tabeli BEZ wywołania modelu.
+   *
+   * Pole „nowy tytuł" dostaje kopię starego, żeby dało się go poprawić, a nie
+   * przepisywać od zera. Status zostaje `idle` (badge „—"), więc na pierwszy rzut
+   * oka widać, że to NIE jest propozycja AI — inaczej ręczna kopia wyglądałaby
+   * w tabeli identycznie jak wynik modelu.
+   *
+   * Koszt API: ZERO. Zapis na Allegro działa tak samo jak po optymalizacji.
+   */
+  /**
+   * Ostrzega, gdy ta sama oferta jest na liście dwa razy.
+   *
+   * Łatwo to wywołać: import dokłada wiersze do pola, więc dwa importy tego
+   * samego pliku dają podwójne wiersze. Przy zapisie na Allegro obie wersje
+   * poleciałyby na tę samą ofertę i wygrałaby OSTATNIA — cicho, bez błędu.
+   * Nie blokujemy, tylko mówimy wprost; usunięcie wiersza to decyzja człowieka.
+   */
+  const warnDuplicateIds = (parsed: { id: string }[]) => {
+    const dups = findDuplicateIds(parsed.map((p) => p.id));
+    if (dups.length === 0) return;
+    toast.warning(
+      `Ta sama oferta występuje więcej niż raz: ${dups.slice(0, 5).join(", ")}` +
+        (dups.length > 5 ? ` i ${dups.length - 5} więcej` : "") +
+        ". Przy zapisie wygra ostatni wiersz — usuń zbędne.",
+    );
+  };
+
+  const handleManual = () => {
+    const parsed = parseInput(inputText);
+    if (parsed.length === 0) {
+      toast.error(
+        "Brak danych. Wklej listę w formacie: ID [TAB] tytuł albo zaimportuj plik.",
+      );
+      return;
+    }
+    warnDuplicateIds(parsed);
+    const stamp = Date.now();
+    setRows(
+      parsed.map((p, i) => ({
+        key: `${stamp}-${i}`,
+        id: p.id,
+        originalTitle: p.originalTitle,
+        newTitle: p.originalTitle,
+        status: "idle" as const,
+        selected: false,
+        allegroStatus: "none" as const,
+      })),
+    );
+    toast.success(
+      `Wczytano ${parsed.length} ${plTitles(parsed.length)} do edycji ręcznej (bez AI).`,
+    );
+  };
+
+  /**
+   * IMPORT Z PLIKU — bierze z arkusza DWIE kolumny: ID oferty i tytuł.
+   *
+   * Rozpoznanie kolumn opiera się na nagłówku (`lib/parse-offer-titles.ts`).
+   * Wynik wstawiamy do pola tekstowego jako `ID <TAB> tytuł`, czyli w formacie,
+   * który zakładka już rozumie — dzięki temu użytkownik WIDZI, co zostało
+   * zaimportowane, i może to poprawić przed uruchomieniem czegokolwiek.
+   */
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // reset — pozwala wgrać ten sam plik ponownie
+    if (!file) return;
+    try {
+      const res = await extractOfferTitlesFromFile(file);
+
+      if (res.error) {
+        toast.error(res.error);
+        return;
+      }
+
+      setInputText((prev) => {
+        const lines = toIdTitleLines(res.rows);
+        return prev.trim() ? `${prev.replace(/\s+$/, "")}\n${lines}` : lines;
+      });
+
+      toast.success(
+        `Zaimportowano ${res.rows.length} ${res.rows.length === 1 ? "ofertę" : "ofert"}` +
+          (res.columns
+            ? ` (kolumny: „${res.columns.id}" + „${res.columns.title}").`
+            : "."),
+      );
+
+      if (res.scientific > 0) {
+        toast.warning(
+          `${res.scientific} ${res.scientific === 1 ? "ID przyszło" : "ID przyszły"} w skróconym zapisie Excela (np. 1,23457E+10) — takiego numeru nie da się odtworzyć, więc te wiersze pominąłem. W Excelu ustaw kolumnie format TEKSTOWY i wyeksportuj ponownie.`,
+        );
+      }
+      const other = res.skipped.filter(
+        (x) => !x.reason.includes("skróconym zapisie"),
+      );
+      if (other.length > 0) {
+        toast.warning(
+          `Pominięto ${other.length} ${plRows(other.length)}: ` +
+            other
+              .slice(0, 3)
+              .map((x) => `w. ${x.line} — ${x.reason}`)
+              .join("; ") +
+            (other.length > 3 ? " …" : ""),
+        );
+      }
+    } catch {
+      toast.error("Nie udało się odczytać pliku.");
     }
   };
 
@@ -386,7 +507,11 @@ export function TitleOptimizer() {
           <CardTitle className="text-lg">1. Wklej oferty</CardTitle>
           <CardDescription>
             Każdy wiersz: <span className="font-mono">ID&nbsp;[TAB]&nbsp;tytuł</span>.
-            Możesz wkleić wiele wierszy naraz, również prosto z Excela/arkusza.
+            Możesz wkleić wiele wierszy naraz, również prosto z Excela/arkusza, albo
+            zaimportować plik z kolumnami <strong>ID oferty</strong> i{" "}
+            <strong>tytuł</strong>. Potem wybierz: <strong>AI</strong> proponuje nowe
+            tytuły (płatne), a <strong>edycja ręczna</strong> tylko wczytuje je do
+            tabeli, żebyś poprawił je sam (bez kosztu).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -416,7 +541,7 @@ export function TitleOptimizer() {
               </Select>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {(inputText || rows.length > 0) && (
                 <Button
                   variant="ghost"
@@ -427,13 +552,37 @@ export function TitleOptimizer() {
                   Wyczyść
                 </Button>
               )}
+              <Button
+                variant="outline"
+                onClick={() => fileRef.current?.click()}
+                disabled={isOptimizing}
+              >
+                <FileUp className="mr-1.5 h-4 w-4" />
+                Importuj z pliku
+              </Button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".csv,.txt,.xlsx,.xls"
+                className="hidden"
+                onChange={handleFile}
+              />
+              {/* Optymalizacja RĘCZNA — bez AI, więc bez kosztu API. */}
+              <Button
+                variant="outline"
+                onClick={handleManual}
+                disabled={isOptimizing || !inputText.trim()}
+              >
+                <PencilLine className="mr-1.5 h-4 w-4" />
+                Edytuj ręcznie (bez AI)
+              </Button>
               <Button onClick={handleOptimize} disabled={isOptimizing}>
                 {isOptimizing ? (
                   <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
                 ) : (
                   <Sparkles className="mr-1.5 h-4 w-4" />
                 )}
-                Optymalizuj tytuły
+                Optymalizuj tytuły (AI)
               </Button>
             </div>
           </div>

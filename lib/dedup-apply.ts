@@ -160,6 +160,86 @@ async function reviewOffer(opts: {
   };
 }
 
+/** Ile razy dopytujemy o status oferty po wysłaniu polecenia END. */
+const VERIFY_ATTEMPTS = 2;
+/** Przerwa między próbami — polecenia publikacji Allegro są asynchroniczne. */
+const VERIFY_RETRY_MS = 2000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface EndVerification {
+  /** `true` = potwierdzono zakończenie, `false` = wciąż wystawiona, `null` = nie wiadomo. */
+  ended: boolean | null;
+  status?: string;
+  error?: string;
+}
+
+/** Czy status publikacji znaczy „oferta wciąż jest wystawiona". */
+function isStillPublished(status: string): boolean {
+  const s = status.toUpperCase();
+  return s === "ACTIVE" || s === "ACTIVATING";
+}
+
+/**
+ * Czyta PRAWDZIWY `publication.status` ofert po wysłaniu polecenia END.
+ *
+ * Polecenia publikacji Allegro są asynchroniczne, więc ofertę, która nadal
+ * wygląda na wystawioną, dopytujemy jeszcze raz po krótkiej przerwie —
+ * inaczej zgłaszalibyśmy „niepotwierdzone" dla operacji, która właśnie się
+ * kończy. Po drugiej próbie mówimy, co widzimy, i nie zgadujemy.
+ */
+async function verifyEnded(
+  accountId: string,
+  offerIds: string[],
+): Promise<Map<string, EndVerification>> {
+  const out = new Map<string, EndVerification>();
+
+  const readStatus = async (offerId: string): Promise<EndVerification> => {
+    try {
+      const res = await allegroFetchForAccount(
+        accountId,
+        `/sale/product-offers/${encodeURIComponent(offerId)}`,
+        { method: "GET" },
+      );
+      if (!res.ok) {
+        return { ended: null, error: await readAllegroError(res) };
+      }
+      const data = (await res.json()) as {
+        publication?: { status?: unknown };
+      };
+      const status = String(data?.publication?.status ?? "").toUpperCase();
+      if (!status) return { ended: null, error: "oferta bez statusu publikacji" };
+      return { ended: !isStillPublished(status), status };
+    } catch (err) {
+      return {
+        ended: null,
+        error: err instanceof Error ? err.message : "błąd odczytu oferty",
+      };
+    }
+  };
+
+  let pendingIds = [...offerIds];
+  for (let attempt = 1; attempt <= VERIFY_ATTEMPTS && pendingIds.length > 0; attempt++) {
+    if (attempt > 1) await sleep(VERIFY_RETRY_MS);
+    const checks = await runWithConcurrency(
+      pendingIds,
+      DEDUP_FETCH_CONCURRENCY,
+      readStatus,
+    );
+    const stillUnclear: string[] = [];
+    pendingIds.forEach((id, i) => {
+      const c = checks[i];
+      out.set(id, c);
+      // Powtarzamy tylko dla ofert, które wciąż wyglądają na wystawione —
+      // błąd odczytu powtarzanie rzadko naprawia, a kosztuje czas.
+      if (c.ended === false) stillUnclear.push(id);
+    });
+    pendingIds = stillUnclear;
+  }
+
+  return out;
+}
+
 /**
  * Wygasza (END) wskazane oferty — po ponownej weryfikacji każdej z nich.
  *
@@ -309,19 +389,59 @@ export async function endDuplicateOffers(opts: {
     else generalErrors.push(e.message);
   }
 
+  /**
+   * 🔴 WERYFIKACJA STANU FAKTYCZNEGO — bez niej „zakończono" było kłamstwem.
+   *
+   * Brak błędu PRZYPISANEGO DO TEJ oferty nie znaczy, że oferta jest zakończona.
+   * Gdy budżet odpytywania o status polecenia się wyczerpie, `summarizeOutcome`
+   * zwraca ostrzeżenie z PUSTYM `offerId` — więc żadna oferta go nie dostawała
+   * i wszystkie wychodziły jako „ok". Do tego klient usuwał je z raportu, więc
+   * znikały z ekranu, choć w Allegro nadal były aktywne. Objaw: „wygaszam,
+   * a te same duplikaty wracają przy kolejnym skanie".
+   *
+   * Dlatego pytamy Allegro o PRAWDZIWY `publication.status` każdej oferty.
+   */
+  const verified = await verifyEnded(
+    opts.accountId,
+    approved.map((r) => r.offerId),
+  );
+
   for (const r of approved) {
-    const error = perOfferErrors.get(r.offerId);
-    const status: DedupEndItemResult["status"] = error ? "error" : "ok";
+    const cmdError = perOfferErrors.get(r.offerId);
+    const check = verified.get(r.offerId);
     const snapshotNote = snapshotOk.get(r.offerId)
       ? ""
       : " ⚠️ Nie udało się zapisać kopii oferty przed zmianą.";
+
+    let status: DedupEndItemResult["status"];
+    let message: string;
+
+    if (cmdError) {
+      status = "error";
+      message = `${cmdError}${snapshotNote}`;
+    } else if (check?.ended === true) {
+      status = "ok";
+      message = `Oferta zakończona (END) — potwierdzone w Allegro. Można ją przywrócić.${snapshotNote}`;
+    } else if (check?.ended === false) {
+      // Polecenie przyjęte, ale oferta NADAL jest wystawiona. Nie meldujemy
+      // sukcesu — użytkownik ma wiedzieć, że nic się (jeszcze) nie zmieniło.
+      status = "pending";
+      message =
+        `Polecenie zakończenia zostało wysłane, ale oferta ma nadal status ` +
+        `${check.status ?? "aktywny"} — zakończenia NIE potwierdzam. ` +
+        `Sprawdź ofertę za chwilę i w razie potrzeby powtórz.${snapshotNote}`;
+    } else {
+      status = "pending";
+      message =
+        "Polecenie zakończenia zostało wysłane, ale nie udało się potwierdzić stanu oferty" +
+        `${check?.error ? `: ${check.error}` : ""}. Zakończenia NIE potwierdzam — sprawdź ofertę w Allegro.${snapshotNote}`;
+    }
+
     results.push({
       offerId: r.offerId,
       name: r.name,
       status,
-      message: error
-        ? `${error}${snapshotNote}`
-        : `Oferta zakończona (END). Można ją przywrócić.${snapshotNote}`,
+      message,
       kind: r.kind,
       setSignals: r.setSignals,
     });
@@ -334,8 +454,8 @@ export async function endDuplicateOffers(opts: {
       kind: r.kind,
       decision: "END",
       reason: "Wskazana ręcznie jako duplikat; przeszła ponowną weryfikację na serwerze.",
-      result: error ? "error" : "ok",
-      message: error,
+      result: status === "ok" ? "ok" : status === "error" ? "error" : "pending",
+      message: status === "ok" ? undefined : message,
       hasSnapshot: Boolean(snapshotOk.get(r.offerId)),
     });
   }
@@ -355,6 +475,10 @@ function summarize(
   const ended = results.filter((r) => r.status === "ok").length;
   const skipped = results.filter((r) => r.status === "skipped").length;
   const failed = results.filter((r) => r.status === "error").length;
+  // „W toku" to osobna kategoria, NIE sukces: polecenie poszło, ale Allegro
+  // nie potwierdziło zakończenia. Wliczanie tego do „zakończonych" było
+  // źródłem wrażenia, że duplikaty się nie usuwają.
+  const pending = results.filter((r) => r.status === "pending").length;
   const parts: string[] = [];
   if (dryRun) {
     parts.push(
@@ -363,6 +487,7 @@ function summarize(
   } else if (ended > 0) {
     parts.push(`Zakończono ${ended}`);
   }
+  if (pending > 0) parts.push(`niepotwierdzone ${pending}`);
   if (skipped > 0) parts.push(`pominięto ${skipped}`);
   if (failed > 0) parts.push(`błędy ${failed}`);
   return {
@@ -370,6 +495,7 @@ function summarize(
     dryRun,
     requested: results.length,
     ended,
+    pending,
     skipped,
     failed,
     message: parts.length > 0 ? `${parts.join(", ")}.` : undefined,

@@ -419,15 +419,29 @@ export function OfferDuplicates() {
       if (dryRun) {
         toast.info(r.message || "Tryb próbny zakończony — nic nie wysłano.");
       } else {
+        // Z raportu usuwamy WYŁĄCZNIE oferty, których zakończenie Allegro
+        // POTWIERDZIŁO (status „ok"). Oferty „niepotwierdzone" zostają na
+        // liście — wcześniej znikały z ekranu, choć nadal były wystawione,
+        // i to właśnie dawało wrażenie, że duplikaty się nie usuwają.
         if (r.ended > 0) {
-          toast.success(`Zakończono ${r.ended} ${plOffers(r.ended)}.`);
-          // Wygaszone oferty przestają być kandydatami — usuwamy je z raportu,
-          // żeby lista pokazywała stan faktyczny bez ponownego skanowania.
           const endedIds = new Set(
             r.results.filter((x) => x.status === "ok").map((x) => x.offerId),
           );
           setOffers((prev) => prev.filter((o) => !endedIds.has(o.id)));
           setSelected(new Set());
+        }
+        if (r.ended > 0 && r.pending === 0 && r.failed === 0) {
+          toast.success(`Zakończono ${r.ended} ${plOffers(r.ended)}.`);
+        } else if (r.ended > 0) {
+          toast.warning(
+            `Zakończono ${r.ended} ${plOffers(r.ended)}, ale ${r.pending + r.failed} ` +
+              "wymaga sprawdzenia — szczegóły w raporcie poniżej.",
+          );
+        } else if (r.pending > 0) {
+          toast.warning(
+            `Allegro nie potwierdziło zakończenia ani jednej oferty (${r.pending} niepotwierdzonych). ` +
+              "Nic nie usuwam z listy — sprawdź szczegóły poniżej.",
+          );
         } else {
           toast.warning(r.message || "Nic nie zostało wygaszone.");
         }
@@ -855,6 +869,15 @@ export function OfferDuplicates() {
               </p>
             )}
 
+            {report.notActive > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Pominięto też <strong>{report.notActive}</strong>{" "}
+                {plOffers(report.notActive)} <strong>nieaktywnych</strong>{" "}
+                (zakończone lub szkice) — wygaszona oferta nie jest duplikatem
+                do wygaszenia, więc nie tworzy ani nie powiększa grupy.
+              </p>
+            )}
+
             <div className="flex flex-wrap gap-1.5 text-xs">
               <span className="text-muted-foreground">Źródło EAN-u:</span>
               {Object.entries(report.eanSources)
@@ -1036,8 +1059,13 @@ export function OfferDuplicates() {
                 {r.status === "skipped" && (
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                 )}
-                {(r.status === "error" || r.status === "pending") && (
+                {r.status === "error" && (
                   <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                )}
+                {/* „Niepotwierdzone" to nie awaria — polecenie poszło, tylko
+                    Allegro jeszcze nie potwierdziło. Inna ikona i kolor niż błąd. */}
+                {r.status === "pending" && (
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                 )}
                 <div className="min-w-0 flex-1">
                   <p className="font-mono text-xs">{r.offerId}</p>

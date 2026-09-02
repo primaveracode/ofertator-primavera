@@ -692,6 +692,100 @@ checkTrue(
 );
 checkTrue("moduł nie wywołuje fetch", !/\bfetch\s*\(/.test(compiled));
 
+
+/* ---------- T. Oferty NIEAKTYWNE nie są duplikatami ---------- */
+// Regresja zgłoszona przez użytkownika: „wygaszam duplikaty, a przy kolejnym
+// sprawdzeniu te same są znowu do usunięcia". Powód: raport grupował po EAN-ie
+// bez patrzenia na status publikacji, a skan z listy ID pobiera ofertę po
+// numerze — czyli w DOWOLNYM statusie. Wygaszona oferta wracała jako kandydat.
+const zywy = (id, status) =>
+  offer({
+    id,
+    name: "Perfumy Dior Sauvage woda toaletowa 100 ml",
+    rawEan: "5901234123457",
+    status,
+    price: 300,
+    stockAvailable: 5,
+  });
+
+check(
+  "T: dwie ACTIVE tworzą grupę",
+  d.buildDedupReport([zywy("111", "ACTIVE"), zywy("222", "ACTIVE")]).groups.length,
+  1,
+);
+check(
+  "T: ACTIVE + ENDED = BRAK grupy",
+  d.buildDedupReport([zywy("111", "ACTIVE"), zywy("222", "ENDED")]).groups.length,
+  0,
+);
+check(
+  "T: dwie ENDED = BRAK grupy",
+  d.buildDedupReport([zywy("111", "ENDED"), zywy("222", "ENDED")]).groups.length,
+  0,
+);
+check(
+  "T: szkic (INACTIVE) nie jest duplikatem",
+  d.buildDedupReport([zywy("111", "ACTIVE"), zywy("222", "INACTIVE")]).groups.length,
+  0,
+);
+// ACTIVATING = oferta właśnie wchodzi do sprzedaży, więc LICZY SIĘ.
+check(
+  "T: ACTIVATING liczy się jako żywa oferta",
+  d.buildDedupReport([zywy("111", "ACTIVE"), zywy("222", "ACTIVATING")]).groups
+    .length,
+  1,
+);
+// ⚠️ Brak statusu NIE może wykluczać — ukrycie realnego duplikatu przy braku
+// danych jest gorsze niż pokazanie jednej oferty za dużo.
+check(
+  "T: brak statusu NIE wyklucza oferty",
+  d.buildDedupReport([zywy("111", "ACTIVE"), zywy("222", undefined)]).groups.length,
+  1,
+);
+check(
+  "T: licznik nieaktywnych w raporcie",
+  d.buildDedupReport([
+    zywy("111", "ACTIVE"),
+    zywy("222", "ENDED"),
+    zywy("333", "INACTIVE"),
+  ]).notActive,
+  2,
+);
+checkTrue(
+  "T: pominięcie ma uzasadnienie ze statusem",
+  d
+    .buildDedupReport([zywy("111", "ACTIVE"), zywy("222", "ENDED")])
+    .skipped.some((x) => x.offerId === "222" && x.reason.includes("ENDED")),
+);
+// Wykluczenie nie może „zjeść" grupy, w której zostają DWIE aktywne oferty.
+check(
+  "T: grupa 3 ofert po wygaszeniu jednej wciąż jest duplikatem",
+  d.buildDedupReport([
+    zywy("111", "ACTIVE"),
+    zywy("222", "ACTIVE"),
+    zywy("333", "ENDED"),
+  ]).groups.length,
+  1,
+);
+check(
+  "T: w takiej grupie zostają tylko dwie aktywne oferty",
+  d
+    .buildDedupReport([
+      zywy("111", "ACTIVE"),
+      zywy("222", "ACTIVE"),
+      zywy("333", "ENDED"),
+    ])
+    .groups[0].offers.map((o) => o.offerId),
+  ["111", "222"],
+);
+// isLiveOffer bezpośrednio.
+check("T: isLiveOffer ACTIVE", d.isLiveOffer("ACTIVE"), true);
+check("T: isLiveOffer active (małe litery)", d.isLiveOffer("active"), true);
+check("T: isLiveOffer ENDED", d.isLiveOffer("ENDED"), false);
+check("T: isLiveOffer INACTIVE", d.isLiveOffer("INACTIVE"), false);
+check("T: isLiveOffer brak", d.isLiveOffer(undefined), true);
+check("T: isLiveOffer pusty string", d.isLiveOffer("   "), true);
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

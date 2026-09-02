@@ -12,7 +12,7 @@ Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + s
 3. **Wyłączanie ofert** — masowe kończenie / przywracanie / trwałe wyłączenie / **przywracanie stanów magazynowych** (`components/offer-disable.tsx`, `/api/allegro/publication` + `/offers`).
 4. **Analiza zaśmieconych ofert** — mimo nazwy to dziś **pełne zarządzanie zdjęciami oferty**: analiza modelem vision (płatna, za dialogiem kosztu), a obok tego **darmowe** wczytanie galerii („Wczytaj zdjęcia (bez analizy)"), usuwanie checkboxami i **podmiana zdjęcia plikiem z dysku** — także zdjęcia z treści opisu (`components/offer-cleanup.tsx`, `/api/cleanup/*` + `/api/descriptions/replace-image`).
 5. **Edycja opisów** — masowa edycja opisów: tryb bez API (znajdź-i-zamień, sekcje, szablon) albo tryb AI, z ochroną nazwy/linii/koloru (`components/offer-description-edit.tsx`, `/api/descriptions/*`).
-6. **Duplikaty ofert** — grupowanie ofert po EAN i **ręczne** wygaszanie zbędnych; zero AI, zero kosztów (`components/offer-duplicates.tsx`, `/api/dedup/*`, `lib/dedup-*.ts`). Szczegóły w sekcji „Duplikaty ofert — zasady stałe" na końcu pliku.
+6. **Duplikaty ofert** — grupowanie **aktywnych** ofert po EAN i **ręczne** wygaszanie zbędnych, z potwierdzaniem zakończenia w Allegro; zero AI, zero kosztów (`components/offer-duplicates.tsx`, `/api/dedup/*`, `lib/dedup-*.ts`). Szczegóły w sekcji „Duplikaty ofert — zasady stałe" na końcu pliku.
 
 ## Architektura
 - **Allegro = SERVER-ONLY** (`lib/allegro.ts`): OAuth2, wiele kont, tokeny NIGDY nie trafiają do przeglądarki.
@@ -379,6 +379,78 @@ nazw, odmowa bez nagłówka, odrzucenie sygnatury, zapis wykładniczy, wiersze n
 duplikaty, ID z pełnego adresu oferty, separator tysięcy, normalizacja białych znaków.
 `lib/parse-offer-titles.ts` dopisany do `tests/tsconfig.json`.
 
+### 9. ✅ NAPRAWA „Duplikatów": wygaszanie meldowało sukces bez potwierdzenia (2026-08-31)
+
+**Zgłoszenie użytkownika:** „mam wrażenie, że te duplikaty się nie usuwają — za każdym razem
+te same są do usunięcia". Przegląd sekcji znalazł **dwie niezależne przyczyny**, obie dające
+dokładnie ten objaw.
+
+#### Przyczyna 1: awaria udawała wynik (`lib/dedup-apply.ts`)
+
+Oferta dostawała status `ok` i komunikat „Oferta zakończona (END)" **wyłącznie na podstawie
+braku błędu PRZYPISANEGO DO TEJ oferty**:
+
+```ts
+const error = perOfferErrors.get(r.offerId);
+const status = error ? "error" : "ok";   // ← nigdy nie patrzyło na publication.success
+```
+
+A `summarizeOutcome` (`lib/allegro.ts`) dla ofert „w toku" zwraca błąd z **PUSTYM `offerId`**
+(`{ offerId: "", message: "N ofert wciąż w toku…" }`). Pusty identyfikator wpadał do zbiorczych
+`generalErrors`, więc **żadna oferta go nie dostawała** → wszystkie wychodziły jako zakończone.
+To samo przy odmowie Allegro bez numeru oferty.
+
+Efekt kaskadowy: toast „Zakończono N ofert", licznik `ended = N`, a klient **usuwał te oferty
+z raportu na ekranie** — więc znikały, choć w Allegro nadal były wystawione. Przy kolejnym
+skanie wracały. To wprost łamało zasadę z sekcji 6: **„awaria NIGDY nie może udawać wyniku"**.
+
+**Naprawa — `verifyEnded`:** po zbiorczym poleceniu END czytamy **PRAWDZIWY
+`publication.status`** każdej oferty (`GET /sale/product-offers/{id}`, współbieżność
+`DEDUP_FETCH_CONCURRENCY`). Polecenia publikacji Allegro są asynchroniczne, więc ofertę, która
+nadal wygląda na wystawioną, dopytujemy **drugi raz po 2 s** — inaczej zgłaszalibyśmy
+„niepotwierdzone" dla operacji, która właśnie się kończy. Statusy wyniku:
+- `ok` — Allegro POTWIERDZIŁO zakończenie,
+- `pending` — polecenie poszło, oferta nadal wystawiona albo stanu nie dało się odczytać;
+  **nie liczy się do „zakończonych" i NIE jest usuwana z raportu**,
+- `error` — Allegro odrzuciło tę konkretną ofertę.
+
+`DedupEndResponse` ma nowe pole `pending`, dziennik audytu zapisuje `result: "pending"`
+(typ już to dopuszczał), a w UI „niepotwierdzone" ma **ostrzegawczą ikonę, nie czerwoną** —
+to nie awaria, tylko brak potwierdzenia.
+
+#### Przyczyna 2: wygaszone oferty nadal tworzyły grupy (`lib/dedup-detect.ts`)
+
+`buildDedupReport` grupował po EAN-ie **bez patrzenia na status publikacji**. Sprawdzone
+uruchomieniem logiki: para ACTIVE+ENDED, a nawet ENDED+ENDED, dawała czystą grupę `DUPLIKAT`.
+Skan CAŁEGO KONTA to maskował (pobiera listę z filtrem `publication.status=ACTIVE`), ale skan
+z **wklejonej listy ID** pobiera ofertę po numerze — a to zwraca ją w dowolnym statusie.
+Raz wygaszone duplikaty wracały więc jako kandydaci do wygaszenia.
+
+**Naprawa (decyzja użytkownika: „niech wygaszone, nieaktywne oferty nie będą uwzględniane"):**
+`isLiveOffer` przepuszcza tylko `ACTIVE` i `ACTIVATING` (oferta właśnie wchodzi do sprzedaży,
+więc za chwilę konkuruje). Pozostałe — `ENDED`, `INACTIVE` (szkic) — są pomijane z
+uzasadnieniem i liczone w nowym polu raportu `notActive`; UI pokazuje to zdaniem pod
+podsumowaniem, żeby wykluczenie nigdy nie było ciche.
+
+> ⚠️ **BRAK statusu NIE wyklucza oferty.** Wykluczanie przy braku danych ukryłoby realny
+> duplikat, a to gorszy błąd niż pokazanie jednej oferty za dużo. Pokryte testem
+> „T: brak statusu NIE wyklucza oferty".
+> ⚠️ Wykluczenie nie „zjada" grupy: przy 3 ofertach na jednym EAN-ie, z których jedna jest
+> zakończona, zostają dwie aktywne i grupa **nadal jest duplikatem** (test „T: grupa 3 ofert…").
+
+#### Trzecia możliwość, która błędem NIE jest
+Grupa 3+ ofert: wygaszenie jednej zostawia parę, która nadal jest duplikatem — grupa wraca
+słusznie. Warto o tym pamiętać przy ocenie „znowu to samo".
+
+**Testy:** **16 nowych** w `tests/dedup-logic.test.js` (149 → **165**; łącznie z opisami **302**).
+Istniejące 149 przechodzą bez zmian, bo ich helper `offer()` domyślnie ustawia `status: "ACTIVE"`.
+
+> ⏳ Czego NIE dało się sprawdzić lokalnie: samego wygaszenia na realnym koncie. Atrapa zwraca
+> `invalid_token` już na `GET` oferty, więc ścieżka `verifyEnded` ma dowód z testów logiki
+> i z przeglądu kodu, ale nie z realnego przebiegu. **Przy pierwszym użyciu po wdrożeniu
+> sprawdź, czy raport nie pokazuje „niepotwierdzone"** — jeśli pokazuje, to znaczy, że
+> wcześniej te oferty NIE były wygaszane, tylko meldowane jako wygaszone.
+
 ---
 
 ## 🔍 Audyt całej aplikacji — 2026-08-12
@@ -499,12 +571,12 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **286 testów logiki** w DWÓCH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
+- **302 testów logiki** w DWÓCH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
   ```bash
   npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js
   ```
   - `description-logic.test.js` (**137**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela oraz **import par „ID oferty + tytuł" z pliku** (rozpoznawanie nagłówków). Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`, `lib/parse-offer-titles.ts`.
-  - `dedup-logic.test.js` (**149**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
+  - `dedup-logic.test.js` (**165**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
   > `tests/tsconfig.json` ma **jawną listę `files:`** — nowy czysty moduł logiki trzeba tam dopisać, inaczej testy go nie zobaczą.
 - `npx next lint` łapie osierocone importy po usuwaniu kodu — tańsze niż szukanie ich ręcznie.
 - ⚠️ **Nie ufaj kolumnie „Age" w `vercel ls`** — dzisiejsze wdrożenia pokazywały się jako „6d", a `vercel inspect` podawał datę sprzed tygodnia (rozjazd zegarów).

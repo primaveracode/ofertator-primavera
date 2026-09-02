@@ -557,12 +557,19 @@ zero kontaktu z produkcją; oba pliki po testach usunięte.
 
 `npx tsc --noEmit`, `npx next lint`, `npm run build`, **302 testy logiki** (137 + 165) — zielone.
 
-> ⏳ **NIE WDROŻONE.** Zmiany są w drzewie roboczym; wdrożenie wyłącznie za wyraźną zgodą
-> użytkownika (`vercel deploy --prod --yes`), potwierdzenie logami builda z chmury.
-> Czego NIE da się sprawdzić bez realnego konta: wygląd raportów **Z DANYMI** — wyniki analizy
-> zdjęć, grupy duplikatów, podgląd opisów. Atrapa zwraca `invalid_token` już na `GET` oferty,
-> więc panele wyników widziano puste. **Przy pierwszym wejściu na produkcję obejrzyj właśnie
-> te trzy widoki.**
+> ✅ **NA PRODUKCJI** — wdrożenie `dpl_5kN5UZYjcdVQ5M8fp3MWxTHS6WM8` (02.09.2026), za wyraźną
+> zgodą użytkownika. Weryfikacja logami builda z chmury (`vercel inspect … --logs`):
+> `✓ Compiled successfully`, `Route (app)` z `/login` i `/api/login`,
+> `Build Completed in /vercel/output [40s]`, `Deployment completed`.
+> Na aliasie produkcyjnym: `GET /` → **307** (bramka hasła działa), `GET /login` → **200**,
+> a w treści `/login` są znaczniki NOWEGO układu („Hasło do pracowni", „Sześć narzędzi",
+> spis narzędzi, 4× klasa `foil`) oraz `defaultTheme":"dark"` — czyli wdrożona jest naprawdę
+> nowa warstwa wizualna, nie tylko nowe wdrożenie.
+>
+> ⏳ Czego NIE dało się sprawdzić przed wdrożeniem: wygląd raportów **Z DANYMI** — wyniki
+> analizy zdjęć, grupy duplikatów, podgląd opisów. Atrapa zwraca `invalid_token` już na
+> `GET` oferty, więc panele wyników widziano puste. **Przy pierwszym wejściu na produkcję
+> obejrzyj właśnie te trzy widoki.**
 
 
 ---
@@ -741,11 +748,10 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 | Warstwa | Stan na 2026-09-02 (po sesji UI/UX) |
 |---|---|
-| **Drzewo robocze** | 🟡 **34 pliki zmienione + 2 nowe — przebudowa UI/UX „Atelier Noir" (sekcja 10). NIEZACOMMITOWANE.** `tsc`, `lint`, `build` i 302 testy zielone |
-| **Git (`main`)** | ostatni commit z KODEM: `7305348` (02.09) — dokładnie ten jest na produkcji. Przebudowy UI w commitach JESZCZE NIE MA |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_CQdcwAe1p8tNXGYpZCXQmQtu7UAN` z **02.09.2026 12:38**, `Ready`, alias potwierdzony |
-| **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z ostatnim commitem |
-| **Różnica prod ↔ drzewo robocze** | 🟡 **CAŁA warstwa wizualna.** Zero zmian w logice, trasach API i bramkach `dryRun` |
+| **Drzewo robocze** | czyste |
+| **Git (`main`)** | ostatni commit z KODEM: `7502537` — **przebudowa UI/UX „Atelier Noir"** (sekcja 10). Poprzedni: `7305348` |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_5kN5UZYjcdVQ5M8fp3MWxTHS6WM8`, `READY`, `target: production`, alias potwierdzony |
+| **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
 > `Compiled successfully`, w wypisie `Route (app)` obecne wszystkie cztery trasy
@@ -763,7 +769,9 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 > użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
 
-**NA PRODUKCJI — najnowsze (02.09)**: naprawa **Duplikatów ofert** — wygaszanie potwierdzane realnym `publication.status` (status „niepotwierdzone" zamiast fałszywego sukcesu) oraz wykluczanie ofert nieaktywnych z grup (sekcja 9).
+**NA PRODUKCJI — najnowsze (02.09, druga sesja tego dnia)**: **przebudowa całego UI/UX — „Atelier Noir"** (sekcja 10). Ciemny motyw domyślny, lewa szyna nawigacyjna z numeracją 01–06, panele z matowego szkła, pieczątki statusów, editorialowe nagłówki sekcji. Logika, trasy API i bramki `dryRun` nietknięte.
+
+**NA PRODUKCJI (02.09, pierwsza sesja)**: naprawa **Duplikatów ofert** — wygaszanie potwierdzane realnym `publication.status` (status „niepotwierdzone" zamiast fałszywego sukcesu) oraz wykluczanie ofert nieaktywnych z grup (sekcja 9).
 
 **NA PRODUKCJI (31.08)**: w „Optymalizacji tytułów" **tryb ręczny bez AI** (koszt 0) oraz **import par „ID oferty + tytuł" z pliku** z rozpoznawaniem nagłówków (sekcja 8).
 
@@ -787,6 +795,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | 27.08 | **Przebudowa Kopiowania ofert**: masowość, podstawianie ustawień konta docelowego, dobijanie aktywacji, pułap 30/przebieg | 4b | ❌ tworzenie oferty nietestowane |
 | 31.08 | **Optymalizacja tytułów**: tryb ręczny bez AI + import par „ID + tytuł" z pliku | 8 | ✅ tryb ręczny i import sprawdzone w przeglądarce |
 | 02.09 | **Naprawa Duplikatów**: potwierdzanie zakończenia realnym statusem + wykluczanie ofert nieaktywnych | 9 | ❌ ścieżka potwierdzania nietestowana na koncie |
+| 02.09 | **Przebudowa całego UI/UX „Atelier Noir"**: ciemny motyw domyślny, szyna 01–06, panele ze szkła, pieczątki statusów | 10 | ⚠️ częściowo — 6 zakładek, oba motywy, 3 szerokości i kontrast sprawdzone; **raporty Z DANYMI nieobejrzane** |
 
 **Testy logiki: 302** (`description-logic` 137 + `dedup-logic` 165). `tsc`, `lint`, `build` zielone.
 
@@ -814,10 +823,11 @@ tu tylko mapa, żeby nie czytać całego pliku.
 > „CO JEST GDZIE" wyżej). Wszystkie punkty poniżej dotyczą kodu, który JEST na produkcji;
 > to weryfikacja na żywych danych, nie pisanie nowego kodu.
 
-0. 🟡 **Zdecydować o przebudowie UI/UX** (sekcja 10) — obejrzeć, ewentualnie zacommitować
-   i wdrożyć. Sprawdzone lokalnie w obu motywach i na trzech szerokościach; **na żywych danych
-   nieobejrzane są trzy widoki**: wyniki analizy zdjęć, grupy duplikatów i podgląd opisów
-   (atrapa konta nie zwraca ofert, więc panele wyników widziano puste).
+0. 🔴 **Obejrzeć na produkcji trzy widoki Z DANYMI** — po wdrożeniu UI (sekcja 10) to jedyna
+   nieprzetestowana część warstwy wizualnej: wyniki analizy zdjęć (siatka kafli z werdyktami),
+   grupy duplikatów i podgląd opisów. Lokalna atrapa konta nie zwraca ofert, więc te panele
+   widziano wyłącznie puste. Reszta (6 zakładek, oba motywy, 375/736/1440 px, okna modalne,
+   kontrast, klawiatura) jest sprawdzona.
 1. 🔴 **Sprawdzić naprawę Duplikatów na żywym koncie** (sekcja 9, najświeższa zmiana).
    Wygasić kilka duplikatów i patrzeć na DWIE rzeczy:
    - czy w raporcie pojawia się status **„niepotwierdzone"** — jeśli tak, znaczy to, że

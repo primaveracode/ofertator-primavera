@@ -1,7 +1,7 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-09-02**.
+Ostatnia aktualizacja: **2026-09-02** (druga sesja tego dnia: pełna przebudowa UI/UX).
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
@@ -92,8 +92,17 @@ Refresh tokeny Allegro są JEDNORAZOWE (rotacja). Zapis całego store'a (read-mo
 ### ⚠️ WAŻNE ograniczenie Allegro (potwierdzone w dokumentacji)
 Allegro **NIE pozwala trwale usunąć wystawionej oferty przez API** — kasować można tylko szkice. `END` jest **ODWRACALNE**. Dlatego „Trwałe wyłączenie" = zero stanu + END.
 
-### 3. Redesign UI „perfumeria editorial"
-Tokeny w `app/globals.css`: porcelana + bakłażan + akcent **orchidea/śliwka** + sygnaturowy **szampan** (light i dark). Fonty (`app/layout.tsx`, next/font, `latin-ext`): **Fraunces** (nagłówki), **Manrope** (UI), **JetBrains Mono** (ID/dane). `tailwind.config.ts`: fontFamily, kolor `champagne`, cienie `soft/card/lift`. `Button` ma wariant `success`.
+### 3. Redesign UI — „ATELIER NOIR" (2026-09-02, ZASTĘPUJE „perfumeria editorial")
+
+> Poprzedni redesign („perfumeria editorial") żyje dalej w warstwie BARW — porcelana,
+> bakłażan, orchidea, szampan, Fraunces/Manrope/JetBrains Mono. Zmieniła się natomiast
+> **architektura wizualna**: dawny układ był kanonicznym szkieletem biblioteki komponentów
+> (wyśrodkowany `container max-w-6xl`, pionowy stos białych kart `rounded-xl p-6`, rząd
+> pastylkowych zakładek), co użytkownik nazwał „typową stroną". Szczegóły w sekcji 10.
+
+Fonty bez zmian (`app/layout.tsx`, next/font, `latin-ext`): **Fraunces** (nagłówki i cyfry
+porządkowe), **Manrope** (interfejs), **JetBrains Mono** (ID ofert i dane). `Button` ma
+warianty `success` **oraz** `foil`.
 
 ### 4. ✅ NAPRAWA „Kopiowanie ofert" (działa, potwierdzone na produkcji)
 **Objaw**: `Request contains invalid data. Contact the application author.` — HTTP **422**, `JsonMappingException`.
@@ -451,6 +460,111 @@ Istniejące 149 przechodzą bez zmian, bo ich helper `offer()` domyślnie ustawi
 > sprawdź, czy raport nie pokazuje „niepotwierdzone"** — jeśli pokazuje, to znaczy, że
 > wcześniej te oferty NIE były wygaszane, tylko meldowane jako wygaszone.
 
+### 10. ✅ PRZEBUDOWA CAŁEGO UI/UX — „Atelier Noir" (2026-09-02)
+
+**Zlecenie użytkownika:** „przearanżuj całe UI/UX tak, żeby było niesamowicie atrakcyjne
+wizualnie… żeby aplikacja nie wyglądała generycznie i nie miała wrażenia »typowej strony«.
+Wszystkie funkcje i wszystkie buttony mają zostać, możesz jedynie zmieniać warstwę wizualną."
+
+**Cztery decyzje kierunkowe (zapytane i potwierdzone PRZED pracą):**
+1. **Estetyka: „Atelier Noir", motyw CIEMNY domyślny** — głęboki bakłażan → tusz, panele
+   z matowego szkła, akcenty jak foliowy druk w szampanie. Motyw jasny („Editorial
+   Porcelain") jest pełnoprawną, równie dopracowaną wersją, nie odwróceniem kolorów.
+2. **Nawigacja: lewa pionowa szyna z numeracją 01–06** zamiast rzędu pastylek.
+3. **Gęstość: hybryda** — editorialowa oprawa (nagłówki, szyna, panele), zwarte dane
+   (tabele, siatki zdjęć, raporty).
+4. **Zasięg: pełna przebudowa układu także wewnątrz zakładek** — wyłącznie znaczniki i klasy.
+
+#### Dlaczego wyglądało generycznie (diagnoza, nie kwestia gustu)
+Nie chodziło o kolory — te były dobre. Chodziło o to, że układ był **kanonicznym szkieletem
+biblioteki komponentów**: wyśrodkowany `container max-w-6xl`, pionowy stos białych kart
+`rounded-xl p-6`, rząd pastylkowych zakładek na szarym tle, `CardTitle` = 18 px semibold.
+Dokładnie ten szkielet widać w każdej aplikacji zbudowanej na tym zestawie.
+
+#### Nowa architektura wizualna
+- **`app/globals.css`** — system tokenów przepisany od zera. Warstwy powierzchni
+  (`--background` → `--surface` → `--surface-2` → `--surface-3`), tony **`--*-ink`**,
+  faktura płótna (`--grain-opacity`, `--rules-alpha`, `--edge-light`, `--glass-tint`)
+  oraz narzędzia: `.mesh`, `.grain`, `.rules`, `.foil`, `.foil-line`, `.glass`,
+  `.edge-light`, `.inset-surface`, `.overline`, `.ordinal`, `.num`.
+  Globalny `:focus-visible` (pierścień w szampanie) i globalne wyłączenie ruchu przy
+  `prefers-reduced-motion`.
+- **`components/app-rail.tsx`** (NOWY) — szyna nawigacyjna. Jedna instancja obsługuje oba
+  układy: od `lg` stała kolumna 268 px, poniżej szuflada (`-translate-x-full` + kurtyna +
+  Escape). Pozycja aktywna = foliowy pasek na krawędzi + poświata + wygaszające się tło.
+  Konto Allegro (`account-bar.tsx`) przeniosło się do stopki szyny.
+- **`components/ui/section.tsx`** (NOWY) — wspólny zestaw layoutowy: `SectionHeader`,
+  `PanelHeader`, `StepMark`, `SubPanel`, `Stat`, `StatGrid`, `Overline`, `Ordinal`, `Rule`,
+  `StickyActionBar`. Dzięki niemu przebudowa 6 zakładek to kilka linii na zakładkę.
+- **13 primitywów `components/ui/*`** przepisanych. Największe dźwignie: `Card` (panel ze
+  szkła z nicią foliową u góry), `Badge` (**pieczątka**: przygaszone tło + pierścień + ton
+  `ink`, zamiast pełnej plamy koloru), `Button` (gradient + światło na górnej krawędzi +
+  **refleks folii** przy hover), `Table` (mikrokapitaliki w nagłówku, włosowe linie,
+  przyklejony nagłówek), `Dialog` (rozmyte płótno w tle, limit `max-h-[88vh]`).
+- **`app/layout.tsx`** — `defaultTheme="dark"`, `enableSystem={false}` (patrz komentarz
+  w pliku: przy włączonym `enableSystem` jasna preferencja systemu wygrywałaby z domyślną
+  i nowy użytkownik zobaczyłby wersję jasną).
+- **`app/login/page.tsx`** — rozkładówka: okładka pracowni ze spisem 01–06 + formularz.
+- Rytm hierarchii jest jeden w całej aplikacji: **cyfra porządkowa → nadlinia → tytuł →
+  nić foliowa**. To samo „03" stoi w szynie, w ścieżce u góry i nad tytułem sekcji.
+
+#### 🔴 Zasady, których NIE ŁAM przy kolejnych zmianach
+- **Nie nakładaj alfy na kolory małego tekstu.** Pierwsza wersja miała
+  `text-muted-foreground/45` na cyfrach w szynie → **1,93:1** na porcelanie. Hierarchię nosi
+  ROZMIAR i BARWA (szampan = aktywne, neutralny = nieaktywne), nie przygaszanie.
+- **Tony `--*-ink` służą WYŁĄCZNIE tekstowi na przygaszonym tle** tej samej rodziny
+  (pieczątki). `text-success` / `text-warning` są do wypełnień i na tle `/14` nie przechodzą
+  kontrastu — dlatego istnieją osobne tokeny.
+- **`Card` NIE MA `overflow-hidden`** — w „Analizie zaśmieconych ofert" pasek akcji usuwania
+  jest `sticky bottom-3`; przycięcie zawartości karty odcięłoby go od krawędzi okna.
+- **Koło zębate (Ustawienia) musi zostać w PRAWYM GÓRNYM ROGU** — teksty pomocy
+  w `title-optimizer.tsx` odsyłają wprost do „ikony koła zębatego w prawym górnym rogu".
+- **`Checkbox` świadomie NIE powiększa obszaru klikania pseudoelementem** — w siatce zdjęć
+  sąsiaduje z przyciskiem „Podmień to zdjęcie", a niewidzialna nakładka przechwytywałaby
+  kliknięcia sąsiada. Rysunek podniesiono 16 → 18 px.
+- ⚠️ **`offer-duplicates.tsx` ma WŁASNY komponent `Stat`** (sygnatura `accent`, wiele
+  wywołań). Import `Stat` z `ui/section` w tym pliku = kolizja nazw; komponent lokalny został
+  przestylowany na miejscu.
+- ⚠️ **Slot `actions={…}` to kontekst wyrażenia JS** — komentarz w formie `{/* … */}` jest
+  tam błędem składni (nadepnięte przy przenoszeniu selektora konta).
+- ⚠️ Zero emoji w warstwie UI (było 10: `💡` i `⚙️`) — ikony to wyłącznie `lucide-react`.
+- ⚠️ Heredoc w Bashu na tym środowisku **obcina komendy powyżej ~250 linii** (objaw:
+  „unexpected EOF while looking for matching"). Duże pliki pisz narzędziem Write, a chirurgiczne
+  podmiany skryptem `python`.
+
+#### Co zmieniło się w TREŚCI (a nie tylko w wyglądzie)
+Trzy rzeczy, bo stary tekst przestałby być prawdziwy: podpowiedź „górny pasek »Konto«"
+→ „szyna po lewej", `⚙️ Ustawienia` → „Ustawienia", oraz `metadata.description`.
+Selektor konta w czterech zakładkach **przeniósł się** z nagłówka karty do nagłówka sekcji
+(ten sam mechanizm `selectAccount`, to samo miejsce w kolejności Tab).
+
+#### Jak to sprawdzono
+Dev server, `.env.development.local` + atrapa konta w `.data/`, **Upstash PUSTE**, sandbox —
+zero kontaktu z produkcją; oba pliki po testach usunięte.
+
+| Sprawdzenie | Wynik |
+|---|---|
+| Kontrast — 12 par tekst/tło, motyw ciemny | **0 niezdanych** (mierzone w przeglądarce, z kompozycją alfy) |
+| Kontrast — te same pary, motyw jasny | **0 niezdanych** (przed naprawą: 4 niezdane, najgorsza 1,93:1) |
+| Motyw dla nowego użytkownika (pusty `localStorage`) | `dark`, tło `rgb(18,10,17)` |
+| Szuflada nawigacji na 736 px | zamknięta `x=-300` → otwarta `x=0`, `aria-expanded`, kurtyna; **Escape zamyka** |
+| 375 px | `scrollWidth == clientWidth`, **zero elementów wystających**, szyna schowana, hamburger obecny |
+| Kolejność Tab | zgodna z układem: 01–06 → konto → Ustawienia → motyw; pierścień skupienia rysowany |
+| Pominięcie nawigacji („Przejdź do treści") | dodane — szyna stoi w kolejności Tab przed treścią |
+| **Liczba przycisków per plik: git vs teraz** | **identyczna** (32/32, 26/26, 23/23, 15/15, 14/14, 11/11, 9/9, …); zakładki przeniosły się z `main-tabs.tsx` do `app-rail.tsx` |
+| Diff pod kątem logiki | **brak** zmian w `fetch(`, `method:`, `body:`, `JSON.stringify`, `dryRun` |
+| Render 6 zakładek + okno Ustawień + konsola | bez błędów (jedna regresja hydracji w `ThemeToggle` znaleziona i naprawiona) |
+
+`npx tsc --noEmit`, `npx next lint`, `npm run build`, **302 testy logiki** (137 + 165) — zielone.
+
+> ⏳ **NIE WDROŻONE.** Zmiany są w drzewie roboczym; wdrożenie wyłącznie za wyraźną zgodą
+> użytkownika (`vercel deploy --prod --yes`), potwierdzenie logami builda z chmury.
+> Czego NIE da się sprawdzić bez realnego konta: wygląd raportów **Z DANYMI** — wyniki analizy
+> zdjęć, grupy duplikatów, podgląd opisów. Atrapa zwraca `invalid_token` już na `GET` oferty,
+> więc panele wyników widziano puste. **Przy pierwszym wejściu na produkcję obejrzyj właśnie
+> te trzy widoki.**
+
+
 ---
 
 ## 🔍 Audyt całej aplikacji — 2026-08-12
@@ -625,11 +739,13 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
 
-| Warstwa | Stan na 2026-09-02 |
+| Warstwa | Stan na 2026-09-02 (po sesji UI/UX) |
 |---|---|
-| **Git (`main`)** | drzewo czyste. Ostatni commit z KODEM: `7305348` (02.09) — dokładnie ten jest na produkcji. Nowsze commity, jeśli są, dotyczą tylko dokumentacji |
+| **Drzewo robocze** | 🟡 **34 pliki zmienione + 2 nowe — przebudowa UI/UX „Atelier Noir" (sekcja 10). NIEZACOMMITOWANE.** `tsc`, `lint`, `build` i 302 testy zielone |
+| **Git (`main`)** | ostatni commit z KODEM: `7305348` (02.09) — dokładnie ten jest na produkcji. Przebudowy UI w commitach JESZCZE NIE MA |
 | **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_CQdcwAe1p8tNXGYpZCXQmQtu7UAN` z **02.09.2026 12:38**, `Ready`, alias potwierdzony |
-| **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem. |
+| **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z ostatnim commitem |
+| **Różnica prod ↔ drzewo robocze** | 🟡 **CAŁA warstwa wizualna.** Zero zmian w logice, trasach API i bramkach `dryRun` |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
 > `Compiled successfully`, w wypisie `Route (app)` obecne wszystkie cztery trasy
@@ -698,6 +814,10 @@ tu tylko mapa, żeby nie czytać całego pliku.
 > „CO JEST GDZIE" wyżej). Wszystkie punkty poniżej dotyczą kodu, który JEST na produkcji;
 > to weryfikacja na żywych danych, nie pisanie nowego kodu.
 
+0. 🟡 **Zdecydować o przebudowie UI/UX** (sekcja 10) — obejrzeć, ewentualnie zacommitować
+   i wdrożyć. Sprawdzone lokalnie w obu motywach i na trzech szerokościach; **na żywych danych
+   nieobejrzane są trzy widoki**: wyniki analizy zdjęć, grupy duplikatów i podgląd opisów
+   (atrapa konta nie zwraca ofert, więc panele wyników widziano puste).
 1. 🔴 **Sprawdzić naprawę Duplikatów na żywym koncie** (sekcja 9, najświeższa zmiana).
    Wygasić kilka duplikatów i patrzeć na DWIE rzeczy:
    - czy w raporcie pojawia się status **„niepotwierdzone"** — jeśli tak, znaczy to, że

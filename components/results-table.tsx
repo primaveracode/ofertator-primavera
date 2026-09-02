@@ -58,10 +58,10 @@ export function ResultsTable({
   const allSelected = rows.length > 0 && rows.every((r) => r.selected);
 
   return (
-    <div className="rounded-lg border">
+    <div className="overflow-hidden rounded-[12px] border border-hairline/60">
       <Table>
         <TableHeader>
-          <TableRow className="bg-muted/40 hover:bg-muted/40">
+          <TableRow className="hover:bg-transparent">
             <TableHead className="w-10">
               <Checkbox
                 checked={allSelected}
@@ -88,7 +88,7 @@ export function ResultsTable({
               </TableCell>
 
               <TableCell className="align-top pt-3.5">
-                <span className="font-mono text-xs text-muted-foreground">
+                <span className="font-mono text-xs text-champagne-ink">
                   {row.id || "—"}
                 </span>
               </TableCell>
@@ -101,7 +101,7 @@ export function ResultsTable({
                   >
                     {row.originalTitle}
                   </p>
-                  <span className="font-mono text-[11px] text-muted-foreground/70">
+                  <span className="font-mono text-[11px] text-muted-foreground">
                     {countChars(row.originalTitle)} zn.
                   </span>
                 </div>

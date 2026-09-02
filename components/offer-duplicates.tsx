@@ -19,6 +19,7 @@ import {
   Upload,
   X,
   XCircle,
+  Lightbulb,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
@@ -30,6 +31,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { PanelHeader, SectionHeader } from "@/components/ui/section";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -583,12 +585,17 @@ export function OfferDuplicates() {
   // --- Allegro niepodłączone -----------------------------------------------
   if (!allegro?.configured) {
     return (
-      <Card className="border-dashed">
-        <CardContent className="flex items-start gap-3 py-4 text-sm">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+      <Card className="border-dashed border-hairline/70 bg-surface/50">
+        <CardContent className="flex items-start gap-3.5 py-5 text-sm">
+          <span
+            aria-hidden
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+          >
+            <AlertCircle className="h-4 w-4 text-champagne-ink" />
+          </span>
           <p className="text-muted-foreground">
             Wykrywanie duplikatów wymaga połączenia z Allegro. Skonfiguruj
-            integrację i zaloguj konto (szczegóły w README / ⚙️ Ustawienia).
+            integrację i zaloguj konto (szczegóły w README / „Ustawienia").
           </p>
         </CardContent>
       </Card>
@@ -598,18 +605,20 @@ export function OfferDuplicates() {
   const hasScanned = offers.length > 0 || fetchErrors.length > 0;
 
   return (
-    <div className="space-y-6">
-      {/* ---------------- Wejście ---------------- */}
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-          <div className="space-y-1.5">
-            <CardTitle className="text-lg">Duplikaty ofert</CardTitle>
-            <CardDescription>
+    <div className="space-y-7">
+      <SectionHeader
+        ordinal="06"
+        overline="Kontrola EAN"
+        title="Duplikaty ofert"
+        description={
+          <>
               Znajduje oferty o tym samym numerze EAN, żeby dało się je porównać
               i ręcznie zakończyć te zbędne. Nic nie jest zaznaczane ani
               wygaszane automatycznie.
-            </CardDescription>
-          </div>
+          </>
+        }
+        actions={
+          /* Selektor konta — ten sam mechanizm co w szynie nawigacyjnej. */
           <div className="w-56 shrink-0">
             <Select
               value={activeId ?? undefined}
@@ -627,10 +636,17 @@ export function OfferDuplicates() {
               </SelectContent>
             </Select>
           </div>
+        }
+      />
+
+      {/* ---------------- Wejście ---------------- */}
+      <Card>
+        <CardHeader>
+          <PanelHeader step="1" title="Skan konta" />
         </CardHeader>
 
         <CardContent className="space-y-4">
-          <div className="rounded-lg border border-dashed bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+          <div className="rounded-lg border border-dashed border-hairline/70 bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
             <Info className="mr-1.5 inline h-3.5 w-3.5" />
             EAN-u nie ma na liście ofert Allegro, więc trzeba pobrać{" "}
             <strong className="text-foreground">każdą ofertę osobno</strong>. Skan
@@ -692,7 +708,11 @@ export function OfferDuplicates() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-muted-foreground">
-              💡 Wklej wprost kolumnę z Excela (Ctrl+V). Pliki: .csv, .xlsx, .xls, .txt
+              <Lightbulb
+                aria-hidden
+                className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-champagne-ink"
+              />
+              Wklej wprost kolumnę z Excela (Ctrl+V). Pliki: .csv, .xlsx, .xls, .txt
             </span>
             <span className="font-medium">
               {validIds.length} {plOffers(validIds.length)}
@@ -748,7 +768,7 @@ export function OfferDuplicates() {
           )}
 
           {settingsOpen && (
-            <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
+            <div className="space-y-4 inset-surface rounded-[12px] p-4">
               <p className="text-xs text-muted-foreground">
                 Zmiana ustawień przelicza raport od razu — bez ponownego
                 pobierania danych z Allegro.
@@ -938,7 +958,7 @@ export function OfferDuplicates() {
 
       {/* ---------------- Pasek sortowania ---------------- */}
       {report.groups.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 inset-surface rounded-[12px] px-3 py-2">
           <p className="text-sm">
             <strong>{report.groups.length}</strong> {plGroups(report.groups.length)}{" "}
             <span className="text-muted-foreground">
@@ -1075,7 +1095,7 @@ export function OfferDuplicates() {
               </div>
             ))}
             {!applyResult.dryRun && applyResult.ended > 0 && (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-3">
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-hairline/70 p-3">
                 <p className="flex-1 text-xs text-muted-foreground">
                   Zakończenie jest <strong>odwracalne</strong>. Jeśli coś poszło
                   nie tak, przywróć oferty jednym kliknięciem.
@@ -1372,13 +1392,13 @@ function Stat({
   accent?: boolean;
 }) {
   return (
-    <div className="rounded-lg border bg-card p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
+    <div className="inset-surface rounded-[12px] px-4 py-3">
+      <p className="overline text-muted-foreground">{label}</p>
       <p
         className={
           accent
-            ? "font-mono text-2xl font-semibold text-primary"
-            : "font-mono text-2xl font-semibold"
+            ? "ordinal mt-2 text-[1.7rem] font-semibold leading-none text-champagne-ink"
+            : "ordinal mt-2 text-[1.7rem] font-semibold leading-none text-foreground"
         }
       >
         {value}

@@ -1,18 +1,31 @@
 "use client";
 
 import * as React from "react";
-import { KeyRound, Loader2, Sparkles } from "lucide-react";
+import { KeyRound, Loader2 } from "lucide-react";
 
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Overline, Rule } from "@/components/ui/section";
+
+/**
+ * Brama hasła. Logika bez zmian: POST /api/login, obsługa parametru `next`
+ * z twardym warunkiem, że musi być ścieżką lokalną (`/…`, ale nie `//…`),
+ * komunikat błędu i blokada przycisku na czas żądania.
+ *
+ * Warstwa wizualna: rozkładówka jak w magazynie — z lewej okładka pracowni
+ * ze spisem sześciu narzędzi, z prawej sam formularz. Poniżej `lg` zostaje
+ * wyłącznie formularz, żeby na telefonie nie przewijać okładki do pola hasła.
+ */
+
+const TOOLS = [
+  "Optymalizacja tytułów",
+  "Kopiowanie ofert",
+  "Wyłączanie ofert",
+  "Analiza zaśmieconych ofert",
+  "Edycja opisów",
+  "Duplikaty ofert",
+];
 
 export default function LoginPage() {
   const [password, setPassword] = React.useState("");
@@ -48,48 +61,135 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader className="space-y-3 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Sparkles className="h-6 w-6" />
+    <div className="relative min-h-screen overflow-hidden bg-background">
+      <div
+        className="mesh pointer-events-none fixed inset-0"
+        aria-hidden
+      />
+      <div
+        className="grain pointer-events-none fixed inset-0 z-[1]"
+        aria-hidden
+      />
+
+      <div className="relative z-[2] grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
+        {/* ---------- Okładka pracowni ---------- */}
+        <section className="hidden flex-col justify-between border-r border-hairline/50 px-12 py-14 lg:flex xl:px-20">
+          <div className="flex items-center gap-3">
+            <span
+              aria-hidden
+              className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-gradient-to-br from-champagne via-primary to-primary/70 shadow-[inset_0_1px_0_hsl(0_0%_100%/0.35),0_8px_24px_-8px_hsl(var(--primary)/0.7)] ring-1 ring-inset ring-white/20"
+            >
+              <span className="ordinal text-base font-semibold leading-none text-primary-foreground">
+                OP
+              </span>
+            </span>
+            <Overline className="text-[10px]">Pracownia ofert</Overline>
           </div>
-          <div className="space-y-1">
-            <CardTitle className="text-xl">Ofertator Primavera</CardTitle>
-            <CardDescription>
-              Podaj hasło dostępu, aby przejść do aplikacji.
-            </CardDescription>
+
+          <div className="max-w-[26ch]">
+            <h1 className="font-display text-[3.4rem] font-semibold leading-[0.98] tracking-[-0.035em] xl:text-[4rem]">
+              Ofertator
+              <br />
+              <span className="foil">Primavera</span>
+            </h1>
+            <p className="mt-6 max-w-[42ch] text-sm leading-relaxed text-muted-foreground">
+              Sześć narzędzi do masowej pracy na ofertach Allegro — tytuły,
+              zdjęcia, opisy, publikacja i duplikaty. Jedno konto, jedno miejsce.
+            </p>
           </div>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="password">Hasło</Label>
-              <div className="relative">
-                <KeyRound className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => {
-                    setError(null);
-                    setPassword(e.target.value);
-                  }}
-                  placeholder="Wpisz hasło"
-                  autoFocus
-                  autoComplete="current-password"
-                  className="pl-9"
-                />
-              </div>
+
+          <div>
+            <Rule className="mb-5 opacity-40" />
+            <ul className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
+              {TOOLS.map((tool, i) => (
+                <li key={tool} className="flex items-baseline gap-2.5">
+                  <span className="ordinal shrink-0 text-[11px] font-semibold text-champagne-ink">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  <span className="text-[12.5px] text-muted-foreground">
+                    {tool}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        {/* ---------- Formularz ---------- */}
+        <section className="flex items-center justify-center px-5 py-14 sm:px-10">
+          <div className="w-full max-w-[22rem]">
+            <div className="mb-8 lg:hidden">
+              <span
+                aria-hidden
+                className="mb-5 flex h-12 w-12 items-center justify-center rounded-[15px] bg-gradient-to-br from-champagne via-primary to-primary/70 shadow-[inset_0_1px_0_hsl(0_0%_100%/0.35),0_8px_24px_-8px_hsl(var(--primary)/0.7)] ring-1 ring-inset ring-white/20"
+              >
+                <span className="ordinal text-lg font-semibold leading-none text-primary-foreground">
+                  OP
+                </span>
+              </span>
+              <h1 className="font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em]">
+                Ofertator <span className="foil">Primavera</span>
+              </h1>
             </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" className="w-full" disabled={loading || !password}>
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Zaloguj się
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+
+            <Overline className="mb-3">Dostęp</Overline>
+            <h2 className="font-display text-[1.6rem] font-semibold leading-tight tracking-[-0.025em]">
+              Hasło do pracowni
+            </h2>
+            <p className="mt-2.5 text-[13px] leading-relaxed text-muted-foreground">
+              Narzędzie wewnętrzne. Podaj wspólne hasło dostępu, aby przejść
+              dalej.
+            </p>
+
+            <form onSubmit={handleSubmit} className="mt-7 space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="password">Hasło</Label>
+                <div className="relative">
+                  <KeyRound
+                    aria-hidden
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <Input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => {
+                      setError(null);
+                      setPassword(e.target.value);
+                    }}
+                    placeholder="Wpisz hasło"
+                    autoFocus
+                    autoComplete="current-password"
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? "login-error" : undefined}
+                    className="h-11 pl-10"
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <p
+                  id="login-error"
+                  role="alert"
+                  className="rounded-[10px] border border-destructive/30 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-ink"
+                >
+                  {error}
+                </p>
+              )}
+
+              <Button
+                type="submit"
+                size="lg"
+                className="w-full"
+                disabled={loading || !password}
+              >
+                {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Zaloguj się
+              </Button>
+            </form>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

@@ -21,6 +21,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { PanelHeader, SectionHeader, Stat, StatGrid } from "@/components/ui/section";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
@@ -500,19 +501,48 @@ export function TitleOptimizer() {
   const errorCount = rows.filter((r) => r.status === "error").length;
 
   return (
-    <div className="space-y-6">
-      {/* 1. WEJŚCIE */}
+    <div className="space-y-7">
+      <SectionHeader
+        ordinal="01"
+        overline="Tytuły SEO"
+        title="Optymalizacja tytułów"
+        description={
+          <>
+            Dwa tory pracy nad tytułami ofert:{" "}
+            <strong className="font-semibold text-foreground">AI</strong> proponuje
+            nowe (płatne — jedno wywołanie na tytuł), albo poprawiasz je{" "}
+            <strong className="font-semibold text-foreground">ręcznie</strong>, bez
+            żadnego kosztu. Zapis idzie na aktywne konto Allegro.
+          </>
+        }
+      />
+
+      {/* KROK 1 — WEJŚCIE */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">1. Wklej oferty</CardTitle>
-          <CardDescription>
-            Każdy wiersz: <span className="font-mono">ID&nbsp;[TAB]&nbsp;tytuł</span>.
-            Możesz wkleić wiele wierszy naraz, również prosto z Excela/arkusza, albo
-            zaimportować plik z kolumnami <strong>ID oferty</strong> i{" "}
-            <strong>tytuł</strong>. Potem wybierz: <strong>AI</strong> proponuje nowe
-            tytuły (płatne), a <strong>edycja ręczna</strong> tylko wczytuje je do
-            tabeli, żebyś poprawił je sam (bez kosztu).
-          </CardDescription>
+          <PanelHeader
+            step="1"
+            title="Wklej oferty"
+            description={
+              <>
+                Każdy wiersz:{" "}
+                <span className="font-mono text-champagne-ink">
+                  ID&nbsp;[TAB]&nbsp;tytuł
+                </span>
+                . Możesz wkleić wiele wierszy naraz, również prosto z
+                Excela/arkusza, albo zaimportować plik z kolumnami{" "}
+                <strong className="font-semibold text-foreground">ID oferty</strong>{" "}
+                i <strong className="font-semibold text-foreground">tytuł</strong>.
+                Potem wybierz:{" "}
+                <strong className="font-semibold text-foreground">AI</strong>
+                {" "}proponuje nowe tytuły (płatne), a{" "}
+                <strong className="font-semibold text-foreground">
+                  edycja ręczna
+                </strong>{" "}
+                tylko wczytuje je do tabeli, żebyś poprawił je sam (bez kosztu).
+              </>
+            }
+          />
         </CardHeader>
         <CardContent className="space-y-4">
           <Textarea
@@ -598,19 +628,16 @@ export function TitleOptimizer() {
         </CardContent>
       </Card>
 
-      {/* 2. WYNIKI */}
+      {/* KROK 2 — WYNIKI */}
       {rows.length > 0 && (
         <Card>
           <CardHeader>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <CardTitle className="text-lg">2. Wyniki</CardTitle>
-                <CardDescription>
-                  {rows.length} ofert · {doneCount} gotowych
-                  {errorCount > 0 ? ` · ${errorCount} z błędem` : ""}
-                </CardDescription>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+            <PanelHeader
+              step="2"
+              title="Wyniki"
+              description="Tytuł nowy jest edytowalny w każdym wierszu — licznik znaków przelicza się na żywo."
+              actions={
+                <>
                 <Button variant="outline" size="sm" onClick={handleCopy}>
                   <ClipboardCopy className="mr-1.5 h-4 w-4" />
                   Kopiuj
@@ -634,10 +661,28 @@ export function TitleOptimizer() {
                     {savableRows.length > 0 ? ` (${savableRows.length})` : ""}
                   </Button>
                 )}
-              </div>
-            </div>
+                </>
+              }
+            />
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-4">
+            {/* Podsumowanie przebiegu — czytelne z jednego spojrzenia,
+                zanim użytkownik zejdzie do tabeli. */}
+            <StatGrid>
+              <Stat label="Ofert" value={rows.length} tone="foil" />
+              <Stat label="Gotowych" value={doneCount} tone="success" />
+              <Stat
+                label="Z błędem"
+                value={errorCount}
+                tone={errorCount > 0 ? "danger" : "default"}
+              />
+              <Stat
+                label="Do zapisu"
+                value={savableRows.length}
+                tone={savableRows.length > 0 ? "primary" : "default"}
+                hint="zaznaczone i gotowe"
+              />
+            </StatGrid>
             <ResultsTable
               rows={rows}
               connected={connected}
@@ -703,7 +748,7 @@ export function TitleOptimizer() {
           </DialogHeader>
 
           {savableRows.length > 0 && (
-            <div className="max-h-48 overflow-auto rounded-md border bg-muted/30 p-2 text-xs">
+            <div className="max-h-48 overflow-auto inset-surface rounded-[12px] p-2 text-xs">
               {savableRows.slice(0, 50).map((r) => (
                 <div
                   key={r.key}

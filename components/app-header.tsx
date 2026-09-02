@@ -1,29 +1,66 @@
-import { Sparkles } from "lucide-react";
+"use client";
+
+import { ChevronRight, Menu } from "lucide-react";
 
 import { HeaderActions } from "@/components/header-actions";
+import { Button } from "@/components/ui/button";
 
-export function AppHeader() {
+/**
+ * Górny pasek kolumny treści.
+ *
+ * Sygnatura marki przeniosła się do szyny, więc pasek robi tylko trzy rzeczy:
+ * otwiera nawigację na wąskich ekranach, mówi ścieżką, gdzie stoimy, i trzyma
+ * akcje globalne po prawej.
+ *
+ * ⚠️ Koło zębate (Ustawienia) MUSI zostać w prawym górnym rogu — teksty pomocy
+ * w zakładce „Optymalizacja tytułów" odsyłają wprost do „ikony koła zębatego
+ * w prawym górnym rogu". Przeniesienie go do szyny unieważniłoby te podpowiedzi.
+ */
+export function AppHeader({
+  ordinal,
+  label,
+  onOpenRail,
+  railOpen,
+}: {
+  ordinal: string;
+  label: string;
+  onOpenRail: () => void;
+  railOpen: boolean;
+}) {
   return (
-    <header className="sticky top-0 z-40 w-full bg-background/70 backdrop-blur-xl supports-[backdrop-filter]:bg-background/55">
-      <div className="container flex h-16 items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-champagne text-primary-foreground shadow-soft ring-1 ring-inset ring-white/15">
-            <Sparkles className="h-[18px] w-[18px]" />
-          </div>
-          <div className="leading-tight">
-            <p className="font-display text-lg font-semibold tracking-tight">
-              Ofertator{" "}
-              <span className="text-brand-gradient">Primavera</span>
-            </p>
-            <p className="text-[10.5px] font-medium uppercase tracking-[0.2em] text-muted-foreground">
-              Zarządzanie ofertami Allegro
-            </p>
-          </div>
+    <header className="sticky top-0 z-20 border-b border-hairline/50 bg-background/70 backdrop-blur-xl supports-[backdrop-filter]:bg-background/55">
+      <div className="flex h-14 items-center gap-2 px-4 sm:px-6 lg:px-10">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onOpenRail}
+          aria-label="Otwórz nawigację"
+          aria-expanded={railOpen}
+          className="-ml-1 shrink-0 lg:hidden"
+        >
+          <Menu />
+        </Button>
+
+        <nav aria-label="Ścieżka" className="flex min-w-0 items-center gap-2">
+          <span className="overline hidden text-[10px] text-muted-foreground sm:inline">
+            Pracownia
+          </span>
+          <ChevronRight
+            aria-hidden
+            className="hidden h-3 w-3 shrink-0 text-muted-foreground sm:inline"
+          />
+          <span className="ordinal shrink-0 text-[12px] font-semibold text-champagne-ink">
+            {ordinal}
+          </span>
+          <span className="truncate text-[13px] font-medium text-foreground">
+            {label}
+          </span>
+        </nav>
+
+        <div className="ml-auto">
+          <HeaderActions />
         </div>
-        <HeaderActions />
       </div>
-      {/* Sygnaturowa nić: szampan → orchidea → szampan */}
-      <div className="brand-thread h-px w-full" />
     </header>
   );
 }

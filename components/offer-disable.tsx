@@ -13,6 +13,7 @@ import {
   Search,
   Upload,
   XCircle,
+  Lightbulb,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
@@ -24,6 +25,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  PanelHeader,
+  SectionHeader,
+  Stat,
+  StatGrid,
+} from "@/components/ui/section";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -289,12 +296,17 @@ export function OfferDisable() {
   // --- Allegro niepodłączone ---
   if (!allegro?.configured) {
     return (
-      <Card className="border-dashed">
-        <CardContent className="flex items-start gap-3 py-4 text-sm">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+      <Card className="border-dashed border-hairline/70 bg-surface/50">
+        <CardContent className="flex items-start gap-3.5 py-5 text-sm">
+          <span
+            aria-hidden
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+          >
+            <AlertCircle className="h-4 w-4 text-champagne-ink" />
+          </span>
           <p className="text-muted-foreground">
             Wyłączanie ofert wymaga połączenia z Allegro. Skonfiguruj integrację
-            i zaloguj konto (szczegóły w README / ⚙️ Ustawienia).
+            i zaloguj konto (szczegóły w README / „Ustawienia").
           </p>
         </CardContent>
       </Card>
@@ -306,17 +318,19 @@ export function OfferDisable() {
   const isRestoreStock = confirmAction === "RESTORE_STOCK";
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-          <div className="space-y-1.5">
-            <CardTitle className="text-lg">Wyłączanie ofert</CardTitle>
-            <CardDescription>
+    <div className="space-y-7">
+      <SectionHeader
+        ordinal="03"
+        overline="Publikacja"
+        title="Wyłączanie ofert"
+        description={
+          <>
               Masowe kończenie i przywracanie publikacji ofert na wybranym
               koncie.
-            </CardDescription>
-          </div>
-          {/* Selektor konta (ten sam mechanizm co górny pasek) */}
+          </>
+        }
+        actions={
+          /* Selektor konta — ten sam mechanizm co w szynie nawigacyjnej. */
           <div className="w-56 shrink-0">
             <Select
               value={activeId ?? undefined}
@@ -334,6 +348,12 @@ export function OfferDisable() {
               </SelectContent>
             </Select>
           </div>
+        }
+      />
+
+      <Card>
+        <CardHeader>
+          <PanelHeader step="1" title="Zakres i akcje" />
         </CardHeader>
 
         <CardContent className="space-y-4">
@@ -383,7 +403,11 @@ export function OfferDisable() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-muted-foreground">
-              💡 Wklej wprost kolumnę z Excela (Ctrl+V) — rozpoznam ID mimo
+              <Lightbulb
+                aria-hidden
+                className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-champagne-ink"
+              />
+              Wklej wprost kolumnę z Excela (Ctrl+V) — rozpoznam ID mimo
               nagłówka, dodatkowych kolumn, spacji w liczbach i adresów ofert.
               Pliki: .csv, .xlsx, .xls, .txt
             </span>

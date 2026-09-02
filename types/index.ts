@@ -795,6 +795,11 @@ export interface DedupReport {
   withoutEan: number;
   /** Oferty z EAN-em, który nie przeszedł walidacji (długość / cyfra kontrolna). */
   withInvalidEan: number;
+  /**
+   * Oferty POMINIĘTE, bo nie są aktywne (zakończone, szkice).
+   * Wygaszona oferta nie jest duplikatem do wygaszenia.
+   */
+  notActive: number;
   /** Ile ofert siedzi w grupach ≥ 2. */
   duplicateOffers: number;
   /** Rozkład źródeł EAN-u — rozstrzyga, czy sklep jest już po migracji na parametr. */
@@ -849,6 +854,12 @@ export interface DedupEndResponse {
   dryRun: boolean;
   requested: number;
   ended: number;
+  /**
+   * Oferty, dla których polecenie END poszło, ale Allegro NIE potwierdziło
+   * zakończenia. To NIE sukces — wliczanie ich do `ended` sprawiało, że UI
+   * meldował wygaszenie ofert, które nadal były wystawione.
+   */
+  pending: number;
   skipped: number;
   failed: number;
   message?: string;

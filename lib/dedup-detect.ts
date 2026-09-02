@@ -608,6 +608,25 @@ function toStringOrUndefined(value: string | null | undefined): string | undefin
  *
  * Funkcja NIE typuje oferty do wygaszenia — to decyzja człowieka (D-7).
  */
+/**
+ * Statusy publikacji, w których oferta LICZY SIĘ jako żywy duplikat.
+ * `ACTIVATING` wchodzi tu celowo: oferta właśnie się publikuje, więc za chwilę
+ * będzie konkurować z pozostałymi.
+ */
+const LIVE_PUBLICATION_STATUSES = new Set(["ACTIVE", "ACTIVATING"]);
+
+/**
+ * Czy oferta jest na tyle „żywa", by być duplikatem.
+ *
+ * ⚠️ BRAK statusu = NIE wykluczamy. Wykluczanie przy braku danych ukryłoby
+ * realne duplikaty, a to gorszy błąd niż pokazanie jednej oferty za dużo.
+ */
+export function isLiveOffer(status: string | undefined | null): boolean {
+  const s = String(status ?? "").trim().toUpperCase();
+  if (!s) return true;
+  return LIVE_PUBLICATION_STATUSES.has(s);
+}
+
 export function buildDedupReport(
   offers: DedupOfferInput[],
   config: DedupConfig = DEFAULT_DEDUP_CONFIG,
@@ -630,8 +649,25 @@ export function buildDedupReport(
   let withValidEan = 0;
   let withoutEan = 0;
   let withInvalidEan = 0;
+  let notActive = 0;
 
   for (const offer of offers) {
+    // 🔴 Oferta NIEAKTYWNA nie jest duplikatem do wygaszenia — nie ma czego
+    // wygaszać. Wcześniej takie oferty nadal tworzyły grupy: skan z listy ID
+    // pobiera ofertę po numerze, a to zwraca ją w DOWOLNYM statusie, więc raz
+    // wygaszone duplikaty wracały do raportu i wyglądały jak „te same duplikaty
+    // znowu do usunięcia". Pomijamy je z uzasadnieniem — nigdy po cichu.
+    if (!isLiveOffer(offer.status)) {
+      notActive++;
+      skipped.push({
+        offerId: offer.id,
+        name: offer.name,
+        raw: toStringOrUndefined(offer.rawEan),
+        reason: `oferta nie jest aktywna (status: ${String(offer.status).toUpperCase()}) — pominięta`,
+      });
+      continue;
+    }
+
     const source: EanSource = offer.eanSource ?? "none";
     const normalized = normalizeEan(offer.rawEan);
 
@@ -790,6 +826,7 @@ export function buildDedupReport(
     withValidEan,
     withoutEan,
     withInvalidEan,
+    notActive,
     duplicateOffers,
     eanSources,
     skipped,

@@ -3,7 +3,7 @@
 Checklista odporna na `/clear`. **Kontynuuj od pierwszego niezakończonego punktu.**
 Statusy: `[x]` zrobione · `[~]` w toku · `[ ]` nietknięte · `[!]` zablokowane (czeka na decyzję)
 
-Ostatnia aktualizacja: **2026-08-24**
+Ostatnia aktualizacja: **2026-08-31**
 
 ---
 
@@ -133,6 +133,24 @@ przejścia przez dialog potwierdzenia; zestawy dodatkowo przez osobny checkbox.
 ---
 
 ## Dziennik sesji
+### 2026-08-31 (sesja 2 — naprawa po zgłoszeniu użytkownika)
+**Zgłoszenie:** „te duplikaty się nie usuwają — za każdym razem te same są do usunięcia".
+**Znalezione DWIE przyczyny** (pełny opis: `CLAUDE.md`, sekcja 9):
+1. `lib/dedup-apply.ts` meldował „Oferta zakończona (END)" na podstawie braku błędu
+   przypisanego do TEJ oferty. Ostrzeżenie o ofertach „w toku" przychodzi z PUSTYM
+   `offerId`, więc trafiało do błędów zbiorczych i każda oferta wychodziła jako sukces —
+   a klient usuwał ją z raportu. Naprawa: `verifyEnded` czyta prawdziwy
+   `publication.status` (z jednym ponowieniem po 2 s) i wprowadza status `pending`,
+   który NIE liczy się do zakończonych i nie znika z listy.
+2. `lib/dedup-detect.ts` grupował po EAN-ie bez patrzenia na status publikacji — para
+   ACTIVE+ENDED (a nawet ENDED+ENDED) dawała grupę DUPLIKAT. Skan całego konta to
+   maskował (filtr ACTIVE), ale skan z listy ID pobiera ofertę w dowolnym statusie.
+   Naprawa na decyzję użytkownika: nieaktywne oferty są WYKLUCZANE (`isLiveOffer`),
+   liczone w `notActive` i pokazywane w podsumowaniu — nigdy po cichu.
+**Testy:** 149 → **165** (16 nowych). `tsc`, `lint`, `build` zielone.
+**Nadal do zrobienia:** Faza 6 poniżej — pierwszy skan na żywym koncie. Naprawa nie została
+sprawdzona na realnym wygaszeniu (atrapa zwraca `invalid_token` już na GET oferty).
+
 ### 2026-08-12 (sesja 1)
 **Zrobione:** Fazy 1–5 w całości. Rekonesans + weryfikacja lokalizacji EAN-u w dokumentacji
 Allegro; czysta logika wykrywania (137 testów); warstwa pobierania z 4 źródłami EAN-u; ścieżka

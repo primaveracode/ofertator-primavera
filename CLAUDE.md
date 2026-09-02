@@ -1,7 +1,7 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-08-31**.
+Ostatnia aktualizacja: **2026-09-02**.
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
@@ -625,27 +625,31 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
 
-| Warstwa | Stan na 2026-08-31 |
+| Warstwa | Stan na 2026-09-02 |
 |---|---|
-| **Git (`main`)** | drzewo czyste. Ostatni commit z KODEM: `8dcbc20` (31.08) — dokładnie ten jest na produkcji. Nowsze commity, jeśli są, dotyczą tylko dokumentacji |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_DJeh6FJRJe3Qk75LTVZoAJbo88AZ` z **31.08.2026 15:10**, `Ready`, alias potwierdzony |
+| **Git (`main`)** | drzewo czyste. Ostatni commit z KODEM: `7305348` (02.09) — dokładnie ten jest na produkcji. Nowsze commity, jeśli są, dotyczą tylko dokumentacji |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_CQdcwAe1p8tNXGYpZCXQmQtu7UAN` z **02.09.2026 12:38**, `Ready`, alias potwierdzony |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem. |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
-> `Compiled successfully`, w wypisie `Route (app)` obecne `/api/optimize`,
-> `Build Completed in /vercel/output [37s]`.
+> `Compiled successfully`, w wypisie `Route (app)` obecne wszystkie cztery trasy
+> `/api/dedup/{allowlist,audit,end,offers}`, `Build Completed in /vercel/output [38s]`.
 > `GET /login` → **200**, `GET /` → **307** (bramka hasła działa).
 >
-> Poprzednie wdrożenia dla orientacji: `dpl_DxQsTWW5YAV1jCApS9Pzwzh5mPmG` (27.08, commit
-> `88e6ec3` — przebudowa Kopiowania ofert), `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` (24.08, commit
-> `36c6f2d` — prompt caching, limity tras zapisu, checkbox utraty frazy),
-> `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` (12.08, zakładka Duplikaty + sortowanie).
+> Poprzednie wdrożenia dla orientacji: `dpl_DJeh6FJRJe3Qk75LTVZoAJbo88AZ` (31.08, commit
+> `8dcbc20` — tryb ręczny tytułów + import z pliku), `dpl_DxQsTWW5YAV1jCApS9Pzwzh5mPmG`
+> (27.08, commit `88e6ec3` — przebudowa Kopiowania ofert),
+> `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` (24.08, commit `36c6f2d` — prompt caching, limity tras
+> zapisu, checkbox utraty frazy), `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` (12.08, zakładka
+> Duplikaty + sortowanie).
 >
 > Przy kolejnych wdrożeniach: `vercel deploy --prod --yes` — **tylko za wyraźną zgodą
 > użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
 
-**NA PRODUKCJI — najnowsze (31.08)**: w „Optymalizacji tytułów" **tryb ręczny bez AI** (koszt 0) oraz **import par „ID oferty + tytuł" z pliku** z rozpoznawaniem nagłówków (sekcja 8).
+**NA PRODUKCJI — najnowsze (02.09)**: naprawa **Duplikatów ofert** — wygaszanie potwierdzane realnym `publication.status` (status „niepotwierdzone" zamiast fałszywego sukcesu) oraz wykluczanie ofert nieaktywnych z grup (sekcja 9).
+
+**NA PRODUKCJI (31.08)**: w „Optymalizacji tytułów" **tryb ręczny bez AI** (koszt 0) oraz **import par „ID oferty + tytuł" z pliku** z rozpoznawaniem nagłówków (sekcja 8).
 
 **NA PRODUKCJI (27.08)**: przebudowane **Kopiowanie ofert** — masowość, podstawianie ustawień konta docelowego (nowa trasa `/api/allegro/copy-settings`), dobijanie aktywacji, tryb próbny domyślny, pułap 30 ofert na przebieg (sekcja 4b).
 

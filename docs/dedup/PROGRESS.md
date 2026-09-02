@@ -3,7 +3,7 @@
 Checklista odporna na `/clear`. **Kontynuuj od pierwszego niezakończonego punktu.**
 Statusy: `[x]` zrobione · `[~]` w toku · `[ ]` nietknięte · `[!]` zablokowane (czeka na decyzję)
 
-Ostatnia aktualizacja: **2026-08-31**
+Ostatnia aktualizacja: **2026-09-02**
 
 ---
 
@@ -133,7 +133,7 @@ przejścia przez dialog potwierdzenia; zestawy dodatkowo przez osobny checkbox.
 ---
 
 ## Dziennik sesji
-### 2026-08-31 (sesja 2 — naprawa po zgłoszeniu użytkownika)
+### 2026-09-02 (sesja 2 — naprawa po zgłoszeniu użytkownika)
 **Zgłoszenie:** „te duplikaty się nie usuwają — za każdym razem te same są do usunięcia".
 **Znalezione DWIE przyczyny** (pełny opis: `CLAUDE.md`, sekcja 9):
 1. `lib/dedup-apply.ts` meldował „Oferta zakończona (END)" na podstawie braku błędu

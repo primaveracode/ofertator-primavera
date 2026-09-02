@@ -379,7 +379,7 @@ nazw, odmowa bez nagłówka, odrzucenie sygnatury, zapis wykładniczy, wiersze n
 duplikaty, ID z pełnego adresu oferty, separator tysięcy, normalizacja białych znaków.
 `lib/parse-offer-titles.ts` dopisany do `tests/tsconfig.json`.
 
-### 9. ✅ NAPRAWA „Duplikatów": wygaszanie meldowało sukces bez potwierdzenia (2026-08-31)
+### 9. ✅ NAPRAWA „Duplikatów": wygaszanie meldowało sukces bez potwierdzenia (2026-09-02)
 
 **Zgłoszenie użytkownika:** „mam wrażenie, że te duplikaty się nie usuwają — za każdym razem
 te same są do usunięcia". Przegląd sekcji znalazł **dwie niezależne przyczyny**, obie dające
@@ -657,43 +657,83 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 **NA PRODUKCJI (starsze, potwierdzone)**: fix tokenów, „Wyłączanie ofert", redesign, „Trwałe wyłączenie", naprawa Kopiowania, „Analiza zaśmieconych ofert" (definicja v2 + selektor modelu + diagnostyka `BLAD`), **zarządzanie zdjęciami** (darmowe wczytanie galerii, podmiana plikiem — galeria i opis, widok zdjęć katalogowych), **„Edycja opisów"** z edytorem wizualnym, **wklejanie ID z Excela** oraz **„Duplikaty ofert"**.
 
+### 📌 CO ZROBIONO W SESJACH 24.08 – 02.09 (skrót dla nowej sesji)
+
+Wszystko poniżej **JEST NA PRODUKCJI** i zrównane z gitem. Szczegóły w podanych sekcjach —
+tu tylko mapa, żeby nie czytać całego pliku.
+
+| Data | Co | Sekcja | Dowód z realnych danych? |
+|---|---|---|---|
+| 24.08 | Prompt caching analizy zdjęć + telemetria zużycia tokenów | „Naprawione 2026-08-24" p. 1 | ❌ oszczędność policzona, nie zmierzona |
+| 24.08 | `/api/allegro/save`: limit 25/żądanie + budżet czasu; klient paczkuje po 10 i dopasowuje wyniki po ID | „Naprawione 2026-08-24" p. 2 | ✅ bramki sprawdzone lokalnie |
+| 24.08 | `/api/allegro/publication`: **tryb próbny DOMYŚLNY** + pułap 2000 + walidacja ID | „Naprawione 2026-08-24" p. 3 | ✅ sprawdzone lokalnie (klik „Zakończ oferty" wysyła `dryRun: false`) |
+| 24.08 | Checkbox „zapisz mimo utraty chronionej frazy" (rozdzielone bramki miękka/twarde) | 7 | ❌ nie widziany na realnej ofercie |
+| 27.08 | **Przebudowa Kopiowania ofert**: masowość, podstawianie ustawień konta docelowego, dobijanie aktywacji, pułap 30/przebieg | 4b | ❌ tworzenie oferty nietestowane |
+| 31.08 | **Optymalizacja tytułów**: tryb ręczny bez AI + import par „ID + tytuł" z pliku | 8 | ✅ tryb ręczny i import sprawdzone w przeglądarce |
+| 02.09 | **Naprawa Duplikatów**: potwierdzanie zakończenia realnym statusem + wykluczanie ofert nieaktywnych | 9 | ❌ ścieżka potwierdzania nietestowana na koncie |
+
+**Testy logiki: 302** (`description-logic` 137 + `dedup-logic` 165). `tsc`, `lint`, `build` zielone.
+
+---
+
 **Co jest potwierdzone NA REALNYCH danych, a co nie:**
 | Funkcja | Stan |
 |---|---|
 | Podmiana zdjęcia w galerii (plik z dysku) | ✅ **działa** — potwierdzone przez użytkownika na prawdziwej ofercie |
 | Wczytanie galerii bez analizy (koszt 0) | ✅ używane |
 | Wklejanie kolumny z Excela | ✅ sprawdzone na realnym bloku w przeglądarce |
-| „Edycja opisów" — PODGLĄD | ✅ przeliczony na realnej ofercie (`1818481194`), diff i podgląd „jak na Allegro" poprawne |
-| „Edycja opisów" — ZAPIS do Allegro | ⏳ **jeszcze NIE wykonany** — zablokowała go ochrona wariantów (patrz fałszywy alarm „kremowy" w sekcji 7) |
-| Podmiana zdjęcia **w opisie** | ⏳ wdrożona, walidacje sprawdzone, ale realny upload+PATCH jeszcze nie przeszedł |
-| Usuwanie zdjęć poza dry-runem, „Opublikuj od razu" w Kopiowaniu | ⏳ nietestowane na produkcji |
+| Optymalizacja tytułów — AI | ✅ używane |
+| Optymalizacja tytułów — **tryb ręczny i import z pliku** | ✅ sprawdzone w przeglądarce (zero wywołań `/api/optimize`, import CSV z nagłówkiem) |
+| „Edycja opisów" — PODGLĄD | ✅ przeliczony na realnej ofercie (`1818481194`) |
+| „Edycja opisów" — ZAPIS do Allegro | ⏳ **jeszcze NIE wykonany** — blokowała go ochrona wariantów (fałszywy alarm „kremowy", sekcja 7) |
+| Checkbox „zapisz mimo utraty frazy" | ⏳ wdrożony, nie widziany na realnej ofercie |
+| Podmiana zdjęcia **w opisie** | ⏳ wdrożona, walidacje sprawdzone, realny upload+PATCH jeszcze nie przeszedł |
+| **Kopiowanie ofert (wersja z 27.08)** | ⏳ bramki i UI sprawdzone na atrapach; **utworzenie oferty, podstawienie cennika i aktywacja — NIE** |
+| **Duplikaty — wygaszanie (wersja z 02.09)** | ⏳ logika w 165 testach; **realne wygaszenie i ścieżka `verifyEnded` — NIE** |
+| Usuwanie zdjęć poza dry-runem | ⏳ nietestowane na produkcji |
+| Prompt caching — oszczędność | ⏳ policzona, nie zmierzona (brak klucza API lokalnie) |
 
 **Kolejność zadań ustalona z użytkownikiem:**
-> ✅ Wdrożenie z 24.08 **zrobione i potwierdzone** — produkcja jest zrównana z gitem
-> (tabela „CO JEST GDZIE" wyżej). Wszystkie punkty poniżej dotyczą kodu, który JEST na produkcji.
+> ✅ Wdrożenie z 02.09 **zrobione i potwierdzone** — produkcja zrównana z gitem (tabela
+> „CO JEST GDZIE" wyżej). Wszystkie punkty poniżej dotyczą kodu, który JEST na produkcji;
+> to weryfikacja na żywych danych, nie pisanie nowego kodu.
 
-1. 🔵 **Pierwszy skan Duplikatów na żywym koncie** — Faza 6 w `docs/dedup/PROGRESS.md`. Zacząć od kilkunastu ofert, sprawdzić rozkład „Źródło EAN-u", potem kalibracja progów.
-2. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — na ofercie `1818481194`. Od 24.08 są dwie drogi:
-   odznaczyć „Zamroź nazwy kolorów" ALBO zaznaczyć nowy checkbox **„Zapisz mimo utraty
-   chronionej frazy"** przy tej jednej ofercie (ochrona pozostałych zostaje). Tryb próbny → zapis.
-   To domknie ostatnią nieprzetestowaną ścieżkę zapisu i **jednocześnie pierwszy raz pokaże
-   nowy checkbox na realnych danych**.
-3. 🟠 **Potwierdzić oszczędność prompt cachingu** na realnym przebiegu analizy zdjęć: w logach
-   produkcyjnych (`vercel logs`) szukać linii `[image-analysis] zużycie tokenów` i sprawdzić,
-   czy `cacheReadTokens` rośnie wraz z liczbą zdjęć. Mechanizm jest na produkcji, ale bez klucza
-   API nie dało się go uruchomić lokalnie — **oszczędność jest policzona, nie zmierzona**.
-4. 🟠 **Pozostałe ustalenia audytu** — zostało **7** punktów w sekcji „Audyt 2026-08-12" niżej
-   (było 9; `/api/allegro/save` i `/api/allegro/publication` zrobione 24.08).
-5. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej) — selektor już jest. ⚠️ Sprawdź przy
-   tym w logu, czy prompt nie zszedł pod progiem cache'owania tego modelu.
-6. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
-7. 🔵 **Pierwszy realny przebieg NOWEGO kopiowania** (przebudowa z 27.08 — sekcja 4b). Dwa
-   prawdziwe konta, „Sprawdź bez kopiowania" na JEDNEJ ofercie, przeczytać sekcję „Ustawienia
-   podstawione na koncie docelowym" i listę przyczyn szkicu, dopiero potem realne kopiowanie
-   i weryfikacja, czy oferta wyszła AKTYWNA. Bez realnych kont tej ścieżki nie da się sprawdzić
-   (atrapa zwraca `invalid_token` już na GET oferty).
-8. ⚪ Przelogować konto **28945267 (TagoMago)**.
-9. ⚪ Zdjęcie z **karty produktu** (np. stara fotka Maybelline widoczna obok naszej): nie da się zmienić przez API oferty. Do sprawdzenia, czy Allegro ma na to endpoint (propozycja zmiany danych produktu) — na razie robota w panelu Allegro.
+1. 🔴 **Sprawdzić naprawę Duplikatów na żywym koncie** (sekcja 9, najświeższa zmiana).
+   Wygasić kilka duplikatów i patrzeć na DWIE rzeczy:
+   - czy w raporcie pojawia się status **„niepotwierdzone"** — jeśli tak, znaczy to, że
+     wcześniej te oferty NIE były wygaszane, tylko meldowane jako wygaszone;
+   - czy pod podsumowaniem skanu jest zdanie o **pominiętych ofertach nieaktywnych** —
+     to one wracały wcześniej jako „te same duplikaty".
+   Potem ponowny skan: wygaszone oferty NIE powinny już wrócić.
+2. 🔵 **Pierwszy skan Duplikatów na szerszą skalę + kalibracja** — Faza 6 w
+   `docs/dedup/PROGRESS.md`. Sprawdzić rozkład „Źródło EAN-u", potem progi podobieństwa tytułów
+   i słownik zestawów na realnych nazwach z perfumerii.
+3. 🔵 **Pierwszy realny przebieg NOWEGO kopiowania** (sekcja 4b). Dwa prawdziwe konta,
+   „Sprawdź bez kopiowania" na JEDNEJ ofercie, przeczytać sekcję „Ustawienia podstawione na
+   koncie docelowym" i listę przyczyn szkicu, dopiero potem realne kopiowanie i weryfikacja,
+   czy oferta wyszła AKTYWNA. Gdy cennik dostawy wyjdzie „nie ustalono" — wskazać go wprost
+   w „Ustawieniach konta docelowego"; to jest właśnie obejście różnych nazw.
+4. 🔵 **DOKOŃCZYĆ pierwszy zapis opisu** — oferta `1818481194`. Dwie drogi: odznaczyć
+   „Zamroź nazwy kolorów" ALBO zaznaczyć checkbox **„Zapisz mimo utraty chronionej frazy"**
+   przy tej jednej ofercie. Tryb próbny → zapis. Domyka ostatnią nieprzetestowaną ścieżkę
+   zapisu i pierwszy raz pokazuje ten checkbox na realnych danych.
+5. 🟠 **Potwierdzić oszczędność prompt cachingu** — w `vercel logs` szukać linii
+   `[image-analysis] zużycie tokenów` i sprawdzić, czy `cacheReadTokens` rośnie wraz z liczbą
+   zdjęć. Mechanizm jest na produkcji, ale oszczędność jest policzona, nie zmierzona.
+6. 🟠 **Pozostałe ustalenia audytu** — **7** punktów w sekcji „Audyt 2026-08-12".
+   Najcięższe: brak ograniczenia prób logowania + ciasteczko = SHA-256(hasło) bez soli.
+7. 🟡 **Test Haiku 4.5** na realnych zdjęciach (3× taniej). ⚠️ Sprawdzić w logu, czy prompt
+   nie zszedł pod progiem cache'owania tego modelu.
+8. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy
+   wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
+9. ⚪ Przelogować konto **28945267 (TagoMago)** — martwy token w Redisie.
+10. ⚪ Zdjęcie z **karty produktu**: nie da się zmienić przez API oferty. Do sprawdzenia, czy
+    Allegro ma endpoint propozycji zmiany danych produktu — na razie robota w panelu Allegro.
+
+> 🔴 **Znane, świadomie NIE tknięte:** `uploadImageByToken` wysyła zdjęcia na
+> `api.allegro.pl/sale/images`, a nie na dedykowaną domenę `upload.allegro.pl`. Działa na
+> produkcji, więc nie ruszane — ale kopiowanie masowe zwielokrotnia liczbę uploadów, więc
+> jeśli zdjęcia zaczną ginąć przy kopiowaniu, **to jest pierwsze miejsce do sprawdzenia**.
 
 **Preferencje użytkownika (potwierdzone w rozmowie):**
 - **„Wolę testować na żywym organizmie"** — akceptuje wdrażanie na produkcję zamiast długiego testowania lokalnie. Zgoda na wdrożenie jest jednak **za każdym razem osobna**, nie stała.

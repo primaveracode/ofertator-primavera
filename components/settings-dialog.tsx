@@ -105,7 +105,7 @@ export function SettingsDialog() {
         <section className="space-y-3">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-muted-foreground" />
-            <h3 className="text-sm font-semibold">Klucz Anthropic API</h3>
+            <h3 className="overline text-champagne-ink">Klucz Anthropic API</h3>
           </div>
 
           <div className="text-xs">
@@ -211,7 +211,7 @@ export function SettingsDialog() {
         {/* --- Konta Allegro --- */}
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Konta Allegro</h3>
+            <h3 className="overline text-champagne-ink">Konta Allegro</h3>
             {allegro && (
               <Badge
                 variant={allegro.env === "production" ? "default" : "secondary"}
@@ -226,7 +226,7 @@ export function SettingsDialog() {
           ) : !allegro.configured ? (
             <p className="text-xs text-muted-foreground">
               Integracja nieaktywna. Uzupełnij dane aplikacji Allegro w pliku
-              <code className="mx-1 rounded bg-muted px-1 py-0.5">.env.local</code>
+              <code className="mx-1 rounded-[5px] border border-hairline/60 bg-surface-2 px-1.5 py-0.5 text-champagne-ink">.env.local</code>
               (szczegóły w README).
             </p>
           ) : (

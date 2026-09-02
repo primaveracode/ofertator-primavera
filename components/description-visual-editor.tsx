@@ -263,10 +263,10 @@ function RichText({
       onMouseDown={(e) => e.preventDefault()} // nie zabieraj zaznaczenia z pola
       onClick={onClick}
       className={cn(
-        "flex h-7 w-7 items-center justify-center rounded transition-colors",
+        "flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors duration-150",
         active
-          ? "bg-primary/15 text-primary ring-1 ring-primary/30"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+          ? "bg-champagne/16 text-champagne-ink ring-1 ring-inset ring-champagne/40"
+          : "text-muted-foreground hover:bg-surface-3 hover:text-foreground",
       )}
     >
       {icon}
@@ -274,7 +274,7 @@ function RichText({
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-md border bg-card">
+    <div className="flex h-full flex-col overflow-hidden rounded-[10px] border border-hairline/60 bg-surface-2/60">
       <div className="relative flex-1">
         <div
           ref={ref}
@@ -308,11 +308,11 @@ function RichText({
       </div>
 
       {/* Pasek formatowania — jak na Allegro: pod treścią sekcji. */}
-      <div className="flex flex-wrap items-center gap-1 border-t bg-muted/40 px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-1 border-t border-hairline/50 bg-surface-2/70 px-2 py-2">
         {toolButton("Cofnij", <Undo2 className="h-4 w-4" />, () => exec("undo"))}
         {toolButton("Ponów", <Redo2 className="h-4 w-4" />, () => exec("redo"))}
 
-        <span className="mx-1 h-5 w-px bg-border" />
+        <span aria-hidden className="mx-1 h-5 w-px bg-hairline/70" />
 
         <div className="relative">
           <button
@@ -333,7 +333,7 @@ function RichText({
             <ChevronDown className="h-3.5 w-3.5" />
           </button>
           {styleOpen && (
-            <div className="absolute bottom-full left-0 z-30 mb-1 w-44 overflow-hidden rounded-md border bg-card shadow-lift">
+            <div className="absolute bottom-full left-0 z-30 mb-1 w-44 overflow-hidden rounded-[10px] border border-hairline/70 bg-popover shadow-panel">
               {BLOCK_STYLES.map((s) => (
                 <button
                   key={s.value}
@@ -356,7 +356,7 @@ function RichText({
           )}
         </div>
 
-        <span className="mx-1 h-5 w-px bg-border" />
+        <span aria-hidden className="mx-1 h-5 w-px bg-hairline/70" />
 
         {toolButton(
           "Pogrubienie",
@@ -384,7 +384,7 @@ function RichText({
 /** Miejsce na zdjęcie oferty — pokazuje, KTÓRE zdjęcie tu wejdzie. */
 function ImageSlot({ number, url }: { number: number; url?: string }) {
   return (
-    <div className="flex min-h-[132px] flex-col items-center justify-center gap-1.5 rounded-md border-2 border-dashed bg-muted/30 p-3 text-center">
+    <div className="flex min-h-[132px] flex-col items-center justify-center gap-1.5 rounded-[10px] border-2 border-dashed border-champagne/30 bg-champagne/[0.06] p-3 text-center">
       {url ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -473,7 +473,7 @@ export function DescriptionVisualEditor({
   return (
     <div className="space-y-3">
       {sections.length === 0 && (
-        <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
+        <p className="rounded-md border border-dashed border-hairline/70 p-6 text-center text-sm text-muted-foreground">
           Szablon jest pusty. Dodaj pierwszą sekcję.
         </p>
       )}
@@ -483,9 +483,9 @@ export function DescriptionVisualEditor({
         let textCursor = 0;
 
         return (
-          <div key={section.key} className="overflow-hidden rounded-lg border bg-background">
+          <div key={section.key} className="overflow-hidden rounded-[12px] border border-hairline/60 bg-surface/70 shadow-soft">
             {/* Belka sekcji: wybór układu + akcje — układ jak na Allegro */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-2 py-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline/50 bg-surface-2/70 px-2 py-2">
               <div className="flex items-center gap-0.5">
                 {LAYOUT_ORDER.map((layout) => (
                   <button
@@ -496,7 +496,7 @@ export function DescriptionVisualEditor({
                     aria-pressed={section.layout === layout}
                     onClick={() => setLayout(si, layout)}
                     className={cn(
-                      "flex h-7 w-9 items-center justify-center rounded transition-colors",
+                      "flex h-8 w-9 cursor-pointer items-center justify-center rounded-[7px] transition-colors duration-150",
                       section.layout === layout
                         ? "bg-primary/15 text-primary"
                         : "text-muted-foreground hover:bg-accent hover:text-foreground",

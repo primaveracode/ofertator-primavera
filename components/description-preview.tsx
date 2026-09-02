@@ -38,14 +38,19 @@ export function DescriptionPreview({
 }) {
   if (!description || description.sections.length === 0) {
     return (
-      <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
+      <p className="rounded-[10px] border border-dashed border-hairline/70 p-5 text-center text-xs text-muted-foreground">
         {emptyLabel}
       </p>
     );
   }
 
   return (
-    <div className={cn("space-y-3 rounded-md border bg-card p-3", className)}>
+    <div
+      className={cn(
+        "space-y-3 rounded-[12px] border border-hairline/60 bg-surface-2/50 p-4",
+        className,
+      )}
+    >
       {description.sections.map((section, si) => (
         <div
           key={si}
@@ -61,7 +66,7 @@ export function DescriptionPreview({
                 key={ii}
                 src={item.url}
                 alt=""
-                className="max-h-48 w-full rounded border object-contain"
+                className="max-h-48 w-full rounded-[8px] border border-hairline/50 object-contain"
                 loading="lazy"
               />
             ) : (

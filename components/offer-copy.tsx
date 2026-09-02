@@ -14,6 +14,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   X,
+  Lightbulb,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
@@ -25,6 +26,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { PanelHeader, SectionHeader } from "@/components/ui/section";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -447,12 +449,17 @@ export function OfferCopy() {
   // --- Allegro niepodłączone ---
   if (!allegro?.configured) {
     return (
-      <Card className="border-dashed">
-        <CardContent className="flex items-start gap-3 py-4 text-sm">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+      <Card className="border-dashed border-hairline/70 bg-surface/50">
+        <CardContent className="flex items-start gap-3.5 py-5 text-sm">
+          <span
+            aria-hidden
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+          >
+            <AlertCircle className="h-4 w-4 text-champagne-ink" />
+          </span>
           <p className="text-muted-foreground">
             Kopiowanie ofert wymaga połączenia z Allegro. Skonfiguruj integrację
-            i zaloguj konta (szczegóły w README / ⚙️ Ustawienia).
+            i zaloguj konta (szczegóły w README / „Ustawienia").
           </p>
         </CardContent>
       </Card>
@@ -472,22 +479,30 @@ export function OfferCopy() {
     fields.delivery && resolved.shippingRates && !resolved.shippingRates.id;
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Kopiowanie ofert</CardTitle>
-          <CardDescription>
+    <div className="space-y-7">
+      <SectionHeader
+        ordinal="02"
+        overline="Migracja"
+        title="Kopiowanie ofert"
+        description={
+          <>
             Kopiuj oferty z jednego konta Allegro na inne — pojedynczo lub
             masowo. Obrazy są przeładowywane na konto docelowe. Cennik dostawy,
             zwroty, gwarancję i rękojmię podstawiamy z konta docelowego: wskaż
             je wprost, jeśli konta nazywają je inaczej.
-          </CardDescription>
+          </>
+        }
+      />
+
+      <Card>
+        <CardHeader>
+          <PanelHeader step="1" title="Oferty i konto docelowe" />
         </CardHeader>
         <CardContent className="space-y-5">
           {accounts.length < 2 && (
-            <p className="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+            <p className="rounded-md border border-dashed border-hairline/70 px-3 py-2 text-sm text-muted-foreground">
               Aby kopiować między kontami, zaloguj co najmniej 2 konta Allegro
-              (górny pasek „Konto" → „Zaloguj kolejne konto").
+              (szyna po lewej: „Konto Allegro" → „Zaloguj kolejne konto").
             </p>
           )}
 
@@ -579,7 +594,11 @@ export function OfferCopy() {
               className="font-mono text-sm"
             />
             <p className="text-xs text-muted-foreground">
-              💡 Wklej wprost kolumnę z Excela (Ctrl+V) — rozpoznam ID mimo
+              <Lightbulb
+                aria-hidden
+                className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-champagne-ink"
+              />
+              Wklej wprost kolumnę z Excela (Ctrl+V) — rozpoznam ID mimo
               nagłówka, dodatkowych kolumn, spacji w liczbach i adresów ofert.
               Pliki: .csv, .xlsx, .xls, .txt
             </p>
@@ -802,7 +821,7 @@ export function OfferCopy() {
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
             {/* Co podstawiono */}
-            <div className="rounded-md border bg-muted/30 p-3">
+            <div className="inset-surface rounded-[12px] p-3">
               <p className="mb-1.5 font-medium">
                 Ustawienia podstawione na koncie docelowym:
               </p>

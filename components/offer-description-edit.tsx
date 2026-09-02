@@ -22,6 +22,7 @@ import {
   Upload,
   Wrench,
   XCircle,
+  Lightbulb,
 } from "lucide-react";
 
 import {
@@ -37,6 +38,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  PanelHeader,
+  SectionHeader,
+  Stat,
+  StatGrid,
+} from "@/components/ui/section";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -760,12 +767,17 @@ export function OfferDescriptionEdit() {
   // --- Allegro nieskonfigurowane ---
   if (!allegro?.configured) {
     return (
-      <Card className="border-dashed">
-        <CardContent className="flex items-start gap-3 py-4 text-sm">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+      <Card className="border-dashed border-hairline/70 bg-surface/50">
+        <CardContent className="flex items-start gap-3.5 py-5 text-sm">
+          <span
+            aria-hidden
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+          >
+            <AlertCircle className="h-4 w-4 text-champagne-ink" />
+          </span>
           <p className="text-muted-foreground">
             Masowa edycja opisów wymaga połączenia z Allegro. Skonfiguruj
-            integrację i zaloguj konto (szczegóły w README / ⚙️ Ustawienia).
+            integrację i zaloguj konto (szczegóły w README / „Ustawienia").
           </p>
         </CardContent>
       </Card>
@@ -773,17 +785,20 @@ export function OfferDescriptionEdit() {
   }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-          <div className="space-y-1.5">
-            <CardTitle className="text-lg">Masowa edycja opisów</CardTitle>
-            <CardDescription>
+    <div className="space-y-7">
+      <SectionHeader
+        ordinal="05"
+        overline="Opisy ofert"
+        title="Masowa edycja opisów"
+        description={
+          <>
               Pobiera opisy wskazanych ofert, wprowadza zmianę i — po Twoim
               zatwierdzeniu — zapisuje je z powrotem w Allegro. Nazwa produktu,
               linia i kolor są chronione przed nadpisaniem.
-            </CardDescription>
-          </div>
+          </>
+        }
+        actions={
+          /* Selektor konta — ten sam mechanizm co w szynie nawigacyjnej. */
           <div className="w-56 shrink-0">
             <Select
               value={activeId ?? undefined}
@@ -801,6 +816,12 @@ export function OfferDescriptionEdit() {
               </SelectContent>
             </Select>
           </div>
+        }
+      />
+
+      <Card>
+        <CardHeader>
+          <PanelHeader step="1" title="Zakres i zmiana" />
         </CardHeader>
 
         <CardContent className="space-y-4">
@@ -849,7 +870,11 @@ export function OfferDescriptionEdit() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-muted-foreground">
-              💡 Wklej wprost kolumnę z Excela (Ctrl+V) — rozpoznam ID mimo
+              <Lightbulb
+                aria-hidden
+                className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-champagne-ink"
+              />
+              Wklej wprost kolumnę z Excela (Ctrl+V) — rozpoznam ID mimo
               nagłówka, dodatkowych kolumn, spacji w liczbach i adresów ofert.
               Pliki: .csv, .xlsx, .xls, .txt
             </span>
@@ -870,16 +895,16 @@ export function OfferDescriptionEdit() {
           {/* --- Tryb --- */}
           <div className="space-y-2">
             <Label>Tryb edycji</Label>
-            <div className="inline-flex flex-wrap gap-1 rounded-xl border bg-muted/50 p-1">
+            <div className="inline-flex flex-wrap gap-1 inset-surface rounded-[12px] p-1">
               <button
                 type="button"
                 onClick={() => setMode("manual")}
                 aria-pressed={mode === "manual"}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-all",
+                  "flex cursor-pointer items-center gap-2 rounded-[9px] px-3.5 py-2 text-[13px] font-medium transition-all duration-200 ease-atelier",
                   mode === "manual"
-                    ? "bg-card text-foreground shadow-soft"
-                    : "text-muted-foreground hover:bg-card/50 hover:text-foreground",
+                    ? "bg-champagne/14 text-champagne-ink ring-1 ring-inset ring-champagne/40"
+                    : "text-muted-foreground hover:bg-surface-3/70 hover:text-foreground",
                 )}
               >
                 <Wrench className="h-4 w-4" />
@@ -890,10 +915,10 @@ export function OfferDescriptionEdit() {
                 onClick={() => setMode("ai")}
                 aria-pressed={mode === "ai"}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-all",
+                  "flex cursor-pointer items-center gap-2 rounded-[9px] px-3.5 py-2 text-[13px] font-medium transition-all duration-200 ease-atelier",
                   mode === "ai"
-                    ? "bg-card text-foreground shadow-soft"
-                    : "text-muted-foreground hover:bg-card/50 hover:text-foreground",
+                    ? "bg-champagne/14 text-champagne-ink ring-1 ring-inset ring-champagne/40"
+                    : "text-muted-foreground hover:bg-surface-3/70 hover:text-foreground",
                 )}
               >
                 <Bot className="h-4 w-4" />
@@ -909,7 +934,7 @@ export function OfferDescriptionEdit() {
 
           {/* --- Tryb bez API --- */}
           {mode === "manual" && (
-            <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
+            <div className="space-y-4 inset-surface rounded-[12px] p-4">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -940,7 +965,7 @@ export function OfferDescriptionEdit() {
                 rules.map((rule, idx) => (
                 <div
                   key={rule.key}
-                  className="space-y-2 rounded-md border bg-card p-3"
+                  className="space-y-2 rounded-[10px] border border-hairline/60 bg-surface-2/60 p-3"
                 >
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div className="space-y-1">
@@ -1161,7 +1186,7 @@ export function OfferDescriptionEdit() {
                       dzięki nim jeden szablon nie ujednolica wariantów.
                     </p>
                     {htmlPreview && (
-                      <div className="space-y-1 rounded-md border bg-card p-2">
+                      <div className="space-y-1 rounded-[10px] border border-hairline/60 bg-surface-2/60 p-2">
                         <p className="text-xs font-medium">
                           Po normalizacji poleci do Allegro:
                         </p>
@@ -1185,7 +1210,7 @@ export function OfferDescriptionEdit() {
 
           {/* --- Tryb AI --- */}
           {mode === "ai" && (
-            <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
+            <div className="space-y-4 inset-surface rounded-[12px] p-4">
               <div className="space-y-1.5">
                 <Label>Model</Label>
                 <Select value={model} onValueChange={setModel}>
@@ -1267,7 +1292,7 @@ export function OfferDescriptionEdit() {
                   {PROTECTION_FLAGS.map(({ key, label }) => (
                     <label
                       key={key}
-                      className="flex cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm"
+                      className="flex cursor-pointer items-center gap-2 rounded-[10px] border border-hairline/60 bg-surface-2/60 px-3 py-2 text-sm transition-colors hover:border-champagne/40"
                     >
                       <Checkbox
                         checked={protection[key]}
@@ -1392,7 +1417,7 @@ export function OfferDescriptionEdit() {
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">Podgląd:</span>
-              <div className="inline-flex gap-0.5 rounded-lg border bg-muted/50 p-0.5">
+              <div className="inline-flex gap-0.5 inset-surface rounded-[12px] p-0.5">
                 {(
                   [
                     ["visual", "Układ jak na Allegro"],
@@ -1405,10 +1430,10 @@ export function OfferDescriptionEdit() {
                     onClick={() => setPreviewMode(value)}
                     aria-pressed={previewMode === value}
                     className={cn(
-                      "rounded-md px-2.5 py-1 text-xs font-medium transition-all",
+                      "cursor-pointer rounded-[8px] px-2.5 py-1.5 text-xs font-medium transition-all duration-200 ease-atelier",
                       previewMode === value
-                        ? "bg-card text-foreground shadow-soft"
-                        : "text-muted-foreground hover:text-foreground",
+                        ? "bg-champagne/14 text-champagne-ink ring-1 ring-inset ring-champagne/40"
+                        : "text-muted-foreground hover:bg-surface-3/70 hover:text-foreground",
                     )}
                   >
                     {label}
@@ -1542,7 +1567,7 @@ export function OfferDescriptionEdit() {
                       )}
 
                       {item.aiNote && (
-                        <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs">
+                        <p className="inset-surface rounded-[12px] px-3 py-2 text-xs">
                           <strong>Uwaga modelu:</strong> {item.aiNote}
                         </p>
                       )}

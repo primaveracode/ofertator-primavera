@@ -13,9 +13,11 @@ export function HeaderActions() {
   return (
     <div className="flex items-center gap-1.5">
       {allegro?.connected && allegro.activeLabel && (
-        <Badge variant="secondary" className="hidden gap-1 sm:inline-flex">
-          <ShieldCheck className="h-3 w-3 text-success" />
-          <span className="max-w-[140px] truncate">{allegro.activeLabel}</span>
+        <Badge variant="foil" className="hidden gap-1.5 md:inline-flex">
+          <ShieldCheck className="h-3 w-3" />
+          <span className="max-w-[150px] truncate normal-case tracking-normal">
+            {allegro.activeLabel}
+          </span>
         </Badge>
       )}
       <SettingsDialog />

@@ -2,64 +2,143 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ==========================================================================
+   OFERTATOR PRIMAVERA — system wizualny „ATELIER NOIR"
+   --------------------------------------------------------------------------
+   Metafora: pracownia perfumeryjna po zmroku. Baza to głęboki bakłażan
+   przechodzący w tusz, powierzchnie to matowe szkło, a każdy akcent jest
+   foliowym drukiem w szampanie — jak sygnatura na etykiecie flakonu.
+   Motyw ciemny jest DOMYŚLNY; jasny („Editorial Porcelain") jest pełnoprawną,
+   równie dopracowaną wersją tego samego systemu, nie odwróceniem kolorów.
+
+   Warstwy powierzchni (rosnąca „bliskość" do użytkownika):
+     --background  → płótno aplikacji (nigdy nie nosi treści bezpośrednio)
+     --surface     → panel / karta (matowe szkło)
+     --surface-2   → element wpuszczony: pole, wiersz tabeli, wnęka
+     --surface-3   → element wyniesiony: hover, aktywna pozycja, popover
+
+   Tony „ink" (--*-ink) to WYŁĄCZNIE kolory TEKSTU na przygaszonym tle tej
+   samej rodziny (pieczątki statusów). Są jaśniejsze/ciemniejsze od barw
+   wypełnienia właśnie po to, żeby utrzymać kontrast 4.5:1 w obu motywach —
+   nie zamieniaj ich z --success / --warning / --destructive.
+   ========================================================================== */
+
 @layer base {
+  /* ---------- MOTYW JASNY: „Editorial Porcelain" ---------- */
   :root {
-    /* „Perfumeria editorial" — porcelana + bakłażan + orchidea + szampan */
-    --background: 24 30% 98%;
-    --foreground: 320 22% 13%;
+    --background: 28 30% 96.5%;
+    --surface: 0 0% 100%;
+    --surface-2: 28 22% 97.5%;
+    --surface-3: 24 24% 99%;
+
+    --foreground: 315 28% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 320 22% 13%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 320 22% 13%;
-    --primary: 322 44% 34%; /* orchidea / śliwka — akcje */
-    --primary-foreground: 24 30% 98%;
-    --secondary: 320 22% 94%;
-    --secondary-foreground: 320 24% 22%;
-    --muted: 24 16% 95%;
-    --muted-foreground: 320 7% 44%;
-    --accent: 320 26% 94%;
-    --accent-foreground: 322 44% 30%;
-    --destructive: 352 66% 47%; /* rouge — akcje niszczące */
+    --card-foreground: 315 28% 11%;
+    --popover: 30 30% 99%;
+    --popover-foreground: 315 28% 11%;
+
+    --primary: 322 46% 35%;
+    --primary-foreground: 28 40% 98%;
+    --primary-ink: 322 52% 34%;
+
+    --secondary: 318 18% 93%;
+    --secondary-foreground: 316 26% 22%;
+
+    --muted: 26 18% 94%;
+    --muted-foreground: 316 10% 42%;
+
+    --accent: 320 24% 93%;
+    --accent-foreground: 322 46% 30%;
+
+    --destructive: 352 66% 45%;
     --destructive-foreground: 0 0% 100%;
-    --success: 158 40% 36%; /* jadeit / szałwia */
+    --destructive-ink: 352 70% 40%;
+
+    --success: 158 44% 32%;
     --success-foreground: 0 0% 100%;
-    --warning: 32 80% 44%;
+    --success-ink: 158 56% 26%;
+
+    --warning: 30 80% 40%;
     --warning-foreground: 0 0% 100%;
-    --champagne: 30 52% 62%; /* różowe złoto — sygnatura */
-    --champagne-foreground: 320 30% 15%;
-    --border: 24 16% 89%;
-    --input: 24 16% 89%;
-    --ring: 322 44% 34%;
+    --warning-ink: 26 84% 32%;
+
+    --champagne: 28 52% 46%;
+    --champagne-foreground: 30 40% 98%;
+    --champagne-ink: 26 58% 34%;
+
+    --border: 26 18% 87%;
+    --hairline: 26 20% 82%;
+    --input: 26 18% 86%;
+    --ring: 28 52% 46%;
+
     --radius: 0.75rem;
+
+    /* Faktura i światło płótna */
+    --grain-opacity: 0.028;
+    --rules-alpha: 0.2;
+    --edge-light: 0 0% 100% / 0.9;
+    --edge-shadow: 315 30% 12% / 0.06;
+    --glass-blur: 14px;
+    --glass-tint: 0 0% 100% / 0.72;
+
+    color-scheme: light;
   }
 
+  /* ---------- MOTYW CIEMNY: „Atelier Noir" (DOMYŚLNY) ---------- */
   .dark {
-    --background: 315 24% 7%; /* głęboki bakłażan */
-    --foreground: 20 20% 93%;
-    --card: 316 20% 10%;
-    --card-foreground: 20 20% 93%;
-    --popover: 316 22% 9%;
-    --popover-foreground: 20 20% 93%;
-    --primary: 324 58% 64%; /* jaśniejsza orchidea na ciemnym */
-    --primary-foreground: 315 30% 10%;
-    --secondary: 316 15% 16%;
-    --secondary-foreground: 20 18% 90%;
-    --muted: 316 13% 15%;
-    --muted-foreground: 320 8% 62%;
-    --accent: 316 17% 18%;
-    --accent-foreground: 20 18% 92%;
-    --destructive: 352 62% 54%;
+    --background: 308 26% 5.5%;
+    --surface: 308 20% 9%;
+    --surface-2: 308 17% 12.5%;
+    --surface-3: 306 16% 16%;
+
+    --foreground: 30 22% 93%;
+    --card: 308 20% 9%;
+    --card-foreground: 30 22% 93%;
+    --popover: 308 22% 10.5%;
+    --popover-foreground: 30 22% 93%;
+
+    --primary: 324 60% 60%;
+    --primary-foreground: 310 40% 8%;
+    --primary-ink: 324 74% 76%;
+
+    --secondary: 308 14% 17%;
+    --secondary-foreground: 30 18% 90%;
+
+    --muted: 308 13% 15%;
+    --muted-foreground: 314 10% 64%;
+
+    --accent: 308 16% 19%;
+    --accent-foreground: 30 20% 94%;
+
+    --destructive: 352 64% 52%;
     --destructive-foreground: 0 0% 100%;
-    --success: 158 44% 47%;
-    --success-foreground: 315 30% 8%;
-    --warning: 36 84% 58%;
-    --warning-foreground: 315 30% 10%;
-    --champagne: 32 46% 60%;
-    --champagne-foreground: 315 30% 10%;
-    --border: 316 14% 18%;
-    --input: 316 14% 18%;
-    --ring: 324 58% 64%;
-    --radius: 0.75rem;
+    --destructive-ink: 352 84% 76%;
+
+    --success: 158 46% 42%;
+    --success-foreground: 310 40% 7%;
+    --success-ink: 158 56% 64%;
+
+    --warning: 34 82% 54%;
+    --warning-foreground: 310 40% 8%;
+    --warning-ink: 38 90% 70%;
+
+    --champagne: 32 56% 66%;
+    --champagne-foreground: 310 40% 8%;
+    --champagne-ink: 34 66% 76%;
+
+    --border: 308 14% 18%;
+    --hairline: 306 14% 24%;
+    --input: 308 14% 20%;
+    --ring: 32 56% 66%;
+
+    --grain-opacity: 0.055;
+    --rules-alpha: 0.55;
+    --edge-light: 32 60% 80% / 0.14;
+    --edge-shadow: 0 0% 0% / 0.5;
+    --glass-blur: 16px;
+    --glass-tint: 308 22% 10% / 0.66;
+
+    color-scheme: dark;
   }
 }
 
@@ -67,35 +146,99 @@
   * {
     @apply border-border;
   }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   body {
-    @apply bg-background text-foreground font-sans;
+    @apply bg-background text-foreground font-sans antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Nagłówki: Fraunces z optycznym rozmiarem i ciaśniejszym światłem —
+     stąd wrażenie „druku", a nie „strony internetowej". */
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-optical-sizing: auto;
+    letter-spacing: -0.015em;
+  }
+
+  /* Liczby, ID ofert, licznik znaków — zawsze tej samej szerokości, żeby
+     kolumny w tabelach nie „tańczyły" przy przeliczaniu. */
+  .font-mono,
+  code,
+  kbd,
+  samp {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "zero" 1;
+  }
+
+  ::selection {
+    background: hsl(var(--champagne) / 0.3);
+    color: hsl(var(--foreground));
+  }
+
+  /* Jeden, spójny pierścień skupienia w szampanie — widoczny w obu motywach. */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.85);
+    outline-offset: 2px;
+  }
+
+  /* Pasek przewijania dopasowany do płótna (Chromium + Firefox). */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--hairline)) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 11px;
+    height: 11px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--hairline));
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--champagne) / 0.55);
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
   }
 }
 
 @layer utilities {
-  /* Sygnaturowa nić marki: szampan → orchidea → szampan */
-  .brand-thread {
-    background-image: linear-gradient(
-      90deg,
-      hsl(var(--champagne) / 0) 0%,
-      hsl(var(--champagne)) 22%,
-      hsl(var(--primary)) 50%,
-      hsl(var(--champagne)) 78%,
-      hsl(var(--champagne) / 0) 100%
-    );
+  /* ---------- PŁÓTNO: mgławica, ziarno, siatka magazynowa ---------- */
+
+  /* Poświata perfumeryjna — dwa źródła światła: szampan z lewej, orchidea
+     z prawej. Trzecie, głębokie, dociąża dół kadru. */
+  .mesh {
+    background:
+      radial-gradient(
+        62% 78% at 12% -8%,
+        hsl(var(--champagne) / 0.16),
+        transparent 62%
+      ),
+      radial-gradient(
+        54% 70% at 96% -14%,
+        hsl(var(--primary) / 0.18),
+        transparent 58%
+      ),
+      radial-gradient(
+        80% 60% at 50% 108%,
+        hsl(var(--primary) / 0.07),
+        transparent 70%
+      );
   }
-  /* Napis w gradiencie marki (wordmark) */
-  .text-brand-gradient {
-    background-image: linear-gradient(
-      100deg,
-      hsl(var(--primary)),
-      hsl(var(--champagne))
-    );
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-  /* Delikatna poświata perfumeryjna pod nagłówkiem/heroem */
+
+  /* Zgodność wstecz — poprzednia nazwa poświaty. */
   .aura {
     background:
       radial-gradient(
@@ -108,5 +251,132 @@
         hsl(var(--primary) / 0.12),
         transparent 55%
       );
+  }
+
+  /* Ziarno papieru / kliszy. Statyczny SVG w data-URI: zero żądań sieciowych,
+     zero zależności, a odbiera interfejsowi cyfrową „płaskość". */
+  .grain::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: var(--grain-opacity);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+    mix-blend-mode: overlay;
+  }
+
+  /* Pionowe linie łamu — ledwo widoczna pamięć siatki drukarskiej. */
+  .rules {
+    background-image: repeating-linear-gradient(
+      90deg,
+      hsl(var(--hairline) / var(--rules-alpha)) 0 1px,
+      transparent 1px 132px
+    );
+    mask-image: linear-gradient(180deg, black, transparent 78%);
+    -webkit-mask-image: linear-gradient(180deg, black, transparent 78%);
+  }
+
+  /* ---------- FOLIA: sygnatura marki ---------- */
+
+  /* Napis w tłoczonej folii: szampan → orchidea → szampan. */
+  .foil {
+    background-image: linear-gradient(
+      100deg,
+      hsl(var(--champagne)) 0%,
+      hsl(var(--primary)) 46%,
+      hsl(var(--champagne)) 92%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .text-brand-gradient {
+    background-image: linear-gradient(
+      100deg,
+      hsl(var(--primary)),
+      hsl(var(--champagne))
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Nić foliowa: pozioma linia rozjaśniająca się w środku. */
+  .foil-line,
+  .brand-thread {
+    background-image: linear-gradient(
+      90deg,
+      hsl(var(--champagne) / 0) 0%,
+      hsl(var(--champagne) / 0.85) 22%,
+      hsl(var(--primary) / 0.9) 50%,
+      hsl(var(--champagne) / 0.85) 78%,
+      hsl(var(--champagne) / 0) 100%
+    );
+  }
+
+  /* ---------- POWIERZCHNIE ---------- */
+
+  /* Matowe szkło panelu: przezierność + rozmycie + światło na górnej krawędzi.
+     Górna krawędź to jedyny „reflex" w systemie — dzięki niej panel wygląda
+     jak fizyczna płytka, a nie jak prostokąt z obwódką. */
+  .glass {
+    background-color: hsl(var(--glass-tint));
+    backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  }
+
+  .edge-light {
+    box-shadow: inset 0 1px 0 hsl(var(--edge-light));
+  }
+
+  /* Wnęka — pole formularza, wiersz danych, obszar „do wypełnienia". */
+  .inset-surface {
+    background-color: hsl(var(--surface-2));
+    box-shadow:
+      inset 0 1px 2px hsl(var(--edge-shadow)),
+      inset 0 0 0 1px hsl(var(--hairline) / 0.5);
+  }
+
+  /* ---------- MIKROTYPOGRAFIA ---------- */
+
+  /* Nadlinia sekcji: mikrokapitaliki w szampanie. Nośnik hierarchii w całej
+     aplikacji — zawsze nad tytułem, nigdy samodzielnie. */
+  .overline {
+    font-size: 0.6875rem;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "zero" 1;
+  }
+
+  /* Cyfra porządkowa sekcji / zakładki — szeryfowa, foliowana. */
+  .ordinal {
+    font-family: var(--font-display), Georgia, serif;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
+}
+
+/* ==========================================================================
+   RUCH
+   Wszystkie przejścia mieszczą się w 150–320 ms i działają wyłącznie na
+   transform / opacity / color. Przy „prefers-reduced-motion: reduce" ruch
+   jest wyłączany globalnie — także w bibliotekach (Radix, sonner), które
+   sterują animacjami przez klasy narzędziowe.
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
 }

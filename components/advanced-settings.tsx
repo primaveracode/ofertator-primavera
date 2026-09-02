@@ -22,15 +22,15 @@ export function AdvancedSettings({
   const [open, setOpen] = React.useState(false);
 
   return (
-    <div className="rounded-lg border bg-muted/30">
+    <div className="inset-surface rounded-[12px]">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-medium"
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[12px] px-4 py-3 text-left text-[13px] font-medium transition-colors duration-200 hover:bg-surface-3/50"
         aria-expanded={open}
       >
         <span className="flex items-center gap-2">
-          <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
+          <SlidersHorizontal className="h-4 w-4 text-champagne-ink" />
           Ustawienia zaawansowane — system prompt (zasady SEO)
         </span>
         <ChevronDown
@@ -42,7 +42,7 @@ export function AdvancedSettings({
       </button>
 
       {open && (
-        <div className="space-y-3 border-t px-4 py-4">
+        <div className="space-y-3 border-t border-hairline/50 px-4 py-4">
           <div className="flex items-center justify-between gap-2">
             <Label htmlFor="system-prompt">Instrukcja dla modelu</Label>
             <Button variant="ghost" size="sm" onClick={onReset}>

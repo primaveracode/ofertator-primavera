@@ -662,6 +662,22 @@ odtwarza zgłoszony objaw (jedna oferta potwierdzona, druga „przyjęta, ale zd
 
 `npx tsc --noEmit`, `npx next lint`, `npm run build`, **302 testy logiki** — zielone.
 
+> ✅ **NA PRODUKCJI** — wdrożenie `dpl_CMMyBQ5rcskWX4rkAP3GMcH73ZJe` (14.09.2026), za wyraźną
+> zgodą użytkownika. Weryfikacja logami builda z chmury: `✓ Compiled successfully`,
+> w wypisie `Route (app)` obecna trasa `/api/cleanup/remove`,
+> `Build Completed in /vercel/output [31s]`, `Deployment completed`.
+> `vercel inspect` na aliasie produkcyjnym zwraca **to samo `dpl_`**, więc alias faktycznie
+> obsługuje tę wersję. `GET /` → **307**, `GET /login` → **200**.
+>
+> 🔴 **PIERWSZE REALNE USUNIĘCIE JEST TESTEM.** Poprawka gwarantuje na pewno tylko tyle, że
+> fałszywy sukces już się nie pojawi. Czy zdjęcia FAKTYCZNIE znikają, rozstrzygnie dopiero
+> przebieg na koncie — i widać to teraz wprost w raporcie:
+> - brak pieczątek „niepotwierdzone" → druga, idempotentna próba zapisu domknęła sprawę,
+>   usuwanie działa;
+> - pieczątka „niepotwierdzone" przy którejś ofercie → mamy jej numer, a w
+>   `vercel logs … --json` linię `[cleanup] PATCH images bez potwierdzenia` z `patchStatus`.
+>   Interpretacja wariantów jest wyżej w tej sekcji.
+
 
 ---
 
@@ -841,8 +857,8 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 |---|---|
 | **Drzewo robocze** | czyste |
 | **Git (`main`)** | ostatni commit z KODEM: `e01c8b2` — **naprawa usuwania zdjęć** (sekcja 11). Poprzednie: `7502537` (UI „Atelier Noir"), `7305348` |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_5kN5UZYjcdVQ5M8fp3MWxTHS6WM8` = commit `7502537`, `READY`, alias potwierdzony |
-| **Różnica prod ↔ git** | 🔴 **JEST — commit `e01c8b2` NIE JEST WDROŻONY.** Produkcja nadal melduje fałszywy sukces przy usuwaniu zdjęć (sekcja 11). Wdrożenie wymaga wyraźnej zgody użytkownika |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_CMMyBQ5rcskWX4rkAP3GMcH73ZJe` (14.09.2026) = commit `e01c8b2`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
+| **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
 > `Compiled successfully`, w wypisie `Route (app)` obecne wszystkie cztery trasy
@@ -860,7 +876,11 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 > użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
 
-**NA PRODUKCJI — najnowsze (02.09, druga sesja tego dnia)**: **przebudowa całego UI/UX — „Atelier Noir"** (sekcja 10). Ciemny motyw domyślny, lewa szyna nawigacyjna z numeracją 01–06, panele z matowego szkła, pieczątki statusów, editorialowe nagłówki sekcji. Logika, trasy API i bramki `dryRun` nietknięte.
+**NA PRODUKCJI — najnowsze (14.09)**: **naprawa usuwania zdjęć** — odczyt potwierdzający po
+PATCH-u, druga idempotentna próba zapisu, status „niepotwierdzone" zamiast fałszywego sukcesu
+(sekcja 11). Ta sama bramka objęła podmianę i przywracanie zdjęć.
+
+**NA PRODUKCJI (02.09, druga sesja tego dnia)**: **przebudowa całego UI/UX — „Atelier Noir"** (sekcja 10). Ciemny motyw domyślny, lewa szyna nawigacyjna z numeracją 01–06, panele z matowego szkła, pieczątki statusów, editorialowe nagłówki sekcji. Logika, trasy API i bramki `dryRun` nietknięte.
 
 **NA PRODUKCJI (02.09, pierwsza sesja)**: naprawa **Duplikatów ofert** — wygaszanie potwierdzane realnym `publication.status` (status „niepotwierdzone" zamiast fałszywego sukcesu) oraz wykluczanie ofert nieaktywnych z grup (sekcja 9).
 
@@ -906,7 +926,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | Podmiana zdjęcia **w opisie** | ⏳ wdrożona, walidacje sprawdzone, realny upload+PATCH jeszcze nie przeszedł |
 | **Kopiowanie ofert (wersja z 27.08)** | ⏳ bramki i UI sprawdzone na atrapach; **utworzenie oferty, podstawienie cennika i aktywacja — NIE** |
 | **Duplikaty — wygaszanie (wersja z 02.09)** | ⏳ logika w 165 testach; **realne wygaszenie i ścieżka `verifyEnded` — NIE** |
-| Usuwanie zdjęć poza dry-runem | 🔴 **działało zawodnie i meldowało fałszywy sukces** — naprawione 14.09 w commicie `e01c8b2` (sekcja 11), **NIE wdrożone na produkcję** |
+| Usuwanie zdjęć poza dry-runem | ⚠️ **meldowało fałszywy sukces; naprawione i WDROŻONE 14.09** (sekcja 11). Fałszywy sukces zniknął na pewno; czy zdjęcia faktycznie znikają — rozstrzygnie pierwszy przebieg na koncie |
 | Prompt caching — oszczędność | ⏳ policzona, nie zmierzona (brak klucza API lokalnie) |
 
 **Kolejność zadań ustalona z użytkownikiem:**
@@ -914,11 +934,12 @@ tu tylko mapa, żeby nie czytać całego pliku.
 > „CO JEST GDZIE" wyżej). Wszystkie punkty poniżej dotyczą kodu, który JEST na produkcji;
 > to weryfikacja na żywych danych, nie pisanie nowego kodu.
 
-0. 🔴 **Wdrożyć naprawę usuwania zdjęć (sekcja 11) i ODCZYTAĆ LOG** — po pierwszym realnym
-   usunięciu sprawdzić `vercel logs … --json` pod kątem linii
-   `[cleanup] PATCH images bez potwierdzenia`. To ona wskaże przyczynę po stronie Allegro
-   (202 = asynchronicznie, 200 bez zmiany = pole `images` ignorowane dla tej oferty).
-   Interpretacja wariantów jest rozpisana w sekcji 11.
+0. 🔴 **Zrobić pierwsze realne usunięcie na nowej wersji i ODCZYTAĆ WYNIK** (naprawa z sekcji
+   11 jest już na produkcji). Usuń kilka zdjęć i popatrz na raport: brak pieczątek
+   „niepotwierdzone" = usuwanie działa. Jeśli któraś się pojawi — weź numer oferty i sprawdź
+   `vercel logs … --json` pod kątem `[cleanup] PATCH images bez potwierdzenia`; `patchStatus`
+   wskaże przyczynę po stronie Allegro (202 = asynchronicznie, 200 bez zmiany = pole `images`
+   ignorowane dla tej oferty). Interpretacja wariantów jest w sekcji 11.
 0b. 🔴 **Obejrzeć na produkcji trzy widoki Z DANYMI** — po wdrożeniu UI (sekcja 10) to jedyna
    nieprzetestowana część warstwy wizualnej: wyniki analizy zdjęć (siatka kafli z werdyktami),
    grupy duplikatów i podgląd opisów. Lokalna atrapa konta nie zwraca ofert, więc te panele

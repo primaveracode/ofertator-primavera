@@ -16,6 +16,16 @@ import type {
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
+/*
+ * Budżet czasu pod `maxDuration`. Każda oferta to teraz PATCH + odczyt
+ * potwierdzający, a w najgorszym razie druga próba zapisu z odczekaniem —
+ * czyli kilka sekund zamiast jednej. Bez budżetu duża paczka z wieloma
+ * niepotwierdzonymi ofertami mogłaby wyczerpać limit funkcji i przerwać
+ * żądanie BEZ raportu. Oferty, do których nie zdążymy, wracają z jawnym
+ * „nie podjęto próby" — nigdy jako sukces.
+ */
+const TIME_BUDGET_MS = 250_000;
+
 /**
  * POST /api/cleanup/remove
  * Usuwa wskazane zdjęcia z ofert (PATCH z pełną listą zdjęć do zachowania).
@@ -70,8 +80,20 @@ export async function POST(req: NextRequest) {
     }
 
     const results: ImageRemovalResult[] = [];
+    const startedAt = Date.now();
 
     for (const target of targets) {
+      if (Date.now() - startedAt > TIME_BUDGET_MS) {
+        results.push({
+          offerId: target.offerId,
+          status: "skipped",
+          removed: 0,
+          message:
+            "Nie podjęto próby — wyczerpany limit czasu żądania. Uruchom usuwanie ponownie dla pozostałych ofert.",
+        });
+        continue;
+      }
+
       try {
         if (dryRun) {
           // Podgląd: policz payload dokładnie tak, jak zrobi to zapis.
@@ -126,15 +148,38 @@ export async function POST(req: NextRequest) {
           removeUrls: target.removeUrls,
           allowThumbnailRemoval,
         });
+
+        /*
+         * Kolejność sprawdzeń jest istotna: BRAK POTWIERDZENIA rozstrzygamy
+         * PRZED liczbą usuniętych zdjęć. Wcześniej status zależał wyłącznie od
+         * tego, czy Allegro nie zwróciło błędu — więc zapis przyjęty, lecz
+         * niewykonany, meldował się jako „ok".
+         */
+        let status: ImageRemovalResult["status"];
+        let message: string | undefined;
+
+        if (!out.confirmed) {
+          status = "pending";
+          message =
+            out.stillPresent.length > 0
+              ? `Allegro przyjęło zmianę, ale po zapisie ${out.stillPresent.length} z zaznaczonych zdjęć NADAL jest w ofercie. Sprawdź ofertę i w razie potrzeby ponów.`
+              : (out.note ??
+                "Allegro nie potwierdziło zmiany — sprawdź ofertę przed ponowieniem.");
+        } else if (out.removed > 0) {
+          status = "ok";
+        } else {
+          status = "skipped";
+          message =
+            "Nie znaleziono wskazanych zdjęć w ofercie — nic nie zmieniono.";
+        }
+
         results.push({
           offerId: out.offerId,
-          status: out.removed > 0 ? "ok" : "skipped",
+          status,
           removed: out.removed,
           keptUrls: out.keptUrls,
-          message:
-            out.removed > 0
-              ? undefined
-              : "Nie znaleziono wskazanych zdjęć w ofercie — nic nie zmieniono.",
+          stillPresent: out.stillPresent.length > 0 ? out.stillPresent : undefined,
+          message,
         });
       } catch (err) {
         // Błąd jednej oferty nie może zatrzymać pozostałych — raport per oferta.

@@ -1,7 +1,7 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-09-02** (druga sesja tego dnia: pełna przebudowa UI/UX).
+Ostatnia aktualizacja: **2026-09-14** (naprawa usuwania zdjęć — sekcja 11).
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
@@ -572,6 +572,97 @@ zero kontaktu z produkcją; oba pliki po testach usunięte.
 > obejrzyj właśnie te trzy widoki.**
 
 
+### 11. ✅ NAPRAWA „Analizy zaśmieconych ofert": usuwanie zdjęć meldowało sukces bez potwierdzenia (2026-09-14)
+
+**Zgłoszenie użytkownika:** „niektóre zdjęcia nie usuwają się — tj. według ofertatora się
+usuwają, ale realnie zostają na Allegro".
+
+#### Przyczyna: `patchOfferImages` uznawał zapis za udany po samym kodzie HTTP
+
+```ts
+const res = await allegroFetchByToken(token, `/sale/product-offers/${offerId}`,
+  { method: "PATCH", body: JSON.stringify({ images }) });
+if (res.status === 200 || res.status === 202) return;   // ← koniec „weryfikacji"
+```
+
+Nic nie czytało oferty PO zapisie. `removeOfferImages` raportowało potem
+`removed = info.images.length - keptUrls.length` — liczbę wyliczoną z **własnego zamiaru**,
+a nie ze stanu oferty w Allegro. Trasa mapowała to na `status: "ok"`, UI pokazywało
+„N zdjęć usunięto" i toast „Usunięto zdjęcia w N ofertach".
+
+Innymi słowy: **jedynym warunkiem sukcesu było to, że Allegro nie zwróciło kodu błędu.**
+To dokładnie ta sama pułapka co w Duplikatach (sekcja 9) i w diagnostyce analizy zdjęć
+(sekcja 6) — **awaria udawała wynik**.
+
+Szczególnie podejrzane jest tu **HTTP 202**, traktowane na równi z 200. 202 znaczy „przyjęto
+do przetworzenia", nie „zapisano" — zapis odrzucony później przez walidację zostawiał ofertę
+bez zmian, a użytkownik miał już komunikat o usunięciu.
+
+> Co WYKLUCZONO podczas przeglądu: zaznaczenie zdjęcia nieusuwalnego. Kafle „Z KATALOGU"
+> i „W OPISIE" **nie mają checkboxów**, więc nie dało się ich wskazać do usunięcia. Oferty
+> na samych zdjęciach katalogowych są odrzucane przez `catalog_images`. Klient też nie kłamał —
+> nie kasuje wyników lokalnie i poprawnie rozróżnia dry-run.
+
+#### Co zostało zmienione
+
+- **`patchOfferImages` (`lib/allegro.ts`)** zwraca teraz `ImagesPatchOutcome`
+  (`patchStatus`, `confirmed`, `actualImages`, `note`) i wykonuje **odczyt potwierdzający**:
+  PATCH → odczyt od razu → gdy się nie zgadza, odczekanie 2,5 s i ponowny odczyt →
+  gdy nadal się nie zgadza, **druga, IDEMPOTENTNA próba zapisu** (przesyłamy listę docelową,
+  nie różnicę, więc powtórka nie może zdublować ani przestawić zdjęć).
+  Porównanie list jest **wielozbiorowe** — kolejność nie generuje fałszywych alarmów.
+- **`removeOfferImages`** raportuje `removed` **z odczytu po zapisie**, a nie z zamiaru,
+  i zwraca `confirmed` oraz `stillPresent` (które z zaznaczonych zdjęć nadal są w ofercie).
+- **Nowy status `pending`** w `ImageRemovalResult` („niepotwierdzone"). Trasa
+  `/api/cleanup/remove` sprawdza `confirmed` **PRZED** liczbą usuniętych zdjęć.
+- **UI**: pieczątka „niepotwierdzone" (ton ostrzegawczy, nie czerwony — jak w Duplikatach),
+  słowo „ubyło (reszta niepotwierdzona)" zamiast „usunięto", toast **warning** zamiast
+  success, a przycisk to teraz „Ponów nieudane i niepotwierdzone".
+- **Ta sama bramka objęła podmianę i przywracanie zdjęć** (`replaceOfferImage`,
+  `restoreOfferImages`) — dzielą `patchOfferImages`, więc miały ten sam cichy fałsz.
+  Brak potwierdzenia = `AllegroError` z kodem `patch_unconfirmed`. Komunikat przy podmianie
+  celowo każe **sprawdzić ofertę**, a nie ponawiać w ciemno (powtórka wgrałaby plik drugi raz).
+- **Budżet czasu 250 s** w `/api/cleanup/remove` pod `maxDuration = 300` — weryfikacja
+  wydłuża najgorszy przypadek, a trasa nie miała dotąd żadnego zabezpieczenia. Oferty,
+  do których zabraknie czasu, wracają jako „nie podjęto próby", nigdy jako sukces.
+- **Log diagnostyczny** `[cleanup] PATCH images bez potwierdzenia` z `patchStatus`,
+  liczbą wysłanych i liczbą zdjęć po zapisie.
+
+#### 🔴 Czego ta naprawa NIE robi
+**Nie zna jeszcze przyczyny po stronie Allegro.** Nie dało się jej ustalić lokalnie: `apiBase`
+jest zaszyty w `getAllegroConfig` (bez zmiennej środowiskowej), więc nie da się podstawić
+atrapy API, a atrapa konta zwraca `invalid_token` już na `GET` oferty. Naprawa **usuwa fałszywy
+sukces** i daje realną drugą szansę zapisowi; przyczynę wskaże dopiero log z prawdziwego
+przebiegu.
+
+> **PRZY PIERWSZYM UŻYCIU PO WDROŻENIU:** usuń kilka zdjęć, a potem
+> `vercel logs https://ofertator-primavera.vercel.app --json` i szukaj linii
+> `[cleanup] PATCH images bez potwierdzenia`.
+> - `patchStatus: 202` → Allegro przetwarza zapis asynchronicznie i część zapisów pada
+>   na walidacji **po** odpowiedzi. Kierunek naprawy: pytać o status polecenia, nie o ofertę.
+> - `patchStatus: 200` przy `poZapisie` równym liczbie sprzed zmiany → Allegro przyjmuje
+>   PATCH, ale **nie stosuje pola `images`** dla tej oferty. Kierunek: sprawdzić, czy oferta
+>   jest związana z produktem z katalogu i czy galeria nie jest zarządzana przez kartę produktu.
+> - **Brak takich linii przy jednoczesnym zniknięciu problemu** → winna była asynchroniczność,
+>   a druga próba zapisu ją domyka.
+
+#### Jak to sprawdzono
+Dev server w izolacji (puste Upstash, sandbox, atrapa konta — oba pliki po testach usunięte).
+Ścieżka usuwania przejechana w przeglądarce z **podstawioną odpowiedzią trasy**, która
+odtwarza zgłoszony objaw (jedna oferta potwierdzona, druga „przyjęta, ale zdjęcie zostaje"):
+
+| Sprawdzenie | Wynik |
+|---|---|
+| Żądanie po wyłączeniu trybu próbnego | `dryRun: false` — realna ścieżka nietknięta |
+| Raport dla oferty potwierdzonej | „— 1 zdjęcie usunięto" (ikona sukcesu) |
+| Raport dla oferty niepotwierdzonej | pieczątka **„niepotwierdzone"** + „po zapisie 1 z zaznaczonych zdjęć NADAL jest w ofercie" |
+| Komunikat po operacji | **warning**: „Potwierdzone: 1. NIEPOTWIERDZONE: 1 — te zdjęcia mogą nadal być w ofercie." (wcześniej: success „Usunięto zdjęcia w N ofertach") |
+| Przycisk ponowienia | „Ponów nieudane i niepotwierdzone" — obejmuje `pending`, nie tylko `error` |
+| Render zakładki po zmianach, konsola | bez błędów |
+
+`npx tsc --noEmit`, `npx next lint`, `npm run build`, **302 testy logiki** — zielone.
+
+
 ---
 
 ## 🔍 Audyt całej aplikacji — 2026-08-12
@@ -748,7 +839,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 | Warstwa | Stan na 2026-09-02 (po sesji UI/UX) |
 |---|---|
-| **Drzewo robocze** | czyste |
+| **Drzewo robocze** | 🟡 **NIEZACOMMITOWANE: naprawa usuwania zdjęć (sekcja 11)** — `lib/allegro.ts`, `app/api/cleanup/remove/route.ts`, `types/index.ts`, `components/offer-cleanup.tsx` + dwie drobne poprawki z 02.09 (odmiana w podsumowaniu Duplikatów, zawijanie pieczątki „Z KATALOGU"). `tsc`, `lint`, `build`, 302 testy zielone |
 | **Git (`main`)** | ostatni commit z KODEM: `7502537` — **przebudowa UI/UX „Atelier Noir"** (sekcja 10). Poprzedni: `7305348` |
 | **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_5kN5UZYjcdVQ5M8fp3MWxTHS6WM8`, `READY`, `target: production`, alias potwierdzony |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
@@ -815,7 +906,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | Podmiana zdjęcia **w opisie** | ⏳ wdrożona, walidacje sprawdzone, realny upload+PATCH jeszcze nie przeszedł |
 | **Kopiowanie ofert (wersja z 27.08)** | ⏳ bramki i UI sprawdzone na atrapach; **utworzenie oferty, podstawienie cennika i aktywacja — NIE** |
 | **Duplikaty — wygaszanie (wersja z 02.09)** | ⏳ logika w 165 testach; **realne wygaszenie i ścieżka `verifyEnded` — NIE** |
-| Usuwanie zdjęć poza dry-runem | ⏳ nietestowane na produkcji |
+| Usuwanie zdjęć poza dry-runem | 🔴 **działało zawodnie i meldowało fałszywy sukces** — naprawione 14.09 (sekcja 11), poprawka NIE jest jeszcze wdrożona |
 | Prompt caching — oszczędność | ⏳ policzona, nie zmierzona (brak klucza API lokalnie) |
 
 **Kolejność zadań ustalona z użytkownikiem:**
@@ -823,7 +914,12 @@ tu tylko mapa, żeby nie czytać całego pliku.
 > „CO JEST GDZIE" wyżej). Wszystkie punkty poniżej dotyczą kodu, który JEST na produkcji;
 > to weryfikacja na żywych danych, nie pisanie nowego kodu.
 
-0. 🔴 **Obejrzeć na produkcji trzy widoki Z DANYMI** — po wdrożeniu UI (sekcja 10) to jedyna
+0. 🔴 **Wdrożyć naprawę usuwania zdjęć (sekcja 11) i ODCZYTAĆ LOG** — po pierwszym realnym
+   usunięciu sprawdzić `vercel logs … --json` pod kątem linii
+   `[cleanup] PATCH images bez potwierdzenia`. To ona wskaże przyczynę po stronie Allegro
+   (202 = asynchronicznie, 200 bez zmiany = pole `images` ignorowane dla tej oferty).
+   Interpretacja wariantów jest rozpisana w sekcji 11.
+0b. 🔴 **Obejrzeć na produkcji trzy widoki Z DANYMI** — po wdrożeniu UI (sekcja 10) to jedyna
    nieprzetestowana część warstwy wizualnej: wyniki analizy zdjęć (siatka kafli z werdyktami),
    grupy duplikatów i podgląd opisów. Lokalna atrapa konta nie zwraca ofert, więc te panele
    widziano wyłącznie puste. Reszta (6 zakładek, oba motywy, 375/736/1440 px, okna modalne,

@@ -839,10 +839,10 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 | Warstwa | Stan na 2026-09-02 (po sesji UI/UX) |
 |---|---|
-| **Drzewo robocze** | 🟡 **NIEZACOMMITOWANE: naprawa usuwania zdjęć (sekcja 11)** — `lib/allegro.ts`, `app/api/cleanup/remove/route.ts`, `types/index.ts`, `components/offer-cleanup.tsx` + dwie drobne poprawki z 02.09 (odmiana w podsumowaniu Duplikatów, zawijanie pieczątki „Z KATALOGU"). `tsc`, `lint`, `build`, 302 testy zielone |
-| **Git (`main`)** | ostatni commit z KODEM: `7502537` — **przebudowa UI/UX „Atelier Noir"** (sekcja 10). Poprzedni: `7305348` |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_5kN5UZYjcdVQ5M8fp3MWxTHS6WM8`, `READY`, `target: production`, alias potwierdzony |
-| **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
+| **Drzewo robocze** | czyste |
+| **Git (`main`)** | ostatni commit z KODEM: `e01c8b2` — **naprawa usuwania zdjęć** (sekcja 11). Poprzednie: `7502537` (UI „Atelier Noir"), `7305348` |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_5kN5UZYjcdVQ5M8fp3MWxTHS6WM8` = commit `7502537`, `READY`, alias potwierdzony |
+| **Różnica prod ↔ git** | 🔴 **JEST — commit `e01c8b2` NIE JEST WDROŻONY.** Produkcja nadal melduje fałszywy sukces przy usuwaniu zdjęć (sekcja 11). Wdrożenie wymaga wyraźnej zgody użytkownika |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
 > `Compiled successfully`, w wypisie `Route (app)` obecne wszystkie cztery trasy
@@ -906,7 +906,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | Podmiana zdjęcia **w opisie** | ⏳ wdrożona, walidacje sprawdzone, realny upload+PATCH jeszcze nie przeszedł |
 | **Kopiowanie ofert (wersja z 27.08)** | ⏳ bramki i UI sprawdzone na atrapach; **utworzenie oferty, podstawienie cennika i aktywacja — NIE** |
 | **Duplikaty — wygaszanie (wersja z 02.09)** | ⏳ logika w 165 testach; **realne wygaszenie i ścieżka `verifyEnded` — NIE** |
-| Usuwanie zdjęć poza dry-runem | 🔴 **działało zawodnie i meldowało fałszywy sukces** — naprawione 14.09 (sekcja 11), poprawka NIE jest jeszcze wdrożona |
+| Usuwanie zdjęć poza dry-runem | 🔴 **działało zawodnie i meldowało fałszywy sukces** — naprawione 14.09 w commicie `e01c8b2` (sekcja 11), **NIE wdrożone na produkcję** |
 | Prompt caching — oszczędność | ⏳ policzona, nie zmierzona (brak klucza API lokalnie) |
 
 **Kolejność zadań ustalona z użytkownikiem:**

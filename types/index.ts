@@ -434,9 +434,17 @@ export interface RemoveImagesRequest {
 
 export interface ImageRemovalResult {
   offerId: string;
-  status: "ok" | "skipped" | "error" | "dry-run";
+  /**
+   * `pending` = Allegro PRZYJĘŁO zmianę, ale odczyt oferty po zapisie jej nie
+   * potwierdził. To NIE jest sukces i NIE jest awaria — zdjęcia mogą nadal być
+   * w ofercie. Rozróżnienie istnieje, bo wcześniej taki przypadek raportowano
+   * jako `ok` i użytkownik dowiadywał się o tym dopiero z Allegro.
+   */
+  status: "ok" | "pending" | "skipped" | "error" | "dry-run";
   removed: number;
   keptUrls?: string[]; // payload, który poleci (dry-run) lub poleciał
+  /** Zaznaczone zdjęcia, które PO zapisie nadal są w ofercie. */
+  stillPresent?: string[];
   message?: string;
 }
 

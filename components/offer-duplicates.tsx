@@ -891,10 +891,10 @@ export function OfferDuplicates() {
 
             {report.notActive > 0 && (
               <p className="text-xs text-muted-foreground">
-                Pominięto też <strong>{report.notActive}</strong>{" "}
-                {plOffers(report.notActive)} <strong>nieaktywnych</strong>{" "}
-                (zakończone lub szkice) — wygaszona oferta nie jest duplikatem
-                do wygaszenia, więc nie tworzy ani nie powiększa grupy.
+                Pominięte oferty nieaktywne (zakończone lub szkice):{" "}
+                <strong>{report.notActive}</strong> — wygaszona oferta nie jest
+                duplikatem do wygaszenia, więc nie tworzy ani nie powiększa
+                grupy.
               </p>
             )}
 

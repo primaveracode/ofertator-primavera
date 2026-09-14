@@ -924,13 +924,26 @@ export function OfferCleanup() {
       setLastRemovalWasDryRun(r.dryRun);
 
       const ok = r.results.filter((x) => x.status === "ok").length;
+      const pending = r.results.filter((x) => x.status === "pending").length;
       const skipped = r.results.filter((x) => x.status === "skipped").length;
       const errors = r.results.filter((x) => x.status === "error").length;
 
       if (r.dryRun) {
         toast.success("Podgląd zmian gotowy — nic nie zostało wysłane do Allegro.");
+      } else if (pending > 0) {
+        // Niepotwierdzone NIGDY nie wchodzi do komunikatu o sukcesie — to
+        // dokładnie ten przypadek, w którym aplikacja meldowała usunięcie
+        // zdjęć, które w Allegro zostawały.
+        toast.warning(
+          `Potwierdzone: ${ok}. NIEPOTWIERDZONE: ${pending} — te zdjęcia mogą nadal być w ofercie.` +
+            (skipped > 0 || errors > 0
+              ? ` Pominięte: ${skipped}, błędy: ${errors}.`
+              : ""),
+        );
       } else if (errors === 0 && skipped === 0) {
-        toast.success(`Usunięto zdjęcia w ${ok} ${plOffers(ok)}.`);
+        toast.success(
+          `Usunięto zdjęcia w ${ok} ${plOffers(ok)} — potwierdzone odczytem z Allegro.`,
+        );
       } else {
         toast.warning(
           `Zakończono: OK ${ok}, pominięte ${skipped}, błędy ${errors}.`,
@@ -944,8 +957,10 @@ export function OfferCleanup() {
   };
 
   const retryFailed = async () => {
+    // Niepotwierdzone są najważniejszym kandydatem do ponowienia — to przy nich
+    // zdjęcia zostają w ofercie mimo „przyjętego" zapisu.
     const failed = (removalResults ?? [])
-      .filter((r) => r.status === "error")
+      .filter((r) => r.status === "error" || r.status === "pending")
       .map((r) => r.offerId);
     if (failed.length === 0) return;
     setSelectedImages((prev) => {
@@ -956,7 +971,9 @@ export function OfferCleanup() {
       }
       return next;
     });
-    toast.info(`Ponawiam ${failed.length} ${plOffers(failed.length)}.`);
+    // `plOffers` odmienia w mianowniku („1 oferta"), a po „Ponawiam" trzeba
+    // biernika — stąd liczba po dwukropku, niezależna od liczebnika.
+    toast.info(`Ponawiam oferty: ${failed.length}.`);
     setConfirmRemove(true);
   };
 
@@ -1712,7 +1729,10 @@ export function OfferCleanup() {
                                   className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain opacity-80"
                                   loading="lazy"
                                 />
-                                <Badge variant="secondary" className="w-full justify-center">
+                                <Badge
+                                  variant="secondary"
+                                  className="w-full justify-center whitespace-normal text-center leading-snug"
+                                >
                                   Z KATALOGU — TYLKO PODGLĄD
                                 </Badge>
                               </div>
@@ -1810,10 +1830,19 @@ export function OfferCleanup() {
                   )}
                   <span className="min-w-0">
                     <span className="font-mono text-xs">{r.offerId}</span>
+                    {r.status === "pending" && (
+                      <Badge variant="warning" className="ml-1.5">
+                        niepotwierdzone
+                      </Badge>
+                    )}
                     {r.removed > 0 && (
                       <span className="ml-1.5">
                         — {r.removed} {plImages(r.removed)}{" "}
-                        {lastRemovalWasDryRun ? "do usunięcia" : "usunięto"}
+                        {lastRemovalWasDryRun
+                          ? "do usunięcia"
+                          : r.status === "pending"
+                            ? "ubyło (reszta niepotwierdzona)"
+                            : "usunięto"}
                       </span>
                     )}
                     {r.message && (
@@ -1823,10 +1852,12 @@ export function OfferCleanup() {
                 </li>
               ))}
             </ul>
-            {removalResults.some((r) => r.status === "error") && (
+            {removalResults.some(
+              (r) => r.status === "error" || r.status === "pending",
+            ) && (
               <Button variant="outline" size="sm" onClick={() => void retryFailed()}>
                 <RotateCcw className="mr-1.5 h-4 w-4" />
-                Ponów tylko nieudane
+                Ponów nieudane i niepotwierdzone
               </Button>
             )}
           </CardContent>

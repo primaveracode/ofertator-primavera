@@ -1,7 +1,8 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-09-14** (naprawa usuwania zdjęć — sekcja 11).
+Ostatnia aktualizacja: **2026-09-15** (porządki w dokumentacji + sekcja „ZANIM DODASZ NOWĄ FUNKCJĘ”).
+Ostatnia zmiana KODU: **2026-09-14** — naprawa usuwania zdjęć (sekcja 11).
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
@@ -27,6 +28,48 @@ Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + s
 - **Opisy ofert**: `lib/allegro-description-html.ts` (podzbiór HTML Allegro — normalizacja + walidacja), `lib/offer-description.ts` (GET/PATCH `description`), `lib/description-edit.ts` (tryb bez API + ochrona wariantów), `lib/description-ai.ts` (tryb AI), `lib/description-diff.ts` (diff), `lib/description-backup-store.ts` (kopie opisów).
 
 ---
+
+## 🧩 ZANIM DODASZ NOWĄ FUNKCJĘ — zasady domu
+
+Każdy punkt niżej pochodzi z REALNEJ wpadki w tym projekcie, nie z ogólnych dobrych praktyk.
+Sekcje w nawiasach to miejsca, gdzie opisany jest incydent.
+
+1. 🔴 **Awaria NIGDY nie może udawać wyniku.** Ta sama pułapka wystąpiła TRZY RAZY:
+   analiza zdjęć meldowała „PODEJRZANE" zamiast błędu (sekcja 6), Duplikaty meldowały
+   wygaszenie bez potwierdzenia (sekcja 9), usuwanie zdjęć meldowało sukces po samym kodzie
+   HTTP (sekcja 11). **Jeśli piszesz cokolwiek do Allegro — po zapisie ODCZYTAJ stan i porównaj.**
+   Gdy się nie zgadza, status ma brzmieć „niepotwierdzone", nie „ok". Wzorce do skopiowania:
+   `verifyEnded` w `lib/dedup-apply.ts`, `patchOfferImages` w `lib/allegro.ts`.
+2. 🔴 **`dryRun !== false` na KAŻDEJ trasie zapisującej.** Brak pola, `null` czy literówka
+   znaczą „nic nie zmieniaj". Klient musi wysłać jawne `dryRun: false` po potwierdzeniu
+   w dialogu. Tak działają już `/api/cleanup/remove`, `/api/descriptions/apply`,
+   `/api/allegro/publication`, `/api/allegro/copy`.
+3. 🔴 **Allegro jest SERVER-ONLY.** Tokeny nie mają prawa trafić do przeglądarki. Nowy kod
+   korzysta z ISTNIEJĄCYCH eksportów `lib/allegro.ts` (`allegroFetchForAccount`,
+   `readAllegroError`, …) — **nie twórz drugiego klienta HTTP**. W `lib/allegro.ts` wolno
+   głównie DODAWAĆ eksporty; lista funkcji chronionych jest w sekcji „Duplikaty — zasady stałe".
+4. 🔴 **Każde wywołanie Anthropic to pieniądze.** Kredyty raz się skończyły. Nowa płatna
+   ścieżka wymaga: bramki kosztu w UI przed startem, białej listy modeli walidowanej
+   NA SERWERZE i limitu długości promptu. Patrz sekcja KOSZTY niżej.
+5. 🔴 **Operacje masowe: pułap + budżet czasu, nigdy ciche obcięcie.** Powyżej limitu
+   odmawiaj CAŁEGO żądania (`too_many_offers`), a nie ucinaj listę — obcięcie wygląda
+   jak udany zapis wszystkiego. Budżet czasu ustaw pod `maxDuration`; oferty, do których
+   nie zdążysz, raportuj jako „nie podjęto próby".
+6. 🔴 **Nigdy nie kasuj danych użytkownika po cichu.** Zawężenie limitu w dialogu kosztu
+   kasowało 1900 z 2000 ID (audyt 12.08 p. 5), a pierwsza wersja podmiany zdjęcia czyściła
+   zaznaczenie całej oferty (sekcja 5). Licznik pokazuj EFEKTYWNY, ale pole zostaw nietknięte.
+7. ⚙️ **Czysta logika → testy.** Nowy moduł bez sieci i bez AI dopisz do `tests/tsconfig.json`
+   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **302** i są
+   najtańszym sposobem sprawdzenia rdzenia bez konta i bez klucza API.
+8. 🎨 **Nowa zakładka** = wpis w `components/main-tabs.tsx` (cyfra porządkowa + ikona
+   `lucide-react`) + `SectionHeader` z `components/ui/section.tsx`. Trzymaj się rytmu
+   „cyfra → nadlinia → tytuł → nić foliowa" i zasad kontrastu z sekcji 10 (🔴 nie nakładaj
+   alfy na kolory małego tekstu).
+9. 🧪 **Sprawdzaj lokalnie w IZOLACJI** (`.env.development.local` z PUSTYM Upstash + atrapa
+   konta w `.data/`) i **posprzątaj oba pliki po testach**. Przepis jest w „Weryfikacja
+   i pułapki środowiska".
+10. 🚀 **Wdrożenie tylko za wyraźną, każdorazową zgodą użytkownika**, potwierdzane LOGAMI
+    BUILDA z chmury — nie metodą „401 = trasa istnieje" (ta metoda kłamie, patrz niżej).
 
 ## 💰 KOSZTY API — czytaj przed każdą zmianą w analizie zdjęć
 
@@ -853,7 +896,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
 
-| Warstwa | Stan na 2026-09-02 (po sesji UI/UX) |
+| Warstwa | Stan na 2026-09-14 (po naprawie usuwania zdjęć) |
 |---|---|
 | **Drzewo robocze** | czyste |
 | **Git (`main`)** | ostatni commit z KODEM: `e01c8b2` — **naprawa usuwania zdjęć** (sekcja 11). Poprzednie: `7502537` (UI „Atelier Noir"), `7305348` |
@@ -861,11 +904,13 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
-> `Compiled successfully`, w wypisie `Route (app)` obecne wszystkie cztery trasy
-> `/api/dedup/{allowlist,audit,end,offers}`, `Build Completed in /vercel/output [38s]`.
-> `GET /login` → **200**, `GET /` → **307** (bramka hasła działa).
+> `✓ Compiled successfully`, w wypisie `Route (app)` obecna trasa `/api/cleanup/remove`,
+> `Build Completed in /vercel/output [31s]`, `Deployment completed`.
+> `vercel inspect` na aliasie produkcyjnym zwraca **to samo `dpl_`**, czyli alias faktycznie
+> obsługuje tę wersję. `GET /login` → **200**, `GET /` → **307** (bramka hasła działa).
 >
-> Poprzednie wdrożenia dla orientacji: `dpl_DJeh6FJRJe3Qk75LTVZoAJbo88AZ` (31.08, commit
+> Poprzednie wdrożenia dla orientacji: `dpl_5kN5UZYjcdVQ5M8fp3MWxTHS6WM8` (02.09, commit
+> `7502537` — przebudowa UI „Atelier Noir"), `dpl_DJeh6FJRJe3Qk75LTVZoAJbo88AZ` (31.08, commit
 > `8dcbc20` — tryb ręczny tytułów + import z pliku), `dpl_DxQsTWW5YAV1jCApS9Pzwzh5mPmG`
 > (27.08, commit `88e6ec3` — przebudowa Kopiowania ofert),
 > `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` (24.08, commit `36c6f2d` — prompt caching, limity tras
@@ -892,7 +937,7 @@ PATCH-u, druga idempotentna próba zapisu, status „niepotwierdzone" zamiast fa
 
 **NA PRODUKCJI (starsze, potwierdzone)**: fix tokenów, „Wyłączanie ofert", redesign, „Trwałe wyłączenie", naprawa Kopiowania, „Analiza zaśmieconych ofert" (definicja v2 + selektor modelu + diagnostyka `BLAD`), **zarządzanie zdjęciami** (darmowe wczytanie galerii, podmiana plikiem — galeria i opis, widok zdjęć katalogowych), **„Edycja opisów"** z edytorem wizualnym, **wklejanie ID z Excela** oraz **„Duplikaty ofert"**.
 
-### 📌 CO ZROBIONO W SESJACH 24.08 – 02.09 (skrót dla nowej sesji)
+### 📌 CO ZROBIONO W SESJACH 24.08 – 14.09 (skrót dla nowej sesji)
 
 Wszystko poniżej **JEST NA PRODUKCJI** i zrównane z gitem. Szczegóły w podanych sekcjach —
 tu tylko mapa, żeby nie czytać całego pliku.
@@ -907,6 +952,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | 31.08 | **Optymalizacja tytułów**: tryb ręczny bez AI + import par „ID + tytuł" z pliku | 8 | ✅ tryb ręczny i import sprawdzone w przeglądarce |
 | 02.09 | **Naprawa Duplikatów**: potwierdzanie zakończenia realnym statusem + wykluczanie ofert nieaktywnych | 9 | ❌ ścieżka potwierdzania nietestowana na koncie |
 | 02.09 | **Przebudowa całego UI/UX „Atelier Noir"**: ciemny motyw domyślny, szyna 01–06, panele ze szkła, pieczątki statusów | 10 | ⚠️ częściowo — 6 zakładek, oba motywy, 3 szerokości i kontrast sprawdzone; **raporty Z DANYMI nieobejrzane** |
+| 14.09 | **Naprawa usuwania zdjęć**: odczyt potwierdzający po PATCH, druga idempotentna próba zapisu, status „niepotwierdzone"; ta sama bramka na podmianie i przywracaniu | 11 | ❌ **pierwsze realne usunięcie na nowej wersji jeszcze NIE zrobione** |
 
 **Testy logiki: 302** (`description-logic` 137 + `dedup-logic` 165). `tsc`, `lint`, `build` zielone.
 
@@ -988,7 +1034,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 - Decyzje o wygaszaniu/usuwaniu ofert chce podejmować **ręcznie** — bez automatycznego typowania (patrz D-7 w `docs/dedup/DECISIONS.md`).
 
 **Uwagi:**
-- ✅ **Git i produkcja są zrównane** (commit `36c6f2d` na `main` = wdrożenie `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q`, 2026-08-24). Repozytorium **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI — dlatego te dwa stany trzeba sprawdzać osobno i potrafią się rozjechać w obie strony.
+- ✅ **Git i produkcja są zrównane** (commit `e01c8b2` na `main` = wdrożenie `dpl_CMMyBQ5rcskWX4rkAP3GMcH73ZJe`, 2026-09-14). Repozytorium **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI — dlatego te dwa stany trzeba sprawdzać osobno i potrafią się rozjechać w obie strony.
 - `README.md` zaktualizowane 2026-08-24: opisuje wszystkie sześć zakładek i aktualną strukturę katalogów. Wcześniej opisywało wyłącznie optymalizację tytułów i proponowało zbudowanie edycji opisów, która już istniała.
 - `.env.development.local` (podgląd UI z wyłączonym hasłem) był używany wielokrotnie i **jest usunięty** — jeśli go zobaczysz, ktoś zapomniał posprzątać.
 
@@ -997,7 +1043,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 ## 🧬 Duplikaty ofert — zasady stałe
 
 **Stan (2026-08-12): NA PRODUKCJI**, ale jeszcze NIE URUCHOMIONA na realnym koncie.
-Szósta zakładka „Duplikaty ofert". 137 testów logiki + 111 istniejących przechodzi, `tsc`,
+Szósta zakładka „Duplikaty ofert". **302 testy logiki** (165 dedup + 137 opisów) przechodzą, `tsc`,
 `lint` i `build` zielone, render i limity sprawdzone w przeglądarce w izolacji od produkcji,
 wdrożenie potwierdzone logami builda z chmury (wszystkie 4 trasy `/api/dedup/*`).
 Zostaje **Faza 6**: pierwszy skan na żywym koncie + kalibracja progów na realnych nazwach.

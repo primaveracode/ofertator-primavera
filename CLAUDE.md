@@ -2,7 +2,7 @@
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-09-15** (porządki w dokumentacji + sekcja „ZANIM DODASZ NOWĄ FUNKCJĘ”).
-Ostatnia zmiana KODU: **2026-09-14** — naprawa usuwania zdjęć (sekcja 11).
+Ostatnia zmiana KODU: **2026-09-15** — rdzeń modułu „Dodatkowe akapity” (sekcja 12).
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
@@ -59,7 +59,7 @@ Sekcje w nawiasach to miejsca, gdzie opisany jest incydent.
    kasowało 1900 z 2000 ID (audyt 12.08 p. 5), a pierwsza wersja podmiany zdjęcia czyściła
    zaznaczenie całej oferty (sekcja 5). Licznik pokazuj EFEKTYWNY, ale pole zostaw nietknięte.
 7. ⚙️ **Czysta logika → testy.** Nowy moduł bez sieci i bez AI dopisz do `tests/tsconfig.json`
-   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **302** i są
+   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **433** i są
    najtańszym sposobem sprawdzenia rdzenia bez konta i bez klucza API.
 8. 🎨 **Nowa zakładka** = wpis w `components/main-tabs.tsx` (cyfra porządkowa + ikona
    `lucide-react`) + `SectionHeader` z `components/ui/section.tsx`. Trzymaj się rytmu
@@ -722,6 +722,127 @@ odtwarza zgłoszony objaw (jedna oferta potwierdzona, druga „przyjęta, ale zd
 >   Interpretacja wariantów jest wyżej w tej sekcji.
 
 
+### 12. ✅ NOWY MODUŁ „Dodatkowe akapity" — rdzeń na produkcji, BEZ UI (2026-09-15)
+
+**Zlecenie użytkownika:** hurtowe doklejanie **bloku treści** (zdjęcie + tekst albo sam tekst)
+do opisów ISTNIEJĄCYCH ofert i tak samo hurtowe jego wycofanie. Dwa scenariusze: blok stały
+(kartonik eko, na końcu opisu, wisi miesiącami) i komunikat tymczasowy (info świąteczne,
+na górze, znika jednym kliknięciem).
+
+> 🔴 **Moduł jest projektowany POD USUWANIE, nie pod dodawanie** — to był wyraźny warunek
+> zlecenia. Dodanie bloku do 500 ofert jest łatwe; wyjęcie go po tygodniu, gdy część opisów
+> ktoś w międzyczasie ręcznie edytował, jest problemem. Jeśli musisz wybrać między wygodą
+> dodawania a pewnością usuwania — wybierasz pewność usuwania.
+
+**Stan: na produkcji jest SAM RDZEŃ i trasy API. Zakładki NIE MA** — `main-tabs.tsx` nie jest
+tknięty, więc dla użytkownika nic się nie zmieniło (nadal sześć zakładek). Etapy 3–6
+(silnik wsadowy, UI, `expires_at`) są przed nami; checklista w `docs/blocks/PROGRESS.md`.
+
+Pliki: `lib/content-blocks.ts` i `lib/content-blocks-locate.ts` (CZYSTE — bez sieci, bez AI,
+bez `node:crypto`), `lib/content-blocks-store.ts`, `lib/content-blocks-apply.ts`,
+`app/api/blocks/{library,image,apply,remove,applications}`, `tests/content-blocks.test.js`.
+**Pełna dokumentacja: `docs/blocks/{CONTEXT,DECISIONS,PROGRESS}.md` — przeczytaj je
+w całości, zanim tkniesz ten moduł.**
+
+#### Cztery rzeczy, które trzeba wiedzieć, zanim się tu coś zmieni
+
+1. 🔴 **Istniejąca bramka `applyOfferDescription` NIE została rozluźniona i ma tak zostać.**
+   `lib/offer-description.ts` rzuca `images_changed`, gdy zmieni się liczba lub kolejność
+   obrazów — a blok „zdjęcie + tekst" obraz **dodaje**. Moduł nie idzie więc tamtą ścieżką:
+   woła `patchOfferDescription` bezpośrednio, z WŁASNĄ, równie wąską bramką `verifyOnlyChange`
+   (*„opis po zmianie różni się DOKŁADNIE o jedną sekcję, na wskazanej pozycji, o oczekiwanym
+   fingerprincie; wszystkie pozostałe sekcje mają identyczne fingerprinty, w niezmienionej
+   kolejności"*). Precedens: `replaceDescriptionImage` uchyla tę samą regułę dla jednej
+   wskazanej pozycji.
+
+2. 🔴 **Sekcji opisu NIE DA SIĘ otagować.** Nie mają identyfikatorów, a dozwolony podzbiór
+   HTML (`ALLOWED_TAGS`: `h1 h2 p ul ol li b br`) nie przepuszcza ani komentarzy, ani
+   atrybutów. Rozpoznawanie bloku stoi więc wyłącznie na TREŚCI: `sectionFingerprint`
+   = SHA-256 kanonicznej postaci sekcji (białe znaki zwinięte, encje zdekodowane, cudzysłowy
+   typograficzne ujednolicone, adres zdjęcia bez query i kotwicy). **Wielkości liter NIE
+   zmieniamy** — „Pakujemy" i „PAKUJEMY" to różne treści.
+   > SHA-256 jest WŁASNY (~70 linii), bo moduł ma działać także w przeglądarce, a `node:crypto`
+   > wywróciłby build kliencki. Sprawdzony wektorami NIST **i** zgodnością z `node:crypto`
+   > na granicach bloku (55/56/57, 63/64/65 B) oraz na 100 kB. Nie podmieniaj go na bibliotekę.
+
+3. 🔴 **Kaskada wycofywania — cztery ścieżki, a przy niejednoznaczności NIE RUSZAMY OPISU.**
+   `lib/content-blocks-locate.ts`: (1) dokładnie jedno trafienie fingerprintu → wycinamy;
+   (2) wiele trafień → wycinamy najbliższe zapisanej pozycji, resztę raportujemy;
+   (3) brak trafienia, ale zgadza się **zdjęcie bloku** (albo — dla bloków tekstowych —
+   podobieństwo ≥ 0,9 **na zapisanej pozycji**) → wycinamy wariant zmodyfikowany;
+   (4) nic nie pasuje → `ORPHANED`, opis **nietknięty**, oferta na listę do ręcznej decyzji.
+   Dodatkowe bramki: sekcja z trafionym zdjęciem, która ma >2 elementy, NIE jest wycinana
+   (mogła wchłonąć cudzy dopisek); blok będący JEDYNĄ sekcją opisu też nie (Allegro nie
+   przyjmuje pustego opisu).
+   > ⛔ **Przywracanie zapisanej kopii opisu NIE JEST metodą wycofywania** i nigdy nią nie będzie —
+   > kopia jest sprzed tygodni, jej zapis skasowałby wszystko, co w międzyczasie zrobił człowiek.
+   > Kopie służą diagnostyce i ręcznemu ratunkowi JEDNEJ oferty.
+
+4. ⚠️ **Zdjęcie bloku bywa kasowane przez Allegro.** `POST /sale/images` zwraca `expiresAt`,
+   które znaczy dosłownie „usuniemy plik, jeśli nie użyjesz go w ofercie" — a blok potrafi
+   leżeć w bibliotece tygodniami. Dlatego ORYGINAŁ pliku leży w magazynie
+   (`content-block-source:{blockId}`, base64, limit **700 kB** z uwagi na limit rozmiaru
+   żądania REST w Upstash), a `ensureBlockImage` wgrywa go ponownie tuż przed PATCH-ami.
+   Ponowny upload zmienia adres i fingerprint bloku, ale **nie psuje wycofania** tego, co już
+   wisi w ofertach: każde zastosowanie ma własne kotwice (`anchorImageUrl` / `anchorText`)
+   zapisane w chwili zastosowania.
+
+#### Magazyn (nie ma bazy — są klucze)
+```
+content-blocks                      biblioteka bloków
+content-block-source:{blockId}      oryginał pliku zdjęcia (base64, ≤ 700 kB)
+block-applications:{blockId}        ewidencja zastosowań, BEZ kopii opisów
+block-snapshot:{blockId}:{offerId}  kopie opisu przed i po (retencja 90 dni)
+block-jobs, block-job-items:{jobId} raporty operacji wsadowych
+```
+Ciężkie dane są pod osobnymi kluczami — ta sama lekcja co przy `dedup-snapshot:`. Unikalność
+pary `(blockId, offerId)` wymuszamy w kodzie pod `withLock` (nie ma ograniczenia UNIQUE).
+Izolacja kont działa **przy odczycie w magazynie**, nie w UI.
+
+#### Zabezpieczenia tras
+`dryRun !== false` na `apply` i `remove` · pułap **10 ofert na żądanie** (powyżej odmowa
+CAŁEGO żądania, `too_many_offers`) · budżet czasu 250 s pod `maxDuration = 300` · **odczyt
+potwierdzający po każdym PATCH-u** (druga próba po 2,5 s) → brak potwierdzenia daje status
+`pending`/„niepotwierdzone", nigdy `ok` · błąd jednej oferty nie zatrzymuje pozostałych.
+
+#### Jak to sprawdzono
+**131 testów logiki** (łącznie w repo **433**), w tym 22 scenariusze pełnego cyklu życia, które
+po wycofaniu bloku porównują **CAŁY opis**: sprzedawca dodał sekcję nad blokiem · przepisał
+własne sekcje · podredagował treść bloku · skasował blok ręcznie · wkleił do sekcji bloku
+własny dopisek. Trasy sprawdzone na uruchomionej aplikacji w izolacji od produkcji
+(**26 sprawdzeń**: tryb próbny domyślny, `too_many_offers`, izolacja kont, sanityzacja,
+round-trip polskich znaków).
+
+> ⚠️ **Znaleziony i naprawiony przy okazji:** trasa `library` zapisywała do magazynu SUROWY
+> `contentHtml`, bo `validateBlockDraft` sprawdza treść ZNORMALIZOWANĄ — blok z `<script>`
+> i `<a href>` przechodził bez protestu. Do Allegro i tak poleciałaby treść czysta, ale
+> w magazynie i w podglądzie na żywo siedziałby niedozwolony HTML. Zapis idzie teraz przez
+> `normalizeDescriptionHtml`.
+> ⚠️ **Fałszywy alarm, nie powtarzaj śledztwa:** polskie znaki wracały jako `U+FFFD` przy
+> testach `curl`-em — to konsola Windows wysyła cp1250, nie wina aplikacji. Do testów tych
+> tras używaj klienta sterującego kodowaniem (np. skryptu w Pythonie), nie `curl` z konsoli.
+
+> ⏳ **CZEGO NIE DA SIĘ SPRAWDZIĆ BEZ REALNEGO KONTA:** samego dodania i wycofania bloku na
+> ofercie. `apiBase` jest zaszyty w `getAllegroConfig`, a atrapa konta zwraca `invalid_token`
+> już na `GET` oferty — potwierdzono wyłącznie, że żądanie do Allegro FAKTYCZNIE wychodzi.
+> **Pierwszy realny przebieg rób w trybie próbnym, na JEDNEJ ofercie.**
+
+> 🔴 **OTWARTE (D-14): nie znam maksymalnej liczby sekcji w opisie Allegro.** W kodzie jej nie
+> ma (`sanitizeTemplate` tnie do 40, ale jego komentarz mówi „rozsądny limit", nie „limit
+> Allegro"). Do czasu potwierdzenia w dokumentacji `describeDescriptionSize` **ostrzega**
+> powyżej 20 sekcji i **nie blokuje**, a odmowę Allegro raportujemy jako `failed` z jego
+> własnym komunikatem. Po znalezieniu liczby — zamienić na twardą bramkę przed wysyłką.
+
+> ✅ **NA PRODUKCJI** — wdrożenie `dpl_8ZetEVpu6mmcMHJBmDJRLHWznAyW` (15.09.2026), za wyraźną
+> zgodą użytkownika („Wdrażaj"). Weryfikacja logami builda z chmury:
+> `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie pięć tras `/api/blocks/*`,
+> `Build Completed in /vercel/output [31s]`, `Deployment completed`. `vercel inspect` na
+> aliasie produkcyjnym zwraca **to samo `dpl_`**. `GET /` → **307**, `GET /login` → **200**.
+> Wdrożenie jest bezpieczne z definicji: bez wpisu w `main-tabs.tsx` **nic w aplikacji nie
+> woła tych tras**, więc istniejące sześć zakładek działa dokładnie jak przedtem.
+
+
+
 ---
 
 ## 🔍 Audyt całej aplikacji — 2026-08-12
@@ -842,12 +963,13 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **302 testów logiki** w DWÓCH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
+- **433 testów logiki** w TRZECH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
   ```bash
-  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js
+  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js
   ```
   - `description-logic.test.js` (**137**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela oraz **import par „ID oferty + tytuł" z pliku** (rozpoznawanie nagłówków). Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`, `lib/parse-offer-titles.ts`.
   - `dedup-logic.test.js` (**165**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
+  - `content-blocks.test.js` (**131**): kanonizacja i fingerprint sekcji (SHA-256 sprawdzony wektorami NIST), bramka „dokładnie jedna sekcja różnicy”, **czterostopniowa kaskada wycofywania bloku** oraz 22 scenariusze pełnego cyklu życia porównujące CAŁY opis po wycofaniu. Uruchamiaj po zmianie w `lib/content-blocks*.ts`.
   > `tests/tsconfig.json` ma **jawną listę `files:`** — nowy czysty moduł logiki trzeba tam dopisać, inaczej testy go nie zobaczą.
 - `npx next lint` łapie osierocone importy po usuwaniu kodu — tańsze niż szukanie ich ręcznie.
 - ⚠️ **Nie ufaj kolumnie „Age" w `vercel ls`** — dzisiejsze wdrożenia pokazywały się jako „6d", a `vercel inspect` podawał datę sprzed tygodnia (rozjazd zegarów).
@@ -896,11 +1018,11 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
 
-| Warstwa | Stan na 2026-09-14 (po naprawie usuwania zdjęć) |
+| Warstwa | Stan na 2026-09-15 (po wdrożeniu rdzenia „Dodatkowych akapitów") |
 |---|---|
 | **Drzewo robocze** | czyste |
-| **Git (`main`)** | ostatni commit z KODEM: `e01c8b2` — **naprawa usuwania zdjęć** (sekcja 11). Poprzednie: `7502537` (UI „Atelier Noir"), `7305348` |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_CMMyBQ5rcskWX4rkAP3GMcH73ZJe` (14.09.2026) = commit `e01c8b2`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
+| **Git (`main`)** | ostatni commit z KODEM: `6a9e54b` — **rdzeń modułu „Dodatkowe akapity"** (sekcja 12). Poprzednie: `e01c8b2` (naprawa usuwania zdjęć), `7502537` (UI „Atelier Noir") |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_8ZetEVpu6mmcMHJBmDJRLHWznAyW` (15.09.2026) = commit `6a9e54b`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
@@ -921,7 +1043,12 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 > użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
 
-**NA PRODUKCJI — najnowsze (14.09)**: **naprawa usuwania zdjęć** — odczyt potwierdzający po
+**NA PRODUKCJI — najnowsze (15.09)**: **rdzeń modułu „Dodatkowe akapity”** — hurtowe doklejanie
+i wycofywanie bloku treści w opisach ofert (sekcja 12). Na produkcji jest SAM RDZEŃ i trasy API;
+**zakładki jeszcze nie ma**, `main-tabs.tsx` nietknięty, więc aplikacja wygląda i działa jak przed
+wdrożeniem. Etapy 3–6 w `docs/blocks/PROGRESS.md`.
+
+**NA PRODUKCJI (14.09)**: **naprawa usuwania zdjęć** — odczyt potwierdzający po
 PATCH-u, druga idempotentna próba zapisu, status „niepotwierdzone" zamiast fałszywego sukcesu
 (sekcja 11). Ta sama bramka objęła podmianę i przywracanie zdjęć.
 
@@ -953,8 +1080,9 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | 02.09 | **Naprawa Duplikatów**: potwierdzanie zakończenia realnym statusem + wykluczanie ofert nieaktywnych | 9 | ❌ ścieżka potwierdzania nietestowana na koncie |
 | 02.09 | **Przebudowa całego UI/UX „Atelier Noir"**: ciemny motyw domyślny, szyna 01–06, panele ze szkła, pieczątki statusów | 10 | ⚠️ częściowo — 6 zakładek, oba motywy, 3 szerokości i kontrast sprawdzone; **raporty Z DANYMI nieobejrzane** |
 | 14.09 | **Naprawa usuwania zdjęć**: odczyt potwierdzający po PATCH, druga idempotentna próba zapisu, status „niepotwierdzone"; ta sama bramka na podmianie i przywracaniu | 11 | ❌ **pierwsze realne usunięcie na nowej wersji jeszcze NIE zrobione** |
+| 15.09 | **Rdzeń „Dodatkowych akapitów”**: fingerprint sekcji, kaskada wycofywania, własna bramka zapisu, trasy `/api/blocks/*`. **Bez UI** | 12 | ❌ realne dodanie/wycofanie bloku na ofercie NIE wykonane |
 
-**Testy logiki: 302** (`description-logic` 137 + `dedup-logic` 165). `tsc`, `lint`, `build` zielone.
+**Testy logiki: 433** (`description-logic` 137 + `dedup-logic` 165 + `content-blocks` 131). `tsc`, `lint`, `build` zielone.
 
 ---
 
@@ -974,6 +1102,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | **Duplikaty — wygaszanie (wersja z 02.09)** | ⏳ logika w 165 testach; **realne wygaszenie i ścieżka `verifyEnded` — NIE** |
 | Usuwanie zdjęć poza dry-runem | ⚠️ **meldowało fałszywy sukces; naprawione i WDROŻONE 14.09** (sekcja 11). Fałszywy sukces zniknął na pewno; czy zdjęcia faktycznie znikają — rozstrzygnie pierwszy przebieg na koncie |
 | Prompt caching — oszczędność | ⏳ policzona, nie zmierzona (brak klucza API lokalnie) |
+| **„Dodatkowe akapity” — dodanie i wycofanie bloku** | ⏳ rdzeń na produkcji, **131 testów logiki**, ale **zakładki jeszcze nie ma** i realny przebieg na ofercie NIE był wykonany (sekcja 12) |
 
 **Kolejność zadań ustalona z użytkownikiem:**
 > ✅ Wdrożenie z 02.09 **zrobione i potwierdzone** — produkcja zrównana z gitem (tabela
@@ -998,6 +1127,11 @@ tu tylko mapa, żeby nie czytać całego pliku.
    - czy pod podsumowaniem skanu jest zdanie o **pominiętych ofertach nieaktywnych** —
      to one wracały wcześniej jako „te same duplikaty".
    Potem ponowny skan: wygaszone oferty NIE powinny już wrócić.
+1b. 🔵 **Dokończyć „Dodatkowe akapity” — etapy 3–6** (silnik wsadowy, UI zakładki 07,
+   kreator zastosowania, `expires_at`). Rdzeń i trasy API są na produkcji, ale bez wpisu
+   w `main-tabs.tsx` moduł jest dla użytkownika niewidoczny. **Checklista i decyzje:
+   `docs/blocks/PROGRESS.md` + `DECISIONS.md` — czytaj je, nie pamięć rozmowy.**
+   Po drodze rozstrzygnąć **D-14** (maksymalna liczba sekcji w opisie Allegro).
 2. 🔵 **Pierwszy skan Duplikatów na szerszą skalę + kalibracja** — Faza 6 w
    `docs/dedup/PROGRESS.md`. Sprawdzić rozkład „Źródło EAN-u", potem progi podobieństwa tytułów
    i słownik zestawów na realnych nazwach z perfumerii.

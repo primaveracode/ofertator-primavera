@@ -861,13 +861,14 @@ edytor z podglądem w układzie Allegro · 375 px bez przewijania poziomego · k
 > powyżej 20 sekcji i **nie blokuje**, a odmowę Allegro raportujemy jako `failed` z jego
 > własnym komunikatem. Po znalezieniu liczby — zamienić na twardą bramkę przed wysyłką.
 
-> ✅ **NA PRODUKCJI** — wdrożenie `dpl_8ZetEVpu6mmcMHJBmDJRLHWznAyW` (15.09.2026), za wyraźną
-> zgodą użytkownika („Wdrażaj"). Weryfikacja logami builda z chmury:
-> `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie pięć tras `/api/blocks/*`,
-> `Build Completed in /vercel/output [31s]`, `Deployment completed`. `vercel inspect` na
-> aliasie produkcyjnym zwraca **to samo `dpl_`**. `GET /` → **307**, `GET /login` → **200**.
-> Wdrożenie jest bezpieczne z definicji: bez wpisu w `main-tabs.tsx` **nic w aplikacji nie
-> woła tych tras**, więc istniejące sześć zakładek działa dokładnie jak przedtem.
+> ✅ **NA PRODUKCJI** — dwa wdrożenia tego samego dnia:
+> `dpl_8ZetEVpu6mmcMHJBmDJRLHWznAyW` (rdzeń i trasy, commit `6a9e54b`) oraz
+> `dpl_DHAkaTKyHchM2D7BK1R9AQAU4y2e` (**zakładka 07**, commit `587432a`) — oba za zgodą
+> użytkownika. Weryfikacja logami builda z chmury: `✓ Compiled successfully`, w wypisie
+> `Route (app)` wszystkie pięć tras `/api/blocks/*`, `Build Completed`, `Deployment completed`.
+> `vercel inspect` na aliasie produkcyjnym zwraca **to samo `dpl_`**. `GET /` → **307**,
+> `GET /login` → **200**, a w treści `/login` jest „Siedem narzędzi" i „Dodatkowe akapity" —
+> czyli wdrożona jest naprawdę nowa warstwa UI, nie sam nowy build.
 
 
 
@@ -1046,16 +1047,19 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
 
-| Warstwa | Stan na 2026-09-15 (po wdrożeniu rdzenia „Dodatkowych akapitów") |
+| Warstwa | Stan na 2026-09-15 (po wdrożeniu zakładki 07) |
 |---|---|
 | **Drzewo robocze** | czyste |
-| **Git (`main`)** | ostatni commit z KODEM: `6a9e54b` — **rdzeń modułu „Dodatkowe akapity"** (sekcja 12). Poprzednie: `e01c8b2` (naprawa usuwania zdjęć), `7502537` (UI „Atelier Noir") |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_8ZetEVpu6mmcMHJBmDJRLHWznAyW` (15.09.2026) = commit `6a9e54b`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
+| **Git (`main`)** | ostatni commit z KODEM: `587432a` — **zakładka 07 „Dodatkowe akapity"** (sekcja 12). Poprzednie: `6a9e54b` (rdzeń tego modułu), `e01c8b2` (naprawa usuwania zdjęć) |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_DHAkaTKyHchM2D7BK1R9AQAU4y2e` (15.09.2026) = commit `587432a`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
-> `✓ Compiled successfully`, w wypisie `Route (app)` obecna trasa `/api/cleanup/remove`,
-> `Build Completed in /vercel/output [31s]`, `Deployment completed`.
+> `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie trasy `/api/blocks/*`,
+> `Build Completed in /vercel/output [32s]`, `Deployment completed`.
+> Dodatkowo dowód, że wdrożona jest NOWA warstwa UI, a nie tylko nowy build: w treści
+> `/login` jest **„Siedem narzędzi"**, **7** pozycji spisu i **„Dodatkowe akapity"**,
+> a fraza „Sześć narzędzi" zniknęła.
 > `vercel inspect` na aliasie produkcyjnym zwraca **to samo `dpl_`**, czyli alias faktycznie
 > obsługuje tę wersję. `GET /login` → **200**, `GET /` → **307** (bramka hasła działa).
 >
@@ -1071,10 +1075,13 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 > użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
 
-**NA PRODUKCJI — najnowsze (15.09)**: **rdzeń modułu „Dodatkowe akapity”** — hurtowe doklejanie
-i wycofywanie bloku treści w opisach ofert (sekcja 12). Na produkcji jest SAM RDZEŃ i trasy API;
-**zakładki jeszcze nie ma**, `main-tabs.tsx` nietknięty, więc aplikacja wygląda i działa jak przed
-wdrożeniem. Etapy 3–6 w `docs/blocks/PROGRESS.md`.
+**NA PRODUKCJI — najnowsze (15.09, druga sesja tego dnia)**: **zakładka 07 „Dodatkowe akapity”**
+— moduł KOMPLETNY i widoczny w aplikacji: biblioteka bloków, edytor z podglądem na żywo,
+kreator zastosowania z paczkowaniem i paskiem postępu, widok zastosowań i „Wycofaj wszędzie"
+(sekcja 12). **Aplikacja ma teraz SIEDEM zakładek.**
+
+**NA PRODUKCJI (15.09, pierwsza sesja)**: rdzeń tego modułu — fingerprint sekcji, kaskada
+wycofywania, własna bramka zapisu, trasy `/api/blocks/*` (bez UI).
 
 **NA PRODUKCJI (14.09)**: **naprawa usuwania zdjęć** — odczyt potwierdzający po
 PATCH-u, druga idempotentna próba zapisu, status „niepotwierdzone" zamiast fałszywego sukcesu

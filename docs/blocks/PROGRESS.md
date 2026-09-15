@@ -3,17 +3,26 @@
 Checklista odporna na `/clear`. **Kontynuuj od pierwszego niezakończonego punktu.**
 Statusy: `[x]` zrobione · `[~]` w toku · `[ ]` nietknięte · `[!]` zablokowane (czeka na decyzję)
 
-Ostatnia aktualizacja: **2026-09-15** (koniec Etapu 2)
+Ostatnia aktualizacja: **2026-09-15** (koniec Etapu 6 — moduł kompletny)
 
 ---
 
 ## 🔜 NASTĘPNY KROK
-**Etap 3 — silnik wsadowy.** Trasy `apply`/`remove` obsługują już po 10 ofert na żądanie
-z budżetem czasu; brakuje warstwy, która dzieli 500 ofert na paczki, zlicza wynik w `BlockJob`,
-ponawia błędy przejściowe i eksportuje raport. Dopiero po niej ma sens UI.
+**Pierwszy realny przebieg na koncie.** Wszystkie etapy 1–6 są gotowe, zakładka **07** jest
+w szynie. Czego jeszcze NIKT nie zrobił: dodania i wycofania bloku na PRAWDZIWEJ ofercie.
 
-⚠️ **Zanim ruszysz dalej — jedna rzecz do rozstrzygnięcia w dokumentacji Allegro (D-14):**
-maksymalna liczba sekcji w opisie. Dziś tylko OSTRZEGAMY powyżej 20.
+Kolejność pierwszego użycia:
+1. utwórz blok `TEXT_ONLY` (nie wymaga zdjęcia — mniej rzeczy może pójść nie tak),
+2. **„Sprawdź bez zapisywania" na JEDNEJ ofercie** — obejrzyj podgląd „przed → po",
+3. dodaj realnie, sprawdź ofertę na Allegro,
+4. **wycofaj** i sprawdź, czy reszta opisu jest nietknięta,
+5. dopiero potem blok `IMAGE_TEXT` (dochodzi upload zdjęcia) i większa paczka.
+
+⚠️ Gdyby w raporcie pojawiła się pieczątka **„niepotwierdzone"** — weź numer oferty
+i sprawdź `vercel logs … --json` pod kątem `[blocks] PATCH opisu bez potwierdzenia`.
+
+⚠️ **D-14 nadal otwarte:** maksymalna liczba sekcji w opisie Allegro. Dziś tylko OSTRZEGAMY
+powyżej 20 — do potwierdzenia w dokumentacji.
 
 ⛔ Nic w tym module nie zmienia ofert bez jawnego `dryRun: false`.
 
@@ -71,31 +80,47 @@ wychodzi (błąd tokenu w raporcie per oferta), a cała logika decyzyjna ma pokr
 
 ---
 
-## Etap 3 — Silnik wsadowy `[ ]`
-- [ ] Paczkowanie klientem (10/żądanie), budżet czasu 250 s pod `maxDuration = 300`
-- [ ] Retry 3× z wykładniczym backoffem dla 429/5xx/timeout; **zero retry dla 4xx**
-- [ ] Raport joba + eksport CSV (`lib/export-blocks.ts`) + „Ponów tylko nieudane"
-- [ ] `COMPLETED_WITH_ERRORS`, gdy cokolwiek padło
-- [ ] **D-14: potwierdzić limit sekcji w dokumentacji Allegro** i zamienić ostrzeżenie na bramkę
+## Etapy 3–6 — Silnik wsadowy i UI ✅ ZAKOŃCZONE (2026-09-15)
 
-## Etap 4 — UI: zakładka i edytor `[ ]`
-- [ ] Wpis 07 w `components/main-tabs.tsx`
-- [ ] Lista bloków: miniatura, typ, pozycja, „aktywny w N ofertach", data wygaśnięcia,
-      akcje `Zastosuj` / `Wycofaj wszędzie` / `Edytuj` / `Archiwizuj`
-- [ ] Edytor z live preview (zdjęcie lewo / tekst prawo — jak renderuje Allegro),
-      licznik znaków, pasek formatowania ograniczony do `ALLOWED_TAGS`
-- [ ] Ostrzeżenie o rozjeździe treści (D-12)
+Zrealizowane razem, bo w tej architekturze silnik wsadowy JEST częścią klienta
+(brak kolejki — `CONTEXT.md` 2.2), więc rozdzielanie ich na osobne wdrożenia nie miałoby sensu.
 
-## Etap 5 — UI: kreator, zastosowania, wycofywanie `[ ]`
-- [ ] Kreator 4 kroków: oferty → pozycja → podgląd + dry-run → uruchomienie
-- [ ] Widok zastosowań z filtrem po statusie; `ORPHANED`/`MANUAL_REVIEW` wyróżnione
-- [ ] „Wycofaj wszędzie" + dialog z **wpisaniem liczby ofert** powyżej 25
-- [ ] Ręczny ratunek pojedynczej oferty z kopii — z wyraźnym ostrzeżeniem o utracie
-      późniejszych zmian
+- [x] Wpis **07 „Dodatkowe akapity"** w `components/main-tabs.tsx` (ikona `BetweenHorizontalStart`)
+- [x] `components/offer-blocks.tsx` — biblioteka, kreator zastosowania, widok zastosowań, raport
+- [x] `components/block-editor.tsx` — edytor z podglądem na żywo
+- [x] `lib/export-blocks.ts` — eksport raportu do CSV (średnik + BOM) i XLSX
+- [x] Paczkowanie klientem po 10, pasek postępu, **„Przerwij"** (`AbortController`)
+- [x] Retry 3× z wykładniczym backoffem dla 429/5xx/timeout; **zero retry dla 4xx**
+- [x] **Odmowa wstępna zatrzymuje przebieg** z JEDNĄ przyczyną (patrz niżej)
+- [x] Dialog z **wpisaniem liczby ofert** powyżej 25
+- [x] „Wycofaj wszędzie" + „Usuń wpis z ewidencji" dla `ORPHANED`/`MANUAL_REVIEW`
+- [x] `expires_at`: pieczątka **„do wycofania"** po minięciu daty (Etap 6 — BEZ crona, D-9)
+- [x] `app/login/page.tsx`: spis narzędzi 6 → **7**
 
-## Etap 6 — `expires_at` `[ ]`
-- [ ] Pieczątka „do wycofania" po minięciu daty + skrót do „Wycofaj wszędzie" (D-9/Q6)
-- [ ] ⛔ BEZ crona — `middleware.ts` zwraca 401 bez sesji i jest nietykalny
+### Dwie rzeczy, które wyszły dopiero w przeglądarce
+1. **Odmiana polska.** `plOffers` daje MIANOWNIK, więc przycisk mówił „Dodaj blok do 3 **oferty**".
+   Dopisane lokalne `plOffersGen` (dopełniacz: „do 3 ofert") i `plOffersLoc` (miejscownik:
+   „aktywny w 3 ofertach"). **Nie używaj samego `plOffers` po przyimkach „do", „z", „w".**
+2. **Odmowa wstępna rozsmarowana po ofertach.** Blok `IMAGE_TEXT` bez zdjęcia dawał 400, a klient
+   raportował to jako N osobnych błędów — „12 błędów" zamiast jednej przyczyny. Teraz
+   `NonRetryableError` **zatrzymuje cały przebieg**, pokazuje powód RAZ w banerze, a oferty,
+   których nie tknięto, wracają jako **„nie podjęto próby"** — nigdy nie znikają z rozliczenia.
+
+### Jak to sprawdzono w przeglądarce (izolacja od produkcji)
+| Sprawdzenie | Wynik |
+|---|---|
+| Liczba zakładek w szynie | **7**, ostatnia „07 Dodatkowe akapity" |
+| Biblioteka z dwoma blokami | pieczątki typu, pozycji i daty wygaśnięcia poprawne |
+| Licznik ofert: 1 / 3 / 5 | „do 1 oferty" / „do 3 ofert" / „do 5 ofert" |
+| 520 ID przy pułapie 500 | „500 ofert w tym przebiegu", ostrzeżenie o 20 pozostałych, **pole nadal ma 520 linii** |
+| „Sprawdź bez zapisywania" | ciało żądania `dryRun: true` |
+| „Dodaj blok" po dialogu | ciało żądania `dryRun: false` |
+| Dialog przy 2 ofertach | bez pola potwierdzenia (poniżej progu 25) |
+| Dialog przy 30 ofertach | przycisk zablokowany do wpisania **dokładnie** „30" |
+| Raport Z DANYMI | kafle liczbowe, pieczątki per oferta, eksport CSV/XLSX |
+| Edytor bloku | pola, licznik „54 / 30000 znaków", podgląd w układzie Allegro |
+| 375 px | `scrollWidth == clientWidth`, **zero elementów wystających** |
+| Konsola | zero błędów Reacta (400-tki to celowe testy odmowy) |
 
 ---
 
@@ -104,5 +129,6 @@ Q1–Q8 rozstrzygnięte 2026-09-15 — zapis w `DECISIONS.md` (D-13 pułapy, D-1
 D-9 kotwica tekstowa, D-14 limit sekcji, D-15 oryginał zdjęcia).
 
 ## Pytania OTWARTE
-- **D-14**: maksymalna liczba sekcji w opisie Allegro. Do sprawdzenia w dokumentacji
-  w Etapie 3. Do tego czasu ostrzegamy, nie blokujemy.
+- **D-14**: maksymalna liczba sekcji w opisie Allegro. Do sprawdzenia w dokumentacji.
+  Do tego czasu `describeDescriptionSize` ostrzega powyżej 20 i NIE blokuje, a odmowę
+  Allegro raportujemy jako błąd oferty z jego własnym komunikatem.

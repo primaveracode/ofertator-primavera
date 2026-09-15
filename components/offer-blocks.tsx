@@ -1,0 +1,1519 @@
+"use client";
+
+import * as React from "react";
+import { toast } from "sonner";
+import {
+  AlertTriangle,
+  Archive,
+  ArrowLeft,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardList,
+  Download,
+  Eraser,
+  FileSpreadsheet,
+  Image as ImageIcon,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  Undo2,
+  Upload,
+  XCircle,
+} from "lucide-react";
+
+import { BlockEditor } from "@/components/block-editor";
+import { DescriptionPreview } from "@/components/description-preview";
+import { useSettings } from "@/components/settings-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  PanelHeader,
+  SectionHeader,
+  Stat,
+  StatGrid,
+  SubPanel,
+} from "@/components/ui/section";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { BLOCK_TYPE_LABELS, POSITION_LABELS } from "@/lib/content-blocks";
+import { exportBlockReportCsv, exportBlockReportXlsx } from "@/lib/export-blocks";
+import {
+  appendIds,
+  extractIdsFromFile,
+  extractIdsFromPastedText,
+  plOffers,
+  uniqueNonEmptyLines,
+} from "@/lib/parse-offer-ids";
+import type {
+  ApiErrorBody,
+  BlockApplication,
+  BlockLibraryResponse,
+  BlockOperationResponse,
+  BlockOperationResult,
+  BlockPosition,
+  ContentBlockWithCounts,
+  ListOffersResponse,
+} from "@/types";
+
+/**
+ * Zakładka 07 „Dodatkowe akapity".
+ *
+ * 🔴 SILNIK WSADOWY SIEDZI TUTAJ, PO STRONIE KLIENTA. W tym projekcie nie ma
+ * kolejki ani workera (Next.js na Vercelu, `maxDuration = 300`), więc pracę
+ * dzieli przeglądarka: paczki po `BATCH_SIZE`, pasek postępu, „Przerwij".
+ * Dokładnie tak samo działa „Kopiowanie ofert". Konsekwencja, o której UI mówi
+ * wprost: zamknięcie karty przerywa przebieg — to, co już poszło, zostaje.
+ */
+
+/** Pułap jednego przebiegu. Operacja jest odwracalna, więc wyżej niż w kopiowaniu. */
+const MAX_OFFERS_PER_RUN = 500;
+/** Ile ofert na JEDNO żądanie — musi zgadzać się z limitem tras `/api/blocks/*`. */
+const BATCH_SIZE = 10;
+/** Powyżej tylu ofert dialog żąda WPISANIA liczby, nie samego kliknięcia. */
+const TYPED_CONFIRM_THRESHOLD = 25;
+
+type View = "library" | "editor" | "apply" | "applications";
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Odmiana „oferty" w przypadkach, których `plOffers` nie obsługuje.
+ * `plOffers` daje MIANOWNIK („3 oferty"), a zdania typu „dodaj do 3 ofert"
+ * i „aktywny w 3 ofertach" wymagają dopełniacza i miejscownika. Bez tego
+ * interfejs mówi „Dodaj blok do 3 oferty", co po prostu wygląda na niedbalstwo.
+ */
+const plOffersGen = (n: number) => (n === 1 ? "oferty" : "ofert");
+const plOffersLoc = (n: number) => (n === 1 ? "ofercie" : "ofertach");
+
+/** Błąd, którego NIE wolno ponawiać (4xx — wejście się nie naprawi samo). */
+class NonRetryableError extends Error {}
+
+async function apiGet<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as ApiErrorBody)?.error ?? `Błąd ${res.status}`);
+  }
+  return data as T;
+}
+
+/**
+ * Żądanie paczki z ponawianiem.
+ *
+ * Ponawiamy WYŁĄCZNIE błędy przejściowe: 429, 5xx i awarie sieci — trzy próby
+ * z rosnącym odstępem (albo wg `Retry-After`, gdy Allegro je poda). Błąd 4xx
+ * to odmowa walidacyjna: ponawianie go nic nie zmieni, a tylko opóźni raport.
+ */
+async function postBatch(
+  url: string,
+  body: unknown,
+  signal: AbortSignal,
+): Promise<BlockOperationResponse> {
+  let lastMessage = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (res.ok) return (await res.json()) as BlockOperationResponse;
+
+      const data = await res.json().catch(() => ({}));
+      const message = (data as ApiErrorBody)?.error ?? `Błąd ${res.status}`;
+      if (res.status !== 429 && res.status < 500) {
+        throw new NonRetryableError(message);
+      }
+      lastMessage = message;
+      const retryAfter = Number(res.headers.get("retry-after"));
+      await delay(
+        Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(retryAfter * 1000, 30_000)
+          : 1000 * 2 ** (attempt - 1),
+      );
+    } catch (err) {
+      if (err instanceof NonRetryableError) throw err;
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      if (attempt === 3) throw err;
+      lastMessage = err instanceof Error ? err.message : String(err);
+      await delay(1000 * 2 ** (attempt - 1));
+    }
+  }
+  throw new Error(lastMessage || "Nie udało się wykonać żądania.");
+}
+
+interface RunSummary {
+  ok: number;
+  pending: number;
+  dryRun: number;
+  skipped: number;
+  manual: number;
+  error: number;
+}
+
+function summarize(results: BlockOperationResult[]): RunSummary {
+  const s: RunSummary = { ok: 0, pending: 0, dryRun: 0, skipped: 0, manual: 0, error: 0 };
+  for (const r of results) {
+    if (r.result === "ok") s.ok++;
+    else if (r.result === "pending") s.pending++;
+    else if (r.result === "dry-run") s.dryRun++;
+    else if (r.result === "skipped") s.skipped++;
+    else if (r.result === "manual") s.manual++;
+    else s.error++;
+  }
+  return s;
+}
+
+const RESULT_BADGE: Record<
+  BlockOperationResult["result"],
+  { label: string; variant: "default" | "success" | "warning" | "destructive" | "outline" }
+> = {
+  ok: { label: "zrobione", variant: "success" },
+  pending: { label: "niepotwierdzone", variant: "warning" },
+  "dry-run": { label: "tryb próbny", variant: "outline" },
+  skipped: { label: "pominięte", variant: "outline" },
+  manual: { label: "do ręcznej decyzji", variant: "warning" },
+  error: { label: "błąd", variant: "destructive" },
+};
+
+const STATUS_BADGE: Record<
+  BlockApplication["status"],
+  { label: string; variant: "default" | "success" | "warning" | "destructive" | "outline" }
+> = {
+  APPLIED: { label: "aktywny", variant: "success" },
+  PENDING: { label: "niepotwierdzony", variant: "warning" },
+  REMOVED: { label: "wycofany", variant: "outline" },
+  FAILED: { label: "błąd", variant: "destructive" },
+  ORPHANED: { label: "nie odnaleziono", variant: "warning" },
+  MANUAL_REVIEW: { label: "do weryfikacji", variant: "warning" },
+};
+
+export function OfferBlocks() {
+  const { allegro, selectAccount } = useSettings();
+  const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
+  const activeId = allegro?.activeId ?? null;
+  const connected = Boolean(allegro?.connected);
+
+  const [blocks, setBlocks] = React.useState<ContentBlockWithCounts[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  const [view, setView] = React.useState<View>("library");
+  const [current, setCurrent] = React.useState<ContentBlockWithCounts | null>(null);
+
+  const loadBlocks = React.useCallback(async () => {
+    if (!connected || !activeId) {
+      setBlocks([]);
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await apiGet<BlockLibraryResponse>(
+        `/api/blocks/library?accountId=${encodeURIComponent(activeId)}`,
+      );
+      setBlocks(data.blocks);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Nie udało się wczytać biblioteki.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [connected, activeId]);
+
+  React.useEffect(() => {
+    void loadBlocks();
+    setView("library");
+    setCurrent(null);
+  }, [loadBlocks]);
+
+  const backToLibrary = () => {
+    setView("library");
+    setCurrent(null);
+    void loadBlocks();
+  };
+
+  return (
+    <div className="space-y-7">
+      <SectionHeader
+        ordinal="07"
+        overline="Narzędzie"
+        title="Dodatkowe akapity"
+        description={
+          <>
+            Doklej jeden blok treści — zdjęcie z tekstem albo sam komunikat — do
+            opisów wielu ofert naraz i tak samo hurtowo go wycofaj. Blok jest
+            doklejany jako OSOBNA sekcja na początku albo na końcu opisu;
+            pozostała treść nie jest ruszana ani przy dodawaniu, ani przy
+            wycofywaniu.
+          </>
+        }
+        actions={
+          <div className="min-w-[13rem] space-y-1.5">
+            <Label className="text-[11px]">Konto Allegro</Label>
+            <Select
+              value={activeId ?? ""}
+              onValueChange={(id) => void selectAccount(id)}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Wybierz konto" />
+              </SelectTrigger>
+              <SelectContent>
+                {accounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        }
+      />
+
+      {!connected && (
+        <Card>
+          <CardContent className="py-8 text-center text-[13.5px] text-muted-foreground">
+            Zaloguj konto Allegro w szynie po lewej, żeby korzystać z bloków.
+          </CardContent>
+        </Card>
+      )}
+
+      {connected && view === "library" && (
+        <LibraryPanel
+          blocks={blocks}
+          loading={loading}
+          onNew={() => {
+            setCurrent(null);
+            setView("editor");
+          }}
+          onEdit={(b) => {
+            setCurrent(b);
+            setView("editor");
+          }}
+          onApply={(b) => {
+            setCurrent(b);
+            setView("apply");
+          }}
+          onApplications={(b) => {
+            setCurrent(b);
+            setView("applications");
+          }}
+          onChanged={loadBlocks}
+          accountId={activeId ?? ""}
+        />
+      )}
+
+      {connected && view === "editor" && (
+        <BlockEditor
+          block={current}
+          accountId={activeId ?? ""}
+          onSaved={backToLibrary}
+          onBack={backToLibrary}
+        />
+      )}
+
+      {connected && view === "apply" && current && (
+        <ApplyPanel
+          block={current}
+          accountId={activeId ?? ""}
+          onBack={backToLibrary}
+        />
+      )}
+
+      {connected && view === "applications" && current && (
+        <ApplicationsPanel
+          block={current}
+          accountId={activeId ?? ""}
+          onBack={backToLibrary}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ========================================================================== */
+/* BIBLIOTEKA                                                                  */
+/* ========================================================================== */
+
+function LibraryPanel({
+  blocks,
+  loading,
+  accountId,
+  onNew,
+  onEdit,
+  onApply,
+  onApplications,
+  onChanged,
+}: {
+  blocks: ContentBlockWithCounts[];
+  loading: boolean;
+  accountId: string;
+  onNew: () => void;
+  onEdit: (b: ContentBlockWithCounts) => void;
+  onApply: (b: ContentBlockWithCounts) => void;
+  onApplications: (b: ContentBlockWithCounts) => void;
+  onChanged: () => void;
+}) {
+  const archive = async (b: ContentBlockWithCounts) => {
+    try {
+      const res = await fetch(
+        `/api/blocks/library?blockId=${encodeURIComponent(b.id)}&accountId=${encodeURIComponent(accountId)}`,
+        { method: "DELETE" },
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error((data as ApiErrorBody)?.error ?? "Błąd");
+      toast.success("Blok zarchiwizowany.");
+      onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Nie udało się zarchiwizować.");
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <PanelHeader
+          step="1"
+          title="Biblioteka bloków"
+          description="Bloki wielokrotnego użytku dla tego konta. Blok z innego konta nigdy się tu nie pojawi."
+          actions={
+            <Button type="button" onClick={onNew}>
+              <Plus className="mr-1.5 h-4 w-4" />
+              Nowy blok
+            </Button>
+          }
+        />
+      </CardHeader>
+
+      <CardContent>
+        {loading && (
+          <p className="flex items-center gap-2 py-6 text-[13px] text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Wczytuję bibliotekę…
+          </p>
+        )}
+
+        {!loading && blocks.length === 0 && (
+          <div className="rounded-[12px] border border-dashed border-hairline/70 p-8 text-center">
+            <p className="text-[13.5px] text-muted-foreground">
+              Nie masz jeszcze żadnego bloku. Zacznij od „Nowy blok" — np.
+              stopka o ekologicznym pakowaniu albo komunikat o terminach
+              przedświątecznych.
+            </p>
+          </div>
+        )}
+
+        <div className="space-y-3">
+          {blocks.map((b) => (
+            <div
+              key={b.id}
+              className="inset-surface flex flex-col gap-4 rounded-[12px] p-4 sm:flex-row sm:items-start"
+            >
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-hairline/60 bg-surface-2">
+                {b.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={b.imageUrl} alt="" className="h-full w-full object-contain" />
+                ) : (
+                  <ImageIcon className="h-5 w-5 text-muted-foreground" />
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="font-display text-[15px] font-semibold leading-tight">
+                  {b.name}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="outline">{BLOCK_TYPE_LABELS[b.type]}</Badge>
+                  <Badge variant="outline">{POSITION_LABELS[b.defaultPosition]}</Badge>
+                  {b.counts.active > 0 && (
+                    <Badge variant="success">
+                      aktywny w {b.counts.active} {plOffersLoc(b.counts.active)}
+                    </Badge>
+                  )}
+                  {b.counts.unresolved > 0 && (
+                    <Badge variant="warning">
+                      {b.counts.unresolved} do weryfikacji
+                    </Badge>
+                  )}
+                  {b.counts.stale > 0 && (
+                    <Badge variant="warning">
+                      rozjazd treści w {b.counts.stale}
+                    </Badge>
+                  )}
+                  {b.expired && (
+                    <Badge variant="warning">
+                      <CalendarClock className="mr-1 h-3 w-3" />
+                      do wycofania
+                    </Badge>
+                  )}
+                  {b.expiresAt && !b.expired && (
+                    <Badge variant="outline">
+                      wygasa {new Date(b.expiresAt).toLocaleDateString("pl-PL")}
+                    </Badge>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                <Button type="button" size="sm" onClick={() => onApply(b)}>
+                  Zastosuj
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onApplications(b)}
+                >
+                  <ClipboardList className="mr-1.5 h-3.5 w-3.5" />
+                  Zastosowania
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onEdit(b)}
+                >
+                  <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                  Edytuj
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void archive(b)}
+                >
+                  <Archive className="mr-1.5 h-3.5 w-3.5" />
+                  Archiwizuj
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/* ========================================================================== */
+/* KREATOR ZASTOSOWANIA                                                        */
+/* ========================================================================== */
+
+function ApplyPanel({
+  block,
+  accountId,
+  onBack,
+}: {
+  block: ContentBlockWithCounts;
+  accountId: string;
+  onBack: () => void;
+}) {
+  const [text, setText] = React.useState("");
+  const [position, setPosition] = React.useState<BlockPosition>(block.defaultPosition);
+  const [results, setResults] = React.useState<BlockOperationResult[]>([]);
+  const [warnings, setWarnings] = React.useState<string[]>([]);
+  const [running, setRunning] = React.useState(false);
+  const [lastDryRun, setLastDryRun] = React.useState(true);
+  const [progress, setProgress] = React.useState({ done: 0, total: 0 });
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [typed, setTyped] = React.useState("");
+  const [loadingAll, setLoadingAll] = React.useState(false);
+  /** Powód zatrzymania CAŁEGO przebiegu (odmowa wstępna) — pokazywany raz. */
+  const [fatal, setFatal] = React.useState<string | null>(null);
+  const abortRef = React.useRef<AbortController | null>(null);
+  const fileRef = React.useRef<HTMLInputElement>(null);
+
+  const allIds = React.useMemo(
+    () => uniqueNonEmptyLines(text).filter((l) => /^\d+$/.test(l)),
+    [text],
+  );
+  const totalLines = React.useMemo(() => uniqueNonEmptyLines(text).length, [text]);
+  const badLines = totalLines - allIds.length;
+  /** Oferty objęte TYM przebiegiem — nadwyżka ZOSTAJE w polu, nie kasujemy jej. */
+  const ids = React.useMemo(
+    () => allIds.slice(0, MAX_OFFERS_PER_RUN),
+    [allIds],
+  );
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const raw = e.clipboardData.getData("text/plain");
+    if (!raw) return;
+    const { ids: pasted, skipped, scientific } = extractIdsFromPastedText(raw);
+    if (pasted.length === 0 && scientific === 0) return;
+    e.preventDefault();
+    if (pasted.length > 0) {
+      setText((prev) => appendIds(prev, pasted));
+      toast.success(
+        `Wklejono ${pasted.length} ${plOffers(pasted.length)}` +
+          (skipped > 0 ? ` (pominięto ${skipped} pól bez ID).` : "."),
+      );
+    }
+    if (scientific > 0) {
+      toast.warning(
+        `${scientific} ${scientific === 1 ? "numer przyszedł" : "numerów przyszło"} w skróconym zapisie Excela (np. 1,23457E+10) — takiego ID nie da się odtworzyć. W Excelu ustaw kolumnie format TEKSTOWY i skopiuj ponownie.`,
+      );
+    }
+  };
+
+  const handleFile = async (file: File) => {
+    try {
+      const imported = await extractIdsFromFile(file);
+      if (imported.length === 0) {
+        toast.error("Nie znalazłem w pliku żadnego ID oferty.");
+        return;
+      }
+      setText((prev) => appendIds(prev, imported));
+      toast.success(`Zaimportowano ${imported.length} ${plOffers(imported.length)}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Nie udało się wczytać pliku.");
+    } finally {
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  /** Wczytuje WSZYSTKIE aktywne oferty konta (scenariusz „komunikat wszędzie"). */
+  const loadWholeAccount = async () => {
+    setLoadingAll(true);
+    try {
+      const collected: string[] = [];
+      let offset = 0;
+      for (let page = 0; page < 40; page++) {
+        const data = await apiGet<ListOffersResponse>(
+          `/api/allegro/offers?accountId=${encodeURIComponent(accountId)}&status=ACTIVE&limit=100&offset=${offset}`,
+        );
+        collected.push(...data.offers.map((o) => o.id));
+        offset += 100;
+        if (collected.length >= data.totalCount || data.offers.length === 0) break;
+      }
+      if (collected.length === 0) {
+        toast.error("Konto nie ma aktywnych ofert.");
+        return;
+      }
+      setText((prev) => appendIds(prev, collected));
+      toast.success(
+        `Wczytano ${collected.length} ${plOffers(collected.length)} z konta (tylko aktywne).`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Nie udało się pobrać ofert.");
+    } finally {
+      setLoadingAll(false);
+    }
+  };
+
+  const run = async (dryRun: boolean) => {
+    if (ids.length === 0) {
+      toast.error("Brak ofert z poprawnym ID.");
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setRunning(true);
+    setLastDryRun(dryRun);
+    setResults([]);
+    setWarnings([]);
+    setFatal(null);
+    setProgress({ done: 0, total: ids.length });
+
+    const collected: BlockOperationResult[] = [];
+    const collectedWarnings = new Set<string>();
+    let fatalMessage: string | null = null;
+
+    try {
+      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+        if (controller.signal.aborted) break;
+        const batch = ids.slice(i, i + BATCH_SIZE);
+        try {
+          const data = await postBatch(
+            "/api/blocks/apply",
+            { accountId, blockId: block.id, offerIds: batch, position, dryRun },
+            controller.signal,
+          );
+          collected.push(...data.results);
+          for (const w of data.warnings) collectedWarnings.add(w);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") break;
+          /*
+           * ODMOWA WSTĘPNA (4xx) dotyczy CAŁEGO przebiegu, nie pojedynczej
+           * oferty: brak zdjęcia w bloku, blok zarchiwizowany, rozjazd treści.
+           * Rozsmarowanie jej po wszystkich ofertach dawałoby „500 błędów"
+           * zamiast jednej czytelnej przyczyny — więc zatrzymujemy przebieg,
+           * pokazujemy powód RAZ, a ofert, których nie tknęliśmy, nie gubimy:
+           * wracają jako „nie podjęto próby".
+           */
+          if (err instanceof NonRetryableError) {
+            fatalMessage = err.message;
+            setFatal(err.message);
+            collected.push(
+              ...ids.slice(i).map((offerId) => ({
+                offerId,
+                result: "skipped" as const,
+                warnings: [],
+                message: "Nie podjęto próby — przebieg zatrzymany.",
+              })),
+            );
+            setResults([...collected]);
+            break;
+          }
+          // Awaria przejściowa po trzech próbach — każda oferta paczki wraca
+          // jako błąd, z powodem. Nigdy nie znika po cichu.
+          const message =
+            err instanceof Error ? err.message : "Żądanie nie powiodło się.";
+          collected.push(
+            ...batch.map((offerId) => ({
+              offerId,
+              result: "error" as const,
+              warnings: [],
+              message,
+            })),
+          );
+        }
+        setResults([...collected]);
+        setWarnings([...collectedWarnings]);
+        setProgress({ done: Math.min(i + BATCH_SIZE, ids.length), total: ids.length });
+      }
+    } finally {
+      setRunning(false);
+      abortRef.current = null;
+    }
+
+    const s = summarize(collected);
+    if (fatalMessage) {
+      toast.error(fatalMessage);
+    } else if (controller.signal.aborted) {
+      toast.warning(
+        `Przerwano. Przetworzono ${collected.length} z ${ids.length} ${plOffersGen(ids.length)} — to, co już poszło, zostaje.`,
+      );
+    } else if (dryRun) {
+      toast.success(
+        `Tryb próbny: ${s.dryRun} ${plOffers(s.dryRun)} do zmiany. Nic nie zapisano.`,
+      );
+    } else if (s.error > 0 || s.pending > 0) {
+      toast.warning(
+        `Dodano: ${s.ok}. NIEPOTWIERDZONE: ${s.pending}. Błędy: ${s.error}. Sprawdź raport.`,
+      );
+    } else {
+      toast.success(`Blok dodany w ${s.ok} ${plOffersLoc(s.ok)}.`);
+    }
+  };
+
+  const askConfirm = () => {
+    setTyped("");
+    setConfirmOpen(true);
+  };
+
+  const needsTyped = ids.length > TYPED_CONFIRM_THRESHOLD;
+  const confirmOk = !needsTyped || typed.trim() === String(ids.length);
+
+  return (
+    <div className="space-y-5">
+      <Card>
+        <CardHeader>
+          <PanelHeader
+            step="1"
+            title={`Zastosuj blok: ${block.name}`}
+            description="Wybierz oferty. Wklej kolumnę z Excela, zaimportuj plik albo wczytaj wszystkie aktywne oferty konta."
+            actions={
+              <Button type="button" variant="outline" onClick={onBack}>
+                <ArrowLeft className="mr-1.5 h-4 w-4" />
+                Wróć do biblioteki
+              </Button>
+            }
+          />
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <Textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={handlePaste}
+            rows={8}
+            placeholder={"Jedno ID oferty w linii, np.\n1818481194\n1234567890"}
+            className="font-mono text-[12.5px]"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,.txt,.xlsx,.xls"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleFile(f);
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Upload className="mr-1.5 h-3.5 w-3.5" />
+              Importuj z pliku
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={loadingAll}
+              onClick={() => void loadWholeAccount()}
+            >
+              {loadingAll ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Wczytaj wszystkie aktywne oferty konta
+            </Button>
+            {text && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setText("")}
+              >
+                <Eraser className="mr-1.5 h-3.5 w-3.5" />
+                Wyczyść
+              </Button>
+            )}
+          </div>
+
+          <p className="text-[12.5px] text-muted-foreground">
+            <strong className="text-foreground">
+              {ids.length} {plOffers(ids.length)}
+            </strong>{" "}
+            w tym przebiegu
+            {badLines > 0 && ` · ${badLines} ${badLines === 1 ? "linia bez poprawnego ID" : "linii bez poprawnego ID"}`}
+          </p>
+
+          {allIds.length > MAX_OFFERS_PER_RUN && (
+            <div className="flex items-start gap-2.5 rounded-[12px] border border-warning/40 bg-warning/10 p-3.5 text-[12.5px] text-warning-ink">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                Lista ma {allIds.length} ofert, a jeden przebieg obejmuje{" "}
+                <strong>{MAX_OFFERS_PER_RUN}</strong>. Wezmę pierwsze{" "}
+                {MAX_OFFERS_PER_RUN}; pozostałe{" "}
+                {allIds.length - MAX_OFFERS_PER_RUN}{" "}
+                <strong>zostaje w polu</strong> — uruchom kolejny przebieg.
+              </p>
+            </div>
+          )}
+
+          <SubPanel title="Pozycja w opisie">
+            <Select
+              value={position}
+              onValueChange={(v) => setPosition(v as BlockPosition)}
+            >
+              <SelectTrigger className="max-w-[18rem]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="TOP">{POSITION_LABELS.TOP}</SelectItem>
+                <SelectItem value="BOTTOM">{POSITION_LABELS.BOTTOM}</SelectItem>
+              </SelectContent>
+            </Select>
+          </SubPanel>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={running || ids.length === 0}
+              onClick={() => void run(true)}
+            >
+              {running && lastDryRun ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : null}
+              Sprawdź bez zapisywania ({ids.length})
+            </Button>
+            <Button
+              type="button"
+              disabled={running || ids.length === 0}
+              onClick={askConfirm}
+            >
+              Dodaj blok do {ids.length} {plOffersGen(ids.length)}
+            </Button>
+            {running && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => abortRef.current?.abort()}
+              >
+                Przerwij
+              </Button>
+            )}
+          </div>
+
+          {running && (
+            <div className="space-y-1.5">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
+                <div
+                  className="h-full bg-champagne transition-all"
+                  style={{
+                    width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+              <p className="text-[12px] text-muted-foreground">
+                Przetworzono {progress.done} z {progress.total} {plOffersGen(progress.total)}…
+                Nie zamykaj karty — przebieg działa w przeglądarce.
+              </p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {fatal && (
+        <div className="flex items-start gap-3 rounded-[12px] border border-destructive/40 bg-destructive/10 p-4">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive-ink" />
+          <div className="space-y-1 text-[13px] leading-relaxed text-destructive-ink">
+            <p className="font-semibold">Przebieg zatrzymany — nic nie zostało zmienione.</p>
+            <p>{fatal}</p>
+          </div>
+        </div>
+      )}
+
+      {results.length > 0 && (
+        <ReportPanel
+          results={results}
+          warnings={warnings}
+          dryRun={lastDryRun}
+          onRetryFailed={() => {
+            const failed = results
+              .filter((r) => r.result === "error" || r.result === "pending")
+              .map((r) => r.offerId);
+            if (failed.length === 0) return;
+            setText(failed.join("\n"));
+            toast.info(
+              `Do pola wpisano ${failed.length} ${plOffers(failed.length)} do ponowienia.`,
+            );
+          }}
+        />
+      )}
+
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Dodać blok do {ids.length} {plOffersGen(ids.length)}?
+            </DialogTitle>
+            <DialogDescription>
+              Blok „{block.name}" zostanie doklejony{" "}
+              {position === "TOP" ? "na początku" : "na końcu"} opisu każdej
+              z tych ofert. Operacja jest odwracalna — możesz go później wycofać
+              jednym kliknięciem.
+            </DialogDescription>
+          </DialogHeader>
+
+          {needsTyped && (
+            <div className="space-y-2">
+              <Label htmlFor="potwierdz">
+                To dużo ofert. Wpisz liczbę <strong>{ids.length}</strong>, żeby potwierdzić:
+              </Label>
+              <Input
+                id="potwierdz"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder={String(ids.length)}
+                className="max-w-[10rem] font-mono"
+              />
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              type="button"
+              disabled={!confirmOk}
+              onClick={() => {
+                setConfirmOpen(false);
+                void run(false);
+              }}
+            >
+              Dodaj blok
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/* ========================================================================== */
+/* ZASTOSOWANIA + WYCOFYWANIE                                                  */
+/* ========================================================================== */
+
+function ApplicationsPanel({
+  block,
+  accountId,
+  onBack,
+}: {
+  block: ContentBlockWithCounts;
+  accountId: string;
+  onBack: () => void;
+}) {
+  const [items, setItems] = React.useState<BlockApplication[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  const [filter, setFilter] = React.useState<"all" | "active" | "attention">("all");
+  const [results, setResults] = React.useState<BlockOperationResult[]>([]);
+  const [running, setRunning] = React.useState(false);
+  const [lastDryRun, setLastDryRun] = React.useState(true);
+  const [progress, setProgress] = React.useState({ done: 0, total: 0 });
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [typed, setTyped] = React.useState("");
+  const [fatal, setFatal] = React.useState<string | null>(null);
+  const abortRef = React.useRef<AbortController | null>(null);
+
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await apiGet<{ items: BlockApplication[] }>(
+        `/api/blocks/applications?blockId=${encodeURIComponent(block.id)}&accountId=${encodeURIComponent(accountId)}`,
+      );
+      setItems(data.items);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Nie udało się wczytać ewidencji.");
+    } finally {
+      setLoading(false);
+    }
+  }, [block.id, accountId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const activeIds = React.useMemo(
+    () =>
+      items
+        .filter((i) => i.status === "APPLIED" || i.status === "PENDING")
+        .map((i) => i.offerId),
+    [items],
+  );
+
+  const shown = React.useMemo(() => {
+    if (filter === "active") {
+      return items.filter((i) => i.status === "APPLIED" || i.status === "PENDING");
+    }
+    if (filter === "attention") {
+      return items.filter(
+        (i) =>
+          i.status === "ORPHANED" ||
+          i.status === "MANUAL_REVIEW" ||
+          i.status === "FAILED",
+      );
+    }
+    return items;
+  }, [items, filter]);
+
+  const runRemove = async (ids: string[], dryRun: boolean) => {
+    if (ids.length === 0) {
+      toast.error("Nie ma czego wycofywać.");
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setRunning(true);
+    setLastDryRun(dryRun);
+    setResults([]);
+    setFatal(null);
+    setProgress({ done: 0, total: ids.length });
+
+    const collected: BlockOperationResult[] = [];
+    let fatalMessage: string | null = null;
+    try {
+      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+        if (controller.signal.aborted) break;
+        const batch = ids.slice(i, i + BATCH_SIZE);
+        try {
+          const data = await postBatch(
+            "/api/blocks/remove",
+            { accountId, blockId: block.id, offerIds: batch, dryRun },
+            controller.signal,
+          );
+          collected.push(...data.results);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") break;
+          /*
+           * ODMOWA WSTĘPNA (4xx) dotyczy CAŁEGO przebiegu, nie pojedynczej
+           * oferty: brak zdjęcia w bloku, blok zarchiwizowany, rozjazd treści.
+           * Rozsmarowanie jej po wszystkich ofertach dawałoby „500 błędów"
+           * zamiast jednej czytelnej przyczyny — więc zatrzymujemy przebieg,
+           * pokazujemy powód RAZ, a ofert, których nie tknęliśmy, nie gubimy:
+           * wracają jako „nie podjęto próby".
+           */
+          if (err instanceof NonRetryableError) {
+            fatalMessage = err.message;
+            setFatal(err.message);
+            collected.push(
+              ...ids.slice(i).map((offerId) => ({
+                offerId,
+                result: "skipped" as const,
+                warnings: [],
+                message: "Nie podjęto próby — przebieg zatrzymany.",
+              })),
+            );
+            setResults([...collected]);
+            break;
+          }
+          const message =
+            err instanceof Error ? err.message : "Żądanie nie powiodło się.";
+          collected.push(
+            ...batch.map((offerId) => ({
+              offerId,
+              result: "error" as const,
+              warnings: [],
+              message,
+            })),
+          );
+        }
+        setResults([...collected]);
+        setProgress({ done: Math.min(i + BATCH_SIZE, ids.length), total: ids.length });
+      }
+    } finally {
+      setRunning(false);
+      abortRef.current = null;
+      await load();
+    }
+
+    const s = summarize(collected);
+    if (fatalMessage) {
+      toast.error(fatalMessage);
+    } else if (dryRun) {
+      toast.success(
+        `Tryb próbny: ${s.dryRun} do wycofania, ${s.manual} do ręcznej decyzji. Nic nie zapisano.`,
+      );
+    } else if (s.error > 0 || s.pending > 0 || s.manual > 0) {
+      toast.warning(
+        `Wycofano: ${s.ok}. Do ręcznej decyzji: ${s.manual}. NIEPOTWIERDZONE: ${s.pending}. Błędy: ${s.error}.`,
+      );
+    } else {
+      toast.success(`Blok wycofany z ${s.ok} ${plOffersGen(s.ok)}.`);
+    }
+  };
+
+  const forget = async (offerId: string) => {
+    try {
+      const res = await fetch(
+        `/api/blocks/applications?blockId=${encodeURIComponent(block.id)}&offerId=${encodeURIComponent(offerId)}&accountId=${encodeURIComponent(accountId)}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) throw new Error("Nie udało się usunąć wpisu.");
+      toast.success("Wpis usunięty z ewidencji. Blok można znów dodać do tej oferty.");
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Błąd.");
+    }
+  };
+
+  const needsTyped = activeIds.length > TYPED_CONFIRM_THRESHOLD;
+  const confirmOk = !needsTyped || typed.trim() === String(activeIds.length);
+
+  return (
+    <div className="space-y-5">
+      <Card>
+        <CardHeader>
+          <PanelHeader
+            step="1"
+            title={`Zastosowania bloku: ${block.name}`}
+            description="Gdzie ten blok wisi, od kiedy i w jakim stanie. Wycofanie wycina WYŁĄCZNIE sekcję bloku — reszta opisu zostaje nietknięta, także w ofertach, które edytowałeś po dodaniu."
+            actions={
+              <Button type="button" variant="outline" onClick={onBack}>
+                <ArrowLeft className="mr-1.5 h-4 w-4" />
+                Wróć do biblioteki
+              </Button>
+            }
+          />
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <StatGrid>
+            <Stat label="Aktywnych" value={block.counts.active} tone="success" />
+            <Stat label="Wycofanych" value={block.counts.removed} />
+            <Stat
+              label="Do weryfikacji"
+              value={block.counts.unresolved}
+              tone={block.counts.unresolved > 0 ? "warning" : "default"}
+              hint={block.counts.unresolved > 0 ? "opisy NIE zostały zmienione" : undefined}
+            />
+            <Stat
+              label="Błędów"
+              value={block.counts.failed}
+              tone={block.counts.failed > 0 ? "danger" : "default"}
+            />
+          </StatGrid>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={running || activeIds.length === 0}
+              onClick={() => void runRemove(activeIds, true)}
+            >
+              Sprawdź wycofanie bez zapisywania ({activeIds.length})
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={running || activeIds.length === 0}
+              onClick={() => {
+                setTyped("");
+                setConfirmOpen(true);
+              }}
+            >
+              <Undo2 className="mr-1.5 h-4 w-4" />
+              Wycofaj wszędzie ({activeIds.length})
+            </Button>
+            {running && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => abortRef.current?.abort()}
+              >
+                Przerwij
+              </Button>
+            )}
+          </div>
+
+          {running && (
+            <div className="space-y-1.5">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
+                <div
+                  className="h-full bg-champagne transition-all"
+                  style={{
+                    width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+              <p className="text-[12px] text-muted-foreground">
+                Przetworzono {progress.done} z {progress.total}…
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ["all", "Wszystkie"],
+                ["active", "Aktywne"],
+                ["attention", "Wymagają uwagi"],
+              ] as const
+            ).map(([key, label]) => (
+              <Button
+                key={key}
+                type="button"
+                size="sm"
+                variant={filter === key ? "default" : "outline"}
+                onClick={() => setFilter(key)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+
+          {loading && (
+            <p className="flex items-center gap-2 py-4 text-[13px] text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Wczytuję ewidencję…
+            </p>
+          )}
+
+          {!loading && shown.length === 0 && (
+            <p className="rounded-[12px] border border-dashed border-hairline/70 p-6 text-center text-[13px] text-muted-foreground">
+              Brak wpisów w tym widoku.
+            </p>
+          )}
+
+          <div className="space-y-2">
+            {shown.map((item) => {
+              const badge = STATUS_BADGE[item.status];
+              const attention =
+                item.status === "ORPHANED" || item.status === "MANUAL_REVIEW";
+              return (
+                <div
+                  key={item.offerId}
+                  className={
+                    attention
+                      ? "rounded-[12px] border border-warning/40 bg-warning/10 p-3.5"
+                      : "inset-surface rounded-[12px] p-3.5"
+                  }
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`https://allegro.pl/oferta/${item.offerId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-[12.5px] underline decoration-hairline underline-offset-2"
+                    >
+                      {item.offerId}
+                    </a>
+                    <Badge variant={badge.variant}>{badge.label}</Badge>
+                    <Badge variant="outline">
+                      {POSITION_LABELS[item.position]} · sekcja {item.sectionIndex + 1}
+                    </Badge>
+                    {item.offerName && (
+                      <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
+                        {item.offerName}
+                      </span>
+                    )}
+                    {attention && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void forget(item.offerId)}
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        Usuń wpis z ewidencji
+                      </Button>
+                    )}
+                  </div>
+                  {item.lastError && (
+                    <p className="mt-1.5 text-[12px] leading-relaxed text-warning-ink">
+                      {item.lastError}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+
+      {fatal && (
+        <div className="flex items-start gap-3 rounded-[12px] border border-destructive/40 bg-destructive/10 p-4">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive-ink" />
+          <div className="space-y-1 text-[13px] leading-relaxed text-destructive-ink">
+            <p className="font-semibold">Przebieg zatrzymany — nic nie zostało zmienione.</p>
+            <p>{fatal}</p>
+          </div>
+        </div>
+      )}
+
+      {results.length > 0 && (
+        <ReportPanel results={results} warnings={[]} dryRun={lastDryRun} />
+      )}
+
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Wycofać blok z {activeIds.length} {plOffersGen(activeIds.length)}?
+            </DialogTitle>
+            <DialogDescription>
+              Z każdego opisu zostanie wycięta WYŁĄCZNIE sekcja tego bloku.
+              Oferty, w których bloku nie da się jednoznacznie odnaleźć, zostaną
+              nietknięte i trafią na listę do ręcznej decyzji.
+            </DialogDescription>
+          </DialogHeader>
+
+          {needsTyped && (
+            <div className="space-y-2">
+              <Label htmlFor="potwierdz-wycofanie">
+                Wpisz liczbę <strong>{activeIds.length}</strong>, żeby potwierdzić:
+              </Label>
+              <Input
+                id="potwierdz-wycofanie"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder={String(activeIds.length)}
+                className="max-w-[10rem] font-mono"
+              />
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={!confirmOk}
+              onClick={() => {
+                setConfirmOpen(false);
+                void runRemove(activeIds, false);
+              }}
+            >
+              Wycofaj wszędzie
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/* ========================================================================== */
+/* RAPORT                                                                      */
+/* ========================================================================== */
+
+function ReportPanel({
+  results,
+  warnings,
+  dryRun,
+  onRetryFailed,
+}: {
+  results: BlockOperationResult[];
+  warnings: string[];
+  dryRun: boolean;
+  onRetryFailed?: () => void;
+}) {
+  const s = summarize(results);
+  const withProblems = s.error + s.pending + s.manual;
+  const [open, setOpen] = React.useState<string | null>(null);
+
+  return (
+    <Card>
+      <CardHeader>
+        <PanelHeader
+          step="2"
+          title={dryRun ? "Raport trybu próbnego" : "Raport operacji"}
+          description={
+            dryRun
+              ? "Nic nie zostało zapisane w Allegro. Poniżej dokładnie to, co by się stało."
+              : withProblems > 0
+                ? "Operacja zakończona z zastrzeżeniami — przejrzyj pozycje wymagające uwagi."
+                : "Wszystkie oferty przeszły bez zastrzeżeń."
+          }
+          actions={
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => exportBlockReportCsv(results)}
+              >
+                <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" />
+                CSV
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void exportBlockReportXlsx(results)}
+              >
+                <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" />
+                XLSX
+              </Button>
+              {onRetryFailed && s.error + s.pending > 0 && (
+                <Button type="button" size="sm" variant="outline" onClick={onRetryFailed}>
+                  Ponów nieudane i niepotwierdzone
+                </Button>
+              )}
+            </div>
+          }
+        />
+      </CardHeader>
+
+      <CardContent className="space-y-4">
+        <StatGrid>
+          {dryRun ? (
+            <Stat label="Do wykonania" value={s.dryRun} tone="foil" />
+          ) : (
+            <Stat label="Zrobione" value={s.ok} tone="success" />
+          )}
+          <Stat
+            label="Niepotwierdzone"
+            value={s.pending}
+            tone={s.pending > 0 ? "warning" : "default"}
+            hint={s.pending > 0 ? "sprawdź te oferty w Allegro" : undefined}
+          />
+          <Stat
+            label="Do ręcznej decyzji"
+            value={s.manual}
+            tone={s.manual > 0 ? "warning" : "default"}
+            hint={s.manual > 0 ? "opisy NIE zostały zmienione" : undefined}
+          />
+          <Stat label="Pominięte" value={s.skipped} />
+          <Stat
+            label="Błędy"
+            value={s.error}
+            tone={s.error > 0 ? "danger" : "default"}
+          />
+        </StatGrid>
+
+        {warnings.map((w, i) => (
+          <div
+            key={i}
+            className="flex items-start gap-2.5 rounded-[12px] border border-warning/40 bg-warning/10 p-3.5 text-[12.5px] text-warning-ink"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>{w}</p>
+          </div>
+        ))}
+
+        <div className="space-y-2">
+          {results.map((r) => {
+            const badge = RESULT_BADGE[r.result];
+            const hasPreview = Boolean(r.before || r.after);
+            return (
+              <div key={r.offerId} className="inset-surface rounded-[12px] p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {r.result === "ok" ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-success-ink" />
+                  ) : r.result === "error" ? (
+                    <XCircle className="h-4 w-4 shrink-0 text-destructive-ink" />
+                  ) : r.result === "pending" || r.result === "manual" ? (
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-warning-ink" />
+                  ) : null}
+                  <span className="font-mono text-[12.5px]">{r.offerId}</span>
+                  <Badge variant={badge.variant}>{badge.label}</Badge>
+                  {r.offerName && (
+                    <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
+                      {r.offerName}
+                    </span>
+                  )}
+                  {hasPreview && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setOpen(open === r.offerId ? null : r.offerId)}
+                    >
+                      {open === r.offerId ? "Ukryj podgląd" : "Podgląd przed → po"}
+                    </Button>
+                  )}
+                </div>
+                {r.message && (
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+                    {r.message}
+                  </p>
+                )}
+                {open === r.offerId && hasPreview && (
+                  <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <p className="overline text-muted-foreground">Przed</p>
+                      <DescriptionPreview description={r.before ?? null} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <p className="overline text-champagne-ink">Po</p>
+                      <DescriptionPreview description={r.after ?? null} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

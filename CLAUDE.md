@@ -2,18 +2,19 @@
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-09-15** (porządki w dokumentacji + sekcja „ZANIM DODASZ NOWĄ FUNKCJĘ”).
-Ostatnia zmiana KODU: **2026-09-15** — rdzeń modułu „Dodatkowe akapity” (sekcja 12).
+Ostatnia zmiana KODU: **2026-09-15** — moduł „Dodatkowe akapity” KOMPLETNY, z zakładką 07 (sekcja 12).
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
 
-**Sześć** zakładek (`components/main-tabs.tsx`):
+**Siedem** zakładek (`components/main-tabs.tsx`):
 1. **Optymalizacja tytułów** — tytuły SEO przez Anthropic API **albo ręcznie (bez AI, koszt 0)**, z importem par „ID oferty + tytuł" z pliku (`components/title-optimizer.tsx`, `lib/parse-offer-titles.ts`, `/api/optimize`). Szczegóły w sekcji 8.
 2. **Kopiowanie ofert** — **masowa** duplikacja ofert między kontami z wyborem pól i podstawieniem ustawień konta docelowego (`components/offer-copy.tsx`, `/api/allegro/copy` + `/api/allegro/copy-settings`, `copyOffers` w `lib/allegro.ts`). Szczegóły w sekcji 4b.
 3. **Wyłączanie ofert** — masowe kończenie / przywracanie / trwałe wyłączenie / **przywracanie stanów magazynowych** (`components/offer-disable.tsx`, `/api/allegro/publication` + `/offers`).
 4. **Analiza zaśmieconych ofert** — mimo nazwy to dziś **pełne zarządzanie zdjęciami oferty**: analiza modelem vision (płatna, za dialogiem kosztu), a obok tego **darmowe** wczytanie galerii („Wczytaj zdjęcia (bez analizy)"), usuwanie checkboxami i **podmiana zdjęcia plikiem z dysku** — także zdjęcia z treści opisu (`components/offer-cleanup.tsx`, `/api/cleanup/*` + `/api/descriptions/replace-image`).
 5. **Edycja opisów** — masowa edycja opisów: tryb bez API (znajdź-i-zamień, sekcje, szablon) albo tryb AI, z ochroną nazwy/linii/koloru (`components/offer-description-edit.tsx`, `/api/descriptions/*`).
 6. **Duplikaty ofert** — grupowanie **aktywnych** ofert po EAN i **ręczne** wygaszanie zbędnych, z potwierdzaniem zakończenia w Allegro; zero AI, zero kosztów (`components/offer-duplicates.tsx`, `/api/dedup/*`, `lib/dedup-*.ts`). Szczegóły w sekcji „Duplikaty ofert — zasady stałe" na końcu pliku.
+7. **Dodatkowe akapity** — hurtowe doklejanie i **wycofywanie** jednego bloku treści (zdjęcie + tekst albo sam komunikat) w opisach wielu ofert; zero AI, zero kosztów (`components/offer-blocks.tsx`, `components/block-editor.tsx`, `/api/blocks/*`, `lib/content-blocks*.ts`). Szczegóły w sekcji 12 i w `docs/blocks/`.
 
 ## Architektura
 - **Allegro = SERVER-ONLY** (`lib/allegro.ts`): OAuth2, wiele kont, tokeny NIGDY nie trafiają do przeglądarki.
@@ -722,7 +723,7 @@ odtwarza zgłoszony objaw (jedna oferta potwierdzona, druga „przyjęta, ale zd
 >   Interpretacja wariantów jest wyżej w tej sekcji.
 
 
-### 12. ✅ NOWY MODUŁ „Dodatkowe akapity" — rdzeń na produkcji, BEZ UI (2026-09-15)
+### 12. ✅ NOWA zakładka 07 „Dodatkowe akapity" (2026-09-15)
 
 **Zlecenie użytkownika:** hurtowe doklejanie **bloku treści** (zdjęcie + tekst albo sam tekst)
 do opisów ISTNIEJĄCYCH ofert i tak samo hurtowe jego wycofanie. Dwa scenariusze: blok stały
@@ -734,13 +735,13 @@ na górze, znika jednym kliknięciem).
 > ktoś w międzyczasie ręcznie edytował, jest problemem. Jeśli musisz wybrać między wygodą
 > dodawania a pewnością usuwania — wybierasz pewność usuwania.
 
-**Stan: na produkcji jest SAM RDZEŃ i trasy API. Zakładki NIE MA** — `main-tabs.tsx` nie jest
-tknięty, więc dla użytkownika nic się nie zmieniło (nadal sześć zakładek). Etapy 3–6
-(silnik wsadowy, UI, `expires_at`) są przed nami; checklista w `docs/blocks/PROGRESS.md`.
+**Moduł jest KOMPLETNY** — etapy 1–6 z planu zrobione, zakładka **07** jest w szynie.
+Czego nadal NIKT nie zrobił: dodania i wycofania bloku na PRAWDZIWEJ ofercie (patrz niżej).
 
 Pliki: `lib/content-blocks.ts` i `lib/content-blocks-locate.ts` (CZYSTE — bez sieci, bez AI,
 bez `node:crypto`), `lib/content-blocks-store.ts`, `lib/content-blocks-apply.ts`,
-`app/api/blocks/{library,image,apply,remove,applications}`, `tests/content-blocks.test.js`.
+`lib/export-blocks.ts`, `app/api/blocks/{library,image,apply,remove,applications}`,
+`components/offer-blocks.tsx`, `components/block-editor.tsx`, `tests/content-blocks.test.js`.
 **Pełna dokumentacja: `docs/blocks/{CONTEXT,DECISIONS,PROGRESS}.md` — przeczytaj je
 w całości, zanim tkniesz ten moduł.**
 
@@ -787,6 +788,26 @@ w całości, zanim tkniesz ten moduł.**
    wisi w ofertach: każde zastosowanie ma własne kotwice (`anchorImageUrl` / `anchorText`)
    zapisane w chwili zastosowania.
 
+#### UI: cztery widoki w jednej zakładce
+Biblioteka bloków → edytor → kreator zastosowania → widok zastosowań. Trzy rzeczy, o których
+warto wiedzieć, zanim się tu coś zmieni:
+
+- 🔴 **Silnik wsadowy siedzi PO STRONIE KLIENTA** (`components/offer-blocks.tsx`). Nie ma
+  kolejki ani workera, więc pracę dzieli przeglądarka: paczki po 10, pasek postępu,
+  „Przerwij" przez `AbortController` — jak w „Kopiowaniu ofert". Retry 3× z wykładniczym
+  backoffem **tylko** dla 429/5xx/timeout; 4xx nie jest ponawiane.
+- 🔴 **Odmowa WSTĘPNA zatrzymuje cały przebieg i pokazuje przyczynę RAZ.** Blok bez zdjęcia,
+  zarchiwizowany albo rozjechany treściowo to problem CAŁEGO przebiegu, nie pojedynczej oferty
+  — rozsmarowanie takiego komunikatu po liście dawało „12 błędów" zamiast jednej przyczyny.
+  Oferty, których nie tknięto, wracają jako **„nie podjęto próby"**, nigdy nie znikają z rozliczenia.
+- ⚠️ **Odmiana polska:** `plOffers` z `lib/parse-offer-ids.ts` daje MIANOWNIK. Po przyimkach
+  „do", „z", „w" potrzeba dopełniacza i miejscownika — stąd lokalne `plOffersGen` i `plOffersLoc`
+  w `offer-blocks.tsx`. Bez nich przycisk mówił „Dodaj blok do 3 **oferty**".
+- ⚠️ Edytor treści to **`RichText` z `components/description-visual-editor.tsx`** — ten sam
+  komponent co w „Edycji opisów". Jedyna zmiana w tamtym pliku to słowo `export`; komponent
+  ma cztery udokumentowane pułapki (sekcja 7) i druga kopia znaczyłaby, że przyszła poprawka
+  trafia tylko w jedną z nich.
+
 #### Magazyn (nie ma bazy — są klucze)
 ```
 content-blocks                      biblioteka bloków
@@ -822,10 +843,17 @@ round-trip polskich znaków).
 > testach `curl`-em — to konsola Windows wysyła cp1250, nie wina aplikacji. Do testów tych
 > tras używaj klienta sterującego kodowaniem (np. skryptu w Pythonie), nie `curl` z konsoli.
 
+**Warstwa UI sprawdzona w przeglądarce** (izolacja od produkcji): 7 zakładek w szynie ·
+licznik odmiany „do 1 oferty / 3 ofert / 5 ofert" · 520 ID przy pułapie 500 → ostrzeżenie,
+a **pole nadal ma 520 linii** · `dryRun: true` z „Sprawdź", `dryRun: false` dopiero po dialogu ·
+dialog przy 30 ofertach zablokowany do wpisania dokładnie „30" · raport Z DANYMI z eksportem ·
+edytor z podglądem w układzie Allegro · 375 px bez przewijania poziomego · konsola bez błędów.
+
 > ⏳ **CZEGO NIE DA SIĘ SPRAWDZIĆ BEZ REALNEGO KONTA:** samego dodania i wycofania bloku na
 > ofercie. `apiBase` jest zaszyty w `getAllegroConfig`, a atrapa konta zwraca `invalid_token`
 > już na `GET` oferty — potwierdzono wyłącznie, że żądanie do Allegro FAKTYCZNIE wychodzi.
-> **Pierwszy realny przebieg rób w trybie próbnym, na JEDNEJ ofercie.**
+> **Pierwszy realny przebieg rób w trybie próbnym, na JEDNEJ ofercie.** Kolejność kroków jest
+> w `docs/blocks/PROGRESS.md`, sekcja „NASTĘPNY KROK".
 
 > 🔴 **OTWARTE (D-14): nie znam maksymalnej liczby sekcji w opisie Allegro.** W kodzie jej nie
 > ma (`sanitizeTemplate` tnie do 40, ale jego komentarz mówi „rozsądny limit", nie „limit
@@ -1080,7 +1108,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | 02.09 | **Naprawa Duplikatów**: potwierdzanie zakończenia realnym statusem + wykluczanie ofert nieaktywnych | 9 | ❌ ścieżka potwierdzania nietestowana na koncie |
 | 02.09 | **Przebudowa całego UI/UX „Atelier Noir"**: ciemny motyw domyślny, szyna 01–06, panele ze szkła, pieczątki statusów | 10 | ⚠️ częściowo — 6 zakładek, oba motywy, 3 szerokości i kontrast sprawdzone; **raporty Z DANYMI nieobejrzane** |
 | 14.09 | **Naprawa usuwania zdjęć**: odczyt potwierdzający po PATCH, druga idempotentna próba zapisu, status „niepotwierdzone"; ta sama bramka na podmianie i przywracaniu | 11 | ❌ **pierwsze realne usunięcie na nowej wersji jeszcze NIE zrobione** |
-| 15.09 | **Rdzeń „Dodatkowych akapitów”**: fingerprint sekcji, kaskada wycofywania, własna bramka zapisu, trasy `/api/blocks/*`. **Bez UI** | 12 | ❌ realne dodanie/wycofanie bloku na ofercie NIE wykonane |
+| 15.09 | **Nowa zakładka 07 „Dodatkowe akapity”**: fingerprint sekcji, kaskada wycofywania, własna bramka zapisu, trasy `/api/blocks/*`, silnik wsadowy po stronie klienta, biblioteka + edytor + kreator + widok zastosowań | 12 | ⚠️ UI sprawdzone w przeglądarce; **realne dodanie/wycofanie bloku na ofercie NIE wykonane** |
 
 **Testy logiki: 433** (`description-logic` 137 + `dedup-logic` 165 + `content-blocks` 131). `tsc`, `lint`, `build` zielone.
 
@@ -1102,7 +1130,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | **Duplikaty — wygaszanie (wersja z 02.09)** | ⏳ logika w 165 testach; **realne wygaszenie i ścieżka `verifyEnded` — NIE** |
 | Usuwanie zdjęć poza dry-runem | ⚠️ **meldowało fałszywy sukces; naprawione i WDROŻONE 14.09** (sekcja 11). Fałszywy sukces zniknął na pewno; czy zdjęcia faktycznie znikają — rozstrzygnie pierwszy przebieg na koncie |
 | Prompt caching — oszczędność | ⏳ policzona, nie zmierzona (brak klucza API lokalnie) |
-| **„Dodatkowe akapity” — dodanie i wycofanie bloku** | ⏳ rdzeń na produkcji, **131 testów logiki**, ale **zakładki jeszcze nie ma** i realny przebieg na ofercie NIE był wykonany (sekcja 12) |
+| **„Dodatkowe akapity” — dodanie i wycofanie bloku** | ⏳ moduł kompletny (zakładka 07), **131 testów logiki** + UI sprawdzone w przeglądarce; **realny przebieg na ofercie NIE był wykonany** (sekcja 12) |
 
 **Kolejność zadań ustalona z użytkownikiem:**
 > ✅ Wdrożenie z 02.09 **zrobione i potwierdzone** — produkcja zrównana z gitem (tabela
@@ -1127,10 +1155,12 @@ tu tylko mapa, żeby nie czytać całego pliku.
    - czy pod podsumowaniem skanu jest zdanie o **pominiętych ofertach nieaktywnych** —
      to one wracały wcześniej jako „te same duplikaty".
    Potem ponowny skan: wygaszone oferty NIE powinny już wrócić.
-1b. 🔵 **Dokończyć „Dodatkowe akapity” — etapy 3–6** (silnik wsadowy, UI zakładki 07,
-   kreator zastosowania, `expires_at`). Rdzeń i trasy API są na produkcji, ale bez wpisu
-   w `main-tabs.tsx` moduł jest dla użytkownika niewidoczny. **Checklista i decyzje:
-   `docs/blocks/PROGRESS.md` + `DECISIONS.md` — czytaj je, nie pamięć rozmowy.**
+1b. 🔴 **Pierwszy realny przebieg „Dodatkowych akapitów"** (sekcja 12; moduł jest kompletny).
+   Blok `TEXT_ONLY` → „Sprawdź bez zapisywania" na JEDNEJ ofercie → realne dodanie → sprawdzić
+   ofertę na Allegro → **wycofać** i sprawdzić, czy reszta opisu jest nietknięta. Dopiero potem
+   `IMAGE_TEXT` (dochodzi upload) i większa paczka. Pieczątka „niepotwierdzone" w raporcie →
+   `vercel logs … --json` i szukaj `[blocks] PATCH opisu bez potwierdzenia`.
+   **Kolejność kroków i decyzje: `docs/blocks/PROGRESS.md` + `DECISIONS.md`.**
    Po drodze rozstrzygnąć **D-14** (maksymalna liczba sekcji w opisie Allegro).
 2. 🔵 **Pierwszy skan Duplikatów na szerszą skalę + kalibracja** — Faza 6 w
    `docs/dedup/PROGRESS.md`. Sprawdzić rozkład „Źródło EAN-u", potem progi podobieństwa tytułów

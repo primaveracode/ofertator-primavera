@@ -100,7 +100,17 @@ function LayoutGlyph({ layout }: { layout: TemplateSectionLayout }) {
 }
 
 /** Pole tekstowe z formatowaniem — wynikiem jest zawsze HTML w podzbiorze Allegro. */
-function RichText({
+/**
+ * ⚠️ EKSPORTOWANE (2026-09-15) na potrzeby zakładki „Dodatkowe akapity".
+ * To JEDYNA zmiana w tym pliku — samo słowo `export`, zero zmian w zachowaniu.
+ *
+ * Powód: ten komponent ma cztery udokumentowane pułapki (`focus()` przy
+ * zaznaczeniu, `resizeTexts`, odczyt stanu paska z DOM, `defaultParagraphSeparator`)
+ * opisane w CLAUDE.md sekcja 7. Skopiowanie go do drugiej zakładki znaczyłoby,
+ * że każda przyszła poprawka musi trafić w dwa miejsca — a ta, która trafi
+ * w jedno, po cichu zostawi błąd w drugim. Jeden edytor, jedno miejsce napraw.
+ */
+export function RichText({
   value,
   onChange,
   placeholder,

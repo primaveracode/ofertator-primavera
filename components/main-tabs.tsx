@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import {
+  BetweenHorizontalStart,
   Copy,
   CopyCheck,
   ImageOff,
@@ -18,6 +19,7 @@ import { OfferDisable } from "@/components/offer-disable";
 import { OfferCleanup } from "@/components/offer-cleanup";
 import { OfferDescriptionEdit } from "@/components/offer-description-edit";
 import { OfferDuplicates } from "@/components/offer-duplicates";
+import { OfferBlocks } from "@/components/offer-blocks";
 
 type Tab =
   | "optimize"
@@ -25,10 +27,11 @@ type Tab =
   | "disable"
   | "cleanup"
   | "descriptions"
-  | "duplicates";
+  | "duplicates"
+  | "blocks";
 
 /**
- * Sześć narzędzi pracowni. Cyfry porządkowe są STAŁE i te same, które każda
+ * Siedem narzędzi pracowni. Cyfry porządkowe są STAŁE i te same, które każda
  * zakładka pokazuje we własnym nagłówku — dzięki temu „03" w szynie, „03"
  * w ścieżce u góry i „03" nad tytułem to zawsze to samo miejsce.
  */
@@ -39,6 +42,12 @@ const TABS: (RailTab & { id: Tab })[] = [
   { id: "cleanup", ordinal: "04", label: "Analiza zaśmieconych ofert", icon: ImageOff },
   { id: "descriptions", ordinal: "05", label: "Edycja opisów", icon: PenLine },
   { id: "duplicates", ordinal: "06", label: "Duplikaty ofert", icon: CopyCheck },
+  {
+    id: "blocks",
+    ordinal: "07",
+    label: "Dodatkowe akapity",
+    icon: BetweenHorizontalStart,
+  },
 ];
 
 /**
@@ -99,6 +108,7 @@ export function MainTabs() {
             {tab === "cleanup" && <OfferCleanup />}
             {tab === "descriptions" && <OfferDescriptionEdit />}
             {tab === "duplicates" && <OfferDuplicates />}
+            {tab === "blocks" && <OfferBlocks />}
           </div>
         </main>
       </div>

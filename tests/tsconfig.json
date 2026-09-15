@@ -20,6 +20,8 @@
     "../lib/description-template.ts",
     "../lib/parse-offer-ids.ts",
     "../lib/parse-offer-titles.ts",
-    "../lib/dedup-detect.ts"
+    "../lib/dedup-detect.ts",
+    "../lib/content-blocks.ts",
+    "../lib/content-blocks-locate.ts"
   ]
 }

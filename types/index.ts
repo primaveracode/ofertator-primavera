@@ -935,3 +935,255 @@ export interface ResultRow {
   allegroStatus: AllegroSaveStatus;
   allegroMessage?: string;
 }
+
+// ---- Dodatkowe akapity (bloki treści doklejane do opisów) --------------------
+// Moduł DODAJE i USUWA jedną sekcję opisu, nie tykając pozostałych. Cała reszta
+// zakładki „Edycja opisów" pilnuje, żeby edycja tekstu nie ruszyła obrazów —
+// tutaj obraz bywa częścią wstawianego bloku, więc bramka jest inna (węższa):
+// „po operacji opis różni się DOKŁADNIE o jedną sekcję, na wskazanej pozycji".
+
+/** Układ bloku. `IMAGE_TEXT` to dokładnie JEDNA sekcja o dwóch elementach. */
+export type ContentBlockType = "IMAGE_TEXT" | "TEXT_ONLY" | "IMAGE_ONLY";
+
+/** Gdzie blok ląduje w opisie: na samej górze albo na samym końcu. */
+export type BlockPosition = "TOP" | "BOTTOM";
+
+/**
+ * Blok z biblioteki — wzorzec treści wielokrotnego użytku.
+ *
+ * `imageUrl` to adres PO wgraniu do Allegro. Allegro kasuje wgrany plik, jeśli
+ * nie trafi on do żadnej oferty (`expiresAt` z `POST /sale/images`), dlatego
+ * oryginał pliku trzymamy osobno (`content-block-source:{id}`) i w razie
+ * potrzeby wgrywamy go ponownie tuż przed zapisem ofert.
+ */
+export interface ContentBlock {
+  id: string;
+  accountId: string;
+  name: string; // nazwa robocza, widoczna tylko w ofertatorze
+  type: ContentBlockType;
+  imageUrl?: string;
+  /** Czy w magazynie leży oryginał pliku (do ponownego uploadu). */
+  hasSource: boolean;
+  sourceName?: string;
+  sourceType?: string; // image/jpeg | image/png | image/webp
+  sourceBytes?: number;
+  contentHtml: string; // podzbiór HTML Allegro (h1, h2, p, ul, ol, li, b, br)
+  defaultPosition: BlockPosition;
+  /** Po tej dacie UI proponuje wycofanie (scenariusz komunikatu tymczasowego). */
+  expiresAt?: string; // ISO YYYY-MM-DD
+  createdAt: number;
+  updatedAt: number;
+  archivedAt?: number;
+  /**
+   * Fingerprint sekcji zbudowanej z AKTUALNEJ treści bloku. Zastosowania
+   * z innym fingerprintem to „rozjazd" — blok zmieniono po opublikowaniu.
+   */
+  fingerprint: string;
+}
+
+/** Dane bloku przychodzące z przeglądarki (bez pól nadawanych na serwerze). */
+export interface ContentBlockDraft {
+  id?: string;
+  accountId?: string;
+  name: string;
+  type: ContentBlockType;
+  imageUrl?: string;
+  contentHtml: string;
+  defaultPosition: BlockPosition;
+  expiresAt?: string | null;
+}
+
+export type BlockApplicationStatus =
+  | "PENDING" // zapis ruszył, brak potwierdzenia
+  | "APPLIED"
+  | "REMOVED"
+  | "FAILED"
+  | "ORPHANED" // przy wycofywaniu nie znaleziono bloku w opisie
+  | "MANUAL_REVIEW"; // znaleziono niejednoznacznie — decyzja należy do człowieka
+
+/**
+ * Jak odnaleziono sekcję bloku przy wycofywaniu. Trafia do raportu, bo różnica
+ * między „wycięto dokładnie to, co wstawiono" a „wycięto wariant zmodyfikowany"
+ * jest dla użytkownika istotna.
+ */
+export type BlockLocateStrategy =
+  | "fingerprint" // dokładnie jedno trafienie — sytuacja wzorcowa
+  | "fingerprint-multi" // kilka identycznych sekcji; wybrano najbliższą zapisanej pozycji
+  | "image-anchor" // tekst podredagowano, ale zdjęcie bloku się zgadza
+  | "text-similar" // blok tekstowy podredagowano; podobieństwo powyżej progu
+  | "none"; // nie znaleziono — opisu NIE ruszamy
+
+/**
+ * Ewidencja: ten blok, w tej ofercie, od kiedy, na której pozycji.
+ *
+ * Klucz naturalny to para `(blockId, offerId)` — magazyn trzyma wpisy w kluczu
+ * per blok, więc unikalność wymuszamy w kodzie, w sekcji krytycznej `withLock`
+ * (nie ma tu bazy z ograniczeniem UNIQUE).
+ */
+export interface BlockApplication {
+  blockId: string;
+  offerId: string;
+  accountId: string;
+  offerName?: string;
+  position: BlockPosition;
+  /** Indeks sekcji w momencie zapisu — kotwica dla kaskady wycofywania. */
+  sectionIndex: number;
+  /** Fingerprint WSTAWIONEJ sekcji (a nie bieżącej treści bloku). */
+  sectionFingerprint: string;
+  /**
+   * Kotwice zapisane W MOMENCIE ZASTOSOWANIA — dzięki nim wycofywanie jest
+   * NIEZALEŻNE od późniejszych zmian w bloku. Gdyby kotwicą było zdjęcie
+   * z bieżącej treści bloku, ponowny upload pliku (Allegro kasuje nieużywane
+   * zdjęcia — `expiresAt`) albo edycja bloku zmieniłyby adres i kaskada
+   * przestałaby rozpoznawać sekcje wstawione wcześniej.
+   */
+  anchorImageUrl?: string;
+  /** Treść sekcji w chwili zastosowania — kotwica dla bloków BEZ zdjęcia. */
+  anchorText?: string;
+  status: BlockApplicationStatus;
+  appliedAt?: number;
+  removedAt?: number;
+  lastError?: string;
+  /** Czy zapisano pełne kopie opisu (osobny klucz `block-snapshot:…`). */
+  hasSnapshot: boolean;
+  removalStrategy?: BlockLocateStrategy;
+}
+
+/**
+ * Kopie opisu sprzed i po modyfikacji. WYŁĄCZNIE do diagnostyki i ręcznego
+ * ratunku pojedynczej oferty — nigdy jako metoda wycofywania bloku. Przywrócenie
+ * `before` skasowałoby wszystko, co zmieniono w opisie w międzyczasie.
+ */
+export interface BlockSnapshot {
+  blockId: string;
+  offerId: string;
+  accountId: string;
+  before: AllegroDescription | null;
+  after: AllegroDescription | null;
+  timestamp: number;
+}
+
+export type BlockJobAction = "APPLY" | "REMOVE" | "UPDATE";
+export type BlockJobMode = "DRY_RUN" | "LIVE";
+export type BlockJobStatus =
+  | "RUNNING"
+  | "COMPLETED"
+  | "COMPLETED_WITH_ERRORS"
+  | "ABORTED";
+
+export interface BlockJob {
+  id: string;
+  blockId: string;
+  blockName?: string;
+  accountId: string;
+  action: BlockJobAction;
+  mode: BlockJobMode;
+  total: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  /** Zapisy bez potwierdzenia odczytem — NIE liczą się do sukcesów. */
+  unconfirmed: number;
+  status: BlockJobStatus;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+/** Wynik operacji na JEDNEJ ofercie. */
+export type BlockItemResult =
+  | "ok"
+  | "pending" // Allegro przyjęło zapis, odczyt go nie potwierdził
+  | "dry-run"
+  | "skipped"
+  | "manual" // wymaga ręcznej decyzji (ORPHANED / niejednoznaczne)
+  | "error";
+
+export interface BlockJobItem {
+  offerId: string;
+  offerName?: string;
+  result: BlockItemResult;
+  message?: string;
+  strategy?: BlockLocateStrategy;
+  /** Indeks sekcji, której operacja dotyczyła (do raportu i eksportu). */
+  sectionIndex?: number;
+}
+
+/** Wynik operacji na JEDNEJ ofercie — wspólny kontrakt warstwy serwisowej, tras i UI. */
+export interface BlockOperationResult {
+  offerId: string;
+  offerName?: string;
+  result: BlockItemResult;
+  message?: string;
+  strategy?: BlockLocateStrategy;
+  sectionIndex?: number;
+  warnings: string[];
+  /** Podgląd trybu próbnego — wejście do diff-a „przed → po". */
+  before?: AllegroDescription | null;
+  after?: AllegroDescription | null;
+}
+
+/** Blok wraz z licznikami zastosowań — postać dla UI biblioteki. */
+export interface ContentBlockWithCounts extends ContentBlock {
+  counts: {
+    active: number;
+    unresolved: number;
+    removed: number;
+    failed: number;
+    /** Zastosowania o innej treści niż bieżąca — „rozjazd" po edycji bloku. */
+    stale: number;
+  };
+  /** `true`, gdy minęła data wygaśnięcia i blok jest jeszcze gdzieś aktywny. */
+  expired: boolean;
+}
+
+export interface BlockLibraryResponse {
+  blocks: ContentBlockWithCounts[];
+}
+
+export interface BlockSaveResponse {
+  block: ContentBlockWithCounts;
+  /** Ostrzeżenia niezwiązane z odmową zapisu (np. rozjazd z opublikowanymi ofertami). */
+  warnings: string[];
+}
+
+export interface BlockImageUploadResponse {
+  block: ContentBlockWithCounts;
+  imageUrl: string;
+  bytes: number;
+  /** Do kiedy Allegro trzyma plik, jeśli nie trafi do oferty. */
+  expiresAt?: string;
+  warnings: string[];
+}
+
+export interface BlockApplyRequest {
+  accountId?: string;
+  blockId: string;
+  offerIds: string[];
+  /** Brak = pozycja domyślna bloku. */
+  position?: BlockPosition;
+  /**
+   * Tryb próbny. Serwer traktuje BRAK tego pola jak `true` — realna zmiana
+   * opisów wymaga jawnego `dryRun: false`.
+   */
+  dryRun?: boolean;
+  /** Identyfikator operacji wsadowej (raport zbiorczy z wielu paczek). */
+  jobId?: string;
+}
+
+export interface BlockRemoveRequest {
+  accountId?: string;
+  blockId: string;
+  /** Brak / pusta lista = wycofaj ze WSZYSTKICH ofert z aktywnym wpisem. */
+  offerIds?: string[];
+  dryRun?: boolean;
+  jobId?: string;
+}
+
+export interface BlockOperationResponse {
+  results: BlockOperationResult[];
+  dryRun: boolean;
+  blockId: string;
+  jobId?: string;
+  /** Ostrzeżenia dotyczące CAŁEJ paczki (np. ponowny upload zdjęcia bloku). */
+  warnings: string[];
+}

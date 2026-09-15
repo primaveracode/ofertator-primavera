@@ -1,0 +1,574 @@
+/**
+ * Dodawanie i wycofywanie bloku na POJEDYNCZEJ ofercie — WYŁĄCZNIE PO STRONIE
+ * SERWERA. Warstwa wsadowa (trasy `/api/blocks/*`) wywołuje to w pętli.
+ *
+ * Korzysta z ISTNIEJĄCEJ integracji Allegro (`lib/offer-description.ts`,
+ * `lib/allegro.ts`) — te same tokeny, to samo odświeżanie, to samo ponawianie
+ * przy 429. Nie ma tu drugiego klienta HTTP.
+ *
+ * 🔴 CZTERY RZECZY, KTÓRYCH NIE WOLNO TU ZEPSUĆ:
+ *
+ *  1. **Opis czytamy ZAWSZE świeżo**, tuż przed modyfikacją. Nigdy z podglądu
+ *     sprzed minuty — w międzyczasie ktoś mógł opis zmienić, a wtedy zapisalibyśmy
+ *     jego starą wersję i skasowali cudzą pracę.
+ *  2. **Bramka `verifyOnlyChange`** — zapis wychodzi tylko wtedy, gdy różnica
+ *     wobec świeżo odczytanego opisu to DOKŁADNIE jedna sekcja na wskazanej
+ *     pozycji. To odpowiednik reguły „obrazy muszą zostać identyczne", której
+ *     pilnuje `applyOfferDescription`; tamtej NIE rozluźniamy (blok ze zdjęciem
+ *     obrazy dodaje, więc idzie własną, równie wąską ścieżką).
+ *  3. **Odczyt potwierdzający po PATCH-u.** Kod HTTP 200/202 nie jest dowodem
+ *     zapisu — 202 znaczy „przyjęto do przetworzenia". Ta sama pułapka („awaria
+ *     udaje wynik") wystąpiła w tym projekcie TRZY razy: analiza zdjęć, Duplikaty,
+ *     usuwanie zdjęć. Brak potwierdzenia = status `pending`, nigdy `ok`.
+ *  4. **Kopia opisu PRZED zmianą** — ale wyłącznie do diagnostyki i ręcznego
+ *     ratunku. Jej zapis NIGDY nie jest metodą wycofywania bloku (skasowałby
+ *     wszystko, co zrobiono po jego dodaniu).
+ */
+import {
+  AllegroError,
+  isAllegroImageType,
+  uploadOfferImageBinary,
+  type AllegroImageType,
+} from "@/lib/allegro";
+import {
+  buildBlockSection,
+  blockNeedsImage,
+  describeDescriptionSize,
+  insertBlockSection,
+  removeSectionAt,
+  sectionFingerprint,
+  verifyOnlyChange,
+} from "@/lib/content-blocks";
+import { locateBlockSection } from "@/lib/content-blocks-locate";
+import {
+  blocksReapply,
+  getApplication,
+  getBlockSource,
+  saveBlockSnapshot,
+  upsertApplications,
+} from "@/lib/content-blocks-store";
+import {
+  collectImageUrls,
+  getOfferDescription,
+  patchOfferDescription,
+  validateDescriptionPayload,
+} from "@/lib/offer-description";
+import type {
+  AllegroDescription,
+  BlockApplication,
+  BlockLocateStrategy,
+  BlockOperationResult,
+  BlockPosition,
+  ContentBlock,
+  DescriptionSection,
+} from "@/types";
+
+/** Odczekanie przed drugą próbą potwierdzenia zapisu (Allegro bywa asynchroniczne). */
+const CONFIRM_RETRY_MS = 2_500;
+
+/** Statusy publikacji, przy których edycja opisu ma sens. */
+const EDITABLE_STATUSES = new Set(["ACTIVE", "ACTIVATING", "INACTIVE"]);
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Kontrakt wyniku mieszka w `types` — dzielą go warstwa serwisowa, trasy i UI. */
+export type BlockOperationOutcome = BlockOperationResult;
+
+// ---- Zdjęcie bloku ----------------------------------------------------------
+
+/**
+ * Sprawdza, czy adres zdjęcia jeszcze żyje.
+ *
+ * Tylko 404/410 uznajemy za „nie ma". Każdy inny wynik — łącznie z błędem sieci
+ * — traktujemy jako „żyje", bo niepotrzebny ponowny upload zmienia adres
+ * zdjęcia i niepotrzebnie rozjeżdża bibliotekę z tym, co już wisi w ofertach.
+ */
+async function imageIsAlive(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { method: "HEAD" });
+    return res.status !== 404 && res.status !== 410;
+  } catch {
+    return true;
+  }
+}
+
+export interface EnsureImageOutcome {
+  block: ContentBlock;
+  reuploaded: boolean;
+  warning?: string;
+}
+
+/**
+ * Gwarantuje, że blok ma ŻYWY adres zdjęcia w Allegro — wołane RAZ na job,
+ * nie na ofertę.
+ *
+ * Allegro kasuje wgrany plik, który nie trafił do żadnej oferty (`expiresAt`
+ * z `POST /sale/images`), a blok potrafi leżeć w bibliotece tygodniami. Dlatego
+ * trzymamy oryginał (`content-block-source:{blockId}`) i w razie potrzeby
+ * wgrywamy go ponownie.
+ *
+ * ⚠️ Ponowny upload ZMIENIA fingerprint bloku, ale NIE psuje wycofywania
+ * wcześniejszych zastosowań — każde z nich ma własną kotwicę `anchorImageUrl`
+ * zapisaną w chwili zastosowania.
+ */
+export async function ensureBlockImage(
+  accountId: string,
+  block: ContentBlock,
+): Promise<EnsureImageOutcome> {
+  if (!blockNeedsImage(block.type)) return { block, reuploaded: false };
+
+  if (block.imageUrl && (await imageIsAlive(block.imageUrl))) {
+    return { block, reuploaded: false };
+  }
+
+  const source = await getBlockSource(block.id);
+  if (!source?.data) {
+    throw new AllegroError(
+      block.imageUrl
+        ? "Zdjęcia bloku nie ma już w Allegro, a w magazynie brakuje oryginału pliku. Wgraj zdjęcie ponownie w edytorze bloku."
+        : "Blok wymaga zdjęcia, a żadne nie zostało wgrane.",
+      400,
+      "block_image_missing",
+    );
+  }
+  if (!isAllegroImageType(source.contentType)) {
+    throw new AllegroError(
+      `Zapisany oryginał ma typ „${source.contentType}", którego Allegro nie przyjmuje.`,
+      400,
+      "image_unsupported_type",
+    );
+  }
+
+  const bytes = Buffer.from(source.data, "base64");
+  const uploaded = await uploadOfferImageBinary({
+    accountId,
+    data: bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength,
+    ) as ArrayBuffer,
+    contentType: source.contentType as AllegroImageType,
+  });
+
+  const next: ContentBlock = {
+    ...block,
+    imageUrl: uploaded.url,
+    updatedAt: Date.now(),
+  };
+  next.fingerprint = sectionFingerprint(buildBlockSection(next));
+
+  return {
+    block: next,
+    reuploaded: true,
+    warning:
+      "Zdjęcia bloku nie było już w Allegro — wgrano je ponownie z zapisanego oryginału.",
+  };
+}
+
+// ---- Wspólne ----------------------------------------------------------------
+
+function statusProblem(status: string): string | null {
+  const upper = String(status ?? "").toUpperCase();
+  if (!upper) return null; // brak statusu nie wyklucza — jak przy duplikatach
+  if (EDITABLE_STATUSES.has(upper)) return null;
+  if (upper === "ENDED") {
+    return "Oferta jest zakończona — opisu zakończonej oferty nie zmieniamy.";
+  }
+  return `Oferta ma status „${upper}", przy którym nie edytujemy opisu.`;
+}
+
+/**
+ * Zapis + POTWIERDZENIE. Zwraca `true`, gdy odczyt po zapisie pokazał
+ * oczekiwany układ sekcji.
+ *
+ * Przy braku zgodności czekamy `CONFIRM_RETRY_MS` i czytamy DRUGI raz —
+ * polecenia Allegro bywają przetwarzane asynchronicznie, a zgłaszanie
+ * „niepotwierdzone" dla operacji, która właśnie się kończy, byłoby fałszywym
+ * alarmem. Dopiero druga niezgodność jest wynikiem.
+ */
+async function patchAndConfirm(
+  accountId: string,
+  offerId: string,
+  next: AllegroDescription,
+  expects: (description: AllegroDescription | null) => boolean,
+): Promise<{ confirmed: boolean; note?: string }> {
+  await patchOfferDescription(accountId, offerId, next);
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (attempt > 1) await sleep(CONFIRM_RETRY_MS);
+    try {
+      const after = await getOfferDescription(accountId, offerId);
+      if (expects(after.description)) return { confirmed: true };
+    } catch (err) {
+      if (attempt === 2) {
+        return {
+          confirmed: false,
+          note:
+            err instanceof Error
+              ? `Nie udało się odczytać oferty po zapisie: ${err.message}`
+              : "Nie udało się odczytać oferty po zapisie.",
+        };
+      }
+    }
+  }
+  return {
+    confirmed: false,
+    note: "Allegro przyjęło zmianę, ale odczyt oferty jej nie potwierdził.",
+  };
+}
+
+function countSectionsWithFingerprint(
+  description: AllegroDescription | null,
+  fingerprint: string,
+): number {
+  return (description?.sections ?? []).filter(
+    (s) => sectionFingerprint(s) === fingerprint,
+  ).length;
+}
+
+function anchorsFor(
+  block: ContentBlock,
+  section: DescriptionSection,
+): Pick<BlockApplication, "anchorImageUrl" | "anchorText"> {
+  if (blockNeedsImage(block.type)) {
+    return { anchorImageUrl: block.imageUrl };
+  }
+  const textItem = section.items.find((i) => i.type === "TEXT");
+  return { anchorText: textItem?.type === "TEXT" ? textItem.content : undefined };
+}
+
+// ---- Dodawanie bloku ---------------------------------------------------------
+
+export interface ApplyBlockOptions {
+  accountId: string;
+  block: ContentBlock;
+  offerId: string;
+  position: BlockPosition;
+  dryRun: boolean;
+}
+
+/**
+ * Dodaje blok do JEDNEJ oferty. Kolejność kroków jest istotna i wynika
+ * z zasad domu — patrz nagłówek pliku.
+ */
+export async function applyBlockToOffer(
+  opts: ApplyBlockOptions,
+): Promise<BlockOperationOutcome> {
+  const { accountId, block, offerId, position, dryRun } = opts;
+  const warnings: string[] = [];
+
+  // 1. Świeży odczyt oferty — nigdy z cache'u.
+  const current = await getOfferDescription(accountId, offerId);
+  const base: BlockOperationOutcome = {
+    offerId: current.offerId,
+    offerName: current.name,
+    result: "skipped",
+    warnings,
+  };
+
+  if (current.unsupported) {
+    return { ...base, message: current.unsupported };
+  }
+  const badStatus = statusProblem(current.status);
+  if (badStatus) return { ...base, message: badStatus };
+
+  // 2. Idempotencja wobec EWIDENCJI.
+  const existing = await getApplication(block.id, offerId, accountId);
+  if (existing && blocksReapply(existing.status)) {
+    return {
+      ...base,
+      message:
+        existing.status === "ORPHANED" || existing.status === "MANUAL_REVIEW"
+          ? "Blok ma w tej ofercie wpis wymagający ręcznej decyzji — dopóki go nie rozstrzygniesz, nie dodaję bloku ponownie."
+          : "Blok jest już zastosowany w tej ofercie — pomijam, żeby go nie zdublować.",
+    };
+  }
+
+  // 3. Idempotencja wobec RZECZYWISTOŚCI — zabezpieczenie na wypadek rozjazdu
+  //    ewidencji (np. blok dodany ręcznie albo wpis skasowany).
+  const section = buildBlockSection(block);
+  const fingerprint = sectionFingerprint(section);
+  if (countSectionsWithFingerprint(current.description, fingerprint) > 0) {
+    return {
+      ...base,
+      message:
+        "Identyczna sekcja jest już w opisie tej oferty (choć nie ma jej w ewidencji) — pomijam, żeby nie zdublować treści.",
+    };
+  }
+
+  // 4. Budowa i BRAMKA.
+  const { description: next, sectionIndex } = insertBlockSection(
+    current.description,
+    section,
+    position,
+  );
+  const gate = verifyOnlyChange(current.description, next, {
+    kind: "insert",
+    index: sectionIndex,
+    fingerprint,
+  });
+  if (gate) return { ...base, result: "error", message: gate };
+
+  // 5. Walidacja formatu Allegro — PRZED wysyłką, nie po odmowie.
+  const problems = validateDescriptionPayload(next, [
+    ...collectImageUrls(current.description),
+    ...(block.imageUrl ? [block.imageUrl] : []),
+  ]);
+  if (problems.length > 0) {
+    return {
+      ...base,
+      result: "error",
+      message: `Opis nie przeszedłby walidacji Allegro: ${problems.slice(0, 3).join(" • ")}`,
+    };
+  }
+  warnings.push(...describeDescriptionSize(next));
+
+  if (dryRun) {
+    return {
+      ...base,
+      result: "dry-run",
+      sectionIndex,
+      before: current.description,
+      after: next,
+      message: `PATCH /sale/product-offers/${offerId} → opis: ${current.description?.sections.length ?? 0} → ${next.sections.length} sekcji, blok na pozycji ${sectionIndex + 1}.`,
+    };
+  }
+
+  // 6. Kopia PRZED zmianą (best-effort — brak kopii nie blokuje operacji).
+  const hasSnapshot = await saveBlockSnapshot({
+    blockId: block.id,
+    offerId: current.offerId,
+    accountId,
+    before: current.description,
+    after: next,
+    timestamp: Date.now(),
+  });
+  if (!hasSnapshot) {
+    warnings.push(
+      "Nie udało się zapisać kopii opisu — zmiana poszła, ale nie będzie jej podglądu w historii.",
+    );
+  }
+
+  // 7. Zapis + POTWIERDZENIE.
+  const { confirmed, note } = await patchAndConfirm(
+    accountId,
+    offerId,
+    next,
+    (after) => countSectionsWithFingerprint(after, fingerprint) > 0,
+  );
+
+  const record: BlockApplication = {
+    blockId: block.id,
+    offerId: current.offerId,
+    accountId,
+    offerName: current.name,
+    position,
+    sectionIndex,
+    sectionFingerprint: fingerprint,
+    ...anchorsFor(block, section),
+    status: confirmed ? "APPLIED" : "PENDING",
+    appliedAt: Date.now(),
+    hasSnapshot,
+    lastError: confirmed ? undefined : note,
+  };
+  await upsertApplications(block.id, [record]);
+
+  if (!confirmed) {
+    console.error("[blocks] PATCH opisu bez potwierdzenia", {
+      offerId,
+      blockId: block.id,
+      note,
+    });
+  }
+
+  return {
+    ...base,
+    result: confirmed ? "ok" : "pending",
+    sectionIndex,
+    message: confirmed
+      ? `Blok dodany na pozycji ${sectionIndex + 1} z ${next.sections.length}.`
+      : `${note ?? "Brak potwierdzenia zapisu."} Sprawdź ofertę przed ponowieniem.`,
+  };
+}
+
+// ---- Wycofywanie bloku -------------------------------------------------------
+
+export interface RemoveBlockOptions {
+  accountId: string;
+  block: ContentBlock;
+  offerId: string;
+  dryRun: boolean;
+}
+
+/**
+ * Wycofuje blok z JEDNEJ oferty.
+ *
+ * Kotwice bierzemy Z EWIDENCJI (`anchorImageUrl` / `anchorText`), a nie
+ * z bieżącej treści bloku — dzięki temu wycofanie działa także wtedy, gdy blok
+ * po opublikowaniu edytowano albo gdy jego zdjęcie wgrano do Allegro ponownie.
+ */
+export async function removeBlockFromOffer(
+  opts: RemoveBlockOptions,
+): Promise<BlockOperationOutcome> {
+  const { accountId, block, offerId, dryRun } = opts;
+  const warnings: string[] = [];
+
+  const record = await getApplication(block.id, offerId, accountId);
+  if (!record) {
+    return {
+      offerId,
+      result: "skipped",
+      warnings,
+      message: "Ten blok nie jest zapisany jako zastosowany w tej ofercie.",
+    };
+  }
+  if (record.status === "REMOVED") {
+    return {
+      offerId,
+      offerName: record.offerName,
+      result: "skipped",
+      warnings,
+      message: "Blok został już wcześniej wycofany z tej oferty.",
+    };
+  }
+
+  const current = await getOfferDescription(accountId, offerId);
+  const base: BlockOperationOutcome = {
+    offerId: current.offerId,
+    offerName: current.name || record.offerName,
+    result: "skipped",
+    warnings,
+  };
+
+  if (current.unsupported) return { ...base, message: current.unsupported };
+  const badStatus = statusProblem(current.status);
+  if (badStatus) return { ...base, message: badStatus };
+
+  // Kaskada — czysta funkcja, cztery ścieżki.
+  const found = locateBlockSection({
+    description: current.description,
+    expectedFingerprint: record.sectionFingerprint,
+    recordedIndex: record.sectionIndex,
+    imageUrl: record.anchorImageUrl,
+    contentHtml: record.anchorText,
+  });
+
+  if (found.manual || found.index < 0) {
+    // 🔴 OPISU NIE RUSZAMY. Lepiej zostawić jeden blok za dużo niż skasować
+    //    komuś treść oferty.
+    if (!dryRun) {
+      await upsertApplications(block.id, [
+        {
+          ...record,
+          status: found.strategy === "none" && found.extraMatches.length === 0
+            ? "ORPHANED"
+            : "MANUAL_REVIEW",
+          removalStrategy: found.strategy,
+          lastError: found.note,
+        },
+      ]);
+    }
+    return {
+      ...base,
+      result: "manual",
+      strategy: found.strategy,
+      message: found.note,
+    };
+  }
+
+  if (found.extraMatches.length > 0) {
+    warnings.push(
+      `W opisie zostają jeszcze ${found.extraMatches.length} sekcje o tej samej treści (pozycje ${found.extraMatches.map((i) => i + 1).join(", ")}) — przejrzyj ofertę.`,
+    );
+  }
+
+  const next = removeSectionAt(current.description!, found.index);
+  const gate = verifyOnlyChange(current.description, next, {
+    kind: "remove",
+    index: found.index,
+  });
+  if (gate) return { ...base, result: "error", message: gate };
+
+  const problems = validateDescriptionPayload(
+    next,
+    collectImageUrls(current.description),
+  );
+  if (problems.length > 0) {
+    return {
+      ...base,
+      result: "error",
+      message: `Opis po usunięciu bloku nie przeszedłby walidacji Allegro: ${problems.slice(0, 3).join(" • ")}`,
+    };
+  }
+
+  if (dryRun) {
+    return {
+      ...base,
+      result: "dry-run",
+      strategy: found.strategy,
+      sectionIndex: found.index,
+      before: current.description,
+      after: next,
+      message: `${found.note} PATCH usunąłby sekcję nr ${found.index + 1}; zostałoby ${next.sections.length} sekcji.`,
+    };
+  }
+
+  const hasSnapshot = await saveBlockSnapshot({
+    blockId: block.id,
+    offerId: current.offerId,
+    accountId,
+    before: current.description,
+    after: next,
+    timestamp: Date.now(),
+  });
+
+  // Potwierdzeniem jest ZNIKNIĘCIE sekcji o tym fingerprincie… ale tylko gdy
+  // wycięliśmy ją po fingerprincie. Przy wariancie zmodyfikowanym (kotwica
+  // zdjęcia / tekstu) fingerprintu w opisie i tak nie było, więc sprawdzamy
+  // liczbę sekcji.
+  const expectedCount = next.sections.length;
+  const byFingerprint =
+    found.strategy === "fingerprint" || found.strategy === "fingerprint-multi";
+  const expectedFingerprintCount = byFingerprint
+    ? countSectionsWithFingerprint(current.description, record.sectionFingerprint) - 1
+    : 0;
+
+  const { confirmed, note } = await patchAndConfirm(
+    accountId,
+    offerId,
+    next,
+    (after) =>
+      (after?.sections.length ?? -1) === expectedCount &&
+      countSectionsWithFingerprint(after, record.sectionFingerprint) ===
+        expectedFingerprintCount,
+  );
+
+  await upsertApplications(block.id, [
+    {
+      ...record,
+      status: confirmed ? "REMOVED" : "PENDING",
+      removedAt: confirmed ? Date.now() : undefined,
+      removalStrategy: found.strategy,
+      hasSnapshot: hasSnapshot || record.hasSnapshot,
+      lastError: confirmed ? undefined : note,
+    },
+  ]);
+
+  if (!confirmed) {
+    console.error("[blocks] PATCH opisu bez potwierdzenia (wycofywanie)", {
+      offerId,
+      blockId: block.id,
+      strategy: found.strategy,
+      note,
+    });
+  }
+
+  return {
+    ...base,
+    result: confirmed ? "ok" : "pending",
+    strategy: found.strategy,
+    sectionIndex: found.index,
+    message: confirmed
+      ? `${found.note} Zostało ${next.sections.length} sekcji.`
+      : `${note ?? "Brak potwierdzenia zapisu."} Sprawdź ofertę przed ponowieniem.`,
+  };
+}

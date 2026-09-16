@@ -1173,14 +1173,14 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 | Warstwa | Stan na 2026-09-15 (po wdrożeniu zakładki 07) |
 |---|---|
 | **Drzewo robocze** | czyste |
-| **⚠️ RÓŻNICA prod ↔ git od 2026-09-16** | git ma **audyt i naprawę Duplikatów** (sekcja 13, 8 commitów). **NIE WDROŻONE** — czeka na zgodę |
-| **Git (`main`)** | ostatni commit z KODEM: `587432a` — **zakładka 07 „Dodatkowe akapity"** (sekcja 12). Poprzednie: `6a9e54b` (rdzeń tego modułu), `e01c8b2` (naprawa usuwania zdjęć) |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_DHAkaTKyHchM2D7BK1R9AQAU4y2e` (15.09.2026) = commit `587432a`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
+| **Git (`main`)** | ostatni commit z KODEM: `37a6f0c` — **audyt i naprawa „Duplikatów ofert"** (sekcja 13); poprzedni z kodem: `587432a` — zakładka 07 „Dodatkowe akapity" (sekcja 12) |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_95oMVpSZUbhm7bzzV6oGPXvcYv7M` (16.09.2026) = commit `676e616`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
-> `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie trasy `/api/blocks/*`,
-> `Build Completed in /vercel/output [32s]`, `Deployment completed`.
+> `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie **pięć** tras `/api/dedup/*`
+> (w tym NOWA `/api/dedup/verify`), `Build Completed in /vercel/output [44s]`,
+> `Deployment completed`. `GET /` → 307, `GET /login` → 200.
 > Dodatkowo dowód, że wdrożona jest NOWA warstwa UI, a nie tylko nowy build: w treści
 > `/login` jest **„Siedem narzędzi"**, **7** pozycji spisu i **„Dodatkowe akapity"**,
 > a fraza „Sześć narzędzi" zniknęła.
@@ -1199,7 +1199,16 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 > użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
 
-**NA PRODUKCJI — najnowsze (15.09, druga sesja tego dnia)**: **zakładka 07 „Dodatkowe akapity”**
+**NA PRODUKCJI — najnowsze (16.09)**: **audyt i naprawa „Duplikatów ofert"** (sekcja 13).
+Przyczyna źródłowa fałszywych raportów zamknięcia była we WSPÓŁDZIELONYM silniku poleceń
+(`runOfferCommand` czytał wynik per oferta tylko przy błędach; `waitForCommand` ufał samemu
+`completedAt`) — więc dotyczyła też zakładki „Wyłączanie ofert". Doszedł jawny model 8 stanów
+(„zamknięte" = wyłącznie `CLOSE_CONFIRMED`, potwierdzone ODCZYTEM), bramki przed zamknięciem
+oferty nieaktywnej / aukcji / oferty bez potwierdzonej przesłanki duplikatu, trasa
+`/api/dedup/verify` (tylko odczyt) oraz ochrona wariantów o wspólnym EAN-ie.
+🔴 **PIERWSZY REALNY PRZEBIEG JEST TESTEM** — patrz koniec sekcji 13.
+
+**NA PRODUKCJI (15.09, druga sesja tego dnia)**: **zakładka 07 „Dodatkowe akapity”**
 — moduł KOMPLETNY i widoczny w aplikacji: biblioteka bloków, edytor z podglądem na żywo,
 kreator zastosowania z paczkowaniem i paskiem postępu, widok zastosowań i „Wycofaj wszędzie"
 (sekcja 12). **Aplikacja ma teraz SIEDEM zakładek.**

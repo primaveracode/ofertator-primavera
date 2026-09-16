@@ -120,7 +120,14 @@ Skala: analiza **jednej oferty** (~6 zdjęć) ≈ koszt **40 tytułów**. Jedno 
 
 ### 1. Fix `invalid_grant` (trwałość tokenów Allegro)
 Refresh tokeny Allegro są JEDNORAZOWE (rotacja). Zapis całego store'a (read-modify-write) gubił świeżo zrotowany token przy równoległych zapisach → trwały `invalid_grant`. Naprawa: `withLock` w `lib/storage.ts` (blokada Upstash / mutex lokalnie) serializuje zapisy; `refreshActiveTokens` w `lib/allegro.ts` ma blokadę per-konto + double-check.
-> ⚠️ **PENDING**: konto `user_name` **28945267** (TagoMago) ma martwy token w Redisie — trzeba je RAZ przelogować w UI („Zaloguj kolejne konto"). Nie używaj go do testów.
+> ✅ **NIEAKTUALNE od 2026-09-16**: konto **TagoMago** miało martwy token w Redisie,
+> a ta notatka mówiła „nie używaj go do testów". Token został w międzyczasie odnowiony:
+> użytkownik wgrał z tego konta zdjęcie bloku, a `uploadOfferImageBinary` idzie przez
+> `getValidTokenForAccount` — bez ważnego tokenu adres `allegroimg.com` by nie powstał,
+> a miniatura w bibliotece bloków renderuje się poprawnie.
+> ⚠️ **Dowód jest POŚREDNI** (konto nie było odpytywane wprost). Gdyby wróciło
+> `invalid_grant`, pierwszym krokiem nadal jest przelogowanie konta w UI
+> („Zaloguj kolejne konto").
 
 ### 2. Sekcja „Wyłączanie ofert"
 - `listOffersForAccount` → `GET /sale/offers` (filtr statusu/nazwy, paginacja) — modal „Wybierz z listy".
@@ -1137,7 +1144,8 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | **Duplikaty — wygaszanie (wersja z 02.09)** | ⏳ logika w 165 testach; **realne wygaszenie i ścieżka `verifyEnded` — NIE** |
 | Usuwanie zdjęć poza dry-runem | ⚠️ **meldowało fałszywy sukces; naprawione i WDROŻONE 14.09** (sekcja 11). Fałszywy sukces zniknął na pewno; czy zdjęcia faktycznie znikają — rozstrzygnie pierwszy przebieg na koncie |
 | Prompt caching — oszczędność | ⏳ policzona, nie zmierzona (brak klucza API lokalnie) |
-| **„Dodatkowe akapity” — dodanie i wycofanie bloku** | ⏳ moduł kompletny (zakładka 07), **131 testów logiki** + UI sprawdzone w przeglądarce; **realny przebieg na ofercie NIE był wykonany** (sekcja 12) |
+| „Dodatkowe akapity" — biblioteka bloków i **upload zdjęcia do Allegro** | ✅ **działa na produkcji** — utworzony blok „Ekologiczne Pakowanie" (ZDJĘCIE I TEKST, na końcu opisu) + wgrane zdjęcie; miniatura renderuje się z `allegroimg.com` (16.09) |
+| **„Dodatkowe akapity" — dodanie i wycofanie bloku W OFERCIE** | ⏳ **NADAL NIE WYKONANE** — jedyna nieprzetestowana ścieżka modułu (sekcja 12) |
 
 **Kolejność zadań ustalona z użytkownikiem:**
 > ✅ Wdrożenie z 02.09 **zrobione i potwierdzone** — produkcja zrównana z gitem (tabela
@@ -1190,7 +1198,8 @@ tu tylko mapa, żeby nie czytać całego pliku.
    nie zszedł pod progiem cache'owania tego modelu.
 8. 🟡 **Kalibracja definicji v2** na realnych zdjęciach: czy plansze (DE/ES/EN) i logotypy
    wychodzą `ZAŚMIECONE`, a produktowe zdjęcia na kolorowych tłach `OK`.
-9. ⚪ Przelogować konto **28945267 (TagoMago)** — martwy token w Redisie.
+9. ⚪ ~~Przelogować konto **28945267 (TagoMago)**~~ — **prawdopodobnie zbędne**: 16.09
+   udało się z tego konta wgrać zdjęcie do Allegro, co wymaga ważnego tokenu (sekcja 1).
 10. ⚪ Zdjęcie z **karty produktu**: nie da się zmienić przez API oferty. Do sprawdzenia, czy
     Allegro ma endpoint propozycji zmiany danych produktu — na razie robota w panelu Allegro.
 

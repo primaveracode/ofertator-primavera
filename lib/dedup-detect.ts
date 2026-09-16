@@ -23,6 +23,7 @@ import type {
   DuplicateOfferKind,
   EanSource,
   SetSignal,
+  VariantDifference,
 } from "@/types";
 
 // ===================== NORMALIZACJA I WALIDACJA EAN =====================
@@ -259,6 +260,111 @@ export function titleSimilarity(a: string, b: string): number {
   const maxLen = Math.max(sortedA.length, sortedB.length);
   const lev = maxLen === 0 ? 1 : 1 - levenshtein(sortedA, sortedB) / maxLen;
   return Math.max(jaccard, lev);
+}
+
+// ===================== TOKENY RÓŻNICUJĄCE WARIANT =====================
+
+/**
+ * 🔴 NAJGROŹNIEJSZA POMYŁKA W TEJ FUNKCJI: dwa WARIANTY tego samego produktu
+ * (kolor, pojemność, odcień), którym sprzedawca wpisał WSPÓLNY EAN.
+ *
+ * Grupowanie po EAN-ie wrzuca je do jednej grupy, a próg podobieństwa tytułów
+ * ich nie ratuje, bo `titleSimilarity` bierze WIĘKSZĄ z dwóch miar, a Levenshtein
+ * na sklejonych tokenach jest zależny od DŁUGOŚCI tytułu. Tytuły Allegro mają
+ * 75 znaków i są wypchane słowami kluczowymi, więc jednosłowna różnica ginie.
+ * Zmierzone przed naprawą, przy progu 0,90:
+ *
+ *   „…OPI Infinite Shine BIG APPLE RED 15 ml" vs „…PINK 15 ml"   -> 0,9310
+ *   „…Lancome …woda perfumowana 50 ml oryginal" vs „…100 ml …"   -> 0,9726
+ *   „…Maybelline Color Sensational odcien 132 …" vs „…148 …"     -> 0,9655
+ *
+ * Wszystkie trzy wychodziły jako **czysty DUPLIKAT** z uzasadnieniem „zgodne
+ * tytuły, brak sygnałów zestawu" — czyli z zachętą do zamknięcia.
+ *
+ * Dlatego detektor działa NIEZALEŻNIE od miary podobieństwa i jest celowo wąski:
+ * patrzy wyłącznie na tokeny obecne w JEDNYM tytule, a nieobecne w drugim, i to
+ * tylko takie, które wyglądają na znacznik wariantu. Różnica w zwykłym słowie
+ * opisowym („oryginal") NIE zapala sygnału, więc czyste duplikaty zostają czyste.
+ */
+
+/**
+ * Rdzenie nazw kolorów (PL + EN). Lista WŁASNA, celowo nieduża — ma łapać
+ * warianty kolorystyczne, a nie każde słowo, które bywa kolorem.
+ *
+ * Świadomie NIE importujemy `COLOR_STEMS` z `lib/description-edit.ts`: tamten
+ * moduł jest chroniony (ochrona wariantów przy edycji opisów), a jego lista
+ * służy innemu celowi — maskowaniu fraz w treści, nie porównywaniu tytułów.
+ */
+/**
+ * Polskie rdzenie nazw kolorów — Z GWIAZDKĄ W DOMYŚLE, bo odmiana zmienia
+ * końcówkę („czerwony", „czerwona", „czerwonym"). Ta sama konwencja co
+ * w słowniku zestawów (D-19).
+ */
+export const VARIANT_COLOR_STEMS_PL = [
+  "bial", "czarn", "czerwon", "zielon", "niebiesk", "granatow", "zolt",
+  "pomaranczow", "rozow", "fioletow", "brazow", "bezow", "szar", "srebrn",
+  "zlot", "kremow", "turkusow", "bordow", "miedzian", "przezroczyst",
+];
+
+/**
+ * Angielskie nazwy kolorów — dopasowanie DOKŁADNE, nie rdzeniowe.
+ *
+ * ⚠️ Rdzeń byłby tu szkodliwy: „red" zapalałoby się w „REDukcja", „rose"
+ * w „ROSEmary", „teal" w „TEALight". To ta sama pułapka, którą w słowniku
+ * zestawów rozwiązano zakazem gwiazdki przy „set".
+ */
+export const VARIANT_COLORS_EN = [
+  "white", "black", "red", "green", "blue", "navy", "yellow", "orange", "pink",
+  "purple", "violet", "brown", "beige", "grey", "gray", "silver", "gold",
+  "ivory", "coral", "teal", "burgundy", "rose", "nude",
+];
+
+/**
+ * Sama liczba — pojemność („50 ml"), numer odcienia („132"), rozmiar.
+ *
+ * Wystarczy sprawdzać liczby, bo `foldText` rozdziela cyfry od liter
+ * („50ml" → „50 ml"), więc token nigdy nie miesza jednych z drugimi.
+ */
+const VARIANT_NUMBER_RE = /^\d{1,5}([.,]\d+)?$/;
+
+export type VariantDifferenceKind = "measure" | "color";
+
+function classifyVariantToken(token: string): VariantDifferenceKind | null {
+  if (VARIANT_NUMBER_RE.test(token)) return "measure";
+  if (VARIANT_COLORS_EN.includes(token)) return "color";
+  if (VARIANT_COLOR_STEMS_PL.some((stem) => token.startsWith(stem))) return "color";
+  return null;
+}
+
+const VARIANT_LABEL: Record<VariantDifferenceKind, string> = {
+  measure: "różna WIELKOŚĆ / liczba w tytule",
+  color: "różna NAZWA KOLORU w tytule",
+};
+
+/**
+ * Zwraca tokeny, które odróżniają dwa tytuły w sposób typowy dla WARIANTU.
+ *
+ * Porównujemy różnicę symetryczną zbiorów tokenów — token obecny po obu
+ * stronach (np. „SPF 50" w obu tytułach) nie jest różnicą, choć jest liczbą.
+ */
+export function findVariantDifferences(a: string, b: string): VariantDifference[] {
+  const tokensA = new Set(tokenize(a));
+  const tokensB = new Set(tokenize(b));
+  const out: VariantDifference[] = [];
+  const seen = new Set<string>();
+
+  const scan = (from: Set<string>, other: Set<string>) => {
+    for (const token of from) {
+      if (other.has(token) || seen.has(token)) continue;
+      const kind = classifyVariantToken(token);
+      if (!kind) continue;
+      seen.add(token);
+      out.push({ token, kind, label: `„${token}" — ${VARIANT_LABEL[kind]}` });
+    }
+  };
+  scan(tokensA, tokensB);
+  scan(tokensB, tokensA);
+  return out;
 }
 
 // ===================== KLASYFIKACJA: ZESTAW CZY POJEDYNCZY PRODUKT =====================
@@ -770,6 +876,26 @@ export function buildDedupReport(
       };
     });
 
+    // 🔴 TOKENY RÓŻNICUJĄCE WARIANT — bariera niezależna od progu podobieństwa.
+    // Wystarczy JEDNA para ofert różniąca się znacznikiem wariantu, żeby cała
+    // grupa poszła do weryfikacji: jeśli w grupie siedzą dwa różne warianty,
+    // to żadnej z tych ofert nie wolno zamknąć „w ciemno".
+    const variantDiffs: VariantDifference[] = [];
+    const seenVariantTokens = new Set<string>();
+    for (let i = 0; i < candidates.length; i++) {
+      for (let j = i + 1; j < candidates.length; j++) {
+        for (const diff of findVariantDifferences(
+          candidates[i].input.name,
+          candidates[j].input.name,
+        )) {
+          if (seenVariantTokens.has(diff.token)) continue;
+          seenVariantTokens.add(diff.token);
+          variantDiffs.push(diff);
+        }
+      }
+    }
+    const variantMismatch = variantDiffs.length > 0;
+
     const hasSet = offersOut.some((o) => o.kind === "ZESTAW");
     // Najsłabiej dopasowana oferta w grupie: jeśli choć jedna nie ma bliźniaka,
     // grupa idzie do weryfikacji.
@@ -796,6 +922,14 @@ export function buildDedupReport(
         "Ceny w grupie znacznie się różnią — sprawdź, czy droższa oferta nie jest zestawem lub większym opakowaniem.",
       );
     }
+    if (variantMismatch) {
+      reasons.push(
+        "🔴 Oferty w grupie różnią się znacznikiem WARIANTU: " +
+          `${variantDiffs.map((v) => v.label).join("; ")}. ` +
+          "Ten sam EAN przy różnych wariantach to zwykle pomyłka sprzedawcy w kodzie, " +
+          "a nie duplikat — zamknięcie jednej z tych ofert usunęłoby osobny produkt ze sprzedaży.",
+      );
+    }
     if (reasons.length === 0) {
       reasons.push(
         `${offersOut.length} oferty na ten sam EAN, zgodne tytuły, brak sygnałów zestawu — wygląda na duplikat tego samego produktu.`,
@@ -803,7 +937,9 @@ export function buildDedupReport(
     }
 
     const status: DuplicateGroupStatus =
-      hasSet || titlesDiverge || hasPriceOutlier ? "DO_WERYFIKACJI" : "DUPLIKAT";
+      hasSet || titlesDiverge || hasPriceOutlier || variantMismatch
+        ? "DO_WERYFIKACJI"
+        : "DUPLIKAT";
 
     groups.push({
       key,
@@ -812,6 +948,8 @@ export function buildDedupReport(
       status,
       hasSet,
       titlesDiverge,
+      variantMismatch,
+      variantDifferences: variantDiffs,
       minTitleSimilarity: Number(minTitleSimilarity.toFixed(4)),
       reasons,
     });

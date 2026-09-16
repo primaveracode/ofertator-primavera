@@ -791,12 +791,27 @@ export interface DuplicateGroup {
   hasSet: boolean;
   titlesDiverge: boolean;
   /**
+   * 🔴 Czy oferty różnią się ZNACZNIKIEM WARIANTU (pojemność, kolor, odcień).
+   * Bariera niezależna od progu podobieństwa tytułów — patrz komentarz przy
+   * `findVariantDifferences` w `lib/dedup-detect.ts`.
+   */
+  variantMismatch: boolean;
+  /** Które tokeny odróżniają oferty — do pokazania użytkownikowi. */
+  variantDifferences: VariantDifference[];
+  /**
    * Najsłabiej dopasowana oferta w grupie — minimum z `titleSimilarity`
    * wszystkich ofert. Poniżej progu grupa idzie do ręcznej weryfikacji.
    */
   minTitleSimilarity: number;
   /** Uzasadnienia statusu grupy — po polsku, gotowe do pokazania. */
   reasons: string[];
+}
+
+/** Token odróżniający warianty w tytułach ofert jednej grupy. */
+export interface VariantDifference {
+  token: string;
+  kind: "measure" | "color" | "code";
+  label: string;
 }
 
 /** Oferta pominięta w analizie (bez poprawnego EAN) — do pełnego rozliczenia. */

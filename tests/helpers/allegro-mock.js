@@ -48,8 +48,10 @@ function offerPayload(spec) {
     parameters: spec.ean
       ? [{ id: "225693", name: "EAN (GTIN)", values: [spec.ean], options: { isGTIN: true } }]
       : [],
-    images: [],
-    description: { sections: [] },
+    // Galeria i opis to DWA NIEZALEŻNE pola — atrapa musi je rozróżniać,
+    // inaczej test „zdjęcie bloku zostaje w galerii" nie miałby czego sprawdzać.
+    images: (spec.images ?? []).map((url) => ({ url })),
+    description: spec.description ?? { sections: [] },
   };
 }
 
@@ -154,6 +156,29 @@ async function startAllegroMock(options) {
       return send(200, offerPayload(spec));
     }
 
+    // ---- PATCH /sale/product-offers/{id} ----
+    if (offerMatch && req.method === "PATCH") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const spec = offers.get(offerMatch[1]);
+        if (!spec) return send(404, { errors: [{ userMessage: "Nie ma oferty." }] });
+        let parsed = {};
+        try {
+          parsed = JSON.parse(body || "{}");
+        } catch {
+          /* puste ciało */
+        }
+        // Allegro przyjmuje `images` jako tablicę STRINGÓW (CLAUDE.md sekcja 4).
+        if (Array.isArray(parsed.images)) {
+          spec.images = parsed.images.map((i) => (typeof i === "string" ? i : i?.url));
+        }
+        if (parsed.description) spec.description = parsed.description;
+        send(200, offerPayload(spec));
+      });
+      return;
+    }
+
     // ---- PUT /sale/offer-publication-commands/{uuid} ----
     const cmdMatch = pathname.match(/^\/sale\/offer-publication-commands\/([^/]+)$/);
     if (cmdMatch && req.method === "PUT") {
@@ -251,6 +276,10 @@ async function startAllegroMock(options) {
     calls,
     /** Aktualny stan oferty W ATRAPIE — „prawda o marketplace". */
     offerStatus: (id) => offers.get(String(id))?.status,
+    /** Aktualna GALERIA oferty (pole `images`). */
+    offerImages: (id) => offers.get(String(id))?.images ?? [],
+    /** Aktualny OPIS oferty (pole `description`). */
+    offerDescription: (id) => offers.get(String(id))?.description,
     countCalls: (methodAndPathFragment) =>
       calls.filter((c) => `${c.method} ${c.path}`.includes(methodAndPathFragment)).length,
     close: () => new Promise((resolve) => server.close(resolve)),

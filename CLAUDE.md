@@ -999,6 +999,52 @@ w grupie"**.
 > opisuje `stock.sold` jako sprzedaż z **ostatnich 30 dni**. Zastrzeżenie siedzi w podpowiedzi
 > pod kursorem, zamiast zgadywać, które źródło ma rację — **porównaj raz z panelem Allegro**.
 
+### 14. ✅ „Dodatkowe akapity": wycofanie bloku sprząta też GALERIĘ (2026-09-16)
+
+**Zgłoszenie użytkownika:** „wycofuję zmianę graficzną, a ona zostaje w galerii na Allegro".
+
+🔴 **PRZYCZYNA — i nie jest nią błąd w module bloków.** Galeria (`images`) i opis
+(`description.sections[].url`) to **DWA NIEZALEŻNE POLA** oferty (sekcja 5, „trzy niezależne
+źródła zdjęć" — najczęstsze nieporozumienie w tym projekcie). `applyBlockToOffer`
+i `removeBlockFromOffer` patchują WYŁĄCZNIE `description` — sprawdzone gruntownie:
+`grep` po całym module bloków nie znajduje ani jednego zapisu do `images`.
+Zdjęcie bloku, które znalazło się w galerii, **nie trafiło tam przez ten moduł** — ale też
+nic go stamtąd nie zdejmowało, więc po wycofaniu bloku zostawało na karcie oferty.
+
+**Co jest teraz:** przy wycofywaniu można (checkbox w dialogu, **domyślnie włączony**) zdjąć
+zdjęcie bloku także z galerii. Nowa funkcja `removeBlockImageFromGallery`
+w `lib/content-blocks-apply.ts`, korzystająca z ISTNIEJĄCYCH `getOfferImages`
+i `removeOfferImages` — czyli z bramką „odczyt potwierdzający po PATCH-u" z sekcji 11.
+
+🔴 **Bramki, których nie wolno usunąć** (każda ma test):
+- **nie zgadujemy** — usuwamy wyłącznie adresy IDENTYCZNE (po `canonicalImageUrl`, czyli bez
+  query i kotwicy) z kotwicą zdjęcia z EWIDENCJI albo z bieżącym `block.imageUrl`. Zdjęcie
+  „podobne" (`eko-karton-2.jpg` przy `eko-karton.jpg`) zostaje nietknięte;
+- **miniatura (pozycja 1) nigdy automatycznie** — zdjęcie bloku nie ma prawa być główną
+  fotografią, a jego skasowanie zmieniłoby wygląd oferty na liście wyników Allegro;
+- **nigdy 0 zdjęć** — oferty bez zdjęć Allegro nie przyjmie;
+- **kolejność jest wiążąca: NAJPIERW opis, POTEM galeria.** Gdyby opis się nie zmienił,
+  a zdjęcie zniknęło, oferta zostałaby z sekcją wskazującą na nieistniejący plik — czyli
+  w stanie GORSZYM niż przed operacją. Przy `pending` (brak potwierdzenia opisu) galerii
+  nie ruszamy w ogóle;
+- **nieudane sprzątnięcie galerii NIGDY nie przerywa wycofania** — wycofanie z opisu jest
+  operacją nadrzędną. Ta sama zasada co przy kopii stanów w HARD_END.
+
+**Raport** ma osobny wiersz „galeria" z własnym tonem: `removed` (zielony), `not-present`
+(szary), reszta ostrzegawczo. 🔴 „Nie było czego usuwać" MUSI wyglądać inaczej niż „usunięto" —
+inaczej użytkownik nie wie, czy zdjęcie zniknęło z karty oferty, czy nigdy go tam nie było.
+
+> ⚠️ **Znalezione przy okazji i naprawione:** `STATUS_BADGE[item.status]` w `ApplicationsPanel`
+> nie miało zabezpieczenia — wpis ewidencji ze statusem spoza mapy wywracał **CAŁY panel
+> w białą stronę** (`Cannot read properties of undefined (reading 'variant')`). Objaw zupełnie
+> nieczytelny. Teraz nieznany status pokazuje się jako zwykła pieczątka z własną nazwą.
+
+**Testy:** `tests/blocks-gallery.test.js` — **9 scenariuszy** przeciwko atrapie, która trzyma
+galerię i opis OSOBNO: stan sprzed naprawy (bez opcji galeria nietknięta) · usunięcie właściwego
+zdjęcia · zdjęcia nie ma w galerii · miniatura · jedyne zdjęcie · adres z query/kotwicą ·
+cudze podobne zdjęcie · tryb próbny · kotwica z ewidencji ważniejsza niż bieżący blok.
+Atrapa obsługuje teraz `PATCH /sale/product-offers/{id}` dla `images` i `description`.
+
 #### Infrastruktura testowa — powstała, bo jej nie było
 
 🔴 `apiBase` był **zaszyty na stałe**, więc ścieżki ZAPISUJĄCE nie dały się przetestować
@@ -1016,7 +1062,8 @@ w ogóle. To ta luka pozwoliła fałszywemu sukcesowi dojechać na produkcję.
 npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js
 ```
 
-**Testy łącznie: 478** (137 opisów + 186 dedupu + 131 bloków + 24 ścieżki zamykania).
+**Testy łącznie: 487** (137 opisów + 186 dedupu + 131 bloków + 24 ścieżki zamykania
++ 9 sprzątania galerii przy wycofywaniu bloku).
 
 > ⏳ **CZEGO TO NIE ROZSTRZYGA:** cała ścieżka jest sprawdzona przeciwko ATRAPIE, nie przeciwko
 > Allegro. Przy pierwszym realnym przebiegu patrz na trzy rzeczy: (1) czy w raporcie pojawi się
@@ -1145,7 +1192,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **478 testów** w CZTERECH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
+- **487 testów** w PIĘCIU plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
   ```bash
   npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js
   ```
@@ -1160,6 +1207,11 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
     ```
     Uruchamiaj po KAŻDEJ zmianie w `lib/allegro.ts` (silnik poleceń), `lib/dedup-apply.ts`
     lub `lib/publication-outcome.ts`.
+  - `blocks-gallery.test.js` (**9**) — sprzątanie zdjęcia bloku z GALERII przy wycofywaniu
+    (sekcja 14). Ta sama atrapa i ta sama kompilacja co wyżej:
+    ```bash
+    npx tsc -p tests/tsconfig.server.json && node tests/blocks-gallery.test.js
+    ```
   > `tests/tsconfig.json` ma **jawną listę `files:`** — nowy czysty moduł logiki trzeba tam dopisać, inaczej testy go nie zobaczą.
 - `npx next lint` łapie osierocone importy po usuwaniu kodu — tańsze niż szukanie ich ręcznie.
 - ⚠️ **Nie ufaj kolumnie „Age" w `vercel ls`** — dzisiejsze wdrożenia pokazywały się jako „6d", a `vercel inspect` podawał datę sprzed tygodnia (rozjazd zegarów).

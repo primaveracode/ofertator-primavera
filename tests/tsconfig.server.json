@@ -14,5 +14,10 @@
     "paths": { "@/*": ["./*"] },
     "outDir": "./out-server"
   },
-  "files": ["../lib/dedup-apply.ts", "../lib/dedup-fetch.ts", "../lib/allegro.ts"]
+  "files": [
+    "../lib/dedup-apply.ts",
+    "../lib/dedup-fetch.ts",
+    "../lib/allegro.ts",
+    "../lib/content-blocks-apply.ts"
+  ]
 }

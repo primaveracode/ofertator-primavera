@@ -1208,6 +1208,28 @@ export interface BlockJobItem {
 }
 
 /** Wynik operacji na JEDNEJ ofercie — wspólny kontrakt warstwy serwisowej, tras i UI. */
+/**
+ * Co stało się ze ZDJĘCIEM bloku w GALERII oferty.
+ *
+ * 🔴 Galeria (`images`) to INNE miejsce niż opis (`description.sections[].url`) —
+ * to najczęstsze nieporozumienie w tym projekcie (patrz CLAUDE.md sekcja 5).
+ * Wycofanie bloku wycina sekcję z OPISU i samo z siebie nie rusza galerii.
+ * Ten wynik mówi wprost, czy zdjęcie zostało z galerii zdjęte, czy go tam
+ * w ogóle nie było — żeby „nic nie zrobiono" nie wyglądało jak „usunięto".
+ */
+export interface BlockGalleryOutcome {
+  state:
+    | "removed" // zdjęcie usunięte z galerii, POTWIERDZONE odczytem
+    | "not-present" // zdjęcia bloku w galerii nie było — nie ma czego usuwać
+    | "would-remove" // tryb próbny: tak wyglądałoby usunięcie
+    | "skipped" // świadomie pominięte (miniatura, jedyne zdjęcie, katalog)
+    | "unconfirmed" // PATCH poszedł, Allegro nie potwierdziło
+    | "failed"; // Allegro odmówiło
+  message: string;
+  /** Adresy, których dotyczy wynik. */
+  urls?: string[];
+}
+
 export interface BlockOperationResult {
   offerId: string;
   offerName?: string;
@@ -1216,6 +1238,11 @@ export interface BlockOperationResult {
   strategy?: BlockLocateStrategy;
   sectionIndex?: number;
   warnings: string[];
+  /**
+   * Wynik sprzątania zdjęcia bloku z GALERII oferty. `undefined` = kroku
+   * w ogóle nie podjęto (blok bez zdjęcia albo opcja wyłączona).
+   */
+  gallery?: BlockGalleryOutcome;
   /** Podgląd trybu próbnego — wejście do diff-a „przed → po". */
   before?: AllegroDescription | null;
   after?: AllegroDescription | null;
@@ -1270,6 +1297,14 @@ export interface BlockApplyRequest {
 }
 
 export interface BlockRemoveRequest {
+  /**
+   * Czy przy wycofywaniu zdjąć zdjęcie bloku także z GALERII oferty.
+   *
+   * Galeria to osobne pole (`images`) niż opis, więc samo wycięcie sekcji
+   * zostawia zdjęcie w galerii — a wtedy „wycofana" zmiana graficzna nadal
+   * jest widoczna na karcie oferty.
+   */
+  removeGalleryImage?: boolean;
   accountId?: string;
   blockId: string;
   /** Brak / pusta lista = wycofaj ze WSZYSTKICH ofert z aktywnym wpisem. */

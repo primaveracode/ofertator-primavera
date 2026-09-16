@@ -7,7 +7,28 @@ Ostatnia aktualizacja: **2026-09-02**
 
 ---
 
-## 🔜 NASTĘPNY KROK
+## 🔜 NASTĘPNY KROK — po audycie z 2026-09-16
+
+🔴 **Funkcja przeszła pełny audyt techniczny i naprawę.** Raport: `ANALIZA-DUPLIKATY.md`
+w katalogu głównym (17 znalezisk, tabela wpływu, cztery przebiegi powtórnego audytu).
+Skrót dla nowej sesji: `CLAUDE.md`, sekcja 13.
+
+**Co zmieniło się wobec poprzedniej wersji tego pliku:**
+- przyczyna źródłowa fałszywych raportów była we **współdzielonym silniku** `runOfferCommand`,
+  nie w module duplikatów — naprawa z 02.09 łatała objaw;
+- raport ma teraz **8 rozłącznych stanów**; „zamknięte" to wyłącznie `CLOSE_CONFIRMED`,
+  potwierdzone ODCZYTEM oferty;
+- doszły bramki, których nie było: stan publikacji przed operacją, format sprzedaży,
+  przesłanka duplikatu (EAN zgodny z grupą z raportu), próg udziału w koncie;
+- **warianty o wspólnym EAN-ie** (kolor/pojemność/odcień) już nie wychodzą jako czysty duplikat;
+- powstała infrastruktura testowa ścieżki ZAPISU (atrapa API Allegro, 22 scenariusze) — wcześniej
+  nie dało się jej przetestować w ogóle, bo adres API był zaszyty na stałe.
+
+⚠️ **Naprawy są w gicie, NIE na produkcji.** Wdrożenie wymaga osobnej zgody użytkownika.
+
+---
+
+## 🔜 KROK PO WDROŻENIU
 **Faza 6 — pierwszy skan na realnych danych.** Funkcja jest JUŻ NA PRODUKCJI
 (wdrożone 2026-08-12 na wyraźne polecenie użytkownika: „wolę testować na żywym organizmie").
 Kolejność pracy w zakładce **„Duplikaty ofert"** na `ofertator-primavera.vercel.app`:
@@ -133,6 +154,18 @@ przejścia przez dialog potwierdzenia; zestawy dodatkowo przez osobny checkbox.
 ---
 
 ## Dziennik sesji
+### 2026-09-16 (sesja 3 — pełny audyt techniczny i naprawa)
+**Zlecenie:** audyt całości + naprawa; wymóg nadrzędny „status »zamknięta« tylko po ponownym
+odczycie z API", drugi wymóg „fałszywie dodatnie groźniejsze niż fałszywie ujemne".
+**Wynik:** 17 znalezisk (4 krytyczne), 8 commitów, 4 przebiegi powtórnego audytu (ostatni bez
+znalezisk). Testy 433 → **476**. Pełny opis: `ANALIZA-DUPLIKATY.md` i `CLAUDE.md` sekcja 13.
+**Dwa znaleziska krytyczne, których poprzednie sesje nie widziały:**
+1. przyczyna źródłowa siedziała w `lib/allegro.ts` (`runOfferCommand` czytał `/tasks` tylko przy
+   błędach; `waitForCommand` ufał `completedAt`), więc dotyczyła też zakładki „Wyłączanie ofert";
+2. warianty o wspólnym EAN-ie wychodziły jako CZYSTY duplikat — zmierzone 0,9310 / 0,9726 / 0,9655
+   przy progu 0,90.
+**Nie wykonano:** żadnego wywołania na realnym koncie. Fazę 6 to nadal czeka.
+
 ### 2026-09-02 (sesja 2 — naprawa po zgłoszeniu użytkownika)
 **Zgłoszenie:** „te duplikaty się nie usuwają — za każdym razem te same są do usunięcia".
 **Znalezione DWIE przyczyny** (pełny opis: `CLAUDE.md`, sekcja 9):

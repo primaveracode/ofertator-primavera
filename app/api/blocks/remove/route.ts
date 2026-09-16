@@ -74,6 +74,12 @@ export async function POST(req: NextRequest) {
   }
 
   const dryRun = body?.dryRun !== false;
+  /**
+   * Sprzątanie zdjęcia bloku z GALERII oferty. Domyślnie WYŁĄCZONE
+   * (`=== true`, nie `!== false`) — to osobna, destrukcyjna zmiana w innym polu
+   * oferty niż opis, więc musi być poproszona wprost. UI wysyła jawne `true`.
+   */
+  const removeGalleryImage = body?.removeGalleryImage === true;
 
   try {
     let accountId = String(body?.accountId ?? "").trim();
@@ -132,7 +138,13 @@ export async function POST(req: NextRequest) {
       }
       try {
         results.push(
-          await removeBlockFromOffer({ accountId, block, offerId, dryRun }),
+          await removeBlockFromOffer({
+            accountId,
+            block,
+            offerId,
+            dryRun,
+            removeGalleryImage,
+          }),
         );
       } catch (err) {
         results.push({

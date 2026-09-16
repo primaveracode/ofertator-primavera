@@ -28,11 +28,16 @@ import {
   AllegroError,
   isAllegroImageType,
   uploadOfferImageBinary,
+  // Sprzątanie zdjęcia bloku z GALERII oferty — istniejące, sprawdzone funkcje
+  // z bramką „odczyt potwierdzający po PATCH-u" (CLAUDE.md sekcja 11).
+  getOfferImages,
+  removeOfferImages,
   type AllegroImageType,
 } from "@/lib/allegro";
 import {
   buildBlockSection,
   blockNeedsImage,
+  canonicalImageUrl,
   describeDescriptionSize,
   insertBlockSection,
   removeSectionAt,
@@ -55,6 +60,7 @@ import {
 } from "@/lib/offer-description";
 import type {
   AllegroDescription,
+  BlockGalleryOutcome,
   BlockApplication,
   BlockLocateStrategy,
   BlockOperationResult,
@@ -397,6 +403,125 @@ export interface RemoveBlockOptions {
   block: ContentBlock;
   offerId: string;
   dryRun: boolean;
+  /**
+   * Czy zdjąć zdjęcie bloku także z GALERII oferty (pole `images`).
+   * Domyślnie `false` — krok jest destrukcyjny i musi być poproszony wprost.
+   */
+  removeGalleryImage?: boolean;
+}
+
+/**
+ * Sprząta zdjęcie bloku z GALERII oferty (`images`).
+ *
+ * 🔴 DLACZEGO TO OSOBNY KROK: galeria i opis to DWA NIEZALEŻNE pola oferty
+ * (CLAUDE.md sekcja 5 — „trzy niezależne źródła zdjęć"). `applyBlockToOffer`
+ * i `removeBlockFromOffer` patchują WYŁĄCZNIE `description`, więc zdjęcie,
+ * które trafiło do galerii, zostaje tam po wycofaniu bloku. Zgłoszone przez
+ * użytkownika: „wycofuję zmianę graficzną, a ona zostaje w galerii".
+ *
+ * 🔴 CZEGO TA FUNKCJA NIE ROBI — i nie ma robić:
+ *  - nie zgaduje. Usuwa WYŁĄCZNIE adresy identyczne (po kanonizacji) z adresem
+ *    zdjęcia bloku zapisanym w ewidencji albo w samym bloku. Zdjęcie „podobne"
+ *    zostaje nietknięte;
+ *  - nie rusza MINIATURY (pozycja 1). Zdjęcie bloku nie ma prawa być główną
+ *    fotografią produktu, a gdyby nią było, skasowanie go zmieniłoby wygląd
+ *    oferty na liście wyników Allegro;
+ *  - nie zostawia oferty BEZ zdjęć — Allegro takiej oferty nie przyjmie;
+ *  - **NIGDY nie przerywa wycofywania bloku.** Wycofanie z opisu jest
+ *    operacją nadrzędną; nieudane sprzątnięcie galerii jest raportowane,
+ *    nie rzucane. Ta sama zasada co przy kopii stanów w HARD_END.
+ */
+async function removeBlockImageFromGallery(opts: {
+  accountId: string;
+  offerId: string;
+  /** Adresy uznane za „zdjęcie tego bloku" (ewidencja + bieżący blok). */
+  candidateUrls: string[];
+  dryRun: boolean;
+}): Promise<BlockGalleryOutcome> {
+  const wanted = new Set(
+    opts.candidateUrls.filter(Boolean).map((u) => canonicalImageUrl(u)),
+  );
+  if (wanted.size === 0) {
+    return { state: "skipped", message: "Blok nie ma zdjęcia — galerii nie ruszam." };
+  }
+
+  try {
+    const info = await getOfferImages(opts.accountId, opts.offerId);
+
+    if (info.usesCatalogImages) {
+      return {
+        state: "skipped",
+        message:
+          "Oferta korzysta ze zdjęć z KARTY PRODUKTU — galerii nie da się zmienić z poziomu oferty.",
+      };
+    }
+
+    const matched = info.images.filter((url) => wanted.has(canonicalImageUrl(url)));
+    if (matched.length === 0) {
+      return {
+        state: "not-present",
+        message: "Zdjęcia bloku nie było w galerii oferty — nie było czego usuwać.",
+      };
+    }
+    if (matched.length >= info.images.length) {
+      return {
+        state: "skipped",
+        urls: matched,
+        message:
+          "Zdjęcie bloku jest JEDYNYM zdjęciem w galerii — usunięcie zostawiłoby ofertę bez zdjęć. Pomijam.",
+      };
+    }
+    if (matched.includes(info.images[0])) {
+      return {
+        state: "skipped",
+        urls: matched,
+        message:
+          "Zdjęcie bloku stoi na pozycji 1 (MINIATURA oferty) — nie usuwam go automatycznie. Zdejmij je ręcznie w zakładce „Analiza zaśmieconych ofert”.",
+      };
+    }
+
+    if (opts.dryRun) {
+      return {
+        state: "would-remove",
+        urls: matched,
+        message: `Z galerii ubyłoby ${matched.length} ${matched.length === 1 ? "zdjęcie" : "zdjęcia"} (zostałoby ${info.images.length - matched.length}).`,
+      };
+    }
+
+    const res = await removeOfferImages({
+      accountId: opts.accountId,
+      offerId: opts.offerId,
+      removeUrls: matched,
+      // Miniatura jest już odsiana wyżej; ta flaga zostaje na „nie" jako
+      // druga, niezależna bariera po stronie `lib/allegro.ts`.
+      allowThumbnailRemoval: false,
+    });
+
+    if (!res.confirmed) {
+      console.error("[blocks] zdjęcie bloku NIE zniknęło z galerii", {
+        offerId: opts.offerId,
+        stillPresent: res.stillPresent,
+        note: res.note,
+      });
+      return {
+        state: "unconfirmed",
+        urls: matched,
+        message: `Allegro NIE potwierdziło usunięcia zdjęcia z galerii${res.note ? `: ${res.note}` : ""}. Sprawdź ofertę.`,
+      };
+    }
+    return {
+      state: "removed",
+      urls: matched,
+      message: `Z galerii usunięto ${res.removed} ${res.removed === 1 ? "zdjęcie" : "zdjęcia"} — potwierdzone odczytem.`,
+    };
+  } catch (err) {
+    return {
+      state: "failed",
+      message: `Nie udało się posprzątać galerii: ${
+        err instanceof Error ? err.message : "nieznany błąd"
+      }. Blok został wycofany z OPISU — zdjęcie zdejmij ręcznie.`,
+    };
+  }
 }
 
 /**
@@ -500,7 +625,24 @@ export async function removeBlockFromOffer(
     };
   }
 
+  // Adresy uznane za „zdjęcie tego bloku". KOTWICA Z EWIDENCJI ma pierwszeństwo
+  // — blok mógł być po zastosowaniu edytowany albo jego zdjęcie wgrane do
+  // Allegro ponownie (wtedy `block.imageUrl` wskazuje już inny plik).
+  const blockImageUrls = [record.anchorImageUrl, block.imageUrl].filter(
+    (u): u is string => Boolean(u),
+  );
+  const wantsGalleryCleanup =
+    opts.removeGalleryImage === true && blockImageUrls.length > 0;
+
   if (dryRun) {
+    const gallery = wantsGalleryCleanup
+      ? await removeBlockImageFromGallery({
+          accountId,
+          offerId,
+          candidateUrls: blockImageUrls,
+          dryRun: true,
+        })
+      : undefined;
     return {
       ...base,
       result: "dry-run",
@@ -508,6 +650,7 @@ export async function removeBlockFromOffer(
       sectionIndex: found.index,
       before: current.description,
       after: next,
+      gallery,
       message: `${found.note} PATCH usunąłby sekcję nr ${found.index + 1}; zostałoby ${next.sections.length} sekcji.`,
     };
   }
@@ -562,13 +705,40 @@ export async function removeBlockFromOffer(
     });
   }
 
+  // 🔴 GALERIĘ sprzątamy DOPIERO po POTWIERDZONYM wycofaniu z opisu.
+  // Gdyby opis się nie zmienił, a zdjęcie zniknęło z galerii, oferta zostałaby
+  // z sekcją opisu wskazującą na nieistniejący plik — czyli w stanie gorszym
+  // niż przed operacją. Kolejność „najpierw opis, potem galeria" jest wiążąca.
+  let gallery: BlockGalleryOutcome | undefined;
+  if (wantsGalleryCleanup) {
+    if (!confirmed) {
+      gallery = {
+        state: "skipped",
+        message:
+          "Galerii nie ruszam, bo wycofanie z OPISU nie zostało potwierdzone — najpierw musi zniknąć sekcja.",
+      };
+    } else {
+      gallery = await removeBlockImageFromGallery({
+        accountId,
+        offerId,
+        candidateUrls: blockImageUrls,
+        dryRun: false,
+      });
+      if (gallery.state !== "removed" && gallery.state !== "not-present") {
+        warnings.push(`Galeria: ${gallery.message}`);
+      }
+    }
+  }
+
   return {
     ...base,
     result: confirmed ? "ok" : "pending",
     strategy: found.strategy,
     sectionIndex: found.index,
+    gallery,
     message: confirmed
-      ? `${found.note} Zostało ${next.sections.length} sekcji.`
+      ? `${found.note} Zostało ${next.sections.length} sekcji.` +
+        (gallery?.state === "removed" ? ` ${gallery.message}` : "")
       : `${note ?? "Brak potwierdzenia zapisu."} Sprawdź ofertę przed ponowieniem.`,
   };
 }

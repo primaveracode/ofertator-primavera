@@ -27,6 +27,7 @@ import { DescriptionPreview } from "@/components/description-preview";
 import { useSettings } from "@/components/settings-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Dialog,
@@ -982,6 +983,19 @@ function ApplicationsPanel({
   const [fatal, setFatal] = React.useState<string | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
 
+  /**
+   * Czy przy wycofywaniu zdjąć zdjęcie bloku także z GALERII oferty.
+   *
+   * 🔴 Galeria (`images`) to INNE pole oferty niż opis — samo wycięcie sekcji
+   * zostawia zdjęcie na karcie oferty. Domyślnie WŁĄCZONE, bo „wycofuję zmianę
+   * graficzną, a ona zostaje w galerii" było właśnie zgłoszonym problemem;
+   * checkbox jest widoczny, żeby dało się to wyłączyć, gdy zdjęcie bloku pełni
+   * w ofercie także rolę zwykłej fotografii produktu.
+   */
+  const [removeGalleryImage, setRemoveGalleryImage] = React.useState(true);
+  /** Blok bez zdjęcia nie ma czego sprzątać z galerii — checkbox się nie pokazuje. */
+  const blockHasImage = Boolean(block.imageUrl);
+
   const load = React.useCallback(async () => {
     setLoading(true);
     try {
@@ -1045,7 +1059,13 @@ function ApplicationsPanel({
         try {
           const data = await postBatch(
             "/api/blocks/remove",
-            { accountId, blockId: block.id, offerIds: batch, dryRun },
+            {
+              accountId,
+              blockId: block.id,
+              offerIds: batch,
+              dryRun,
+              removeGalleryImage,
+            },
             controller.signal,
           );
           collected.push(...data.results);
@@ -1243,7 +1263,14 @@ function ApplicationsPanel({
 
           <div className="space-y-2">
             {shown.map((item) => {
-              const badge = STATUS_BADGE[item.status];
+              // Nieznany status NIE MOŻE położyć całego panelu. Bez tego
+              // zabezpieczenia jeden nietypowy wpis w ewidencji (np. po zmianie
+              // modelu statusów) daje pustą białą stronę zamiast listy — objaw
+              // zupełnie nieczytelny dla użytkownika.
+              const badge = STATUS_BADGE[item.status] ?? {
+                label: String(item.status ?? "nieznany"),
+                variant: "outline" as const,
+              };
               const attention =
                 item.status === "ORPHANED" || item.status === "MANUAL_REVIEW";
               return (
@@ -1323,6 +1350,29 @@ function ApplicationsPanel({
               nietknięte i trafią na listę do ręcznej decyzji.
             </DialogDescription>
           </DialogHeader>
+
+          {/* 🔴 GALERIA to osobne pole oferty niż OPIS. Bez tego kroku zdjęcie
+              bloku zostaje na karcie oferty, mimo że sam blok został wycofany. */}
+          {blockHasImage && (
+            <label className="flex items-start gap-2.5 rounded-[12px] border border-hairline/70 bg-surface-2/60 p-3 text-[13px] leading-relaxed">
+              <Checkbox
+                checked={removeGalleryImage}
+                onCheckedChange={(v: boolean | "indeterminate") =>
+                  setRemoveGalleryImage(v === true)
+                }
+                className="mt-0.5"
+              />
+              <span>
+                Usuń zdjęcie bloku także z <strong>galerii oferty</strong>
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Galeria to inne miejsce niż opis — bez tego zdjęcie zostanie na
+                  karcie oferty, choć sam blok zniknie z opisu. Usuwane jest
+                  WYŁĄCZNIE zdjęcie o adresie tego bloku; miniatura (pozycja 1)
+                  i jedyne zdjęcie oferty są pomijane.
+                </span>
+              </span>
+            </label>
+          )}
 
           {needsTyped && (
             <div className="space-y-2">
@@ -1495,6 +1545,24 @@ function ReportPanel({
                 {r.message && (
                   <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
                     {r.message}
+                  </p>
+                )}
+                {/* 🔴 GALERIA — osobne pole oferty niż opis, więc osobny wiersz
+                    w raporcie. „Nie było czego usuwać" MUSI wyglądać inaczej niż
+                    „usunięto", inaczej użytkownik nie wie, czy zdjęcie zniknęło
+                    z karty oferty, czy nigdy go tam nie było. */}
+                {r.gallery && (
+                  <p
+                    className={`mt-1 text-[12px] leading-relaxed ${
+                      r.gallery.state === "removed"
+                        ? "text-success-ink"
+                        : r.gallery.state === "not-present"
+                          ? "text-muted-foreground"
+                          : "text-warning-ink"
+                    }`}
+                  >
+                    <span className="overline mr-1.5">galeria</span>
+                    {r.gallery.message}
                   </p>
                 )}
                 {open === r.offerId && hasPreview && (

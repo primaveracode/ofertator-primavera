@@ -78,6 +78,7 @@ function loadServerModules(opts) {
     allegro: require(path.join(OUT_DIR, "lib", "allegro.js")),
     dedupApply: require(path.join(OUT_DIR, "lib", "dedup-apply.js")),
     dedupFetch: require(path.join(OUT_DIR, "lib", "dedup-fetch.js")),
+    blocksApply: require(path.join(OUT_DIR, "lib", "content-blocks-apply.js")),
   };
 }
 

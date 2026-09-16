@@ -57,26 +57,36 @@ function isGtinParameter(param: RawParameter): boolean {
   return GTIN_NAME_RE.test(String(param?.name ?? ""));
 }
 
-/** Pierwsza niepusta wartość parametru (`values` mają pierwszeństwo nad etykietami). */
-function firstParameterValue(param: RawParameter): string | null {
+/**
+ * Wszystkie niepuste wartości parametru (`values` mają pierwszeństwo nad etykietami).
+ *
+ * 🔴 Zwracamy LISTĘ, nie pierwszy element. Parametr GTIN bywa WIELOWARTOŚCIOWY —
+ * tak Allegro opisuje ofertę niosącą kilka kodów (np. komplet). Poprzednia wersja
+ * brała po cichu pierwszą wartość, więc taka oferta trafiała do grupy EAN-u
+ * swojego PIERWSZEGO składnika i wyglądała tam jak zwykły duplikat. Liczba
+ * wartości jedzie dalej w `eanValueCount` i podnosi status grupy.
+ */
+function allParameterValues(param: RawParameter): string[] {
+  const out: string[] = [];
   for (const key of ["values", "valuesLabels"] as const) {
     const list = param?.[key];
     if (!Array.isArray(list)) continue;
     for (const item of list) {
       const text = String(item ?? "").trim();
-      if (text) return text;
+      if (text && !out.includes(text)) out.push(text);
     }
+    if (out.length > 0) break; // `values` wygrywa z etykietami
   }
-  return null;
+  return out;
 }
 
-function findGtinInParameters(params: unknown): string | null {
+function findGtinInParameters(params: unknown): { value: string; count: number } | null {
   if (!Array.isArray(params)) return null;
   for (const param of params) {
     const p = param as RawParameter;
     if (isGtinParameter(p)) {
-      const value = firstParameterValue(p);
-      if (value) return value;
+      const values = allParameterValues(p);
+      if (values.length > 0) return { value: values[0], count: values.length };
     }
   }
   return null;
@@ -85,6 +95,8 @@ function findGtinInParameters(params: unknown): string | null {
 export interface EanCandidate {
   raw: string;
   source: EanSource;
+  /** Ile wartości niósł parametr, z którego wzięto kod (1 = jednoznaczny). */
+  valueCount: number;
 }
 
 /**
@@ -105,10 +117,16 @@ export function collectEanCandidates(offer: unknown): EanCandidate[] {
   const candidates: EanCandidate[] = [];
 
   const fromParameters = findGtinInParameters(o?.parameters);
-  if (fromParameters) candidates.push({ raw: fromParameters, source: "parameter" });
+  if (fromParameters) {
+    candidates.push({
+      raw: fromParameters.value,
+      source: "parameter",
+      valueCount: fromParameters.count,
+    });
+  }
 
   const legacy = String(o?.ean ?? "").trim();
-  if (legacy) candidates.push({ raw: legacy, source: "legacyField" });
+  if (legacy) candidates.push({ raw: legacy, source: "legacyField", valueCount: 1 });
 
   if (Array.isArray(o?.productSet)) {
     for (const entry of o.productSet) {
@@ -119,12 +137,16 @@ export function collectEanCandidates(offer: unknown): EanCandidate[] {
 
       const fromProduct = findGtinInParameters(product.parameters);
       if (fromProduct) {
-        candidates.push({ raw: fromProduct, source: "productParameter" });
+        candidates.push({
+          raw: fromProduct.value,
+          source: "productParameter",
+          valueCount: fromProduct.count,
+        });
       }
       // Gdy ofertę powiązano z produktem PO KODZIE GTIN, `product.id` JEST kodem.
       if (String(product.idType ?? "").toUpperCase() === "GTIN") {
         const id = String(product.id ?? "").trim();
-        if (id) candidates.push({ raw: id, source: "productId" });
+        if (id) candidates.push({ raw: id, source: "productId", valueCount: 1 });
       }
     }
   }
@@ -234,6 +256,7 @@ export function offerToDedupInput(
     status: stringOrNull(o?.publication?.status) ?? undefined,
     rawEan: chosen?.raw ?? null,
     eanSource: chosen?.source ?? "none",
+    eanValueCount: chosen?.valueCount ?? 0,
     price: numberOrNull(o?.sellingMode?.price?.amount),
     currency: stringOrNull(o?.sellingMode?.price?.currency) ?? undefined,
     stockAvailable: numberOrNull(o?.stock?.available),
@@ -280,7 +303,10 @@ export async function fetchDedupOffers(opts: {
         const res = await allegroFetchForAccount(
           opts.accountId,
           `/sale/product-offers/${encodeURIComponent(offerId)}`,
-          { method: "GET" },
+          // `no-store`: dane, na których opiera się decyzja o zamknięciu oferty,
+          // NIE MOGĄ przyjść z pamięci podręcznej. Poprawność nie może zależeć
+          // od `dynamic = "force-dynamic"` ustawionego w sąsiednim pliku trasy.
+          { method: "GET", cache: "no-store" },
         );
         if (!res.ok) {
           errors.push({ offerId, message: await readAllegroError(res) });

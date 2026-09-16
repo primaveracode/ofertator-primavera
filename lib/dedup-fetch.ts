@@ -13,7 +13,11 @@
  * i `price`. Potwierdzone w dokumentacji Allegro — szczegóły i linki w
  * `docs/dedup/CONTEXT.md`, sekcja 2.2.
  */
-import { allegroFetchForAccount, readAllegroError } from "@/lib/allegro";
+import {
+  allegroFetchForAccount,
+  fetchOfferCommerceStats,
+  readAllegroError,
+} from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { findEansInText } from "@/lib/dedup-detect";
 import { descriptionToPlainText } from "@/lib/description-edit";
@@ -274,6 +278,8 @@ export function offerToDedupInput(
 export interface DedupFetchResult {
   offers: DedupOfferInput[];
   errors: PublicationErrorItem[];
+  /** Ostrzeżenie o niekompletnych danych handlowych (nie blokuje raportu). */
+  statsWarning?: string;
 }
 
 /**
@@ -326,8 +332,35 @@ export async function fetchDedupOffers(opts: {
     },
   );
 
-  return {
-    offers: results.filter((o): o is DedupOfferInput => o !== null),
-    errors,
-  };
+  const offers = results.filter((o): o is DedupOfferInput => o !== null);
+
+  // 🔴 DANE HANDLOWE Z OSOBNEGO ŹRÓDŁA. `GET /sale/product-offers/{id}` nie
+  // zwraca `stock.sold`, `stats.*` ani `publication.startedAt` — potwierdzone na
+  // realnym koncie (w raporcie wychodziło „sprzedaż 30 dni: —, od: —", podczas
+  // gdy „stan" i „sygn." miały wartości). Bez nich nie da się odróżnić czystego
+  // duplikatu od oferty ROZKRĘCONEJ, a to jest jedyna informacja, po którą
+  // użytkownik sięga przed zamknięciem którejś z pary.
+  //
+  // Krok jest best-effort: nie rzuca i nie blokuje raportu.
+  let statsWarning: string | undefined;
+  if (offers.length > 0) {
+    const { stats, warning } = await fetchOfferCommerceStats(
+      opts.accountId,
+      offers.map((o) => o.id),
+    );
+    statsWarning = warning;
+    for (const offer of offers) {
+      const s = stats.get(offer.id);
+      if (!s) continue;
+      // Uzupełniamy WYŁĄCZNIE to, czego pełna oferta nie dała — gdyby Allegro
+      // kiedyś zaczęło zwracać te pola bezpośrednio, nie nadpisujemy ich.
+      if (offer.sold30d == null) offer.sold30d = s.sold ?? null;
+      if (offer.visitsCount == null) offer.visitsCount = s.visitsCount ?? null;
+      if (offer.watchersCount == null) offer.watchersCount = s.watchersCount ?? null;
+      if (offer.startedAt == null) offer.startedAt = s.startedAt ?? null;
+      if (offer.externalId == null) offer.externalId = s.externalId ?? null;
+    }
+  }
+
+  return { offers, errors, statsWarning };
 }

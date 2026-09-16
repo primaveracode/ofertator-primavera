@@ -40,8 +40,11 @@ function offerPayload(spec) {
       format: spec.format ?? "BUY_NOW",
       price: { amount: String(spec.price ?? 49.99), currency: "PLN" },
     },
-    stock: { available: 5, sold: 1 },
-    stats: { watchersCount: 2, visitsCount: 30 },
+    // 🔴 CELOWO BEZ `stock.sold`, `stats` i `publication.startedAt`.
+    // Prawdziwe `GET /sale/product-offers/{id}` ich nie zwraca — potwierdzone
+    // na realnym koncie 2026-09-16. Gdyby atrapa je tu podawała, test
+    // dociągania statystyk przechodziłby z fałszywych powodów.
+    stock: { available: 5 },
     parameters: spec.ean
       ? [{ id: "225693", name: "EAN (GTIN)", values: [spec.ean], options: { isGTIN: true } }]
       : [],
@@ -102,6 +105,40 @@ async function startAllegroMock(options) {
       serverErrorLeft--;
       send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
       return;
+    }
+
+    // ---- GET /sale/offers (LISTA) ----
+    // 🔴 Odwzorowuje kluczową asymetrię prawdziwego Allegro: dane HANDLOWE
+    // (stock.sold, stats.*, publication.startedAt) są TYLKO tutaj, a pełna
+    // oferta ich nie zwraca. To właśnie ta asymetria sprawiała, że w raporcie
+    // duplikatów sprzedaż pokazywała się jako „—".
+    if (pathname === "/sale/offers" && req.method === "GET") {
+      const wanted = url.searchParams.getAll("offer.id");
+      if (options.listUnavailable) {
+        return send(500, { errors: [{ userMessage: "Lista ofert niedostępna." }] });
+      }
+      const picked = (wanted.length ? wanted : [...offers.keys()])
+        .map((id) => offers.get(String(id)))
+        .filter(Boolean);
+      return send(200, {
+        offers: picked.map((spec) => ({
+          id: spec.id,
+          name: spec.name ?? `Oferta ${spec.id}`,
+          publication: {
+            status: spec.status ?? "ACTIVE",
+            startedAt: spec.startedAt ?? "2026-01-10T09:00:00Z",
+          },
+          sellingMode: { price: { amount: String(spec.price ?? 49.99), currency: "PLN" } },
+          stock: { available: 5, sold: spec.sold ?? 0 },
+          stats: {
+            watchersCount: spec.watchersCount ?? 0,
+            visitsCount: spec.visitsCount ?? 0,
+          },
+          external: { id: spec.externalId },
+        })),
+        count: picked.length,
+        totalCount: picked.length,
+      });
     }
 
     // ---- GET /sale/product-offers/{id} ----

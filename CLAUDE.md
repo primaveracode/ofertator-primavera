@@ -962,6 +962,43 @@ który wygląda na znacznik wariantu (liczba albo nazwa koloru), kieruje CAŁĄ 
 Świadomie **NIE zmieniono** `titleSimilarity` ani progu 0,90 — zmiana miary przesunęłaby do
 weryfikacji także realne duplikaty, a prog problemu nie rozwiązuje (0,9655 i 0,9726).
 
+#### ✅ Dane handlowe w raporcie (sprzedane / wizyty / obserwujący) — 16.09
+
+**Zgłoszenie użytkownika:** „ta sekcja ze sprzedażą nie jest zaimplementowana… żeby każdy mógł
+wiedzieć, żeby usuwać jako duplikat ofertę, która jest czystym duplikatem, a nie rozkręconą
+ofertę, która ma dużo sprzedaży."
+
+🔴 **To rozstrzyga otwarte pytanie ❓ 4 z `docs/dedup/CONTEXT.md` 2.2:
+`GET /sale/product-offers/{id}` NIE ZWRACA danych handlowych.** Oddaje `stock.available`,
+`publication.status` i `external.id`, ale **nie** `stock.sold`, **nie** `stats.*` i **nie**
+`publication.startedAt`. Na realnym koncie wyglądało to tak: „stan: 71" i „sygn.: 1005974"
+miały wartości, a „sprzedaż 30 dni" i „od" pokazywały „—". Kod czytał te pola defensywnie,
+więc nic się nie psuło — po prostu kolumny były puste od pierwszego dnia.
+
+**Naprawa:** `fetchOfferCommerceStats` (nowy eksport w `lib/allegro.ts`) dociąga je z
+**listy ofert** `GET /sale/offers?offer.id=…`, paczkami po 50, a `fetchDedupOffers` scala je
+z ofertą (uzupełnia WYŁĄCZNIE brakujące pola — gdyby Allegro kiedyś zaczęło je zwracać
+bezpośrednio, nie nadpisujemy). Koszt: 1 żądanie na 50 ofert przy 1 żądaniu na ofertę, które
+i tak płacimy za EAN.
+
+⚠️ **Krok jest best-effort i NIE MOŻE zablokować raportu** — statystyki są kontekstem do
+ręcznej decyzji, nie warunkiem działania. Nieudane pobranie daje `statsWarning` i toast
+„Nie udało się pobrać danych sprzedażowych dla N z M ofert", a raport powstaje normalnie.
+🔴 To ostrzeżenie jest konieczne: puste „—" przy sprzedaży wygląda identycznie jak
+„ta oferta nic nie sprzedała", a to odwrotna informacja niż „nie wiem, ile sprzedała".
+
+**UI — forma skopiowana z panelu Allegro** (na wyraźne życzenie użytkownika):
+`wizyty: 44 234 · sprzedane: 259 · obserwujący: 67`, w osobnym, wyróżnionym pasku nad resztą
+metryk. Oferta z największą sprzedażą w grupie dostaje pieczątkę **„najwięcej sprzedanych
+w grupie"**.
+> ⚠️ Pieczątka to INFORMACJA, nie rekomendacja — D-7 (brak automatycznego keepera) i D-12
+> (nic nie jest zaznaczone z góry) zostają w mocy. Pokazuje się **tylko wtedy, gdy WSZYSTKIE
+> oferty w grupie mają tę daną**: „najwięcej" policzone z niepełnych danych wskazałoby złą
+> ofertę, a to gorsze niż brak wskazania.
+> ⚠️ Etykieta „sprzedane" jest taka jak w Allegro, ale dokumentacja („Jak zarządzać ofertami")
+> opisuje `stock.sold` jako sprzedaż z **ostatnich 30 dni**. Zastrzeżenie siedzi w podpowiedzi
+> pod kursorem, zamiast zgadywać, które źródło ma rację — **porównaj raz z panelem Allegro**.
+
 #### Infrastruktura testowa — powstała, bo jej nie było
 
 🔴 `apiBase` był **zaszyty na stałe**, więc ścieżki ZAPISUJĄCE nie dały się przetestować
@@ -972,13 +1009,14 @@ w ogóle. To ta luka pozwoliła fałszywemu sukcesowi dojechać na produkcję.
   trzyma prawdziwy stan oferty, więc każdy test porównuje RAPORT z RZECZYWISTOŚCIĄ.
 - `tests/helpers/server-env.js` + `tests/tsconfig.server.json` — uruchamianie warstwy serwerowej
   w izolacji (puste Upstash, katalog tymczasowy, sandbox).
-- `tests/dedup-end.test.js` — **22 scenariusze** pełnej ścieżki zapisu.
+- `tests/dedup-end.test.js` — **24 scenariusze** pełnej ścieżki zapisu (w tym dociąganie
+  danych handlowych i jego degradacja, gdy lista ofert jest niedostępna).
 
 ```bash
 npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js
 ```
 
-**Testy łącznie: 476** (137 opisów + 186 dedupu + 131 bloków + 22 ścieżki zamykania).
+**Testy łącznie: 478** (137 opisów + 186 dedupu + 131 bloków + 24 ścieżki zamykania).
 
 > ⏳ **CZEGO TO NIE ROZSTRZYGA:** cała ścieżka jest sprawdzona przeciwko ATRAPIE, nie przeciwko
 > Allegro. Przy pierwszym realnym przebiegu patrz na trzy rzeczy: (1) czy w raporcie pojawi się
@@ -1107,14 +1145,14 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **476 testów** w CZTERECH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
+- **478 testów** w CZTERECH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
   ```bash
   npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js
   ```
   - `description-logic.test.js` (**137**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela oraz **import par „ID oferty + tytuł" z pliku** (rozpoznawanie nagłówków). Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`, `lib/parse-offer-titles.ts`.
   - `dedup-logic.test.js` (**165**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
   - `content-blocks.test.js` (**131**): kanonizacja i fingerprint sekcji (SHA-256 sprawdzony wektorami NIST), bramka „dokładnie jedna sekcja różnicy”, **czterostopniowa kaskada wycofywania bloku** oraz 22 scenariusze pełnego cyklu życia porównujące CAŁY opis po wycofaniu. Uruchamiaj po zmianie w `lib/content-blocks*.ts`.
-  - `dedup-end.test.js` (**22**) — 🔴 **JEDYNE testy przechodzące PEŁNĄ ŚCIEŻKĘ ZAPISU**
+  - `dedup-end.test.js` (**24**) — 🔴 **JEDYNE testy przechodzące PEŁNĄ ŚCIEŻKĘ ZAPISU**
     (ocena oferty → polecenie publikacji → odczyt zadań → odczyt kontrolny → status w raporcie),
     przeciwko atrapie API Allegro. Wymagają osobnej kompilacji, bo dotykają warstwy serwerowej:
     ```bash

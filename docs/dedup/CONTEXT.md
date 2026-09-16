@@ -113,7 +113,14 @@ analizy zdjęć (`lib/image-analysis.ts:91`). Żadnego pola, typu ani mapowania.
    → Rozstrzygnie **rozkład `eanSources`** pokazany w podsumowaniu raportu.
 2. Czy oferty powiązane z katalogiem mają własne `parameters`, czy EAN jest tylko w `productSet[].product`?
 3. Czy parametr bywa wielowartościowy (`values` > 1 element) i czy trafiają się odstępy/myślniki w kodzie.
-4. **Czy `GET /sale/product-offers/{id}` zwraca `stats` (obserwujący, wizyty) i `stock.sold`.**
+4. ✅ **ROZSTRZYGNIĘTE 2026-09-16: NIE ZWRACA.** Pełna oferta oddaje `stock.available`,
+   `publication.status` i `external.id`, ale **nie** `stock.sold`, **nie** `stats.*` i **nie**
+   `publication.startedAt`. Widać to było w raporcie duplikatów na realnym koncie: „stan: 71"
+   i „sygn.: 1005974" miały wartości, a „sprzedaż 30 dni" i „od" pokazywały „—".
+   **Naprawa:** `fetchOfferCommerceStats` w `lib/allegro.ts` dociąga te dane z `GET /sale/offers`
+   (paczkami po `offer.id`), a `fetchDedupOffers` scala je z ofertą. Krok jest best-effort —
+   nieudane pobranie NIE blokuje raportu, tylko zapala ostrzeżenie w UI.
+   ~~Czy `GET /sale/product-offers/{id}` zwraca `stats` (obserwujący, wizyty) i `stock.sold`.~~
    Dokumentacja potwierdza je dla `GET /sale/offers` (lista), ale nie dla pełnej oferty.
    Kod czyta je defensywnie (`numberOrNull`), więc brak pola nie psuje niczego — po prostu
    kolumny „obserw.", „wizyty" i „sprzedaż 30 dni" będą puste. Jeśli tak wyjdzie, dane trzeba

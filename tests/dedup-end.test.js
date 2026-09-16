@@ -381,6 +381,69 @@ async function main() {
   });
 
   // ======================================================================
+  // GRUPA 2b — DANE HANDLOWE (sprzedane / wizyty / obserwujacy)
+  // ======================================================================
+
+  await test("2G: statystyki dociagane z LISTY ofert, bo pelna oferta ich nie zwraca", async () => {
+    const { fetchDedupOffers } = env.dedupFetch;
+    await scenario(
+      {
+        offers: [
+          {
+            id: "560000001",
+            ean: "5901234123457",
+            sold: 259,
+            visitsCount: 44234,
+            watchersCount: 67,
+            externalId: "1005974",
+          },
+        ],
+      },
+      async (mock) => {
+        const r = await fetchDedupOffers({
+          accountId: env.accountId,
+          offerIds: ["560000001"],
+          includeDescription: false,
+        });
+        const o = r.offers[0];
+        assert.strictEqual(o.sold30d, 259, "sprzedane");
+        assert.strictEqual(o.visitsCount, 44234, "wizyty");
+        assert.strictEqual(o.watchersCount, 67, "obserwujacy");
+        assert.strictEqual(o.externalId, "1005974", "sygnatura");
+        assert.ok(o.startedAt, "data publikacji");
+        assert.strictEqual(r.statsWarning, undefined, "komplet danych = brak ostrzezenia");
+        assert.ok(
+          mock.countCalls("GET /sale/offers") >= 1,
+          "statystyki musza przyjsc z endpointu LISTY",
+        );
+      },
+    );
+  });
+
+  await test("2H: niedostepna lista -> raport POWSTAJE, ale z jawnym ostrzezeniem", async () => {
+    const { fetchDedupOffers } = env.dedupFetch;
+    await scenario(
+      {
+        offers: [{ id: "570000001", ean: "5901234123457", sold: 10 }],
+        listUnavailable: true,
+      },
+      async () => {
+        const r = await fetchDedupOffers({
+          accountId: env.accountId,
+          offerIds: ["570000001"],
+          includeDescription: false,
+        });
+        // Brak statystyk NIE MOZE wywrocic skanu — to kontekst do decyzji,
+        // nie warunek dzialania.
+        assert.strictEqual(r.offers.length, 1, "oferta musi byc w raporcie");
+        assert.strictEqual(r.errors.length, 0, "brak statystyk to nie blad oferty");
+        assert.ok(r.statsWarning, "brak danych MUSI byc powiedziany wprost");
+        assert.strictEqual(r.offers[0].sold30d, null, "nie zmyslamy sprzedazy");
+      },
+    );
+  });
+
+  // ======================================================================
   // GRUPA 3 — tryb probny, idempotencja, limity
   // ======================================================================
 

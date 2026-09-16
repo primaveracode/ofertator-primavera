@@ -861,6 +861,13 @@ export interface DedupOffersRequest {
 export interface DedupOffersResponse {
   offers: DedupOfferInput[];
   errors: PublicationErrorItem[];
+  /**
+   * Dane handlowe (sprzedane / wizyty / obserwujący) pochodzą z INNEGO
+   * endpointu niż reszta oferty. Gdy ich pobranie się nie uda, raport i tak
+   * powstaje — ale UI musi powiedzieć wprost, że kolumny są niekompletne,
+   * zamiast pokazywać „—" jak przy ofercie bez sprzedaży.
+   */
+  statsWarning?: string;
 }
 
 /**

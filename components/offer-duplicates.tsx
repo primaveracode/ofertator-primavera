@@ -548,7 +548,11 @@ export function OfferDuplicates() {
       }
       const r = data as DedupEndResponse;
       setApplyResult(r);
-      if (dryRun) {
+      // O tym, czy cokolwiek poleciało, rozstrzyga ODPOWIEDŹ SERWERA, nie nasz
+      // własny parametr żądania. Serwer i tak wymusza tryb próbny przy
+      // `dryRun !== false`, więc to on wie, co się stało — a raport ma opisywać
+      // rzeczywistość, nie nasz zamiar.
+      if (dryRun || r.dryRun) {
         toast.info(r.message || "Tryb próbny zakończony — nic nie wysłano.");
         return;
       }

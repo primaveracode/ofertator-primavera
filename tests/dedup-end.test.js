@@ -386,23 +386,17 @@ async function main() {
   });
 
   await test("3D: udzial w koncie ponad prog -> wstrzymanie do osobnego potwierdzenia", async () => {
+    const ids = Array.from({ length: 11 }, (_, i) => String(710000001 + i));
     await scenario(
-      {
-        offers: [
-          { id: "710000001", ean: "5901234123457" },
-          { id: "710000002", ean: "5901234123457" },
-          { id: "710000003", ean: "5901234123457" },
-          { id: "710000004", ean: "5901234123457" },
-        ],
-      },
+      { offers: ids.map((id) => ({ id, ean: "5901234123457" })) },
       async (mock) => {
         await assert.rejects(
           () =>
             endDuplicateOffers({
               accountId: env.accountId,
-              offerIds: ["710000001", "710000002", "710000003", "710000004"],
-              // Konto ma 10 aktywnych ofert — chcemy zamknac 40 %.
-              scannedOfferCount: 10,
+              offerIds: ids,
+              // Skan objal 50 ofert, zaznaczono 11 -> 22 %, czyli ponad prog.
+              scannedOfferCount: 50,
               dryRun: false,
               allowSetRemoval: false,
             }),
@@ -413,13 +407,32 @@ async function main() {
         // Z jawnym potwierdzeniem przebieg idzie dalej.
         const r = await endDuplicateOffers({
           accountId: env.accountId,
-          offerIds: ["710000001", "710000002", "710000003", "710000004"],
-          scannedOfferCount: 10,
+          offerIds: ids,
+          scannedOfferCount: 50,
           acknowledgeLargeShare: true,
           dryRun: false,
           allowSetRemoval: false,
         });
-        assert.strictEqual(r.confirmed, 4);
+        assert.strictEqual(r.confirmed, 11);
+      },
+    );
+  });
+
+  await test("3E: MALY skan nie odpala progu udzialu (normalny sposob pracy)", async () => {
+    const ids = ["720000001", "720000002", "720000003"];
+    await scenario(
+      { offers: ids.map((id) => ({ id, ean: "5901234123457" })) },
+      async () => {
+        // 3 z 12 przeskanowanych to 25 % — powyzej udzialu, ale skan jest za
+        // maly, zeby udzial cokolwiek znaczyl. Przebieg MUSI przejsc bez tarcia.
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ids,
+          scannedOfferCount: 12,
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(r.confirmed, 3);
       },
     );
   });

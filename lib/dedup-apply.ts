@@ -74,8 +74,19 @@ export const DEDUP_MAX_PER_RUN = 20;
  * bo na małym koncie 20 ofert to może być większość asortymentu.
  */
 export const DEDUP_MAX_ACCOUNT_SHARE = 0.2;
-/** Poniżej tylu ofert próg udziału nie ma sensu (3 z 5 to normalna praca). */
-export const DEDUP_SHARE_GUARD_MIN_OFFERS = 5;
+/**
+ * Próg udziału włącza się dopiero od TYLU przeskanowanych ofert.
+ *
+ * 🔴 Wartość jest wysoka celowo. Normalnym sposobem pracy jest skan kilkunastu
+ * wklejonych ID i zamknięcie kilku z nich — przy niskim progu (5) taki przebieg
+ * ZAWSZE przekraczałby 20 % i wymagałby dodatkowego klikania. Ostrzeżenie, które
+ * zapala się za każdym razem, przestaje być ostrzeżeniem: użytkownik uczy się
+ * klikać je odruchowo i przestaje czytać, co wyklucza cały sens tej bariery.
+ *
+ * Przy mniejszych skanach chroni flat `DEDUP_MAX_PER_RUN` (20 ofert), a udział
+ * zaczyna coś znaczyć dopiero przy skanie na skalę konta.
+ */
+export const DEDUP_SHARE_GUARD_MIN_OFFERS = 50;
 
 /**
  * Formaty sprzedaży, których NIE WOLNO kończyć bez decyzji człowieka.

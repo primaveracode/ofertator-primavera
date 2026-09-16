@@ -217,6 +217,31 @@ async function main() {
     );
   });
 
+  await test("1F: Allegro ODRZUCA cale polecenie -> raport istnieje, nic nie jest potwierdzone", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "420000001", ean: "5901234123457", applyEnd: false },
+          { id: "420000002", ean: "5901234123457", applyEnd: false },
+        ],
+        command: { putStatus: 500 },
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["420000001", "420000002"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        // Najwazniejsze: uzytkownik DOSTAJE raport per oferta, a nie samo 500.
+        assert.strictEqual(r.results.length, 2, "kazda oferta musi byc rozliczona");
+        assert.strictEqual(r.confirmed, 0);
+        assert.strictEqual(stateOf(r, "420000001"), "CLOSE_FAILED");
+        assert.strictEqual(mock.offerStatus("420000001"), "ACTIVE");
+      },
+    );
+  });
+
   // ======================================================================
   // GRUPA 2 — oferty, ktorych nie wolno ruszac (sekcja 3 i 8 zadania)
   // ======================================================================

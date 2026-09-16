@@ -629,7 +629,19 @@ export function OfferDuplicates() {
           const updated = byId.get(r.offerId);
           return updated ? { ...r, status: updated.status, message: updated.message } : r;
         });
-        return { ...prev, ...recountStates(merged), results: merged };
+        // 🔴 `message` MUSI zostać przeliczony razem z licznikami. Zostawienie
+        // zdania z poprzedniego przebiegu („ROZBIEŻNOŚCI 1") nad odświeżonym
+        // raportem to ta sama klasa błędu, którą naprawia cały ten moduł:
+        // podsumowanie opisywałoby stan sprzed sprawdzenia.
+        const counts = recountStates(merged);
+        return {
+          ...prev,
+          ...counts,
+          results: merged,
+          message: fresh.message
+            ? `Po ponownym sprawdzeniu: ${fresh.message}`
+            : prev.message,
+        };
       });
       const confirmedIds = new Set(
         fresh.results.filter((r) => r.status === "CLOSE_CONFIRMED").map((r) => r.offerId),

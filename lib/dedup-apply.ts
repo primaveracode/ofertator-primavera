@@ -276,6 +276,12 @@ async function reviewOffer(opts: {
 const VERIFY_ATTEMPTS = 3;
 /** Przerwa między próbami — polecenia publikacji Allegro są asynchroniczne. */
 const VERIFY_RETRY_MS = 2000;
+/**
+ * Budżet czasu na weryfikację, pod `maxDuration = 300` trasy `/api/dedup/end`.
+ * Ocena ofert + polecenie + odpytywanie mieszczą się w ~130 s, więc 90 s na
+ * odczyty kontrolne zostawia zapas na zwrócenie raportu.
+ */
+const VERIFY_TIME_BUDGET_MS = 90_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -314,11 +320,21 @@ async function readPublicationStatus(
 async function verifyEnded(
   accountId: string,
   offerIds: string[],
+  /**
+   * Budżet czasu na CAŁĄ weryfikację. Po jego wyczerpaniu przestajemy pytać
+   * i oddajemy „nie wiadomo" — nigdy „gotowe". Bez budżetu seria odpowiedzi
+   * 429 (każda z `Retry-After` do 30 s) mogłaby przekroczyć `maxDuration`
+   * trasy, a wtedy użytkownik nie zobaczyłby ŻADNEGO raportu, choć polecenie
+   * END już poleciało.
+   */
+  budgetMs = VERIFY_TIME_BUDGET_MS,
 ): Promise<Map<string, CloseVerification>> {
   const out = new Map<string, CloseVerification>();
+  const deadline = Date.now() + budgetMs;
   let pendingIds = [...offerIds];
 
   for (let attempt = 1; attempt <= VERIFY_ATTEMPTS && pendingIds.length > 0; attempt++) {
+    if (Date.now() >= deadline) break;
     if (attempt > 1) await sleep(VERIFY_RETRY_MS);
     const checks = await runWithConcurrency(pendingIds, DEDUP_FETCH_CONCURRENCY, (id) =>
       readPublicationStatus(accountId, id),
@@ -485,12 +501,32 @@ export async function endDuplicateOffers(
   }
 
   // --- JEDNO zbiorcze polecenie END ----------------------------------------
-  const { result: publication, tasks } = await changeOffersPublicationDetailed(
-    opts.accountId,
-    approved.map((r) => r.offerId),
-    "END",
-  );
-  const generalErrors = publication.errors.filter((e) => !e.offerId).map((e) => e.message);
+  //
+  // 🔴 Wyjątek z tego wywołania (np. zerwana sieć) NIE MOŻE wywrócić całego
+  // żądania. Polecenie mogło już polecieć do Allegro, a wtedy odpowiedź 500
+  // bez raportu zostawiłaby użytkownika bez JAKIEJKOLWIEK informacji o ofertach,
+  // które właśnie tknęliśmy. Zamiast tego idziemy dalej do odczytu kontrolnego —
+  // on i tak jest jedynym źródłem prawdy o tym, co się stało.
+  const generalErrors: string[] = [];
+  let tasks = new Map<string, OfferTaskRecord>();
+  try {
+    const publication = await changeOffersPublicationDetailed(
+      opts.accountId,
+      approved.map((r) => r.offerId),
+      "END",
+    );
+    tasks = publication.tasks;
+    generalErrors.push(
+      ...publication.result.errors.filter((e) => !e.offerId).map((e) => e.message),
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "nieznany błąd";
+    console.error(`[dedup] polecenie END nie zakończyło się poprawnie: ${message}`);
+    generalErrors.push(
+      `Polecenie zakończenia przerwane błędem (${message}). ` +
+        "Stan ofert ustalam odczytem — nie zakładam ani sukcesu, ani porażki.",
+    );
+  }
 
   /**
    * 🔴 WERYFIKACJA STANU FAKTYCZNEGO — bez niej „zakończono" było kłamstwem.

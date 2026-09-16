@@ -114,8 +114,17 @@ export async function exportDuplicatesToXlsx(
     { wch: 9 },
     { wch: 16 },
     { wch: 16 },
+    // „Różnice wariantu" — szeroka, bo niesie pełne etykiety tokenów.
+    { wch: 44 },
     { wch: 60 },
   ];
+  // Szerokości muszą odpowiadać nagłówkom 1:1. Rozjazd po dołożeniu kolumny
+  // przesuwa wszystkie kolejne i w Excelu wygląda jak zła kolumna danych.
+  if (ws["!cols"]!.length !== HEADERS.length) {
+    console.warn(
+      `[export-duplicates] szerokości kolumn (${ws["!cols"]!.length}) nie zgadzają się z liczbą nagłówków (${HEADERS.length}).`,
+    );
+  }
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Duplikaty");
   const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });

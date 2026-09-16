@@ -3,13 +3,29 @@
 Checklista odporna na `/clear`. **Kontynuuj od pierwszego niezakończonego punktu.**
 Statusy: `[x]` zrobione · `[~]` w toku · `[ ]` nietknięte · `[!]` zablokowane (czeka na decyzję)
 
-Ostatnia aktualizacja: **2026-09-15** (koniec Etapu 6 — moduł kompletny)
+Ostatnia aktualizacja: **2026-09-16** (moduł kompletny i NA PRODUKCJI; biblioteka i upload zdjęcia potwierdzone na żywym koncie)
+
+---
+
+## ✅ CO JUŻ DZIAŁA NA PRODUKCJI (potwierdzone 2026-09-16)
+
+Użytkownik przeszedł zakładkę na żywym koncie **TagoMago** i potwierdził: „widzę, że na ten
+moment wszystko działa w tej sekcji". Zweryfikowane na PRAWDZIWYM koncie:
+
+- zakładka **07** renderuje się i biblioteka bloków działa,
+- **utworzenie bloku** (`POST /api/blocks/library`) — blok „Ekologiczne Pakowanie",
+  typ ZDJĘCIE I TEKST, pozycja NA KOŃCU OPISU,
+- **upload zdjęcia do Allegro** (`POST /api/blocks/image` → `POST /sale/images`) — miniatura
+  renderuje się z adresu `allegroimg.com`, czyli plik naprawdę trafił do Allegro,
+- przy okazji: **token konta TagoMago działa** (upload bez ważnego tokenu by nie przeszedł),
+  więc notatka w `CLAUDE.md` sekcja 1 o „martwym tokenie" była nieaktualna — poprawiona.
 
 ---
 
 ## 🔜 NASTĘPNY KROK
-**Pierwszy realny przebieg na koncie.** Wszystkie etapy 1–6 są gotowe, zakładka **07** jest
-w szynie. Czego jeszcze NIKT nie zrobił: dodania i wycofania bloku na PRAWDZIWEJ ofercie.
+**Dodanie i wycofanie bloku NA PRAWDZIWEJ OFERCIE.** To JEDYNA ścieżka modułu, której nikt
+jeszcze nie przejechał na żywych danych — reszta (biblioteka, edytor, upload zdjęcia) jest
+już potwierdzona na produkcji, patrz sekcja wyżej.
 
 Kolejność pierwszego użycia:
 1. utwórz blok `TEXT_ONLY` (nie wymaga zdjęcia — mniej rzeczy może pójść nie tak),

@@ -1,30 +1,34 @@
 /**
  * Wygaszanie zduplikowanych ofert — WARSTWA SERWEROWA, z zabezpieczeniami.
  *
- * 🔴 ZASADY, KTÓRYCH NIE WOLNO OBEJŚĆ (wymuszane TUTAJ, nie w UI):
+ * 🔴 ZASADA NADRZĘDNA (wymuszana TUTAJ, nie w UI):
+ *    Status „zamknięta" (`CLOSE_CONFIRMED`) wolno zapisać i pokazać WYŁĄCZNIE
+ *    po ponownym odczytaniu stanu oferty z API i potwierdzeniu, że nie jest
+ *    aktywna. Odpowiedź 2xx na polecenie NIE JEST dowodem zamknięcia.
+ *    Brak potwierdzenia = stan niepotwierdzony, nigdy „zamknięte".
+ *
+ * Pozostałe zasady, których nie wolno obejść:
  *  1. **Tryb próbny jest domyślny** — `dryRun !== false`. Brak pola, `null`,
  *     literówka → tryb próbny. Realne wygaszenie wymaga jawnego `dryRun: false`.
  *  2. **Klasyfikacja liczona PONOWNIE na serwerze.** Nie ufamy temu, co przyszło
- *     z przeglądarki: oferta jest pobierana i klasyfikowana od nowa. Oferta
- *     rozpoznana jako ZESTAW zostaje POMINIĘTA, dopóki żądanie nie nosi jawnej
- *     flagi `allowSetRemoval`.
+ *     z przeglądarki: oferta jest pobierana i oceniana od nowa.
  *  3. **Lista wyjątków** (`dedup-allowlist`) — oferta lub jej EAN na liście
  *     oznacza „nie tykać", niezależnie od tego, co zaznaczono w UI.
  *  4. **Kopia przed zmianą** — pełny zrzut oferty do magazynu.
- *  5. **Dziennik audytu** — każda decyzja ze znacznikiem czasu i uzasadnieniem.
- *  6. **Limit na przebieg** — `DEDUP_MAX_PER_RUN`. Przy przekroczeniu ODMAWIAMY
- *     z czytelnym komunikatem; nie obcinamy listy po cichu, bo „udało się 20 z 50"
- *     wyglądałoby jak sukces.
+ *  5. **Dziennik audytu** — każda próba ze znacznikiem czasu, uzasadnieniem
+ *     ORAZ wynikiem odczytu kontrolnego.
+ *  6. **Limit na przebieg** (`DEDUP_MAX_PER_RUN`) i **limit udziału w koncie** —
+ *     przy przekroczeniu ODMAWIAMY całego żądania; nie obcinamy listy po cichu.
  *
  * Operacja to zawsze **END** (zakończenie publikacji) przez ISTNIEJĄCE
- * `changeOffersPublication`. END jest ODWRACALNY (`ACTIVATE`), a trwałego
+ * `changeOffersPublicationDetailed`. END jest ODWRACALNY (`ACTIVATE`), a trwałego
  * usunięcia wystawionej oferty API Allegro nie oferuje w ogóle.
  * `hardEndOffers` (zerowanie stanu) jest tu świadomie NIEUŻYWANE.
  */
 import {
   AllegroError,
   allegroFetchForAccount,
-  changeOffersPublication,
+  changeOffersPublicationDetailed,
   readAllegroError,
 } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
@@ -35,6 +39,16 @@ import {
   getDedupAllowlist,
   saveDedupSnapshot,
 } from "@/lib/dedup-store";
+import {
+  classifyCloseOutcome,
+  classifyReverification,
+  countCloseStates,
+  describeCloseCounts,
+  isPublishedStatus,
+  type CloseVerification,
+  type OfferCloseState,
+  type OfferTaskRecord,
+} from "@/lib/publication-outcome";
 import type {
   DedupAuditEntry,
   DedupEndItemResult,
@@ -50,36 +64,83 @@ import type {
  */
 export const DEDUP_MAX_PER_RUN = 20;
 
+/**
+ * Udział zaznaczonych ofert w przeskanowanym koncie, powyżej którego przebieg
+ * jest WSTRZYMYWANY do osobnego potwierdzenia.
+ *
+ * To zabezpieczenie nie przed człowiekiem, tylko przed **awarią algorytmu
+ * wykrywania**: gdyby normalizacja EAN-u albo grupowanie się zepsuły, raport
+ * pokazałby pół konta jako duplikaty. Limit `DEDUP_MAX_PER_RUN` tego nie łapie,
+ * bo na małym koncie 20 ofert to może być większość asortymentu.
+ */
+export const DEDUP_MAX_ACCOUNT_SHARE = 0.2;
+/** Poniżej tylu ofert próg udziału nie ma sensu (3 z 5 to normalna praca). */
+export const DEDUP_SHARE_GUARD_MIN_OFFERS = 5;
+
+/**
+ * Formaty sprzedaży, których NIE WOLNO kończyć bez decyzji człowieka.
+ *
+ * `GET /sale/product-offers/{id}` nie zwraca liczby licytujących, więc przy
+ * aukcji nie da się sprawdzić, czy ktoś już licytuje — a zakończenie aukcji
+ * z ofertami kupujących to inna sprawa niż zdjęcie duplikatu „kup teraz".
+ * Zgodnie z zasadą „w razie wątpliwości nie zamykaj" pomijamy je wszystkie.
+ */
+const BLOCKED_SELLING_FORMATS = new Set(["AUCTION", "ADVERTISEMENT"]);
+
 interface Reviewed {
   offerId: string;
   name?: string;
   ean?: string;
   kind: DuplicateOfferKind;
   setSignals: SetSignal[];
-  /** `null` = oferta przechodzi; tekst = powód pominięcia. */
-  blockedReason: string | null;
+  /** Stan publikacji ODCZYTANY PRZED operacją — punkt odniesienia. */
+  statusBefore?: string;
+  /** `null` = oferta przechodzi; inaczej stan pominięcia + powód. */
+  blocked: { state: OfferCloseState; reason: string } | null;
   /** Surowa oferta — do zrzutu przed zmianą. */
   raw?: unknown;
   /** Błąd pobrania (oferta w ogóle nie została oceniona). */
   fetchError?: string;
 }
 
-/** Pobiera i ocenia jedną ofertę: klasyfikacja + lista wyjątków. */
+/**
+ * Pobiera i ocenia jedną ofertę PRZED operacją.
+ *
+ * 🔴 Kolejność bramek ma znaczenie i jest celowa:
+ *  1. lista wyjątków — najtańsza, nie wymaga żadnego żądania;
+ *  2. odczyt oferty — bez niego nie wiemy o niej NIC;
+ *  3. **stan publikacji** — oferta już zakończona nie jest „zamykana przez nas".
+ *     Bez tej bramki powtórny przebieg meldował „Zakończono 1" dla oferty, której
+ *     nie tknął (sprawdzone na atrapie: `ended:1`, status `ok`, PUT wysłany);
+ *  4. format sprzedaży — aukcji nie ruszamy;
+ *  5. **przesłanka duplikatu** — oferta bez poprawnego EAN-u albo z EAN-em innym
+ *     niż grupa wskazana przez przeglądarkę NIE JEST potwierdzonym duplikatem.
+ *     Wcześniej trasa zamykała takie oferty bez mrugnięcia;
+ *  6. zestaw — wymaga jawnej zgody.
+ */
 async function reviewOffer(opts: {
   accountId: string;
   offerId: string;
   allowSetRemoval: boolean;
   allowlistOfferIds: Set<string>;
   allowlistEans: Set<string>;
+  /** Klucz GTIN grupy, do której przeglądarka przypisała tę ofertę. */
+  expectedEan?: string;
 }): Promise<Reviewed> {
   const { accountId, offerId } = opts;
+  const base = {
+    offerId,
+    kind: "POJEDYNCZY_PRODUKT" as DuplicateOfferKind,
+    setSignals: [] as SetSignal[],
+  };
 
   if (opts.allowlistOfferIds.has(offerId)) {
     return {
-      offerId,
-      kind: "POJEDYNCZY_PRODUKT",
-      setSignals: [],
-      blockedReason: "Oferta jest na liście wyjątków — nigdy nie jest wygaszana.",
+      ...base,
+      blocked: {
+        state: "SKIPPED_BLOCKED",
+        reason: "Oferta jest na liście wyjątków — nigdy nie jest wygaszana.",
+      },
     };
   }
 
@@ -88,151 +149,176 @@ async function reviewOffer(opts: {
     const res = await allegroFetchForAccount(
       accountId,
       `/sale/product-offers/${encodeURIComponent(offerId)}`,
-      { method: "GET" },
+      // `no-store`: odczyt kontrolny NIE MOŻE przyjść z pamięci podręcznej.
+      // Poprawność nie może zależeć od `dynamic = "force-dynamic"` w sąsiednim pliku.
+      { method: "GET", cache: "no-store" },
     );
     if (!res.ok) {
-      return {
-        offerId,
-        kind: "POJEDYNCZY_PRODUKT",
-        setSignals: [],
-        blockedReason: null,
-        fetchError: await readAllegroError(res),
-      };
+      return { ...base, blocked: null, fetchError: await readAllegroError(res) };
     }
     raw = await res.json();
   } catch (err) {
     return {
-      offerId,
-      kind: "POJEDYNCZY_PRODUKT",
-      setSignals: [],
-      blockedReason: null,
-      fetchError:
-        err instanceof Error ? err.message : "Nie udało się pobrać oferty.",
+      ...base,
+      blocked: null,
+      fetchError: err instanceof Error ? err.message : "Nie udało się pobrać oferty.",
     };
   }
 
-  const input = offerToDedupInput(raw, {
-    includeDescription: true,
-    fallbackId: offerId,
-  });
+  const input = offerToDedupInput(raw, { includeDescription: true, fallbackId: offerId });
   const setSignals = detectSetSignals(input);
-  const kind: DuplicateOfferKind = setSignals.some(
-    (s) => s.kind !== "priceOutlier",
-  )
+  const kind: DuplicateOfferKind = setSignals.some((s) => s.kind !== "priceOutlier")
     ? "ZESTAW"
     : "POJEDYNCZY_PRODUKT";
-  const ean = normalizeEan(input.rawEan).ean ?? undefined;
+  const normalized = normalizeEan(input.rawEan);
+  const ean = normalized.ean ?? undefined;
+  const statusBefore = String(
+    (raw as { publication?: { status?: unknown } })?.publication?.status ?? "",
+  ).toUpperCase();
+  const format = String(
+    (raw as { sellingMode?: { format?: unknown } })?.sellingMode?.format ?? "",
+  ).toUpperCase();
 
+  const withData = { ...base, name: input.name, ean, kind, setSignals, statusBefore, raw };
+
+  // --- 3. Stan publikacji PRZED operacją ------------------------------------
+  if (!statusBefore) {
+    return {
+      ...withData,
+      blocked: {
+        state: "SKIPPED_UNCERTAIN",
+        reason:
+          "Allegro nie podało statusu publikacji tej oferty — nie wiem, czy jest aktywna. " +
+          "Nie kończę oferty, o której nie mam pewności.",
+      },
+    };
+  }
+  if (!isPublishedStatus(statusBefore)) {
+    return {
+      ...withData,
+      blocked: {
+        state: "SKIPPED_BLOCKED",
+        reason: `Oferta NIE JEST aktywna (status ${statusBefore}) — nie ma czego kończyć. Pomijam, żeby nie zgłosić cudzej roboty jako swojej.`,
+      },
+    };
+  }
+
+  // --- 4. Format sprzedaży ---------------------------------------------------
+  if (BLOCKED_SELLING_FORMATS.has(format)) {
+    return {
+      ...withData,
+      blocked: {
+        state: "SKIPPED_BLOCKED",
+        reason: `Oferta w formacie ${format} — nie da się z tego endpointu sprawdzić, czy trwa licytacja lub transakcja. Zakończ ją ręcznie, świadomie.`,
+      },
+    };
+  }
+
+  // --- 5. Przesłanka duplikatu ----------------------------------------------
+  if (!normalized.valid || !normalized.key) {
+    return {
+      ...withData,
+      blocked: {
+        state: "SKIPPED_UNCERTAIN",
+        reason: `Nie potwierdzam, że to duplikat: ${normalized.reason ?? "oferta nie ma poprawnego EAN-u"}. Grupowanie duplikatów opiera się WYŁĄCZNIE na EAN-ie.`,
+      },
+    };
+  }
+  if (opts.expectedEan && opts.expectedEan !== normalized.key) {
+    return {
+      ...withData,
+      blocked: {
+        state: "SKIPPED_UNCERTAIN",
+        reason: `EAN oferty (${normalized.ean}) NIE ZGADZA SIĘ z grupą wskazaną w raporcie. Raport jest nieaktualny albo oferta zmieniła kod — przeskanuj ponownie.`,
+      },
+    };
+  }
   if (ean && opts.allowlistEans.has(ean)) {
     return {
-      offerId,
-      name: input.name,
-      ean,
-      kind,
-      setSignals,
-      blockedReason: `EAN ${ean} jest na liście wyjątków — oferta nie jest wygaszana.`,
-      raw,
+      ...withData,
+      blocked: {
+        state: "SKIPPED_BLOCKED",
+        reason: `EAN ${ean} jest na liście wyjątków — oferta nie jest wygaszana.`,
+      },
     };
   }
 
+  // --- 6. Zestaw -------------------------------------------------------------
   if (kind === "ZESTAW" && !opts.allowSetRemoval) {
     return {
-      offerId,
-      name: input.name,
-      ean,
-      kind,
-      setSignals,
-      blockedReason:
-        "Oferta rozpoznana jako ZESTAW/komplet — wygaszenie wymaga osobnego potwierdzenia. " +
-        `Sygnały: ${setSignals.map((s) => s.label).join("; ")}.`,
-      raw,
+      ...withData,
+      blocked: {
+        state: "SKIPPED_BLOCKED",
+        reason:
+          "Oferta rozpoznana jako ZESTAW/komplet — wygaszenie wymaga osobnego potwierdzenia. " +
+          `Sygnały: ${setSignals.map((s) => s.label).join("; ")}.`,
+      },
     };
   }
 
-  return {
-    offerId,
-    name: input.name,
-    ean,
-    kind,
-    setSignals,
-    blockedReason: null,
-    raw,
-  };
+  return { ...withData, blocked: null };
 }
 
+// ===================== ODCZYT KONTROLNY =====================
+
 /** Ile razy dopytujemy o status oferty po wysłaniu polecenia END. */
-const VERIFY_ATTEMPTS = 2;
+const VERIFY_ATTEMPTS = 3;
 /** Przerwa między próbami — polecenia publikacji Allegro są asynchroniczne. */
 const VERIFY_RETRY_MS = 2000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-interface EndVerification {
-  /** `true` = potwierdzono zakończenie, `false` = wciąż wystawiona, `null` = nie wiadomo. */
-  ended: boolean | null;
-  status?: string;
-  error?: string;
-}
-
-/** Czy status publikacji znaczy „oferta wciąż jest wystawiona". */
-function isStillPublished(status: string): boolean {
-  const s = status.toUpperCase();
-  return s === "ACTIVE" || s === "ACTIVATING";
+/** Czyta PRAWDZIWY `publication.status` jednej oferty. Nigdy nie rzuca. */
+async function readPublicationStatus(
+  accountId: string,
+  offerId: string,
+): Promise<CloseVerification> {
+  try {
+    const res = await allegroFetchForAccount(
+      accountId,
+      `/sale/product-offers/${encodeURIComponent(offerId)}`,
+      { method: "GET", cache: "no-store" },
+    );
+    if (!res.ok) return { ended: null, error: await readAllegroError(res) };
+    const data = (await res.json()) as { publication?: { status?: unknown } };
+    const status = String(data?.publication?.status ?? "").toUpperCase();
+    if (!status) return { ended: null, error: "oferta bez statusu publikacji" };
+    return { ended: !isPublishedStatus(status), status };
+  } catch (err) {
+    return {
+      ended: null,
+      error: err instanceof Error ? err.message : "błąd odczytu oferty",
+    };
+  }
 }
 
 /**
- * Czyta PRAWDZIWY `publication.status` ofert po wysłaniu polecenia END.
+ * Czyta stan ofert PO wysłaniu polecenia END.
  *
  * Polecenia publikacji Allegro są asynchroniczne, więc ofertę, która nadal
- * wygląda na wystawioną, dopytujemy jeszcze raz po krótkiej przerwie —
- * inaczej zgłaszalibyśmy „niepotwierdzone" dla operacji, która właśnie się
- * kończy. Po drugiej próbie mówimy, co widzimy, i nie zgadujemy.
+ * wygląda na wystawioną, dopytujemy jeszcze kilka razy — inaczej zgłaszalibyśmy
+ * „niepotwierdzone" dla operacji, która właśnie się kończy. Po ostatniej próbie
+ * mówimy, co widzimy, i **nie zgadujemy**.
  */
 async function verifyEnded(
   accountId: string,
   offerIds: string[],
-): Promise<Map<string, EndVerification>> {
-  const out = new Map<string, EndVerification>();
-
-  const readStatus = async (offerId: string): Promise<EndVerification> => {
-    try {
-      const res = await allegroFetchForAccount(
-        accountId,
-        `/sale/product-offers/${encodeURIComponent(offerId)}`,
-        { method: "GET" },
-      );
-      if (!res.ok) {
-        return { ended: null, error: await readAllegroError(res) };
-      }
-      const data = (await res.json()) as {
-        publication?: { status?: unknown };
-      };
-      const status = String(data?.publication?.status ?? "").toUpperCase();
-      if (!status) return { ended: null, error: "oferta bez statusu publikacji" };
-      return { ended: !isStillPublished(status), status };
-    } catch (err) {
-      return {
-        ended: null,
-        error: err instanceof Error ? err.message : "błąd odczytu oferty",
-      };
-    }
-  };
-
+): Promise<Map<string, CloseVerification>> {
+  const out = new Map<string, CloseVerification>();
   let pendingIds = [...offerIds];
+
   for (let attempt = 1; attempt <= VERIFY_ATTEMPTS && pendingIds.length > 0; attempt++) {
     if (attempt > 1) await sleep(VERIFY_RETRY_MS);
-    const checks = await runWithConcurrency(
-      pendingIds,
-      DEDUP_FETCH_CONCURRENCY,
-      readStatus,
+    const checks = await runWithConcurrency(pendingIds, DEDUP_FETCH_CONCURRENCY, (id) =>
+      readPublicationStatus(accountId, id),
     );
     const stillUnclear: string[] = [];
     pendingIds.forEach((id, i) => {
       const c = checks[i];
       out.set(id, c);
-      // Powtarzamy tylko dla ofert, które wciąż wyglądają na wystawione —
-      // błąd odczytu powtarzanie rzadko naprawia, a kosztuje czas.
-      if (c.ended === false) stillUnclear.push(id);
+      // Powtarzamy dla ofert wciąż wystawionych ORAZ dla nieudanych odczytów —
+      // chwilowy 5xx nie może przesądzić o tym, że stanu „nie da się ustalić".
+      if (c.ended !== true) stillUnclear.push(id);
     });
     pendingIds = stillUnclear;
   }
@@ -240,24 +326,35 @@ async function verifyEnded(
   return out;
 }
 
-/**
- * Wygasza (END) wskazane oferty — po ponownej weryfikacji każdej z nich.
- *
- * Kolejność jest istotna: NAJPIERW oceniamy wszystkie oferty, POTEM wysyłamy
- * jedno zbiorcze polecenie do Allegro. Dzięki temu ani jedna oferta nie zostaje
- * wygaszona, jeśli walidacja odrzuci coś w połowie listy, a Allegro dostaje
- * jedno polecenie zamiast dwudziestu (i jedno odpytywanie o status).
- */
-export async function endDuplicateOffers(opts: {
+// ===================== GŁÓWNA OPERACJA =====================
+
+export interface EndDuplicatesOptions {
   accountId: string;
   offerIds: string[];
   dryRun: boolean;
   allowSetRemoval: boolean;
-}): Promise<DedupEndResponse> {
+  /** Mapa `offerId → kanoniczny klucz GTIN grupy` z raportu w przeglądarce. */
+  expectedEans?: Record<string, string>;
+  /** Ile ofert objął skan — do progu udziału w koncie. */
+  scannedOfferCount?: number;
+  /** Świadoma zgoda na przekroczenie progu udziału. */
+  acknowledgeLargeShare?: boolean;
+}
+
+/**
+ * Wygasza (END) wskazane oferty — po ponownej weryfikacji każdej z nich
+ * PRZED operacją i po odczycie kontrolnym PO operacji.
+ *
+ * Kolejność jest istotna: NAJPIERW oceniamy wszystkie oferty, POTEM wysyłamy
+ * jedno zbiorcze polecenie do Allegro, a NA KOŃCU czytamy stan każdej oferty.
+ * Dzięki temu ani jedna oferta nie zostaje wygaszona, jeśli walidacja odrzuci coś
+ * w połowie listy, a „zakończono" opiera się na odczycie, nie na deklaracji.
+ */
+export async function endDuplicateOffers(
+  opts: EndDuplicatesOptions,
+): Promise<DedupEndResponse> {
   const ids = Array.from(
-    new Set(
-      opts.offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s)),
-    ),
+    new Set(opts.offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s))),
   );
   if (ids.length === 0) {
     throw new AllegroError("Brak prawidłowych ID ofert.", 400, "no_offers");
@@ -271,21 +368,38 @@ export async function endDuplicateOffers(opts: {
     );
   }
 
+  // 🔴 Próg udziału w koncie — bariera przed AWARIĄ ALGORYTMU, nie przed człowiekiem.
+  const scanned = opts.scannedOfferCount ?? 0;
+  if (
+    !opts.dryRun &&
+    !opts.acknowledgeLargeShare &&
+    scanned >= DEDUP_SHARE_GUARD_MIN_OFFERS &&
+    ids.length > scanned * DEDUP_MAX_ACCOUNT_SHARE
+  ) {
+    const pct = Math.round((ids.length / scanned) * 100);
+    throw new AllegroError(
+      `Wstrzymano: zaznaczono ${ids.length} z ${scanned} przeskanowanych ofert (${pct} %), ` +
+        `a próg ostrzegawczy to ${Math.round(DEDUP_MAX_ACCOUNT_SHARE * 100)} %. ` +
+        "Tak duży udział zwykle oznacza błąd wykrywania, nie tyle duplikatów. " +
+        "Przejrzyj zaznaczenie i potwierdź świadomie.",
+      400,
+      "large_share",
+    );
+  }
+
   const allowlist = await getDedupAllowlist();
   const allowlistOfferIds = new Set(allowlist.offerIds);
   const allowlistEans = new Set(allowlist.eans);
 
-  const reviewed = await runWithConcurrency(
-    ids,
-    DEDUP_FETCH_CONCURRENCY,
-    (offerId) =>
-      reviewOffer({
-        accountId: opts.accountId,
-        offerId,
-        allowSetRemoval: opts.allowSetRemoval,
-        allowlistOfferIds,
-        allowlistEans,
-      }),
+  const reviewed = await runWithConcurrency(ids, DEDUP_FETCH_CONCURRENCY, (offerId) =>
+    reviewOffer({
+      accountId: opts.accountId,
+      offerId,
+      allowSetRemoval: opts.allowSetRemoval,
+      allowlistOfferIds,
+      allowlistEans,
+      expectedEan: opts.expectedEans?.[offerId],
+    }),
   );
 
   const results: DedupEndItemResult[] = [];
@@ -293,157 +407,15 @@ export async function endDuplicateOffers(opts: {
   const approved: Reviewed[] = [];
   const now = Date.now();
 
-  for (const r of reviewed) {
-    if (r.fetchError) {
-      results.push({
-        offerId: r.offerId,
-        name: r.name,
-        status: "error",
-        message: `Nie udało się pobrać oferty do weryfikacji: ${r.fetchError}`,
-        kind: r.kind,
-        setSignals: r.setSignals,
-      });
-      continue;
-    }
-    if (r.blockedReason) {
-      results.push({
-        offerId: r.offerId,
-        name: r.name,
-        status: "skipped",
-        message: r.blockedReason,
-        kind: r.kind,
-        setSignals: r.setSignals,
-      });
-      audit.push({
-        timestamp: now,
-        accountId: opts.accountId,
-        offerId: r.offerId,
-        name: r.name,
-        ean: r.ean,
-        kind: r.kind,
-        decision: "SKIPPED",
-        reason: r.blockedReason,
-        result: "none",
-        hasSnapshot: false,
-      });
-      continue;
-    }
-    approved.push(r);
-  }
-
-  // --- Tryb próbny: pokazujemy, co POLECIAŁOBY, i kończymy ------------------
-  if (opts.dryRun) {
-    for (const r of approved) {
-      results.push({
-        offerId: r.offerId,
-        name: r.name,
-        status: "dry-run",
-        message:
-          "TRYB PRÓBNY — nic nie zostało wysłane. Po zatwierdzeniu oferta zostanie ZAKOŃCZONA (END). " +
-          "Zakończenie jest odwracalne: ofertę można przywrócić (ACTIVATE).",
-        kind: r.kind,
-        setSignals: r.setSignals,
-      });
-      audit.push({
-        timestamp: now,
-        accountId: opts.accountId,
-        offerId: r.offerId,
-        name: r.name,
-        ean: r.ean,
-        kind: r.kind,
-        decision: "DRY_RUN",
-        reason: "Tryb próbny — oferta przeszła weryfikację, nic nie wysłano.",
-        result: "none",
-        hasSnapshot: false,
-      });
-    }
-    await appendDedupAudit(audit);
-    return summarize(results, true);
-  }
-
-  // --- Kopie PRZED zmianą ---------------------------------------------------
-  const snapshotOk = new Map<string, boolean>();
-  for (const r of approved) {
-    snapshotOk.set(
-      r.offerId,
-      await saveDedupSnapshot(opts.accountId, r.offerId, r.raw),
-    );
-  }
-
-  if (approved.length === 0) {
-    await appendDedupAudit(audit);
-    return summarize(results, false);
-  }
-
-  // --- JEDNO zbiorcze polecenie END ----------------------------------------
-  const publication = await changeOffersPublication(
-    opts.accountId,
-    approved.map((r) => r.offerId),
-    "END",
-  );
-
-  const perOfferErrors = new Map<string, string>();
-  const generalErrors: string[] = [];
-  for (const e of publication.errors) {
-    if (e.offerId) perOfferErrors.set(e.offerId, e.message);
-    else generalErrors.push(e.message);
-  }
-
-  /**
-   * 🔴 WERYFIKACJA STANU FAKTYCZNEGO — bez niej „zakończono" było kłamstwem.
-   *
-   * Brak błędu PRZYPISANEGO DO TEJ oferty nie znaczy, że oferta jest zakończona.
-   * Gdy budżet odpytywania o status polecenia się wyczerpie, `summarizeOutcome`
-   * zwraca ostrzeżenie z PUSTYM `offerId` — więc żadna oferta go nie dostawała
-   * i wszystkie wychodziły jako „ok". Do tego klient usuwał je z raportu, więc
-   * znikały z ekranu, choć w Allegro nadal były aktywne. Objaw: „wygaszam,
-   * a te same duplikaty wracają przy kolejnym skanie".
-   *
-   * Dlatego pytamy Allegro o PRAWDZIWY `publication.status` każdej oferty.
-   */
-  const verified = await verifyEnded(
-    opts.accountId,
-    approved.map((r) => r.offerId),
-  );
-
-  for (const r of approved) {
-    const cmdError = perOfferErrors.get(r.offerId);
-    const check = verified.get(r.offerId);
-    const snapshotNote = snapshotOk.get(r.offerId)
-      ? ""
-      : " ⚠️ Nie udało się zapisać kopii oferty przed zmianą.";
-
-    let status: DedupEndItemResult["status"];
-    let message: string;
-
-    if (cmdError) {
-      status = "error";
-      message = `${cmdError}${snapshotNote}`;
-    } else if (check?.ended === true) {
-      status = "ok";
-      message = `Oferta zakończona (END) — potwierdzone w Allegro. Można ją przywrócić.${snapshotNote}`;
-    } else if (check?.ended === false) {
-      // Polecenie przyjęte, ale oferta NADAL jest wystawiona. Nie meldujemy
-      // sukcesu — użytkownik ma wiedzieć, że nic się (jeszcze) nie zmieniło.
-      status = "pending";
-      message =
-        `Polecenie zakończenia zostało wysłane, ale oferta ma nadal status ` +
-        `${check.status ?? "aktywny"} — zakończenia NIE potwierdzam. ` +
-        `Sprawdź ofertę za chwilę i w razie potrzeby powtórz.${snapshotNote}`;
-    } else {
-      status = "pending";
-      message =
-        "Polecenie zakończenia zostało wysłane, ale nie udało się potwierdzić stanu oferty" +
-        `${check?.error ? `: ${check.error}` : ""}. Zakończenia NIE potwierdzam — sprawdź ofertę w Allegro.${snapshotNote}`;
-    }
-
+  const record = (r: Reviewed, state: OfferCloseState, message: string, snapshot = false) => {
     results.push({
       offerId: r.offerId,
       name: r.name,
-      status,
+      status: state,
       message,
       kind: r.kind,
       setSignals: r.setSignals,
+      statusBefore: r.statusBefore,
     });
     audit.push({
       timestamp: now,
@@ -452,12 +424,94 @@ export async function endDuplicateOffers(opts: {
       name: r.name,
       ean: r.ean,
       kind: r.kind,
-      decision: "END",
-      reason: "Wskazana ręcznie jako duplikat; przeszła ponowną weryfikację na serwerze.",
-      result: status === "ok" ? "ok" : status === "error" ? "error" : "pending",
-      message: status === "ok" ? undefined : message,
-      hasSnapshot: Boolean(snapshotOk.get(r.offerId)),
+      decision: opts.dryRun ? "DRY_RUN" : state === "DETECTED" ? "DRY_RUN" : "END",
+      reason: message,
+      result: state,
+      statusBefore: r.statusBefore,
+      hasSnapshot: snapshot,
     });
+  };
+
+  for (const r of reviewed) {
+    if (r.fetchError) {
+      record(
+        r,
+        "CLOSE_FAILED",
+        `Nie udało się pobrać oferty do weryfikacji: ${r.fetchError}. Nic nie wysłano.`,
+      );
+      continue;
+    }
+    if (r.blocked) {
+      record(r, r.blocked.state, r.blocked.reason);
+      continue;
+    }
+    approved.push(r);
+  }
+
+  // --- Tryb próbny: pokazujemy, co POLECIAŁOBY, i kończymy ------------------
+  if (opts.dryRun) {
+    for (const r of approved) {
+      record(
+        r,
+        "DETECTED",
+        "TRYB PRÓBNY — nic nie zostało wysłane. Po zatwierdzeniu oferta zostanie ZAKOŃCZONA (END). " +
+          "Zakończenie jest odwracalne: ofertę można przywrócić (ACTIVATE).",
+      );
+    }
+    await appendDedupAudit(audit);
+    return summarize(results, true);
+  }
+
+  if (approved.length === 0) {
+    await appendDedupAudit(audit);
+    return summarize(results, false);
+  }
+
+  // --- Kopie PRZED zmianą ---------------------------------------------------
+  const snapshotOk = new Map<string, boolean>();
+  for (const r of approved) {
+    snapshotOk.set(r.offerId, await saveDedupSnapshot(opts.accountId, r.offerId, r.raw));
+  }
+
+  // --- JEDNO zbiorcze polecenie END ----------------------------------------
+  const { result: publication, tasks } = await changeOffersPublicationDetailed(
+    opts.accountId,
+    approved.map((r) => r.offerId),
+    "END",
+  );
+  const generalErrors = publication.errors.filter((e) => !e.offerId).map((e) => e.message);
+
+  /**
+   * 🔴 WERYFIKACJA STANU FAKTYCZNEGO — bez niej „zakończono" było kłamstwem.
+   * Pytamy Allegro o PRAWDZIWY `publication.status` każdej oferty i dopiero on
+   * przesądza o `CLOSE_CONFIRMED`.
+   */
+  const verified = await verifyEnded(opts.accountId, approved.map((r) => r.offerId));
+
+  for (const r of approved) {
+    const task: OfferTaskRecord | undefined = tasks.get(r.offerId);
+    const check = verified.get(r.offerId) ?? {
+      ended: null,
+      error: "brak odczytu kontrolnego",
+    };
+    const snapshotNote = snapshotOk.get(r.offerId)
+      ? ""
+      : " ⚠️ Nie udało się zapisać kopii oferty przed zmianą.";
+
+    const { state, message } = classifyCloseOutcome({
+      task: task?.status ?? null,
+      taskMessage: task?.message,
+      verification: check,
+    });
+
+    if (state === "INCONSISTENT") {
+      console.error(
+        `[dedup] ROZBIEŻNOŚĆ dla oferty ${r.offerId}: zadanie Allegro=${task?.status}, ` +
+          `status po zapisie=${check.status ?? "?"} (przed: ${r.statusBefore ?? "?"}).`,
+      );
+    }
+
+    record(r, state, `${message}${snapshotNote}`, Boolean(snapshotOk.get(r.offerId)));
   }
 
   await appendDedupAudit(audit);
@@ -468,36 +522,73 @@ export async function endDuplicateOffers(opts: {
   return summary;
 }
 
-function summarize(
-  results: DedupEndItemResult[],
-  dryRun: boolean,
-): DedupEndResponse {
-  const ended = results.filter((r) => r.status === "ok").length;
-  const skipped = results.filter((r) => r.status === "skipped").length;
-  const failed = results.filter((r) => r.status === "error").length;
-  // „W toku" to osobna kategoria, NIE sukces: polecenie poszło, ale Allegro
-  // nie potwierdziło zakończenia. Wliczanie tego do „zakończonych" było
-  // źródłem wrażenia, że duplikaty się nie usuwają.
-  const pending = results.filter((r) => r.status === "pending").length;
-  const parts: string[] = [];
-  if (dryRun) {
-    parts.push(
-      `Tryb próbny: ${results.filter((r) => r.status === "dry-run").length} do wygaszenia`,
-    );
-  } else if (ended > 0) {
-    parts.push(`Zakończono ${ended}`);
+// ===================== PONOWNA WERYFIKACJA (SAM ODCZYT) =====================
+
+export interface VerifyDuplicatesOptions {
+  accountId: string;
+  items: Array<{ offerId: string; state: OfferCloseState; name?: string }>;
+}
+
+/**
+ * Domyka statusy ofert niepotwierdzonych — **wyłącznie ODCZYTEM**.
+ *
+ * 🔴 Ta funkcja NIE WYSYŁA polecenia END i nie ma prawa go wysłać. Domknięcie
+ * statusu nie może wymagać drugiego ZAPISU: powtórka to powtórzone ryzyko,
+ * a użytkownik potrzebuje odpowiedzi na pytanie „co się właściwie stało",
+ * nie kolejnej próby.
+ */
+export async function verifyDuplicateOffers(
+  opts: VerifyDuplicatesOptions,
+): Promise<DedupEndResponse> {
+  const items = opts.items
+    .filter((i) => /^\d+$/.test(String(i.offerId).trim()))
+    .slice(0, DEDUP_MAX_PER_RUN * 5);
+  if (items.length === 0) {
+    throw new AllegroError("Brak ofert do sprawdzenia.", 400, "no_offers");
   }
-  if (pending > 0) parts.push(`niepotwierdzone ${pending}`);
-  if (skipped > 0) parts.push(`pominięto ${skipped}`);
-  if (failed > 0) parts.push(`błędy ${failed}`);
+
+  const checks = await runWithConcurrency(items, DEDUP_FETCH_CONCURRENCY, (item) =>
+    readPublicationStatus(opts.accountId, item.offerId),
+  );
+
+  const results: DedupEndItemResult[] = items.map((item, i) => {
+    const { state, message } = classifyReverification(checks[i], item.state);
+    return { offerId: item.offerId, name: item.name, status: state, message };
+  });
+
+  await appendDedupAudit(
+    results.map((r) => ({
+      timestamp: Date.now(),
+      accountId: opts.accountId,
+      offerId: r.offerId,
+      name: r.name,
+      kind: "POJEDYNCZY_PRODUKT" as DuplicateOfferKind,
+      decision: "VERIFY" as const,
+      reason: r.message ?? "Ponowne sprawdzenie stanu oferty (sam odczyt).",
+      result: r.status,
+      hasSnapshot: false,
+    })),
+  );
+
+  return summarize(results, false);
+}
+
+// ===================== PODSUMOWANIE =====================
+
+function summarize(results: DedupEndItemResult[], dryRun: boolean): DedupEndResponse {
+  const counts = countCloseStates(results.map((r) => r.status));
   return {
     results,
     dryRun,
     requested: results.length,
-    ended,
-    pending,
-    skipped,
-    failed,
-    message: parts.length > 0 ? `${parts.join(", ")}.` : undefined,
+    detected: counts.detected,
+    confirmed: counts.confirmed,
+    closeRequested: counts.requested,
+    verificationPending: counts.verificationPending,
+    inconsistent: counts.inconsistent,
+    failed: counts.failed,
+    skippedBlocked: counts.skippedBlocked,
+    skippedUncertain: counts.skippedUncertain,
+    message: describeCloseCounts(counts, dryRun),
   };
 }

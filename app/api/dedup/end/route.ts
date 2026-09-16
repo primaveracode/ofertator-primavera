@@ -75,6 +75,16 @@ export async function POST(req: NextRequest) {
       offerIds,
       dryRun,
       allowSetRemoval,
+      // Przesłanka duplikatu sprawdzana PONOWNIE na serwerze: przeglądarka mówi,
+      // do której grupy przypisała ofertę, a serwer czyta EAN z Allegro i
+      // porównuje. Niezgodność = raport nieaktualny = nie kończymy oferty.
+      expectedEans:
+        body.expectedEans && typeof body.expectedEans === "object"
+          ? body.expectedEans
+          : undefined,
+      scannedOfferCount:
+        typeof body.scannedOfferCount === "number" ? body.scannedOfferCount : undefined,
+      acknowledgeLargeShare: body.acknowledgeLargeShare === true,
     });
     return NextResponse.json(result);
   } catch (err) {

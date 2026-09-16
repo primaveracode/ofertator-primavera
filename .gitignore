@@ -44,3 +44,4 @@ next-env.d.ts
 
 # wynik kompilacji testow logiki
 tests/out/
+tests/out-server/

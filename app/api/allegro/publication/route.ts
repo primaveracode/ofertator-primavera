@@ -132,6 +132,7 @@ export async function POST(req: NextRequest) {
         requested: offerIds.length,
         success: 0,
         failed: 0,
+        pending: 0,
         errors: [],
         dryRun: true,
         message: `Tryb próbny: ${offerIds.length} ofert do przetworzenia (${labels[action]}). Nic nie zostało zmienione w Allegro.`,

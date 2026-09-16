@@ -1,0 +1,18 @@
+{
+  "//": "Kompilacja WARSTWY SERWEROWEJ (ścieżka zamykania ofert) do CommonJS, żeby dała się uruchomić Nodem przeciwko ATRAPIE API Allegro. Osobny plik od tsconfig.json, bo tamten kompiluje wyłącznie moduły CZYSTE (bez sieci) i ta czystość jest pilnowana testem. Wyjście: tests/out-server (w .gitignore).",
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["esnext", "dom"],
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": false,
+    "baseUrl": "..",
+    "rootDir": "..",
+    "paths": { "@/*": ["./*"] },
+    "outDir": "./out-server"
+  },
+  "files": ["../lib/dedup-apply.ts", "../lib/dedup-fetch.ts", "../lib/allegro.ts"]
+}

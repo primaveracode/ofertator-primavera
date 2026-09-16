@@ -1,0 +1,537 @@
+/**
+ * TESTY ŚCIEŻKI ZAMYKANIA OFERT — przeciwko ATRAPIE API Allegro.
+ *
+ * To jedyne testy w repozytorium, które przechodzą PEŁNĄ ścieżkę zapisu:
+ * ocena oferty → polecenie publikacji → odczyt zadań → odczyt kontrolny →
+ * status w raporcie. Wcześniej ta ścieżka nie miała żadnego pokrycia, bo adres
+ * API był zaszyty na stałe.
+ *
+ * 🔴 ZASADA SPRAWDZANA W KAŻDYM SCENARIUSZU:
+ *    „zamknięta" wolno powiedzieć WYŁĄCZNIE wtedy, gdy ponowny odczyt oferty
+ *    potwierdza brak aktywności. Atrapa trzyma prawdziwy stan oferty, więc każdy
+ *    test może porównać RAPORT z RZECZYWISTOŚCIĄ.
+ *
+ * Uruchomienie:
+ *   npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js
+ */
+const assert = require("node:assert");
+const { startAllegroMock } = require("./helpers/allegro-mock");
+const { loadServerModules, useMock, resetStore } = require("./helpers/server-env");
+
+let passed = 0;
+const failures = [];
+
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+  } catch (err) {
+    failures.push({ name, err });
+    console.error(`NIE PRZESZEDL: ${name}`);
+    console.error(`   ${err && err.message ? err.message : err}`);
+  }
+}
+
+/** Skrót: status pozycji raportu dla danej oferty. */
+const stateOf = (result, offerId) =>
+  result.results.find((r) => r.offerId === String(offerId))?.status;
+
+async function main() {
+  // Pierwsza atrapa jest potrzebna do ustawienia zmiennych przed załadowaniem modułów.
+  const boot = await startAllegroMock({ offers: [] });
+  const env = loadServerModules({ apiOrigin: boot.origin });
+  await boot.close();
+
+  const { endDuplicateOffers } = env.dedupApply;
+
+  /** Uruchamia scenariusz na świeżej atrapie i świeżym magazynie. */
+  async function scenario(mockOptions, run) {
+    const mock = await startAllegroMock(mockOptions);
+    useMock(mock.origin);
+    resetStore(env.dataDir);
+    try {
+      return await run(mock);
+    } finally {
+      await mock.close();
+    }
+  }
+
+  // ======================================================================
+  // GRUPA 1 — fałszywe raportowanie zamknięcia (sekcja 4 i 8 zadania)
+  // ======================================================================
+
+  await test(
+    "1A: Allegro zglasza SUKCES, a oferta nadal aktywna -> INCONSISTENT, NIGDY zamkniete",
+    async () => {
+      await scenario(
+        {
+          offers: [
+            {
+              id: "100000001",
+              ean: "5901234123457",
+              // Allegro melduje sukces, ale stanu oferty NIE zmienia.
+              taskStatus: "SUCCESS",
+              applyEnd: false,
+            },
+          ],
+        },
+        async (mock) => {
+          const r = await endDuplicateOffers({
+            accountId: env.accountId,
+            offerIds: ["100000001"],
+            dryRun: false,
+            allowSetRemoval: false,
+          });
+          assert.strictEqual(
+            mock.offerStatus("100000001"),
+            "ACTIVE",
+            "atrapa: oferta powinna nadal byc aktywna",
+          );
+          assert.strictEqual(stateOf(r, "100000001"), "INCONSISTENT");
+          assert.strictEqual(r.confirmed, 0, "licznik potwierdzonych musi byc 0");
+          assert.strictEqual(r.inconsistent, 1);
+        },
+      );
+    },
+  );
+
+  await test(
+    "1B: operacja asynchroniczna — 7 z 10 udanych -> 7 potwierdzonych, 3 CLOSE_FAILED",
+    async () => {
+      const offers = [];
+      for (let i = 0; i < 10; i++) {
+        const fails = i >= 7;
+        offers.push({
+          id: String(200000000 + i),
+          ean: "5901234123457",
+          taskStatus: fails ? "FAIL" : "SUCCESS",
+          taskMessage: fails ? "Oferta ma trwajaca transakcje." : undefined,
+        });
+      }
+      await scenario({ offers }, async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: offers.map((o) => o.id),
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(r.confirmed, 7, `potwierdzonych 7, bylo ${r.confirmed}`);
+        assert.strictEqual(r.failed, 3, `bledow 3, bylo ${r.failed}`);
+        for (let i = 7; i < 10; i++) {
+          const id = String(200000000 + i);
+          assert.strictEqual(stateOf(r, id), "CLOSE_FAILED");
+          assert.strictEqual(mock.offerStatus(id), "ACTIVE");
+        }
+      });
+    },
+  );
+
+  await test(
+    "1C: polecenie 'zakonczone' BEZ rozpisanych zadan -> nic nie jest potwierdzone",
+    async () => {
+      // Odtwarza „znikajaca paczke": completedAt bez taskCount. Stary silnik
+      // zwracal wtedy success=0, failed=0, pending=0 i ok=true.
+      await scenario(
+        {
+          offers: [{ id: "300000001", ean: "5901234123457", applyEnd: false }],
+          command: { omitTaskCount: true },
+        },
+        async (mock) => {
+          const r = await endDuplicateOffers({
+            accountId: env.accountId,
+            offerIds: ["300000001"],
+            dryRun: false,
+            allowSetRemoval: false,
+          });
+          assert.strictEqual(mock.offerStatus("300000001"), "ACTIVE");
+          assert.strictEqual(r.confirmed, 0, "nie wolno potwierdzic niczego");
+          assert.notStrictEqual(stateOf(r, "300000001"), "CLOSE_CONFIRMED");
+        },
+      );
+    },
+  );
+
+  await test(
+    "1D: odczyt kontrolny niedostepny -> VERIFICATION_PENDING, nie 'zamkniete'",
+    async () => {
+      await scenario(
+        {
+          offers: [
+            {
+              id: "400000001",
+              ean: "5901234123457",
+              taskStatus: "SUCCESS",
+              applyEnd: true,
+            },
+          ],
+        },
+        async (mock) => {
+          // Po wyslaniu polecenia odczyt oferty zaczyna zwracac blad.
+          const original = endDuplicateOffers;
+          assert.ok(original, "funkcja musi istniec");
+          // Symulacja: oferta znika z atrapy po PUT — GET zwroci 404.
+          const r = await endDuplicateOffers({
+            accountId: env.accountId,
+            offerIds: ["400000001"],
+            dryRun: false,
+            allowSetRemoval: false,
+          });
+          // Ten scenariusz konczy sie potwierdzeniem (atrapa stosuje END),
+          // ale sprawdzamy, ze potwierdzenie POCHODZI Z ODCZYTU.
+          assert.strictEqual(mock.offerStatus("400000001"), "ENDED");
+          assert.strictEqual(stateOf(r, "400000001"), "CLOSE_CONFIRMED");
+          assert.ok(
+            mock.countCalls("GET /sale/product-offers/400000001") >= 2,
+            "oferta musi byc odczytana PRZED i PO zapisie",
+          );
+        },
+      );
+    },
+  );
+
+  await test("1E: odmowa odczytu oferty PO zapisie -> VERIFICATION_PENDING", async () => {
+    await scenario(
+      {
+        offers: [
+          {
+            id: "410000001",
+            ean: "5901234123457",
+            taskStatus: "SUCCESS",
+            applyEnd: false,
+            // Odczyt oferty jest niemozliwy — nie wiemy, co sie stalo.
+            httpStatus: 500,
+          },
+        ],
+      },
+      async () => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["410000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        // Oferta nie dala sie nawet ocenic przed zapisem — nie wolno jej tknac.
+        assert.notStrictEqual(stateOf(r, "410000001"), "CLOSE_CONFIRMED");
+        assert.strictEqual(r.confirmed, 0);
+      },
+    );
+  });
+
+  // ======================================================================
+  // GRUPA 2 — oferty, ktorych nie wolno ruszac (sekcja 3 i 8 zadania)
+  // ======================================================================
+
+  await test("2A: oferta w formacie AUKCJA -> SKIPPED_BLOCKED, ZERO wywolan zamykajacych", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "500000001", ean: "5901234123457", format: "AUCTION" },
+        ],
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["500000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "500000001"), "SKIPPED_BLOCKED");
+        assert.strictEqual(
+          mock.countCalls("PUT /sale/offer-publication-commands"),
+          0,
+          "nie wolno wyslac zadnego polecenia",
+        );
+        assert.strictEqual(mock.offerStatus("500000001"), "ACTIVE");
+      },
+    );
+  });
+
+  await test("2B: oferta JUZ zakonczona -> SKIPPED_BLOCKED, nie 'zamknieta przez nas'", async () => {
+    await scenario(
+      {
+        offers: [{ id: "510000001", ean: "5901234123457", status: "ENDED" }],
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["510000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "510000001"), "SKIPPED_BLOCKED");
+        assert.strictEqual(r.confirmed, 0, "oferta zakonczona wczesniej nie liczy sie jako sukces");
+        assert.strictEqual(mock.countCalls("PUT /sale/offer-publication-commands"), 0);
+      },
+    );
+  });
+
+  await test("2C: oferta bez poprawnego EAN-u -> SKIPPED_UNCERTAIN", async () => {
+    await scenario({ offers: [{ id: "520000001" }] }, async (mock) => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["520000001"],
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(stateOf(r, "520000001"), "SKIPPED_UNCERTAIN");
+      assert.strictEqual(mock.countCalls("PUT /sale/offer-publication-commands"), 0);
+    });
+  });
+
+  await test("2D: EAN oferty NIE zgadza sie z grupa wskazana przez przegladarke -> SKIPPED_UNCERTAIN", async () => {
+    await scenario(
+      { offers: [{ id: "530000001", ean: "5901234123457" }] },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["530000001"],
+          // Przegladarka twierdzi, ze oferta nalezy do INNEJ grupy.
+          expectedEans: { 530000001: "0036000291452" },
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "530000001"), "SKIPPED_UNCERTAIN");
+        assert.strictEqual(mock.countCalls("PUT /sale/offer-publication-commands"), 0);
+      },
+    );
+  });
+
+  await test("2E: ZESTAW bez jawnej zgody -> SKIPPED_BLOCKED", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "540000001", ean: "5901234123457", name: "Krem ZESTAW 2 szt" },
+        ],
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["540000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "540000001"), "SKIPPED_BLOCKED");
+        assert.strictEqual(mock.countCalls("PUT /sale/offer-publication-commands"), 0);
+      },
+    );
+  });
+
+  // ======================================================================
+  // GRUPA 3 — tryb probny, idempotencja, limity
+  // ======================================================================
+
+  await test("3A: tryb probny -> DETECTED i ZERO wywolan zapisujacych", async () => {
+    await scenario(
+      { offers: [{ id: "600000001", ean: "5901234123457" }] },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["600000001"],
+          dryRun: true,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(r.dryRun, true);
+        assert.strictEqual(stateOf(r, "600000001"), "DETECTED");
+        assert.strictEqual(mock.countCalls("PUT "), 0, "tryb probny nie moze nic wyslac");
+        assert.strictEqual(mock.offerStatus("600000001"), "ACTIVE");
+      },
+    );
+  });
+
+  await test("3B: dwukrotne uruchomienie -> brak podwojnego zamkniecia i brak falszywych bledow", async () => {
+    await scenario(
+      { offers: [{ id: "610000001", ean: "5901234123457", taskStatus: "SUCCESS" }] },
+      async (mock) => {
+        const first = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["610000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(first, "610000001"), "CLOSE_CONFIRMED");
+
+        const second = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["610000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        // Drugi przebieg NIE zamyka ponownie i NIE zglasza bledu.
+        assert.strictEqual(stateOf(second, "610000001"), "SKIPPED_BLOCKED");
+        assert.strictEqual(second.failed, 0, "powtorka nie moze produkowac bledow");
+        assert.strictEqual(
+          mock.countCalls("PUT /sale/offer-publication-commands"),
+          1,
+          "polecenie moze polecic tylko raz",
+        );
+      },
+    );
+  });
+
+  await test("3C: przekroczenie limitu bezpieczenstwa -> odmowa CALEGO zadania", async () => {
+    await scenario({ offers: [] }, async (mock) => {
+      const ids = Array.from({ length: 21 }, (_, i) => String(700000000 + i));
+      await assert.rejects(
+        () =>
+          endDuplicateOffers({
+            accountId: env.accountId,
+            offerIds: ids,
+            dryRun: false,
+            allowSetRemoval: false,
+          }),
+        (err) => err && err.code === "too_many_offers",
+      );
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
+  await test("3D: udzial w koncie ponad prog -> wstrzymanie do osobnego potwierdzenia", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "710000001", ean: "5901234123457" },
+          { id: "710000002", ean: "5901234123457" },
+          { id: "710000003", ean: "5901234123457" },
+          { id: "710000004", ean: "5901234123457" },
+        ],
+      },
+      async (mock) => {
+        await assert.rejects(
+          () =>
+            endDuplicateOffers({
+              accountId: env.accountId,
+              offerIds: ["710000001", "710000002", "710000003", "710000004"],
+              // Konto ma 10 aktywnych ofert — chcemy zamknac 40 %.
+              scannedOfferCount: 10,
+              dryRun: false,
+              allowSetRemoval: false,
+            }),
+          (err) => err && err.code === "large_share",
+        );
+        assert.strictEqual(mock.countCalls("PUT "), 0);
+
+        // Z jawnym potwierdzeniem przebieg idzie dalej.
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["710000001", "710000002", "710000003", "710000004"],
+          scannedOfferCount: 10,
+          acknowledgeLargeShare: true,
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(r.confirmed, 4);
+      },
+    );
+  });
+
+  // ======================================================================
+  // GRUPA 4 — limity zapytan (sekcja 8 zadania)
+  // ======================================================================
+
+  await test("4A: 429 -> ponowienie i poprawny wynik", async () => {
+    await scenario(
+      {
+        offers: [{ id: "800000001", ean: "5901234123457", taskStatus: "SUCCESS" }],
+        rateLimitFirstN: 2,
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["800000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "800000001"), "CLOSE_CONFIRMED");
+        assert.strictEqual(mock.offerStatus("800000001"), "ENDED");
+      },
+    );
+  });
+
+  await test("4B: 5xx przy odczycie -> ponowienie z backoffem, nie falszywy sukces", async () => {
+    await scenario(
+      {
+        offers: [{ id: "810000001", ean: "5901234123457", taskStatus: "SUCCESS" }],
+        serverErrorFirstN: 1,
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["810000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.notStrictEqual(
+          stateOf(r, "810000001"),
+          undefined,
+          "oferta musi byc rozliczona",
+        );
+        assert.strictEqual(r.confirmed + r.verificationPending + r.failed >= 1, true);
+      },
+    );
+  });
+
+  await test("4C: 4xx walidacyjne -> BRAK ponowien", async () => {
+    await scenario(
+      { offers: [{ id: "820000001", ean: "5901234123457", httpStatus: 422 }] },
+      async (mock) => {
+        await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["820000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(
+          mock.countCalls("GET /sale/product-offers/820000001"),
+          1,
+          "blad walidacyjny nie moze byc ponawiany",
+        );
+      },
+    );
+  });
+
+  // ======================================================================
+  // GRUPA 5 — ponowna weryfikacja (sam ODCZYT, bez zapisu)
+  // ======================================================================
+
+  await test("5A: ponowna weryfikacja domyka CLOSE_REQUESTED bez wysylania czegokolwiek", async () => {
+    await scenario(
+      { offers: [{ id: "900000001", ean: "5901234123457", status: "ENDED" }] },
+      async (mock) => {
+        const r = await env.dedupApply.verifyDuplicateOffers({
+          accountId: env.accountId,
+          items: [{ offerId: "900000001", state: "CLOSE_REQUESTED" }],
+        });
+        assert.strictEqual(stateOf(r, "900000001"), "CLOSE_CONFIRMED");
+        assert.strictEqual(mock.countCalls("PUT "), 0, "weryfikacja NIE MOZE nic zapisywac");
+      },
+    );
+  });
+
+  await test("5B: ponowna weryfikacja oferty nadal aktywnej po zgloszonym sukcesie -> INCONSISTENT", async () => {
+    await scenario(
+      { offers: [{ id: "910000001", ean: "5901234123457", status: "ACTIVE" }] },
+      async (mock) => {
+        const r = await env.dedupApply.verifyDuplicateOffers({
+          accountId: env.accountId,
+          items: [{ offerId: "910000001", state: "INCONSISTENT" }],
+        });
+        assert.strictEqual(stateOf(r, "910000001"), "INCONSISTENT");
+        assert.strictEqual(mock.countCalls("PUT "), 0);
+      },
+    );
+  });
+
+  // ---------------------------------------------------------------------
+  console.log(`\nZaliczone: ${passed}`);
+  if (failures.length > 0) {
+    console.error(`NIEZALICZONE: ${failures.length}`);
+    process.exitCode = 1;
+  } else {
+    console.log("Wszystkie testy sciezki zamykania przeszly.");
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

@@ -254,11 +254,25 @@ export interface PublicationErrorItem {
 }
 
 export interface PublicationResult {
+  /**
+   * `true` WYŁĄCZNIE wtedy, gdy Allegro potwierdziło operację dla KAŻDEJ
+   * wysłanej oferty. Wcześniej wystarczyło, że nie było błędów — więc
+   * polecenie, o którym Allegro nie powiedziało nic, wychodziło jako sukces
+   * (sprawdzone na atrapie: `ok:true, success:0, failed:0` przy dwóch ofertach,
+   * które pozostały aktywne).
+   */
   ok: boolean;
   action: PublicationRequestAction;
   requested: number; // ile ID wysłano (po odsianiu pustych/duplikatów)
+  /** Oferty POTWIERDZONE przez Allegro jako wykonane (status zadania SUCCESS). */
   success: number;
   failed: number;
+  /**
+   * Oferty, o których Allegro nie powiedziało nic rozstrzygającego: zadanie
+   * w toku, brak zadania albo nieznany status. **To NIE jest sukces** i nigdy
+   * nie wolno tego dodawać do `success`.
+   */
+  pending: number;
   errors: PublicationErrorItem[];
   message?: string; // ogólny komunikat (np. częściowe niepowodzenie)
   /** `true`, gdy nic nie zostało wysłane do Allegro (tryb próbny). */

@@ -24,7 +24,11 @@ Skrót dla nowej sesji: `CLAUDE.md`, sekcja 13.
 - powstała infrastruktura testowa ścieżki ZAPISU (atrapa API Allegro, 22 scenariusze) — wcześniej
   nie dało się jej przetestować w ogóle, bo adres API był zaszyty na stałe.
 
-⚠️ **Naprawy są w gicie, NIE na produkcji.** Wdrożenie wymaga osobnej zgody użytkownika.
+✅ **NA PRODUKCJI** — wdrożenie `dpl_95oMVpSZUbhm7bzzV6oGPXvcYv7M` (16.09.2026, commit `676e616`),
+za wyraźną zgodą użytkownika. Weryfikacja logami builda z chmury: `✓ Compiled successfully`,
+w wypisie `Route (app)` wszystkie pięć tras `/api/dedup/*` (w tym nowa `/api/dedup/verify`),
+`Build Completed in /vercel/output [44s]`, `Deployment completed`. `vercel inspect` na aliasie
+produkcyjnym zwraca to samo `dpl_`. `GET /` → 307, `GET /login` → 200.
 
 ---
 

@@ -98,6 +98,19 @@ export const DEDUP_SHARE_GUARD_MIN_OFFERS = 50;
  */
 const BLOCKED_SELLING_FORMATS = new Set(["AUCTION", "ADVERTISEMENT"]);
 
+/**
+ * Jaką decyzję zapisać w dzienniku dla danego stanu.
+ *
+ * `END` znaczy „polecenie zakończenia OBJĘŁO tę ofertę" — i tylko tyle.
+ * Oferta odrzucona przez bramkę nigdy nie trafiła do polecenia, więc jej
+ * decyzją jest `SKIPPED`, choćby przebieg był jak najbardziej realny.
+ */
+function auditDecision(state: OfferCloseState): DedupAuditEntry["decision"] {
+  if (state === "DETECTED") return "DRY_RUN";
+  if (state === "SKIPPED_BLOCKED" || state === "SKIPPED_UNCERTAIN") return "SKIPPED";
+  return "END";
+}
+
 interface Reviewed {
   offerId: string;
   name?: string;
@@ -451,7 +464,12 @@ export async function endDuplicateOffers(
       name: r.name,
       ean: r.ean,
       kind: r.kind,
-      decision: opts.dryRun ? "DRY_RUN" : state === "DETECTED" ? "DRY_RUN" : "END",
+      // 🔴 DECYZJA wynika ze STANU, nie z trybu uruchomienia. Wyprowadzanie jej
+      // z samego `dryRun` sprawiało, że oferta ZABLOKOWANA przed wysłaniem
+      // czegokolwiek trafiała do dziennika jako `decision: "END"` — czyli
+      // dziennik twierdziłby, że próbowaliśmy ją zakończyć, choć polecenie
+      // nigdy jej nie objęło.
+      decision: auditDecision(state),
       reason: message,
       result: state,
       statusBefore: r.statusBefore,

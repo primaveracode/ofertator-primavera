@@ -831,6 +831,9 @@ export interface DedupReport {
 
 // ---- Duplikaty: pobieranie danych i wygaszanie -------------------------------
 
+export type { OfferCloseState } from "@/lib/publication-outcome";
+import type { OfferCloseState } from "@/lib/publication-outcome";
+
 export interface DedupOffersRequest {
   accountId?: string;
   offerIds: string[];
@@ -855,6 +858,17 @@ export interface DedupEndRequest {
   offerIds: string[];
   dryRun?: boolean;
   /**
+   * `offerId` → kanoniczny klucz GTIN grupy, do której raport przypisał ofertę.
+   * Serwer odczytuje EAN Z ALLEGRO i porównuje: gdy się nie zgadza, oferty NIE
+   * kończy. To nie jest zaufanie do przeglądarki — to sprawdzenie, czy raport,
+   * na podstawie którego użytkownik kliknął, jest jeszcze aktualny.
+   */
+  expectedEans?: Record<string, string>;
+  /** Ile ofert objął skan — podstawa progu udziału w koncie. */
+  scannedOfferCount?: number;
+  /** Świadoma zgoda na przekroczenie progu udziału w koncie. */
+  acknowledgeLargeShare?: boolean;
+  /**
    * Świadoma zgoda na wygaszenie oferty rozpoznanej jako ZESTAW. Bez tej flagi
    * serwer takie oferty POMIJA — nawet jeśli użytkownik je zaznaczył.
    */
@@ -864,27 +878,55 @@ export interface DedupEndRequest {
 export interface DedupEndItemResult {
   offerId: string;
   name?: string;
-  status: "ok" | "dry-run" | "skipped" | "error" | "pending";
+  /**
+   * Jawny stan oferty w tej operacji — patrz `lib/publication-outcome.ts`.
+   *
+   * 🔴 Zastępuje binarne „ok / nie ok", które nie miało jak wyrazić
+   * najważniejszego przypadku: „Allegro zgłosiło sukces, a oferta nadal jest
+   * aktywna" (`INCONSISTENT`). Wcześniej zlewał się on z „polecenie się jeszcze
+   * przetwarza" w jedno `pending`.
+   *
+   * **Jedynym stanem, który wolno pokazać jako „zamknięte", jest
+   * `CLOSE_CONFIRMED`** — i wymaga on ponownego odczytu oferty z API.
+   */
+  status: OfferCloseState;
   message?: string;
   kind?: DuplicateOfferKind;
   /** Sygnały zestawu wykryte PONOWNIE na serwerze (nie zaufanie do UI). */
   setSignals?: SetSignal[];
+  /** `publication.status` odczytany PRZED operacją — punkt odniesienia. */
+  statusBefore?: string;
 }
 
+/**
+ * Liczniki operacji. Rozdzielone celowo: **żaden z nich nie sumuje się
+ * z `confirmed`**. Wcześniej „w toku" i „zakończone" dzieliły jeden licznik,
+ * co dawało w UI wrażenie, że oferty zostały zamknięte.
+ */
 export interface DedupEndResponse {
   results: DedupEndItemResult[];
   dryRun: boolean;
   requested: number;
-  ended: number;
-  /**
-   * Oferty, dla których polecenie END poszło, ale Allegro NIE potwierdziło
-   * zakończenia. To NIE sukces — wliczanie ich do `ended` sprawiało, że UI
-   * meldował wygaszenie ofert, które nadal były wystawione.
-   */
-  pending: number;
-  skipped: number;
+  /** Tryb próbny: ile ofert POLECIAŁOBY. */
+  detected: number;
+  /** 🔴 JEDYNY licznik, który wolno nazwać „zamknięte" — potwierdzony odczytem. */
+  confirmed: number;
+  /** Polecenie wysłane, Allegro jeszcze go nie zastosowało. */
+  closeRequested: number;
+  /** Nie udało się odczytać stanu oferty — do ponownego sprawdzenia. */
+  verificationPending: number;
+  /** Allegro zgłosiło sukces, a oferta nadal jest aktywna. */
+  inconsistent: number;
   failed: number;
+  skippedBlocked: number;
+  skippedUncertain: number;
   message?: string;
+}
+
+/** Żądanie PONOWNEGO SPRAWDZENIA stanu ofert — wyłącznie odczyt. */
+export interface DedupVerifyRequest {
+  accountId?: string;
+  items: Array<{ offerId: string; state: OfferCloseState; name?: string }>;
 }
 
 /** Wpis dziennika audytu — jedna decyzja o jednej ofercie. */
@@ -895,10 +937,17 @@ export interface DedupAuditEntry {
   name?: string;
   ean?: string;
   kind: DuplicateOfferKind;
-  decision: "END" | "SKIPPED" | "DRY_RUN";
+  decision: "END" | "SKIPPED" | "DRY_RUN" | "VERIFY";
   reason: string;
-  result: "ok" | "error" | "pending" | "none";
+  /**
+   * Wynik próby — ten sam jawny model co w raporcie. Dziennik musi umieć
+   * powiedzieć „zgłoszono sukces, a oferta żyła" (`INCONSISTENT`); stary
+   * czterowartościowy zbiór tego nie potrafił.
+   */
+  result: OfferCloseState;
   message?: string;
+  /** `publication.status` odczytany PRZED operacją. */
+  statusBefore?: string;
   /** Czy zapisano pełny zrzut oferty (osobny klucz magazynu). */
   hasSnapshot: boolean;
 }

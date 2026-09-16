@@ -20,6 +20,8 @@ import {
   X,
   XCircle,
   Lightbulb,
+  ShieldAlert,
+  HelpCircle,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
@@ -75,6 +77,8 @@ import {
 import type {
   DedupAuditEntry,
   DedupEndResponse,
+  DedupEndItemResult,
+  OfferCloseState,
   DedupOfferInput,
   DedupOffersResponse,
   DuplicateGroup,
@@ -90,6 +94,67 @@ const FETCH_BATCH = 200;
 /** Limit bezpieczeństwa wygaszeń na jedno uruchomienie (serwer wymusza to samo). */
 const MAX_PER_RUN = 20;
 const PICKER_PAGE = 100;
+
+/**
+ * Jak POKAZUJEMY każdy stan operacji.
+ *
+ * 🔴 Tylko `CLOSE_CONFIRMED` wolno przedstawić jako zamknięcie. Pozostałe stany
+ * mają własne etykiety i własne kolory — wcześniej „polecenie w toku" i
+ * „zakończono" dzieliły jeden licznik, więc UI meldował wygaszenie ofert,
+ * które nadal były wystawione.
+ */
+const STATE_VIEW: Record<
+  OfferCloseState,
+  { label: string; tone: "success" | "warning" | "danger" | "muted"; Icon: typeof CheckCircle2 }
+> = {
+  DETECTED: { label: "do zakończenia", tone: "muted", Icon: Info },
+  CLOSE_CONFIRMED: { label: "zakończone — potwierdzone", tone: "success", Icon: CheckCircle2 },
+  CLOSE_REQUESTED: { label: "wysłane, bez potwierdzenia", tone: "warning", Icon: AlertTriangle },
+  VERIFICATION_PENDING: { label: "do ponownego sprawdzenia", tone: "warning", Icon: HelpCircle },
+  INCONSISTENT: { label: "ROZBIEŻNOŚĆ", tone: "danger", Icon: ShieldAlert },
+  CLOSE_FAILED: { label: "błąd", tone: "danger", Icon: XCircle },
+  SKIPPED_BLOCKED: { label: "pominięte — zablokowane", tone: "warning", Icon: ShieldCheck },
+  SKIPPED_UNCERTAIN: { label: "pominięte — niepewne", tone: "warning", Icon: HelpCircle },
+};
+
+const TONE_CLASS: Record<"success" | "warning" | "danger" | "muted", string> = {
+  success: "text-success",
+  warning: "text-warning",
+  danger: "text-destructive",
+  muted: "text-muted-foreground",
+};
+
+/** Stany, które da się domknąć SAMYM ODCZYTEM (bez ponownego zapisu). */
+const RECHECKABLE: OfferCloseState[] = [
+  "CLOSE_REQUESTED",
+  "VERIFICATION_PENDING",
+  "INCONSISTENT",
+];
+
+/**
+ * Przelicza liczniki odpowiedzi po ponownym sprawdzeniu stanu ofert.
+ *
+ * Liczniki MUSZĄ być przeliczone, a nie skorygowane „o jeden": raport na ekranie
+ * jest jedynym miejscem, z którego użytkownik czyta, ile ofert faktycznie
+ * zamknięto, a rozjechany licznik to znowu ta sama klasa błędu.
+ */
+function recountStates(
+  results: DedupEndItemResult[],
+): Omit<DedupEndResponse, "results" | "dryRun" | "message"> {
+  const count = (state: OfferCloseState) =>
+    results.filter((r) => r.status === state).length;
+  return {
+    requested: results.length,
+    detected: count("DETECTED"),
+    confirmed: count("CLOSE_CONFIRMED"),
+    closeRequested: count("CLOSE_REQUESTED"),
+    verificationPending: count("VERIFICATION_PENDING"),
+    inconsistent: count("INCONSISTENT"),
+    failed: count("CLOSE_FAILED"),
+    skippedBlocked: count("SKIPPED_BLOCKED"),
+    skippedUncertain: count("SKIPPED_UNCERTAIN"),
+  };
+}
 
 /** Polska odmiana „grupa": 1 grupa / 2 grupy / 5 grup. */
 function plGroups(n: number): string {
@@ -152,6 +217,12 @@ export function OfferDuplicates() {
   const [applying, setApplying] = React.useState(false);
   const [applyResult, setApplyResult] = React.useState<DedupEndResponse | null>(null);
   const [restoring, setRestoring] = React.useState(false);
+  const [rechecking, setRechecking] = React.useState(false);
+  /**
+   * Ostrzeżenie o zbyt dużym udziale zaznaczenia w koncie. Trzymane osobno od
+   * błędów, bo NIE jest odmową — to prośba o świadome potwierdzenie.
+   */
+  const [largeShareWarning, setLargeShareWarning] = React.useState<string | null>(null);
 
   // Lista wyjątków i dziennik
   const [allowlistOpen, setAllowlistOpen] = React.useState(false);
@@ -221,6 +292,12 @@ export function OfferDuplicates() {
 
   const selectedSets = selectedOffers.filter((o) => o.kind === "ZESTAW");
   const overLimit = selectedOffers.length > MAX_PER_RUN;
+
+  /** Ile ofert z ostatniej operacji czeka na rozstrzygnięcie stanu. */
+  const recheckable = React.useMemo(
+    () => (applyResult?.results ?? []).filter((r) => RECHECKABLE.includes(r.status)).length,
+    [applyResult],
+  );
 
   // --- Pobieranie ID ---------------------------------------------------------
 
@@ -392,11 +469,21 @@ export function OfferDuplicates() {
 
   // --- Wygaszanie -----------------------------------------------------------
 
-  const callEnd = async (dryRun: boolean) => {
+  const callEnd = async (dryRun: boolean, acknowledgeLargeShare = false) => {
     if (!activeId || selectedOffers.length === 0) return;
     setApplying(true);
     setApplyResult(null);
+    setLargeShareWarning(null);
     try {
+      // Do serwera idzie też PRZESŁANKA: do której grupy raport przypisał każdą
+      // ofertę. Serwer odczyta EAN z Allegro i porówna — niezgodność znaczy, że
+      // raport na ekranie jest nieaktualny, a wtedy oferty NIE kończymy.
+      const expectedEans: Record<string, string> = {};
+      for (const g of report.groups) {
+        for (const o of g.offers) {
+          if (selected.has(o.offerId)) expectedEans[o.offerId] = g.key;
+        }
+      }
       const res = await fetch("/api/dedup/end", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -406,13 +493,21 @@ export function OfferDuplicates() {
           dryRun,
           // Tryb próbny NIE podnosi tej flagi na siłę. Ma pokazać dokładnie to,
           // co się stanie przy zatwierdzeniu — a domyślnie zestawy są pomijane.
-          // Podanie tu `true` zawyżałoby wynik: dry-run obiecywałby zakończenie
-          // ofert, których realny przebieg by nie ruszył.
           allowSetRemoval,
+          expectedEans,
+          scannedOfferCount: offers.length,
+          acknowledgeLargeShare,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
+        // Próg udziału w koncie nie jest odmową na stałe, tylko wymogiem
+        // świadomego potwierdzenia — odmowa bez drogi dalej zablokowałaby
+        // uprawnioną pracę na małym koncie.
+        if (data?.code === "large_share") {
+          setLargeShareWarning(String(data.error));
+          return;
+        }
         toast.error(data?.error || "Nie udało się wykonać operacji.");
         return;
       }
@@ -420,33 +515,40 @@ export function OfferDuplicates() {
       setApplyResult(r);
       if (dryRun) {
         toast.info(r.message || "Tryb próbny zakończony — nic nie wysłano.");
+        return;
+      }
+
+      // 🔴 Z raportu znika WYŁĄCZNIE oferta, której brak aktywności potwierdził
+      // ODCZYT z Allegro (`CLOSE_CONFIRMED`). Każdy inny stan zostaje na liście:
+      // zniknięcie oferty z ekranu jest dla użytkownika komunikatem „załatwione",
+      // a właśnie to dawało wrażenie, że duplikaty się nie usuwają.
+      if (r.confirmed > 0) {
+        const confirmedIds = new Set(
+          r.results.filter((x) => x.status === "CLOSE_CONFIRMED").map((x) => x.offerId),
+        );
+        setOffers((prev) => prev.filter((o) => !confirmedIds.has(o.id)));
+        setSelected((prev) => {
+          const next = new Set(prev);
+          for (const id of confirmedIds) next.delete(id);
+          return next;
+        });
+      }
+
+      const unresolved = r.closeRequested + r.verificationPending + r.inconsistent;
+      if (r.inconsistent > 0) {
+        toast.error(
+          `ROZBIEŻNOŚĆ: dla ${r.inconsistent} ${plOffers(r.inconsistent)} Allegro zgłosiło ` +
+            "zakończenie, a odczyt kontrolny pokazuje je jako AKTYWNE. Szczegóły w raporcie.",
+        );
+      } else if (r.confirmed > 0 && unresolved === 0 && r.failed === 0) {
+        toast.success(`Zakończono i potwierdzono ${r.confirmed} ${plOffers(r.confirmed)}.`);
+      } else if (r.confirmed > 0) {
+        toast.warning(
+          `Potwierdzono ${r.confirmed} ${plOffers(r.confirmed)}, ale ${unresolved + r.failed} ` +
+            "wymaga sprawdzenia — szczegóły w raporcie poniżej.",
+        );
       } else {
-        // Z raportu usuwamy WYŁĄCZNIE oferty, których zakończenie Allegro
-        // POTWIERDZIŁO (status „ok"). Oferty „niepotwierdzone" zostają na
-        // liście — wcześniej znikały z ekranu, choć nadal były wystawione,
-        // i to właśnie dawało wrażenie, że duplikaty się nie usuwają.
-        if (r.ended > 0) {
-          const endedIds = new Set(
-            r.results.filter((x) => x.status === "ok").map((x) => x.offerId),
-          );
-          setOffers((prev) => prev.filter((o) => !endedIds.has(o.id)));
-          setSelected(new Set());
-        }
-        if (r.ended > 0 && r.pending === 0 && r.failed === 0) {
-          toast.success(`Zakończono ${r.ended} ${plOffers(r.ended)}.`);
-        } else if (r.ended > 0) {
-          toast.warning(
-            `Zakończono ${r.ended} ${plOffers(r.ended)}, ale ${r.pending + r.failed} ` +
-              "wymaga sprawdzenia — szczegóły w raporcie poniżej.",
-          );
-        } else if (r.pending > 0) {
-          toast.warning(
-            `Allegro nie potwierdziło zakończenia ani jednej oferty (${r.pending} niepotwierdzonych). ` +
-              "Nic nie usuwam z listy — sprawdź szczegóły poniżej.",
-          );
-        } else {
-          toast.warning(r.message || "Nic nie zostało wygaszone.");
-        }
+        toast.warning(r.message || "Nic nie zostało potwierdzone jako zakończone.");
       }
     } catch {
       toast.error("Błąd połączenia. Spróbuj ponownie.");
@@ -456,10 +558,62 @@ export function OfferDuplicates() {
     }
   };
 
+  /**
+   * Ponowne sprawdzenie stanu ofert niepotwierdzonych — SAM ODCZYT.
+   *
+   * 🔴 Nie wysyła polecenia END. Domknięcie statusu nie może wymagać drugiego
+   * ZAPISU: powtórka to powtórzone ryzyko, a użytkownik potrzebuje odpowiedzi
+   * na pytanie „co się właściwie stało", nie kolejnej próby.
+   */
+  const recheckUnresolved = async () => {
+    const items = (applyResult?.results ?? [])
+      .filter((r) => RECHECKABLE.includes(r.status))
+      .map((r) => ({ offerId: r.offerId, state: r.status, name: r.name }));
+    if (items.length === 0 || !activeId) return;
+    setRechecking(true);
+    try {
+      const res = await fetch("/api/dedup/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: activeId, items }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data?.error || "Nie udało się sprawdzić stanu ofert.");
+        return;
+      }
+      const fresh = data as DedupEndResponse;
+      const byId = new Map(fresh.results.map((r) => [r.offerId, r]));
+      setApplyResult((prev) => {
+        if (!prev) return prev;
+        const merged: DedupEndItemResult[] = prev.results.map((r) => {
+          const updated = byId.get(r.offerId);
+          return updated ? { ...r, status: updated.status, message: updated.message } : r;
+        });
+        return { ...prev, ...recountStates(merged), results: merged };
+      });
+      const confirmedIds = new Set(
+        fresh.results.filter((r) => r.status === "CLOSE_CONFIRMED").map((r) => r.offerId),
+      );
+      if (confirmedIds.size > 0) {
+        setOffers((prev) => prev.filter((o) => !confirmedIds.has(o.id)));
+        toast.success(
+          `Potwierdzono zakończenie ${confirmedIds.size} ${plOffers(confirmedIds.size)}.`,
+        );
+      } else {
+        toast.warning(fresh.message || "Nadal bez rozstrzygnięcia.");
+      }
+    } catch {
+      toast.error("Błąd połączenia. Spróbuj ponownie.");
+    } finally {
+      setRechecking(false);
+    }
+  };
+
   /** Przywrócenie wygaszonych ofert — istniejąca trasa publikacji (ACTIVATE). */
   const restoreEnded = async () => {
     const ids = (applyResult?.results ?? [])
-      .filter((r) => r.status === "ok")
+      .filter((r) => r.status === "CLOSE_CONFIRMED")
       .map((r) => r.offerId);
     if (ids.length === 0 || !activeId) return;
     setRestoring(true);
@@ -481,8 +635,19 @@ export function OfferDuplicates() {
         return;
       }
       const r = data as PublicationResult;
-      if (r.ok) toast.success(`Przywrócono ${r.success} ${plOffers(r.success)}.`);
-      else toast.warning(r.message || "Przywracanie zakończone z problemami.");
+      // 🔴 `r.ok` znaczy teraz „Allegro POTWIERDZIŁO każdą ofertę", a nie „nie
+      // było błędu". Wcześniej ta gałąź meldowała sukces także wtedy, gdy Allegro
+      // nie powiedziało o ofertach nic (sprawdzone na atrapie: `ok:true,
+      // success:0` przy ofertach, które pozostały aktywne).
+      if (r.ok) {
+        toast.success(`Przywrócono ${r.success} ${plOffers(r.success)} — potwierdzone.`);
+      } else {
+        toast.warning(
+          `Przywrócono i potwierdzono ${r.success} z ${r.requested}. ` +
+            (r.pending > 0 ? `Bez potwierdzenia: ${r.pending}. ` : "") +
+            "Sprawdź oferty w Allegro.",
+        );
+      }
     } catch {
       toast.error("Błąd połączenia. Spróbuj ponownie.");
     } finally {
@@ -1043,6 +1208,9 @@ export function OfferDuplicates() {
                 variant="destructive"
                 onClick={() => {
                   setAllowSetRemoval(false);
+                  // Zgoda na duży udział NIE przechodzi na kolejny przebieg —
+                  // wygasa razem z zamknięciem dialogu.
+                  setLargeShareWarning(null);
                   setConfirmOpen(true);
                 }}
                 disabled={applying || overLimit}
@@ -1065,36 +1233,73 @@ export function OfferDuplicates() {
             <CardDescription>{applyResult.message}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            {applyResult.results.map((r) => (
-              <div
-                key={r.offerId}
-                className="flex items-start gap-2 rounded-lg border p-2.5"
-              >
-                {r.status === "ok" && (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                )}
-                {r.status === "dry-run" && (
-                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                )}
-                {r.status === "skipped" && (
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                )}
-                {r.status === "error" && (
-                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-                )}
-                {/* „Niepotwierdzone" to nie awaria — polecenie poszło, tylko
-                    Allegro jeszcze nie potwierdziło. Inna ikona i kolor niż błąd. */}
-                {r.status === "pending" && (
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="font-mono text-xs">{r.offerId}</p>
-                  {r.name && <p className="truncate text-sm">{r.name}</p>}
-                  <p className="text-xs text-muted-foreground">{r.message}</p>
+            {applyResult.results.map((r) => {
+              const view = STATE_VIEW[r.status];
+              const Icon = view.Icon;
+              return (
+                <div
+                  key={r.offerId}
+                  className="flex items-start gap-2 rounded-lg border p-2.5"
+                >
+                  <Icon
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${TONE_CLASS[view.tone]}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-mono text-xs">{r.offerId}</p>
+                      <Badge
+                        variant={
+                          view.tone === "success"
+                            ? "success"
+                            : view.tone === "danger"
+                              ? "destructive"
+                              : view.tone === "warning"
+                                ? "warning"
+                                : "secondary"
+                        }
+                      >
+                        {view.label}
+                      </Badge>
+                      {r.statusBefore && (
+                        <span className="text-[11px] text-muted-foreground">
+                          przed operacją: {r.statusBefore}
+                        </span>
+                      )}
+                    </div>
+                    {r.name && <p className="truncate text-sm">{r.name}</p>}
+                    <p className="text-xs text-muted-foreground">{r.message}</p>
+                  </div>
                 </div>
+              );
+            })}
+
+            {/* Oferty bez rozstrzygnięcia domykamy SAMYM ODCZYTEM — bez
+                ponownego wysyłania polecenia END. */}
+            {!applyResult.dryRun && recheckable > 0 && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning/10 p-3">
+                <p className="flex-1 text-xs">
+                  <strong>{recheckable}</strong>{" "}
+                  {plOffers(recheckable)} bez potwierdzenia zakończenia. Polecenia
+                  Allegro bywają asynchroniczne — sprawdź stan ponownie, zanim
+                  cokolwiek powtórzysz.
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void recheckUnresolved()}
+                  disabled={rechecking}
+                >
+                  {rechecking ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Search className="mr-1.5 h-4 w-4" />
+                  )}
+                  Sprawdź stan ponownie ({recheckable})
+                </Button>
               </div>
-            ))}
-            {!applyResult.dryRun && applyResult.ended > 0 && (
+            )}
+
+            {!applyResult.dryRun && applyResult.confirmed > 0 && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-hairline/70 p-3">
                 <p className="flex-1 text-xs text-muted-foreground">
                   Zakończenie jest <strong>odwracalne</strong>. Jeśli coś poszło
@@ -1111,7 +1316,7 @@ export function OfferDuplicates() {
                   ) : (
                     <RotateCcw className="mr-1.5 h-4 w-4" />
                   )}
-                  Przywróć zakończone ({applyResult.ended})
+                  Przywróć zakończone ({applyResult.confirmed})
                 </Button>
               </div>
             )}
@@ -1169,6 +1374,24 @@ export function OfferDuplicates() {
                 </span>
               </span>
             </label>
+          )}
+
+          {/* Próg udziału w koncie — bariera przed AWARIĄ ALGORYTMU wykrywania,
+              nie przed człowiekiem. Dlatego nie blokuje, tylko wymusza drugie,
+              świadome kliknięcie. */}
+          {largeShareWarning && (
+            <div className="space-y-2 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">
+              <p className="font-medium">Przebieg wstrzymany</p>
+              <p className="text-xs">{largeShareWarning}</p>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => void callEnd(false, true)}
+                disabled={applying}
+              >
+                Sprawdziłem zaznaczenie — kończ mimo to
+              </Button>
+            </div>
           )}
 
           <DialogFooter>

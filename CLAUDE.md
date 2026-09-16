@@ -879,6 +879,114 @@ edytor z podglądem w układzie Allegro · 375 px bez przewijania poziomego · k
 
 
 
+
+### 13. ✅ AUDYT I NAPRAWA „Duplikatów ofert" (2026-09-16)
+
+**Zlecenie użytkownika:** pełny audyt techniczny funkcji, bo „system raportuje zamknięcie
+ofert, które w rzeczywistości pozostają aktywne". Wymóg nadrzędny: status „zamknięta" wolno
+zapisać **wyłącznie** po ponownym odczytaniu stanu oferty z API. Drugi wymóg: fałszywie
+dodatnie wykrycie duplikatu jest groźniejsze niż fałszywie ujemne.
+
+**Pełny raport: `ANALIZA-DUPLIKATY.md`** — mapa przepływu, 17 znalezisk z plikami i liniami,
+tabela wpływu zmian, wynik czterech przebiegów powtórnego audytu. Czytaj go, zanim tkniesz
+ten moduł.
+
+#### Przyczyna źródłowa — była we WSPÓŁDZIELONYM silniku, nie w dedupie
+
+Naprawa z 02.09 (`verifyEnded`) łatała objaw w jednym miejscu. Prawdziwa przyczyna siedziała
+w `lib/allegro.ts` i dotyczyła też zakładki „Wyłączanie ofert":
+
+```
+changeOffersPublication(konto, [2 oferty], "END")
+-> {"ok":true,"requested":2,"success":0,"failed":0,"errors":[]}
+-> a obie oferty pozostały ACTIVE
+```
+
+1. `runOfferCommand` czytał `/tasks` **tylko gdy `failed > 0`**, więc informacja „ta konkretna
+   oferta została zakończona" nie istniała nigdzie — był wyłącznie licznik zbiorczy.
+2. `waitForCommand` uznawał polecenie za wykonane po samym `completedAt`, nawet bez ani jednego
+   rozpisanego zadania. Cała paczka znikała z rozliczenia, a `summarizeOutcome` liczył
+   `ok = failed===0 && pending===0` → **`true`**.
+
+#### Co jest teraz
+
+- 🔴 **Nowy CZYSTY moduł `lib/publication-outcome.ts`** (bez sieci, bez AI, w `tests/tsconfig.json`):
+  odczyt statusu polecenia i zadań + **jawny model 8 stanów** + tablica decyzyjna
+  „zadanie Allegro × odczyt kontrolny → jeden stan".
+- `runOfferCommand` liczy success/failed/pending **z zadań per oferta**; brak zadania = `pending`,
+  nigdy sukces. `summarizeOutcome`: `ok` wymaga `success === requested`, doszło pole `pending`.
+- `changeOffersPublicationDetailed` — **nowy eksport** oddający wynik per oferta.
+  `changeOffersPublication` deleguje do niego, sygnatura bez zmian.
+- **Model 8 stanów** zamiast „ok / pending / skipped / error / dry-run":
+  `DETECTED`, `SKIPPED_UNCERTAIN`, `SKIPPED_BLOCKED`, `CLOSE_REQUESTED`, **`CLOSE_CONFIRMED`**,
+  `CLOSE_FAILED`, `VERIFICATION_PENDING`, **`INCONSISTENT`**.
+  `CLOSE_CONFIRMED` jest JEDYNYM stanem, który wolno pokazać jako zamknięcie.
+- **Bramki, których w ogóle nie było** (`reviewOffer`): stan publikacji PRZED operacją
+  (oferta już zakończona → `SKIPPED_BLOCKED`, co daje idempotencję), format sprzedaży
+  (aukcji nie kończymy), **przesłanka duplikatu** (oferta bez EAN-u albo z EAN-em innym niż
+  grupa z raportu → `SKIPPED_UNCERTAIN`), próg udziału w koncie (20 %, od 50 ofert).
+- **`POST /api/dedup/verify`** — ponowne sprawdzenie stanu, **wyłącznie odczyt**. Domknięcie
+  statusu nie może wymagać drugiego zapisu.
+- **Ochrona wariantów** (`findVariantDifferences`) — patrz niżej.
+- 429 z wykładniczym backoffem, 5xx ponawiane **tylko dla GET** (zapis nigdy), `cache: "no-store"`
+  na odczytach kontrolnych, budżet czasu 90 s na weryfikację, wyjątek polecenia nie wywraca raportu.
+- Dziennik audytu: `result` to ten sam model 8 stanów, doszło `statusBefore`; stare wpisy
+  `"ok"` mapują się na `CLOSE_REQUESTED` + pieczątka **„sprzed weryfikacji"** — bo tyle
+  właśnie znaczyły. `scripts/dedup-audit-recheck.mjs` (**NIEURUCHOMIONY**) ustala ich
+  rzeczywisty stan odczytem z Allegro.
+
+#### 🔴 Fałszywie dodatnie: warianty o wspólnym EAN-ie
+
+Drugie znalezisko krytyczne. Dwa WARIANTY tego samego produktu, którym sprzedawca wpisał
+wspólny EAN, wychodziły jako **czysty DUPLIKAT**. Zmierzone na uruchomionym module przy progu 0,90:
+
+| Para | Podobieństwo | Werdykt PRZED |
+|---|---|---|
+| OPI …BIG APPLE **RED** / **PINK** 15 ml | **0,9310** | `DUPLIKAT` |
+| Lancôme …**50 ml** / **100 ml** | **0,9726** | `DUPLIKAT` |
+| Maybelline …odcień **132** / **148** | **0,9655** | `DUPLIKAT` |
+
+`titleSimilarity` bierze `Math.max` z dwóch miar (może wynik tylko PODNIEŚĆ), a Levenshtein
+na sklejonych tokenach jest **zależny od długości tytułu** — ta sama jednosłowna różnica daje
+0,60 przy 4 tokenach i 0,83 przy 13. Tytuły Allegro mają 75 znaków, więc różnica wariantu w nich ginie.
+
+**Naprawa — `findVariantDifferences`:** token obecny w JEDNYM tytule i nieobecny w drugim,
+który wygląda na znacznik wariantu (liczba albo nazwa koloru), kieruje CAŁĄ grupę do
+`DO_WERYFIKACJI` **niezależnie od podobieństwa**. Detektor jest celowo wąski:
+- różnica w słowie opisowym („oryginal") NIE zapala sygnału,
+- liczba obecna po OBU stronach (SPF 50) nie jest różnicą,
+- ⚠️ angielskie kolory dopasowywane **DOKŁADNIE**, nie rdzeniem — inaczej „red" zapalałoby
+  się w „REDukcja", a „rose" w „ROSEmary" (ta sama pułapka co zakaz gwiazdki przy „set", D-19),
+- polskie kolory rdzeniem, bo odmiana zmienia końcówkę.
+
+Świadomie **NIE zmieniono** `titleSimilarity` ani progu 0,90 — zmiana miary przesunęłaby do
+weryfikacji także realne duplikaty, a prog problemu nie rozwiązuje (0,9655 i 0,9726).
+
+#### Infrastruktura testowa — powstała, bo jej nie było
+
+🔴 `apiBase` był **zaszyty na stałe**, więc ścieżki ZAPISUJĄCE nie dały się przetestować
+w ogóle. To ta luka pozwoliła fałszywemu sukcesowi dojechać na produkcję.
+- `ALLEGRO_API_BASE_OVERRIDE` — **tylko sandbox, tylko adres lokalny**. Produkcja nie wchodzi
+  w tę gałąź, więc nie ma jak zostać przekierowana.
+- `tests/helpers/allegro-mock.js` — atrapa API z **asynchronicznym** poleceniem publikacji;
+  trzyma prawdziwy stan oferty, więc każdy test porównuje RAPORT z RZECZYWISTOŚCIĄ.
+- `tests/helpers/server-env.js` + `tests/tsconfig.server.json` — uruchamianie warstwy serwerowej
+  w izolacji (puste Upstash, katalog tymczasowy, sandbox).
+- `tests/dedup-end.test.js` — **22 scenariusze** pełnej ścieżki zapisu.
+
+```bash
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js
+```
+
+**Testy łącznie: 476** (137 opisów + 186 dedupu + 131 bloków + 22 ścieżki zamykania).
+
+> ⏳ **CZEGO TO NIE ROZSTRZYGA:** cała ścieżka jest sprawdzona przeciwko ATRAPIE, nie przeciwko
+> Allegro. Przy pierwszym realnym przebiegu patrz na trzy rzeczy: (1) czy w raporcie pojawi się
+> pieczątka **ROZBIEŻNOŚĆ** (to jest właśnie zgłoszony objaw — masz wtedy numer oferty i log
+> `[dedup] ROZBIEŻNOŚĆ dla oferty …`), (2) czy w logach jest `completedAt bez rozpisanych zadań`,
+> (3) czy przy HARD_END licznik „Potwierdzone" się zgadza (statusy zadań poleceń ILOŚCIOWYCH
+> nie są potwierdzone w dokumentacji — `normalizeTaskStatus` myli się w stronę bezpieczną).
+
 ---
 
 ## 🔍 Audyt całej aplikacji — 2026-08-12
@@ -999,13 +1107,21 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **433 testów logiki** w TRZECH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
+- **476 testów** w CZTERECH plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
   ```bash
   npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js
   ```
   - `description-logic.test.js` (**137**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela oraz **import par „ID oferty + tytuł" z pliku** (rozpoznawanie nagłówków). Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`, `lib/parse-offer-titles.ts`.
   - `dedup-logic.test.js` (**165**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
   - `content-blocks.test.js` (**131**): kanonizacja i fingerprint sekcji (SHA-256 sprawdzony wektorami NIST), bramka „dokładnie jedna sekcja różnicy”, **czterostopniowa kaskada wycofywania bloku** oraz 22 scenariusze pełnego cyklu życia porównujące CAŁY opis po wycofaniu. Uruchamiaj po zmianie w `lib/content-blocks*.ts`.
+  - `dedup-end.test.js` (**22**) — 🔴 **JEDYNE testy przechodzące PEŁNĄ ŚCIEŻKĘ ZAPISU**
+    (ocena oferty → polecenie publikacji → odczyt zadań → odczyt kontrolny → status w raporcie),
+    przeciwko atrapie API Allegro. Wymagają osobnej kompilacji, bo dotykają warstwy serwerowej:
+    ```bash
+    npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js
+    ```
+    Uruchamiaj po KAŻDEJ zmianie w `lib/allegro.ts` (silnik poleceń), `lib/dedup-apply.ts`
+    lub `lib/publication-outcome.ts`.
   > `tests/tsconfig.json` ma **jawną listę `files:`** — nowy czysty moduł logiki trzeba tam dopisać, inaczej testy go nie zobaczą.
 - `npx next lint` łapie osierocone importy po usuwaniu kodu — tańsze niż szukanie ich ręcznie.
 - ⚠️ **Nie ufaj kolumnie „Age" w `vercel ls`** — dzisiejsze wdrożenia pokazywały się jako „6d", a `vercel inspect` podawał datę sprzed tygodnia (rozjazd zegarów).
@@ -1057,6 +1173,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 | Warstwa | Stan na 2026-09-15 (po wdrożeniu zakładki 07) |
 |---|---|
 | **Drzewo robocze** | czyste |
+| **⚠️ RÓŻNICA prod ↔ git od 2026-09-16** | git ma **audyt i naprawę Duplikatów** (sekcja 13, 8 commitów). **NIE WDROŻONE** — czeka na zgodę |
 | **Git (`main`)** | ostatni commit z KODEM: `587432a` — **zakładka 07 „Dodatkowe akapity"** (sekcja 12). Poprzednie: `6a9e54b` (rdzeń tego modułu), `e01c8b2` (naprawa usuwania zdjęć) |
 | **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_DHAkaTKyHchM2D7BK1R9AQAU4y2e` (15.09.2026) = commit `587432a`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |

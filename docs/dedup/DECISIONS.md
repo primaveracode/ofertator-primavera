@@ -187,6 +187,54 @@ Daj też możliwość sortowania."
   nie wyjątek. Sortowanie nie modyfikuje tablicy wejściowej (oba przypadki pokryte testami).
 - W podsumowaniu doszły liczniki **„Czyste duplikaty"** i **„Do weryfikacji"**.
 
+## D-22. Model 8 stanów zamiast „ok / nie ok" — [PRZYJĘTE 2026-09-16]
+Binarne „zamknięte / niezamknięte" nie miało jak wyrazić przypadku, który był źródłem
+całego problemu: **„Allegro zgłosiło sukces, a oferta nadal jest aktywna"**. Zlewał się on
+z „polecenie jeszcze się przetwarza" w jedno `pending`.
+Stany: `DETECTED`, `SKIPPED_UNCERTAIN`, `SKIPPED_BLOCKED`, `CLOSE_REQUESTED`,
+`CLOSE_CONFIRMED`, `CLOSE_FAILED`, `VERIFICATION_PENDING`, `INCONSISTENT`
+(`lib/publication-outcome.ts`).
+**Zasada wiążąca:** `CLOSE_CONFIRMED` wymaga ponownego ODCZYTU oferty. Żaden inny stan nie
+może być pokazany, policzony ani zapisany jako zamknięcie.
+
+## D-23. Ponowna weryfikacja to WYŁĄCZNIE odczyt — [PRZYJĘTE 2026-09-16]
+`POST /api/dedup/verify` nie wysyła polecenia END i nie ma prawa go wysłać.
+**Powód:** domknięcie statusu „niepotwierdzone" nie może wymagać drugiego ZAPISU — powtórka
+to powtórzone ryzyko, a użytkownik potrzebuje odpowiedzi na pytanie „co się właściwie stało",
+nie kolejnej próby. Bez tej trasy stan `CLOSE_REQUESTED` byłby ślepą uliczką.
+
+## D-24. Ochrona wariantów działa NIEZALEŻNIE od progu podobieństwa — [PRZYJĘTE 2026-09-16]
+Token obecny w jednym tytule i nieobecny w drugim, wyglądający na znacznik wariantu (liczba
+albo nazwa koloru), kieruje CAŁĄ grupę do `DO_WERYFIKACJI` bez względu na `titleSimilarity`.
+**Powód:** `titleSimilarity` bierze `Math.max` z dwóch miar, więc może wynik tylko podnieść,
+a Levenshtein na sklejonych tokenach jest zależny od długości tytułu — przy 75-znakowych
+tytułach Allegro różnica wariantu ginie. Zmierzone: 0,9310 / 0,9726 / 0,9655 przy progu 0,90.
+**Świadomie NIE zmieniono** miary ani progu: zmiana miary przesunęłaby do weryfikacji także
+realne duplikaty, a podniesienie progu problemu nie rozwiązuje.
+⚠️ Angielskie nazwy kolorów dopasowywane DOKŁADNIE (rdzeń zapalałby „red" w „REDukcja"),
+polskie rdzeniem (odmiana). To ta sama zasada co zakaz gwiazdki przy „set" (D-19).
+
+## D-25. Serwer sprawdza PRZESŁANKĘ duplikatu, nie tylko bezpieczeństwo — [PRZYJĘTE 2026-09-16]
+Przeglądarka przysyła `expectedEans` (do której grupy przypisała ofertę), a serwer odczytuje
+EAN **z Allegro** i porównuje. Niezgodność albo brak poprawnego EAN-u → `SKIPPED_UNCERTAIN`.
+**Powód:** dotąd trasa duplikatów zamykała oferty, o których nie mogła wiedzieć, czy w ogóle
+są duplikatami. To nie jest zaufanie do przeglądarki — to sprawdzenie, czy raport, na podstawie
+którego użytkownik kliknął, jest jeszcze aktualny.
+
+## D-26. Próg udziału w koncie od 50 ofert, nie od 5 — [PRZYJĘTE 2026-09-16]
+Bariera przed AWARIĄ ALGORYTMU (20 % przeskanowanych ofert) włącza się dopiero przy skanie
+na skalę konta. **Powód:** normalnym sposobem pracy jest skan kilkunastu wklejonych ID
+i zamknięcie kilku z nich — przy niskim progu taki przebieg ZAWSZE go przekraczał.
+Ostrzeżenie, które zapala się za każdym razem, przestaje być ostrzeżeniem: użytkownik uczy się
+klikać je odruchowo. Poniżej 50 ofert chroni flat limit `DEDUP_MAX_PER_RUN`.
+
+## D-27. Stare wpisy dziennika NIE są awansowane na „potwierdzone" — [PRZYJĘTE 2026-09-16]
+Wpisy `result: "ok"` sprzed audytu mapują się przy odczycie na `CLOSE_REQUESTED`
++ pieczątka „sprzed weryfikacji". **Powód:** znaczyły dokładnie tyle, że polecenie zostało
+wysłane — stanu oferty nikt nie sprawdzał. Przepisanie ich na `CLOSE_CONFIRMED` utrwaliłoby
+to samo kłamstwo pod nową nazwą. Rzeczywisty stan ustala `scripts/dedup-audit-recheck.mjs`
+(odczyt z Allegro, uruchamiany ręcznie, domyślnie podgląd).
+
 ---
 
 ## Odpowiedzi użytkownika (2026-08-12)

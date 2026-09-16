@@ -786,6 +786,177 @@ check("T: isLiveOffer INACTIVE", d.isLiveOffer("INACTIVE"), false);
 check("T: isLiveOffer brak", d.isLiveOffer(undefined), true);
 check("T: isLiveOffer pusty string", d.isLiveOffer("   "), true);
 
+/* ============================================================================
+ * U. OCHRONA WARIANTÓW — token różnicujący (znalezisko D-16)
+ *
+ * 🔴 NAJGROŹNIEJSZY rodzaj pomyłki w tej funkcji: dwie oferty tego samego
+ * produktu w RÓŻNYCH wariantach (kolor, pojemność, odcień), którym sprzedawca
+ * wpisał WSPÓLNY EAN. Grupowanie po EAN-ie wrzuca je do jednej grupy, a próg
+ * podobieństwa tytułów ich nie ratuje, bo Levenshtein na sklejonych tokenach
+ * jest zależny od DŁUGOŚCI tytułu: im dłuższy tytuł Allegro (a mają 75 znaków
+ * i są wypchane słowami kluczowymi), tym mniej znaczy jednosłowna różnica.
+ *
+ * Zmierzone PRZED naprawą (próg 0,90):
+ *   OPI …BIG APPLE RED / PINK 15 ml        -> 0,9310  => grupa „czysty DUPLIKAT"
+ *   Lancome …50 ml / 100 ml                -> 0,9726  => grupa „czysty DUPLIKAT"
+ *   Maybelline …odcien 132 / 148           -> 0,9655  => grupa „czysty DUPLIKAT"
+ *
+ * Detektor działa NIEZALEŻNIE od miary podobieństwa: token obecny w jednym
+ * tytule, a nieobecny w drugim, który wygląda na znacznik wariantu (liczba,
+ * liczba z jednostką, nazwa koloru) ZAWSZE kieruje grupę do weryfikacji.
+ * ========================================================================== */
+
+const variantOffer = (id, name, ean, extra) =>
+  Object.assign(
+    { id, name, status: "ACTIVE", rawEan: ean, eanSource: "parameter", price: 100 },
+    extra || {},
+  );
+
+/** Buduje grupę dwóch ofert o tym samym EAN i zwraca jej status. */
+function groupStatusFor(nameA, nameB) {
+  const r = d.buildDedupReport([
+    variantOffer("1", nameA, "5901234123457"),
+    variantOffer("2", nameB, "5901234123457"),
+  ]);
+  return r.groups.length === 1 ? r.groups[0].status : "BRAK_GRUPY";
+}
+
+// --- Przypadki zmierzone: wszystkie MUSZĄ trafić do weryfikacji -------------
+check(
+  "U: kolor w nazwie (RED / PINK) -> DO_WERYFIKACJI mimo podobienstwa 0,93",
+  groupStatusFor(
+    "Lakier do paznokci OPI Infinite Shine BIG APPLE RED 15 ml",
+    "Lakier do paznokci OPI Infinite Shine BIG APPLE PINK 15 ml",
+  ),
+  "DO_WERYFIKACJI",
+);
+check(
+  "U: pojemnosc (50 ml / 100 ml) -> DO_WERYFIKACJI mimo podobienstwa 0,97",
+  groupStatusFor(
+    "Perfumy damskie Lancome La Vie Est Belle woda perfumowana 50 ml oryginal",
+    "Perfumy damskie Lancome La Vie Est Belle woda perfumowana 100 ml oryginal",
+  ),
+  "DO_WERYFIKACJI",
+);
+check(
+  "U: numer odcienia (132 / 148) -> DO_WERYFIKACJI mimo podobienstwa 0,97",
+  groupStatusFor(
+    "Szminka Maybelline Color Sensational odcien 132 Sweet Pink",
+    "Szminka Maybelline Color Sensational odcien 148 Sweet Pink",
+  ),
+  "DO_WERYFIKACJI",
+);
+check(
+  "U: kolor po polsku (czarny / bialy) -> DO_WERYFIKACJI",
+  groupStatusFor(
+    "DORCEL Wibrator Mini Magic Stick czarny",
+    "DORCEL Wibrator Mini Magic Stick bialy",
+  ),
+  "DO_WERYFIKACJI",
+);
+check(
+  "U: polska odmiana koloru (czerwona / niebieska) -> DO_WERYFIKACJI",
+  groupStatusFor(
+    "Szczoteczka soniczna Philips One edycja czerwona",
+    "Szczoteczka soniczna Philips One edycja niebieska",
+  ),
+  "DO_WERYFIKACJI",
+);
+
+// --- Czyste duplikaty NIE MOGĄ zostać zepsute przez detektor ----------------
+check(
+  "U: identyczne tytuly -> nadal czysty DUPLIKAT",
+  groupStatusFor("Krem nawilzajacy Nivea Soft 100 ml", "Krem nawilzajacy Nivea Soft 100 ml"),
+  "DUPLIKAT",
+);
+check(
+  "U: te same liczby, inna kolejnosc slow -> nadal czysty DUPLIKAT",
+  groupStatusFor(
+    "Krem nawilzajacy Nivea Soft 100 ml oryginal",
+    "Nivea Soft krem nawilzajacy oryginal 100 ml",
+  ),
+  "DUPLIKAT",
+);
+// Uwaga: ta para ma podobienstwo 0,8571 i trafialaby do weryfikacji RÓWNIEŻ
+// przed dolozeniem detektora (prog tytulow 0,90). Sprawdzamy wiec dokladnie to,
+// co sprawdzic mozna: detektor wariantu NIE dokłada tu wlasnego powodu.
+check(
+  "U: roznica w slowie BEZ cyfry i BEZ koloru NIE jest wariantem",
+  d.findVariantDifferences(
+    "Krem nawilzajacy Nivea Soft 100 ml oryginal",
+    "Krem nawilzajacy Nivea Soft 100 ml",
+  ).length,
+  0,
+);
+checkTrue(
+  "U: grupa z taka roznica nie ma flagi variantMismatch",
+  d.buildDedupReport([
+    variantOffer("1", "Krem nawilzajacy Nivea Soft 100 ml oryginal", "5901234123457"),
+    variantOffer("2", "Krem nawilzajacy Nivea Soft 100 ml", "5901234123457"),
+  ]).groups[0].variantMismatch === false,
+);
+check(
+  "U: ta sama liczba po obu stronach (SPF 50) -> nadal czysty DUPLIKAT",
+  groupStatusFor(
+    "Krem z filtrem SPF 50 Nivea Sun 50 ml",
+    "Nivea Sun krem z filtrem SPF 50 50 ml",
+  ),
+  "DUPLIKAT",
+);
+
+// --- findVariantDifferences bezpośrednio ------------------------------------
+checkTrue(
+  "U: findVariantDifferences wskazuje TOKEN, nie tylko fakt roznicy",
+  d
+    .findVariantDifferences("Krem Nivea 50 ml", "Krem Nivea 100 ml")
+    .some((v) => v.token === "100" || v.token === "50"),
+  JSON.stringify(d.findVariantDifferences("Krem Nivea 50 ml", "Krem Nivea 100 ml")),
+);
+check(
+  "U: identyczne tytuly nie daja zadnej roznicy",
+  d.findVariantDifferences("Krem Nivea 50 ml", "Krem Nivea 50 ml").length,
+  0,
+);
+check(
+  "U: roznica wylacznie w slowie opisowym nie jest wariantem",
+  d.findVariantDifferences("Krem Nivea oryginal", "Krem Nivea").length,
+  0,
+);
+checkTrue(
+  "U: kazda roznica niesie ZRODLO po polsku",
+  d
+    .findVariantDifferences("Lakier OPI RED 15 ml", "Lakier OPI PINK 15 ml")
+    .every((v) => typeof v.label === "string" && v.label.length > 0),
+);
+check(
+  "U: liczba zlaczona z jednostka (50ml / 100ml) tez jest wariantem",
+  d.findVariantDifferences("Zel MYLOVE 50ml", "Zel MYLOVE 100ml").length > 0,
+  true,
+);
+
+// --- Grupa 3 ofert: jedna odstaje wariantem --------------------------------
+checkTrue(
+  "U: w grupie 3 ofert wystarczy JEDNA para z roznica wariantu",
+  d
+    .buildDedupReport([
+      variantOffer("1", "Krem Nivea Soft 100 ml", "5901234123457"),
+      variantOffer("2", "Krem Nivea Soft 100 ml", "5901234123457"),
+      variantOffer("3", "Krem Nivea Soft 250 ml", "5901234123457"),
+    ])
+    .groups[0].reasons.some((r) => r.toLowerCase().includes("wariant")),
+);
+
+// --- Raport niesie informację o rozpoznanych różnicach ----------------------
+checkTrue(
+  "U: grupa niesie liste roznic wariantu do pokazania uzytkownikowi",
+  (d
+    .buildDedupReport([
+      variantOffer("1", "Lakier OPI BIG APPLE RED 15 ml", "5901234123457"),
+      variantOffer("2", "Lakier OPI BIG APPLE PINK 15 ml", "5901234123457"),
+    ])
+    .groups[0].variantDifferences || []).length > 0,
+);
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

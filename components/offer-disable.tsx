@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import {
   AlertCircle,
   Ban,
+  AlertTriangle,
   CheckCircle2,
   Loader2,
   PackagePlus,
@@ -507,12 +508,22 @@ export function OfferDisable() {
             <div className="flex flex-wrap gap-1.5">
               <Badge variant="success" className="font-normal">
                 <CheckCircle2 className="mr-1 h-3 w-3" />
-                Sukces: {result.success}
+                Potwierdzone: {result.success}
               </Badge>
               {result.failed > 0 && (
                 <Badge variant="destructive" className="font-normal">
                   <XCircle className="mr-1 h-3 w-3" />
                   Błędy: {result.failed}
+                </Badge>
+              )}
+              {/* 🔴 Oferty, o których Allegro NIE zgłosiło wyniku. Bez tej
+                  pieczątki podsumowanie pokazywałoby „Potwierdzone: 0 / Wysłano: 5"
+                  i nie mówiło, gdzie podziało się pięć ofert. Ta kategoria NIE
+                  sumuje się z potwierdzonymi i nie jest błędem. */}
+              {result.pending > 0 && (
+                <Badge variant="warning" className="font-normal">
+                  <AlertTriangle className="mr-1 h-3 w-3" />
+                  Bez potwierdzenia: {result.pending}
                 </Badge>
               )}
               <Badge variant="secondary" className="font-normal">

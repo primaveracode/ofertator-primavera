@@ -22,6 +22,10 @@ const HEADERS = [
   "Wizyty",
   "Sygnatura",
   "Źródło EAN",
+  // Osobna kolumna, a nie tylko fragment uzasadnienia: to jedyny sygnał, który
+  // mówi „te oferty to RÓŻNE produkty", a w eksporcie czyta się go przed
+  // podjęciem decyzji poza aplikacją.
+  "Różnice wariantu",
   "Uzasadnienie grupy",
 ] as const;
 
@@ -45,6 +49,7 @@ function groupRows(group: DuplicateGroup): Cell[][] {
     o.visitsCount ?? "",
     o.externalId ?? "",
     o.eanSource,
+    (group.variantDifferences ?? []).map((v) => v.label).join("; "),
     group.reasons.join(" | "),
   ]);
 }

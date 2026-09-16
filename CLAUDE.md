@@ -1215,7 +1215,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 
 **Uwagi:**
 - ✅ **Git i produkcja są zrównane** (commit `e01c8b2` na `main` = wdrożenie `dpl_CMMyBQ5rcskWX4rkAP3GMcH73ZJe`, 2026-09-14). Repozytorium **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI — dlatego te dwa stany trzeba sprawdzać osobno i potrafią się rozjechać w obie strony.
-- `README.md` zaktualizowane 2026-08-24: opisuje wszystkie sześć zakładek i aktualną strukturę katalogów. Wcześniej opisywało wyłącznie optymalizację tytułów i proponowało zbudowanie edycji opisów, która już istniała.
+- `README.md` zaktualizowane **2026-09-16**: opisuje wszystkie **siedem** zakładek (doszły „Dodatkowe akapity"), pliki modułu bloków, trasy `/api/blocks/*` oraz aktualne liczby testów (433). ⚠️ Przy KAŻDEJ nowej zakładce trzeba poprawić README w pięciu miejscach: liczba zakładek, tabela zakładek, zdanie „Pozostałe N zakładek", spis plików i sekcja Testy — łatwo o tym zapomnieć, bo CLAUDE.md aktualizuje się osobno.
 - `.env.development.local` (podgląd UI z wyłączonym hasłem) był używany wielokrotnie i **jest usunięty** — jeśli go zobaczysz, ktoś zapomniał posprzątać.
 
 ---

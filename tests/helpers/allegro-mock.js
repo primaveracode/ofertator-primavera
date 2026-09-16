@@ -1,0 +1,223 @@
+/**
+ * ATRAPA API ALLEGRO — na potrzeby testów ścieżki ZAMYKANIA ofert.
+ *
+ * Dlaczego istnieje: adres API był zaszyty na stałe w `getAllegroConfig`, więc
+ * jedynym sposobem sprawdzenia, czy raport mówi prawdę, był przebieg na żywym
+ * koncie. Dokładnie ta luka pozwoliła fałszywemu sukcesowi dojechać na produkcję.
+ *
+ * Atrapa odtwarza to, co w API Allegro jest istotne dla tej funkcji:
+ *  - `GET  /sale/product-offers/{id}`                       — stan oferty,
+ *  - `PUT  /sale/offer-publication-commands/{uuid}`         — zlecenie polecenia,
+ *  - `GET  /sale/offer-publication-commands/{uuid}`         — `taskCount`,
+ *  - `GET  /sale/offer-publication-commands/{uuid}/tasks`   — WYNIK PER OFERTA.
+ *
+ * Kluczowa cecha: polecenie jest **asynchroniczne**, tak jak w Allegro. Oferta
+ * zmienia `publication.status` dopiero wtedy, gdy scenariusz na to pozwoli —
+ * dzięki temu da się odtworzyć „2xx, a oferta nadal aktywna".
+ */
+const http = require("node:http");
+
+/**
+ * @typedef {Object} OfferSpec
+ * @property {string} id
+ * @property {string} [name]
+ * @property {string} [status]            publication.status (domyślnie ACTIVE)
+ * @property {string} [ean]
+ * @property {number} [price]
+ * @property {string} [format]            sellingMode.format (domyślnie BUY_NOW)
+ * @property {number} [httpStatus]        wymuszony kod odpowiedzi GET oferty
+ * @property {'SUCCESS'|'FAIL'|'PROCEEDING'} [taskStatus]  wynik zadania polecenia
+ * @property {string} [taskMessage]
+ * @property {boolean} [applyEnd]         czy END ma REALNIE zmienić status (domyślnie: taskStatus==='SUCCESS')
+ */
+
+function offerPayload(spec) {
+  return {
+    id: spec.id,
+    name: spec.name ?? `Oferta ${spec.id}`,
+    publication: { status: spec.status ?? "ACTIVE", startedAt: "2026-01-01T10:00:00Z" },
+    sellingMode: {
+      format: spec.format ?? "BUY_NOW",
+      price: { amount: String(spec.price ?? 49.99), currency: "PLN" },
+    },
+    stock: { available: 5, sold: 1 },
+    stats: { watchersCount: 2, visitsCount: 30 },
+    parameters: spec.ean
+      ? [{ id: "225693", name: "EAN (GTIN)", values: [spec.ean], options: { isGTIN: true } }]
+      : [],
+    images: [],
+    description: { sections: [] },
+  };
+}
+
+/**
+ * @param {Object} options
+ * @param {OfferSpec[]} options.offers
+ * @param {Object} [options.command]  sterowanie odpowiedzią o STATUSIE polecenia
+ * @param {boolean} [options.command.omitTaskCount]  zwróć `completedAt` BEZ `taskCount` (odtwarza „znikającą paczkę")
+ * @param {number}  [options.command.putStatus]      kod odpowiedzi na PUT (domyślnie 202)
+ * @param {boolean} [options.command.tasksUnavailable] `/tasks` zwraca 500
+ * @param {number}  [options.rateLimitFirstN]        pierwsze N żądań zwróci 429
+ * @param {number}  [options.serverErrorFirstN]      pierwsze N żądań zwróci 503
+ */
+async function startAllegroMock(options) {
+  const offers = new Map();
+  for (const spec of options.offers ?? []) {
+    // `status` ustawiamy JAWNIE, bo atrapa trzyma „prawde o marketplace"
+    // i testy porownuja z nia raport.
+    offers.set(String(spec.id), {
+      ...spec,
+      id: String(spec.id),
+      status: spec.status ?? "ACTIVE",
+    });
+  }
+  const command = options.command ?? {};
+  const calls = [];
+  let rateLimitLeft = options.rateLimitFirstN ?? 0;
+  let serverErrorLeft = options.serverErrorFirstN ?? 0;
+  /** commandId → lista ID ofert w poleceniu */
+  const commands = new Map();
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const pathname = decodeURIComponent(url.pathname);
+    calls.push({ method: req.method, path: pathname });
+
+    const send = (status, body) => {
+      const payload = JSON.stringify(body ?? {});
+      res.writeHead(status, {
+        "Content-Type": "application/vnd.allegro.public.v1+json",
+        "Content-Length": Buffer.byteLength(payload),
+      });
+      res.end(payload);
+    };
+
+    if (rateLimitLeft > 0) {
+      rateLimitLeft--;
+      res.writeHead(429, { "retry-after": "1", "Content-Type": "application/json" });
+      res.end("{}");
+      return;
+    }
+    if (serverErrorLeft > 0) {
+      serverErrorLeft--;
+      send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+      return;
+    }
+
+    // ---- GET /sale/product-offers/{id} ----
+    const offerMatch = pathname.match(/^\/sale\/product-offers\/([^/]+)$/);
+    if (offerMatch && req.method === "GET") {
+      const spec = offers.get(offerMatch[1]);
+      if (!spec) return send(404, { errors: [{ userMessage: "Nie znaleziono oferty." }] });
+      if (spec.httpStatus && spec.httpStatus >= 400) {
+        return send(spec.httpStatus, {
+          errors: [{ userMessage: "Odczyt oferty odrzucony przez atrapę." }],
+        });
+      }
+      return send(200, offerPayload(spec));
+    }
+
+    // ---- PUT /sale/offer-publication-commands/{uuid} ----
+    const cmdMatch = pathname.match(/^\/sale\/offer-publication-commands\/([^/]+)$/);
+    if (cmdMatch && req.method === "PUT") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        if (command.putStatus && command.putStatus >= 400) {
+          return send(command.putStatus, {
+            errors: [{ userMessage: "Polecenie odrzucone przez atrapę." }],
+          });
+        }
+        let ids = [];
+        try {
+          const parsed = JSON.parse(body || "{}");
+          ids = (parsed.offerCriteria ?? [])
+            .flatMap((c) => c.offers ?? [])
+            .map((o) => String(o.id));
+        } catch {
+          /* puste ciało — zostawiamy pustą listę */
+        }
+        commands.set(cmdMatch[1], ids);
+        // Polecenie ZASTOSOWANE: zmieniamy status tylko tym ofertom, którym
+        // scenariusz na to pozwala. Reszta zostaje aktywna — i o to chodzi.
+        for (const id of ids) {
+          const spec = offers.get(id);
+          if (!spec) continue;
+          // Przy „znikającej paczce" polecenie nie robi NIC — bo taki jest sens
+          // tego scenariusza: Allegro odpowiada, ale nie wykonuje.
+          if (command.omitTaskCount) continue;
+          const applies = spec.applyEnd ?? (spec.taskStatus ?? "SUCCESS") === "SUCCESS";
+          if (applies) spec.status = "ENDED";
+        }
+        send(202, { id: cmdMatch[1] });
+      });
+      return;
+    }
+
+    // ---- GET /sale/offer-publication-commands/{uuid} ----
+    if (cmdMatch && req.method === "GET") {
+      const ids = commands.get(cmdMatch[1]) ?? [];
+      if (command.omitTaskCount) {
+        // 🔴 Odtwarza „znikającą paczkę": Allegro mówi, że skończyło,
+        // ale nie rozpisało ani jednego zadania.
+        return send(200, { id: cmdMatch[1], completedAt: "2026-09-16T10:00:00Z" });
+      }
+      let success = 0;
+      let failed = 0;
+      for (const id of ids) {
+        const spec = offers.get(id);
+        const st = spec?.taskStatus ?? "SUCCESS";
+        if (st === "FAIL") failed++;
+        else if (st === "SUCCESS") success++;
+      }
+      return send(200, {
+        id: cmdMatch[1],
+        completedAt: "2026-09-16T10:00:00Z",
+        taskCount: { total: ids.length, success, failed },
+      });
+    }
+
+    // ---- GET /sale/offer-publication-commands/{uuid}/tasks ----
+    const tasksMatch = pathname.match(/^\/sale\/offer-publication-commands\/([^/]+)\/tasks$/);
+    if (tasksMatch && req.method === "GET") {
+      if (command.tasksUnavailable) {
+        return send(500, { errors: [{ userMessage: "Zadania niedostępne." }] });
+      }
+      if (command.omitTaskCount) {
+        // Spójnie z odpowiedzią o statusie polecenia: skoro Allegro nie rozpisało
+        // ani jednego zadania, to ich lista też jest pusta. To właśnie „znikająca
+        // paczka" — polecenie wygląda na skończone, a nie zrobiło nic.
+        return send(200, { tasks: [], count: 0, totalCount: 0 });
+      }
+      const ids = commands.get(tasksMatch[1]) ?? [];
+      const tasks = ids.map((id) => {
+        const spec = offers.get(id);
+        const status = spec?.taskStatus ?? "SUCCESS";
+        return {
+          offer: { id },
+          status,
+          message: spec?.taskMessage,
+          errors: spec?.taskMessage ? [{ userMessage: spec.taskMessage }] : undefined,
+        };
+      });
+      return send(200, { tasks, count: tasks.length, totalCount: tasks.length });
+    }
+
+    send(404, { errors: [{ userMessage: `Atrapa nie zna ścieżki ${pathname}` }] });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    calls,
+    /** Aktualny stan oferty W ATRAPIE — „prawda o marketplace". */
+    offerStatus: (id) => offers.get(String(id))?.status,
+    countCalls: (methodAndPathFragment) =>
+      calls.filter((c) => `${c.method} ${c.path}`.includes(methodAndPathFragment)).length,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+module.exports = { startAllegroMock, offerPayload };

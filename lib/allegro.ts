@@ -11,6 +11,12 @@ import { randomUUID } from "node:crypto";
 
 import { runWithConcurrency } from "@/lib/concurrency";
 import {
+  readCommandProgress,
+  readCommandTasks,
+  readTasksTotalCount,
+  type OfferTaskRecord,
+} from "@/lib/publication-outcome";
+import {
   getLatestImageBackup,
   saveImageBackup,
 } from "@/lib/image-backup-store";
@@ -89,6 +95,37 @@ export function isAllegroConfigured(): boolean {
   );
 }
 
+/**
+ * Adres atrapy API Allegro do testów (tylko sandbox). Musi być adresem lokalnym —
+ * inaczej literówka w konfiguracji wysłałaby prawdziwe tokeny pod obcy adres.
+ */
+let warnedApiOverride: string | null = null;
+
+function resolveSandboxApiOverride(): string | null {
+  const raw = String(process.env.ALLEGRO_API_BASE_OVERRIDE ?? "").trim();
+  if (!raw) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    console.warn("[allegro] ALLEGRO_API_BASE_OVERRIDE nie jest poprawnym adresem — pomijam.");
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  if (!isLocal) {
+    console.warn(
+      `[allegro] ALLEGRO_API_BASE_OVERRIDE wskazuje na ${host}, a dozwolony jest wyłącznie adres lokalny — pomijam.`,
+    );
+    return null;
+  }
+  if (warnedApiOverride !== parsed.origin) {
+    warnedApiOverride = parsed.origin;
+    console.warn(`[allegro] UWAGA: API Allegro podstawione atrapą pod ${parsed.origin}.`);
+  }
+  return parsed.origin;
+}
+
 export function getAllegroConfig(): AllegroConfig {
   const clientId = process.env.ALLEGRO_CLIENT_ID;
   const clientSecret = process.env.ALLEGRO_CLIENT_SECRET;
@@ -108,7 +145,18 @@ export function getAllegroConfig(): AllegroConfig {
   const apiBase =
     env === "production"
       ? "https://api.allegro.pl"
-      : "https://api.allegro.pl.allegrosandbox.pl";
+      : // 🔴 PODMIANA ADRESU API — WYŁĄCZNIE POZA PRODUKCJĄ.
+        //
+        // Bez tego ścieżki ZAPISUJĄCE (zakończenie oferty, zmiana stanu) nie dały
+        // się przetestować w ogóle: adres był zaszyty na stałe, więc jedyną drogą
+        // sprawdzenia „czy raport mówi prawdę" był przebieg na żywym koncie.
+        // Dokładnie ta luka pozwoliła fałszywemu sukcesowi dojechać na produkcję.
+        //
+        // Warunek `env !== "production"` jest zamierzoną barierą fizyczną: nawet
+        // gdyby zmienna wyciekła do ustawień produkcyjnych, ruch produkcyjny NIE
+        // MA JAK zostać przekierowany — produkcja nigdy nie wchodzi w tę gałąź.
+        resolveSandboxApiOverride() ??
+        "https://api.allegro.pl.allegrosandbox.pl";
   const uploadBase =
     env === "production"
       ? "https://upload.allegro.pl"
@@ -2224,7 +2272,17 @@ type CommandResource =
   | "offer-publication-commands"
   | "offer-quantity-change-commands";
 
-/** Odpytuje status polecenia grupowego aż do zakończenia lub wyczerpania czasu. */
+/**
+ * Odpytuje status polecenia grupowego aż do rozliczenia albo wyczerpania czasu.
+ *
+ * 🔴 `completedAt` NIE JEST dowodem wykonania. Allegro potrafi odpowiedzieć ze
+ * znacznikiem zakończenia, nie rozpisawszy ani jednego zadania — a stary warunek
+ * `Boolean(data?.completedAt) || …` uznawał to za koniec pracy. Cała paczka
+ * znikała wtedy z rozliczenia (0 sukcesów, 0 błędów, 0 „w toku"), a podsumowanie
+ * meldowało `ok: true`. Sprawdzone na atrapie: dwie oferty pozostały ACTIVE,
+ * a wynik brzmiał `{"ok":true,"success":0,"failed":0,"errors":[]}`.
+ * Rozliczenie wymaga teraz ROZPISANYCH ZADAŃ (`readCommandProgress.settled`).
+ */
 async function waitForCommand(
   token: string,
   resource: CommandResource,
@@ -2239,32 +2297,54 @@ async function waitForCommand(
       method: "GET",
     });
     if (res.ok) {
-      const data = await res.json();
-      const tc = (data?.taskCount ?? {}) as {
-        total?: unknown;
-        success?: unknown;
-        failed?: unknown;
+      const progress = readCommandProgress(await res.json());
+      last = {
+        total: progress.total,
+        success: progress.success,
+        failed: progress.failed,
+        done: progress.settled,
       };
-      const total = Number(tc.total ?? 0);
-      const success = Number(tc.success ?? 0);
-      const failed = Number(tc.failed ?? 0);
-      const done =
-        Boolean(data?.completedAt) || (total > 0 && success + failed >= total);
-      last = { total, success, failed, done };
-      if (done) return last;
+      if (progress.settled) return last;
+      // Allegro twierdzi, że skończyło, ale nie ma zadań — dalsze czekanie nic
+      // nie wniesie, a milczeć o tym nie wolno.
+      if (progress.completedAt && !progress.hasTaskCount) {
+        console.error(
+          `[allegro] polecenie ${resource}/${commandId}: completedAt bez rozpisanych zadań — NIE uznaję za wykonane.`,
+        );
+        return last;
+      }
     }
     await delay(intervalMs);
   }
   return last;
 }
 
-/** Zbiera błędy per oferta z zadań polecenia (stronicowane). */
-async function fetchCommandTaskErrors(
+/**
+ * Pobiera WSZYSTKIE zadania polecenia (stronicowane) — nie tylko te nieudane.
+ *
+ * 🔴 Poprzednia wersja (`fetchCommandTaskErrors`) czytała ten endpoint WYŁĄCZNIE
+ * gdy zbiorczy licznik `failed > 0` i zbierała z niego wyłącznie błędy. Skutek:
+ * informacja „ta konkretna oferta została zakończona" nie istniała nigdzie w
+ * aplikacji — był tylko licznik, a wszystko dalej było wnioskowaniem z sumy.
+ * To jest przyczyna źródłowa fałszywych raportów (H3 w `ANALIZA-DUPLIKATY.md`).
+ *
+ * Drugi naprawiony błąd: nieudany odczyt kończył się `break` bez śladu, więc
+ * raport mówił „błędy 1" i nie podawał ani jednego powodu. Teraz brak odczytu
+ * jest zwracany jako `readFailed` i nigdy nie udaje kompletnej listy.
+ */
+interface CommandTasksResult {
+  tasks: OfferTaskRecord[];
+  /** `true` = nie udało się odczytać wszystkich zadań; lista jest NIEPEŁNA. */
+  readFailed: boolean;
+  readError?: string;
+}
+
+async function fetchCommandTasks(
   token: string,
   resource: CommandResource,
   commandId: string,
-): Promise<PublicationErrorItem[]> {
-  const errors: PublicationErrorItem[] = [];
+): Promise<CommandTasksResult> {
+  const tasks: OfferTaskRecord[] = [];
   let offset = 0;
   for (let page = 0; page < 100; page++) {
     const res = await allegroFetchByToken(
@@ -2272,35 +2352,20 @@ async function fetchCommandTaskErrors(
       `/sale/${resource}/${commandId}/tasks?limit=1000&offset=${offset}`,
       { method: "GET" },
     );
-    if (!res.ok) break;
-    const data = await res.json();
-    const tasks: unknown[] = Array.isArray(data?.tasks) ? data.tasks : [];
-    for (const t of tasks) {
-      const task = t as {
-        offer?: { id?: unknown };
-        status?: unknown;
-        message?: unknown;
-        errors?: Array<{ message?: unknown; userMessage?: unknown; code?: unknown }>;
-      };
-      const status = String(task?.status ?? "").toUpperCase();
-      if (status.includes("FAIL") || status.includes("ERROR")) {
-        const detail =
-          (Array.isArray(task?.errors)
-            ? task.errors
-                .map((e) => String(e?.userMessage ?? e?.message ?? e?.code ?? ""))
-                .filter(Boolean)
-                .join("; ")
-            : "") ||
-          String(task?.message ?? "") ||
-          `Status: ${status}`;
-        errors.push({ offerId: String(task?.offer?.id ?? ""), message: detail });
-      }
+    if (!res.ok) {
+      return { tasks, readFailed: true, readError: await safeError(res) };
     }
-    const total = Number(data?.totalCount ?? tasks.length);
-    offset += tasks.length;
-    if (tasks.length === 0 || offset >= total) break;
+    const data = await res.json();
+    const page_ = readCommandTasks(data);
+    tasks.push(...page_);
+    const rawTasks = Array.isArray((data as { tasks?: unknown })?.tasks)
+      ? ((data as { tasks: unknown[] }).tasks as unknown[]).length
+      : 0;
+    const total = readTasksTotalCount(data) ?? rawTasks;
+    offset += rawTasks;
+    if (rawTasks === 0 || offset >= total) break;
   }
-  return errors;
+  return { tasks, readFailed: false };
 }
 
 interface BatchOutcome {
@@ -2308,6 +2373,12 @@ interface BatchOutcome {
   failed: number;
   pending: number;
   errors: PublicationErrorItem[];
+  /**
+   * Wynik PER OFERTA prosto z zadań Allegro. To jedyne miejsce, w którym
+   * aplikacja wie, co stało się z konkretną ofertą — reszta kodu operowała
+   * wyłącznie sumami i dlatego potrafiła zmyślić sukces.
+   */
+  tasks: Map<string, OfferTaskRecord>;
 }
 
 /**
@@ -2332,6 +2403,7 @@ async function runOfferCommand(
   let failed = 0;
   let pending = 0;
   const errors: PublicationErrorItem[] = [];
+  const tasks = new Map<string, OfferTaskRecord>();
   const startedAt = Date.now();
   const POLL_BUDGET_MS = 90_000;
 
@@ -2348,7 +2420,10 @@ async function runOfferCommand(
     if (!putRes.ok) {
       const msg = await safeError(putRes);
       failed += batch.length;
-      for (const id of batch) errors.push({ offerId: id, message: msg });
+      for (const id of batch) {
+        errors.push({ offerId: id, message: msg });
+        tasks.set(id, { offerId: id, status: "FAIL", message: msg });
+      }
       continue;
     }
 
@@ -2357,20 +2432,49 @@ async function runOfferCommand(
       pending += batch.length;
       continue;
     }
-    const counts = await waitForCommand(token, resource, commandId, {
+    await waitForCommand(token, resource, commandId, {
       maxMs: Math.min(30_000, remaining),
     });
-    success += counts.success;
-    failed += counts.failed;
-    if (counts.failed > 0) {
-      errors.push(...(await fetchCommandTaskErrors(token, resource, commandId)));
+
+    // 🔴 ZADANIA CZYTAMY ZAWSZE, nie tylko przy błędach. To one — a nie liczniki
+    // zbiorcze — mówią, co stało się z KONKRETNĄ ofertą. Koszt: jedno żądanie
+    // na paczkę (paczka to do 1000 ofert), czyli pomijalny.
+    const taskResult = await fetchCommandTasks(token, resource, commandId);
+    for (const task of taskResult.tasks) {
+      if (!tasks.has(task.offerId)) tasks.set(task.offerId, task);
     }
-    if (!counts.done) {
-      pending += batch.length - counts.success - counts.failed;
+
+    for (const id of batch) {
+      const task = tasks.get(id);
+      if (task?.status === "SUCCESS") {
+        success++;
+      } else if (task?.status === "FAIL") {
+        failed++;
+        errors.push({
+          offerId: id,
+          message: task.message || "Allegro odrzuciło operację dla tej oferty.",
+        });
+      } else {
+        // Brak zadania, zadanie w toku albo status, którego nie rozumiemy.
+        // Każdy z tych przypadków znaczy „NIE WIEM" — i nigdy „gotowe".
+        pending++;
+      }
+    }
+
+    if (taskResult.readFailed) {
+      // Lista zadań jest NIEPEŁNA. Bez tego komunikatu raport mówił „błędy N"
+      // i nie podawał ani jednego powodu (sprawdzone na atrapie).
+      errors.push({
+        offerId: "",
+        message:
+          `Nie udało się odczytać wyników operacji per oferta${
+            taskResult.readError ? ` (${taskResult.readError})` : ""
+          } — części ofert NIE POTWIERDZAM.`,
+      });
     }
   }
 
-  return { success, failed, pending, errors };
+  return { success, failed, pending, errors, tasks };
 }
 
 /** Waliduje konto i ID; zwraca token oraz odsiane (unikalne, cyfrowe) ID. */
@@ -2472,7 +2576,15 @@ async function backupOffersStock(
   return { saved, missing: ids.length - saved };
 }
 
-/** Składa BatchOutcome w odpowiedź API (dokłada „w toku" jako uwagę). */
+/**
+ * Składa BatchOutcome w odpowiedź API.
+ *
+ * 🔴 `ok` wymaga teraz POTWIERDZENIA KAŻDEJ oferty (`success === requested`).
+ * Stary warunek `failed === 0 && pending === 0` przepuszczał przypadek, w którym
+ * Allegro nie powiedziało o ofertach NIC: zero błędów, zero „w toku", zero
+ * sukcesów — i wynik `ok: true` bez ani jednego komunikatu. Brak informacji nie
+ * jest sukcesem.
+ */
 function summarizeOutcome(
   action: PublicationRequestAction,
   requested: number,
@@ -2482,31 +2594,51 @@ function summarizeOutcome(
   if (o.pending > 0) {
     errors.push({
       offerId: "",
-      message: `${o.pending} ofert wciąż w toku — sprawdź ich status za chwilę.`,
+      message:
+        `${o.pending} ofert BEZ POTWIERDZENIA — Allegro nie zgłosiło dla nich wyniku. ` +
+        "Sprawdź ich stan za chwilę; nie traktuj ich jako wykonanych.",
     });
   }
-  const ok = o.failed === 0 && o.pending === 0;
+  const unaccounted = requested - o.success - o.failed - o.pending;
+  if (unaccounted > 0) {
+    errors.push({
+      offerId: "",
+      message: `${unaccounted} ofert nie zostało w ogóle rozliczonych przez Allegro — stan nieznany.`,
+    });
+  }
+  const ok = o.success === requested;
   return {
     ok,
     action,
     requested,
     success: o.success,
     failed: o.failed,
+    pending: o.pending + Math.max(0, unaccounted),
     errors,
     message: ok
       ? undefined
-      : `Zakończono z problemami: sukces ${o.success}/${requested}, błędy ${o.failed}${
-          o.pending ? `, w toku ${o.pending}` : ""
+      : `Potwierdzone: ${o.success}/${requested}, błędy ${o.failed}${
+          o.pending + Math.max(0, unaccounted)
+            ? `, bez potwierdzenia ${o.pending + Math.max(0, unaccounted)}`
+            : ""
         }.`,
   };
 }
 
-/** Kończy (END) lub przywraca (ACTIVATE) publikację wielu ofert. */
-export async function changeOffersPublication(
+/**
+ * Kończy (END) lub przywraca (ACTIVATE) publikację wielu ofert i zwraca
+ * DODATKOWO wynik per oferta prosto z zadań polecenia.
+ *
+ * Ta wersja istnieje, bo `PublicationResult` niesie wyłącznie liczby, a moduł
+ * duplikatów musi wiedzieć, co Allegro powiedziało o KONKRETNEJ ofercie —
+ * inaczej nie da się odróżnić „Allegro zgłosiło sukces, a oferta żyje"
+ * (rozbieżność) od „polecenie jeszcze się przetwarza".
+ */
+export async function changeOffersPublicationDetailed(
   accountId: string,
   offerIds: string[],
   action: PublicationAction,
-): Promise<PublicationResult> {
+): Promise<{ result: PublicationResult; tasks: Map<string, OfferTaskRecord> }> {
   const { token, ids } = await prepareOfferIds(accountId, offerIds);
   const outcome = await runOfferCommand(
     token,
@@ -2517,7 +2649,17 @@ export async function changeOffersPublication(
       offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
     }),
   );
-  return summarizeOutcome(action, ids.length, outcome);
+  return { result: summarizeOutcome(action, ids.length, outcome), tasks: outcome.tasks };
+}
+
+/** Kończy (END) lub przywraca (ACTIVATE) publikację wielu ofert. */
+export async function changeOffersPublication(
+  accountId: string,
+  offerIds: string[],
+  action: PublicationAction,
+): Promise<PublicationResult> {
+  const { result } = await changeOffersPublicationDetailed(accountId, offerIds, action);
+  return result;
 }
 
 /**
@@ -2607,6 +2749,7 @@ export async function restoreOfferQuantities(
   let success = 0;
   let failed = errors.length;
   let pending = 0;
+  const allTasks = new Map<string, OfferTaskRecord>();
   for (const [available, groupIds] of groups) {
     const outcome = await runOfferCommand(
       token,
@@ -2621,6 +2764,7 @@ export async function restoreOfferQuantities(
     failed += outcome.failed;
     pending += outcome.pending;
     errors.push(...outcome.errors);
+    for (const [id, task] of outcome.tasks) allTasks.set(id, task);
   }
 
   return summarizeOutcome("RESTORE_STOCK", ids.length, {
@@ -2628,6 +2772,7 @@ export async function restoreOfferQuantities(
     failed,
     pending,
     errors,
+    tasks: allTasks,
   });
 }
 

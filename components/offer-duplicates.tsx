@@ -1524,6 +1524,25 @@ export function OfferDuplicates() {
                   >
                     {e.decision}
                   </Badge>
+                  {/* WYNIK próby — najważniejsze pole dziennika, a wcześniej
+                      w ogóle nie było pokazywane. Bez niego dziennik mówił, co
+                      ZLECONO, i milczał o tym, co się faktycznie stało. */}
+                  <Badge
+                    variant={
+                      e.result === "CLOSE_CONFIRMED"
+                        ? "success"
+                        : e.result === "INCONSISTENT" || e.result === "CLOSE_FAILED"
+                          ? "destructive"
+                          : "warning"
+                    }
+                  >
+                    {STATE_VIEW[e.result]?.label ?? e.result}
+                  </Badge>
+                  {e.legacy && (
+                    <Badge variant="outline" title="Wpis sprzed wprowadzenia odczytu kontrolnego — stan oferty nie był wtedy sprawdzany.">
+                      sprzed weryfikacji
+                    </Badge>
+                  )}
                   {e.kind === "ZESTAW" && <Badge variant="warning">ZESTAW</Badge>}
                   <span className="text-xs text-muted-foreground">
                     {new Date(e.timestamp).toLocaleString("pl-PL")}

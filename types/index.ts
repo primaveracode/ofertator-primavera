@@ -967,6 +967,12 @@ export interface DedupAuditEntry {
   statusBefore?: string;
   /** Czy zapisano pełny zrzut oferty (osobny klucz magazynu). */
   hasSnapshot: boolean;
+  /**
+   * Wpis pochodzi SPRZED wprowadzenia odczytu kontrolnego, więc jego wynik
+   * opiera się wyłącznie na tym, że Allegro nie zwróciło błędu. Takiego wpisu
+   * NIE WOLNO czytać jako „oferta została zamknięta".
+   */
+  legacy?: boolean;
 }
 
 export interface DedupAuditResponse {

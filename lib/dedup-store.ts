@@ -16,7 +16,7 @@
  *     pojedyncza wartość przestałaby się mieścić.
  */
 import { readJson, withLock, writeJson } from "@/lib/storage";
-import type { DedupAllowlist, DedupAuditEntry } from "@/types";
+import type { DedupAllowlist, DedupAuditEntry, OfferCloseState } from "@/types";
 
 const ALLOWLIST_KEY = "dedup-allowlist";
 const AUDIT_KEY = "dedup-audit";
@@ -70,12 +70,46 @@ interface AuditStore {
   entries: DedupAuditEntry[];
 }
 
+/**
+ * Mapowanie wpisów sprzed wprowadzenia modelu 8 stanów.
+ *
+ * 🔴 Stare `result: "ok"` oznaczało DOKŁADNIE tyle, że polecenie END zostało
+ * wysłane i nie było przypisanego do oferty błędu — stan oferty NIE BYŁ
+ * sprawdzany. Uczciwym odpowiednikiem takiego wpisu jest więc
+ * `CLOSE_REQUESTED` („wysłane, brak potwierdzenia"), a NIE `CLOSE_CONFIRMED`.
+ * Przepisanie ich na „potwierdzone" utrwaliłoby to samo kłamstwo w dzienniku,
+ * tyle że pod nową nazwą.
+ *
+ * Wpisy są oznaczane `legacy: true`, żeby UI mówił wprost, że pochodzą sprzed
+ * weryfikacji. Rzeczywisty stan tych ofert domyka
+ * `scripts/dedup-audit-recheck.mjs` (odczyt z Allegro, uruchamiany ręcznie).
+ */
+const LEGACY_RESULT_MAP: Record<string, OfferCloseState> = {
+  ok: "CLOSE_REQUESTED",
+  error: "CLOSE_FAILED",
+  pending: "VERIFICATION_PENDING",
+};
+
+function migrateAuditEntry(entry: DedupAuditEntry): DedupAuditEntry {
+  const raw = String(entry?.result ?? "");
+  if (raw === "none") {
+    return {
+      ...entry,
+      result: entry.decision === "DRY_RUN" ? "DETECTED" : "SKIPPED_BLOCKED",
+      legacy: true,
+    };
+  }
+  const mapped = LEGACY_RESULT_MAP[raw];
+  return mapped ? { ...entry, result: mapped, legacy: true } : entry;
+}
+
 export async function listDedupAudit(
   accountId?: string,
 ): Promise<DedupAuditEntry[]> {
   const data = await readJson<AuditStore>(AUDIT_KEY);
   const entries = Array.isArray(data?.entries) ? data!.entries : [];
-  return accountId ? entries.filter((e) => e.accountId === accountId) : entries;
+  const migrated = entries.map(migrateAuditEntry);
+  return accountId ? migrated.filter((e) => e.accountId === accountId) : migrated;
 }
 
 /** Dopisuje wpisy do dziennika (najnowsze na początku). */

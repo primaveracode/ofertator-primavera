@@ -2807,6 +2807,120 @@ export async function restoreOfferQuantities(
 // masowa edycja opisów) korzystały z JEDNEJ integracji Allegro — tych samych
 // tokenów, odświeżania i ponawiania przy 429 — bez duplikowania klienta.
 
+/**
+ * STATYSTYKI HANDLOWE OFERTY — sprzedaż, wizyty, obserwujący, data publikacji.
+ *
+ * 🔴 DLACZEGO OSOBNE ŻĄDANIE: `GET /sale/product-offers/{id}` (pełna oferta)
+ * **NIE zwraca** `stock.sold`, `stats.*` ani `publication.startedAt` — zwraca
+ * `stock.available`, `publication.status` i `external.id`, ale nie dane
+ * handlowe. Potwierdzone na realnym koncie 2026-09-16: w raporcie duplikatów
+ * wychodziło „sprzedaż 30 dni: —, od: —", a „stan" i „sygn." miały wartości.
+ * To rozstrzyga otwarte pytanie ❓ 4 z `docs/dedup/CONTEXT.md` 2.2.
+ *
+ * Te dane niesie natomiast **lista ofert** (`GET /sale/offers`), i to jeden raz
+ * dla wielu ofert — więc dociągamy je stamtąd, paczkami po `offer.id`.
+ *
+ * ⚠️ Funkcja jest **best-effort i NIGDY nie rzuca**. Statystyki są kontekstem do
+ * ręcznej decyzji, nie warunkiem działania: gdyby Allegro odmówiło albo nie
+ * obsłużyło filtra `offer.id`, raport duplikatów ma się policzyć tak jak dotąd,
+ * tylko bez tych kolumn. Blokowanie całego skanu z powodu brakującej statystyki
+ * byłoby gorsze niż jej brak.
+ */
+export interface OfferCommerceStats {
+  /** Sprzedane sztuki (`stock.sold`). */
+  sold?: number;
+  /** Wizyty na stronie oferty. */
+  visitsCount?: number;
+  /** Obserwujący ofertę. */
+  watchersCount?: number;
+  /** Faktyczna data publikacji — wiek oferty. */
+  startedAt?: string;
+  /** Sygnatura sprzedawcy. */
+  externalId?: string;
+}
+
+/**
+ * Ile ID wchodzi w jedno żądanie listy. Zachowawczo: `offer.id` powtarza się
+ * w adresie, a zbyt długi adres URL to odmowa po stronie serwera, nie błąd
+ * walidacji, który dałoby się czytelnie pokazać.
+ */
+const STATS_BATCH = 50;
+
+export async function fetchOfferCommerceStats(
+  accountId: string,
+  offerIds: string[],
+): Promise<{ stats: Map<string, OfferCommerceStats>; warning?: string }> {
+  const ids = Array.from(
+    new Set(offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s))),
+  );
+  const stats = new Map<string, OfferCommerceStats>();
+  if (ids.length === 0) return { stats };
+
+  let failed = 0;
+  let lastError = "";
+
+  for (let i = 0; i < ids.length; i += STATS_BATCH) {
+    const batch = ids.slice(i, i + STATS_BATCH);
+    try {
+      const params = new URLSearchParams();
+      params.set("limit", String(batch.length));
+      for (const id of batch) params.append("offer.id", id);
+      const res = await allegroFetchForAccount(
+        accountId,
+        `/sale/offers?${params.toString()}`,
+        { method: "GET", cache: "no-store" },
+      );
+      if (!res.ok) {
+        failed += batch.length;
+        lastError = await safeError(res);
+        continue;
+      }
+      const data = await res.json();
+      const rows: unknown[] = Array.isArray((data as { offers?: unknown })?.offers)
+        ? (data as { offers: unknown[] }).offers
+        : [];
+      for (const row of rows) {
+        const off = row as {
+          id?: unknown;
+          publication?: { startedAt?: unknown };
+          stock?: { sold?: unknown };
+          stats?: { watchersCount?: unknown; visitsCount?: unknown };
+          external?: { id?: unknown };
+        };
+        const id = String(off?.id ?? "").trim();
+        if (!id) continue;
+        const num = (v: unknown) =>
+          typeof v === "number" && Number.isFinite(v) ? v : undefined;
+        const str = (v: unknown) => {
+          const t = String(v ?? "").trim();
+          return t ? t : undefined;
+        };
+        stats.set(id, {
+          sold: num(off?.stock?.sold),
+          visitsCount: num(off?.stats?.visitsCount),
+          watchersCount: num(off?.stats?.watchersCount),
+          startedAt: str(off?.publication?.startedAt),
+          externalId: str(off?.external?.id),
+        });
+      }
+    } catch (err) {
+      failed += batch.length;
+      lastError = err instanceof Error ? err.message : "błąd pobierania statystyk";
+    }
+  }
+
+  const missing = ids.length - stats.size;
+  if (failed > 0 || missing > 0) {
+    return {
+      stats,
+      warning:
+        `Nie udało się pobrać danych sprzedażowych dla ${missing} z ${ids.length} ofert` +
+        `${lastError ? ` (${lastError})` : ""}. Reszta raportu jest kompletna.`,
+    };
+  }
+  return { stats };
+}
+
 /** Żądanie do API Allegro tokenem WSKAZANEGO konta (z odświeżeniem w razie potrzeby). */
 export async function allegroFetchForAccount(
   accountId: string,

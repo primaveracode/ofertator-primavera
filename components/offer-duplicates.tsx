@@ -117,6 +117,31 @@ const STATE_VIEW: Record<
   SKIPPED_UNCERTAIN: { label: "pominięte — niepewne", tone: "warning", Icon: HelpCircle },
 };
 
+/** Liczba z odstępem tysięcznym — „44 234" czyta się szybciej niż „44234". */
+function fmtCount(n: number | undefined): string {
+  return n == null ? "—" : n.toLocaleString("pl-PL");
+}
+
+/**
+ * Które oferty w grupie mają NAJWIĘCEJ sprzedanych sztuk.
+ *
+ * 🔴 To jest INFORMACJA, nie rekomendacja. Moduł świadomie nie typuje oferty
+ * „do zachowania" (D-7) i nic nie zaznacza z góry (D-12) — ale bez pokazania,
+ * która oferta jest ROZKRĘCONA, człowiek nie ma na czym oprzeć decyzji i może
+ * zamknąć tę ze sprzedażą zamiast martwego bliźniaka.
+ *
+ * Zwracamy pustą listę, gdy KTÓRAKOLWIEK oferta w grupie nie ma tej danej —
+ * „najwięcej" policzone z niepełnych danych wskazałoby złą ofertę, a to gorsze
+ * niż brak wskazania.
+ */
+function bestSellersInGroup(offers: DuplicateOffer[]): Set<string> {
+  if (offers.length < 2) return new Set();
+  if (offers.some((o) => o.sold30d == null)) return new Set();
+  const max = Math.max(...offers.map((o) => o.sold30d ?? 0));
+  if (max <= 0) return new Set();
+  return new Set(offers.filter((o) => (o.sold30d ?? 0) === max).map((o) => o.offerId));
+}
+
 const TONE_CLASS: Record<"success" | "warning" | "danger" | "muted", string> = {
   success: "text-success",
   warning: "text-warning",
@@ -422,6 +447,7 @@ export function OfferDuplicates() {
 
     const collected: DedupOfferInput[] = [];
     const errors: PublicationErrorItem[] = [];
+    let statsWarn: string | undefined;
     try {
       for (let i = 0; i < ids.length; i += FETCH_BATCH) {
         const batch = ids.slice(i, i + FETCH_BATCH);
@@ -440,6 +466,10 @@ export function OfferDuplicates() {
         const r = data as DedupOffersResponse;
         collected.push(...r.offers);
         errors.push(...r.errors);
+        // 🔴 Brak danych handlowych MUSI być powiedziany wprost. Puste „—"
+        // przy sprzedaży wygląda identycznie jak „ta oferta nic nie sprzedała",
+        // a to dokładnie odwrotna informacja niż „nie wiem, ile sprzedała".
+        if (r.statsWarning) statsWarn = r.statsWarning;
         setOffers([...collected]);
         setFetchErrors([...errors]);
         setProgress({ done: Math.min(i + batch.length, ids.length), total: ids.length });
@@ -448,6 +478,7 @@ export function OfferDuplicates() {
         `Sprawdzono ${collected.length} ${plOffers(collected.length)}.` +
           (errors.length > 0 ? ` Nie udało się pobrać ${errors.length}.` : ""),
       );
+      if (statsWarn) toast.warning(statsWarn);
     } catch (err) {
       if ((err as Error)?.name === "AbortError") {
         toast.info("Przerwano. Pokazuję to, co udało się pobrać.");
@@ -1711,6 +1742,8 @@ function GroupCard({
   onToggle: (offerId: string) => void;
 }) {
   const verify = group.status === "DO_WERYFIKACJI";
+  // Liczone RAZ na grupę, nie per oferta — porównanie ma sens tylko wewnątrz grupy.
+  const bestSellers = React.useMemo(() => bestSellersInGroup(group.offers), [group.offers]);
   return (
     <Card className={verify ? "border-warning/50" : undefined}>
       <CardHeader className="space-y-2">
@@ -1737,6 +1770,7 @@ function GroupCard({
       <CardContent className="space-y-2">
         {group.offers.map((o) => {
           const isSet = o.kind === "ZESTAW";
+          const isBestSeller = bestSellers.has(o.offerId);
           return (
             <div
               key={o.offerId}
@@ -1777,13 +1811,48 @@ function GroupCard({
                   </Badge>
                 </div>
                 <p className="text-sm leading-snug">{o.name}</p>
+
+                {/* 🔴 DANE HANDLOWE — w formie i kolejności jak w panelu Allegro
+                    (wizyty · sprzedane · obserwujący). To jedyna informacja,
+                    po którą użytkownik sięga, żeby NIE zamknąć oferty
+                    rozkręconej zamiast jej martwego bliźniaka, więc stoi
+                    osobno i większym drukiem niż reszta metryk. */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-surface-2/60 px-2.5 py-1.5 text-xs">
+                  <span className="num">
+                    <span className="text-muted-foreground">wizyty: </span>
+                    <strong className="font-semibold">{fmtCount(o.visitsCount)}</strong>
+                  </span>
+                  {/* ⚠️ Pole `stock.sold` z Allegro. Dokumentacja („Jak zarządzać
+                      ofertami") opisuje je jako sprzedaż z OSTATNICH 30 DNI, ale
+                      panel sprzedawcy pokazuje tę samą liczbę pod etykietą
+                      „sprzedane", bez zastrzeżenia. Etykieta jest więc taka jak
+                      w Allegro, a zastrzeżenie siedzi w podpowiedzi — zamiast
+                      zgadywać, które źródło ma rację. */}
+                  <span
+                    className="num"
+                    title="Pole stock.sold z API Allegro. Dokumentacja opisuje je jako sprzedaż z ostatnich 30 dni — porównaj raz z panelem Allegro, żeby mieć pewność, co liczy."
+                  >
+                    <span className="text-muted-foreground">sprzedane: </span>
+                    <strong className="font-semibold">{fmtCount(o.sold30d)}</strong>
+                  </span>
+                  <span className="num">
+                    <span className="text-muted-foreground">obserwujący: </span>
+                    <strong className="font-semibold">{fmtCount(o.watchersCount)}</strong>
+                  </span>
+                  {isBestSeller && (
+                    <Badge
+                      variant="success"
+                      title="Ta oferta ma w grupie najwięcej sprzedanych sztuk. To informacja do Twojej decyzji, nie podpowiedź, którą ofertę zostawić."
+                    >
+                      najwięcej sprzedanych w grupie
+                    </Badge>
+                  )}
+                </div>
+
                 <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
                   <span>{fmtPrice(o)}</span>
                   <span>stan: {o.stockAvailable ?? "—"}</span>
-                  <span>sprzedaż 30 dni: {o.sold30d ?? "—"}</span>
                   <span>od: {fmtDate(o.startedAt)}</span>
-                  {o.watchersCount != null && <span>obserw.: {o.watchersCount}</span>}
-                  {o.visitsCount != null && <span>wizyty: {o.visitsCount}</span>}
                   {o.externalId && <span>sygn.: {o.externalId}</span>}
                 </div>
                 {o.setSignals.length > 0 && (

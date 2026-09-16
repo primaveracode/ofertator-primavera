@@ -1211,8 +1211,8 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 | Warstwa | Stan na 2026-09-15 (po wdrożeniu zakładki 07) |
 |---|---|
 | **Drzewo robocze** | czyste |
-| **Git (`main`)** | ostatni commit z KODEM: `37a6f0c` — **audyt i naprawa „Duplikatów ofert"** (sekcja 13); poprzedni z kodem: `587432a` — zakładka 07 „Dodatkowe akapity" (sekcja 12) |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_95oMVpSZUbhm7bzzV6oGPXvcYv7M` (16.09.2026) = commit `676e616`, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
+| **Git (`main`)** | ostatni commit z KODEM: `183a5f8` — **audyt i naprawa „Duplikatów ofert"** (sekcja 13); poprzedni z kodem: `587432a` — zakładka 07 „Dodatkowe akapity" (sekcja 12) |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_wqbrGDVQdSRkGbv44s173WYZ9J44` (16.09.2026) = commit `183a5f8` — z danymi handlowymi w raporcie duplikatów, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):

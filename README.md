@@ -4,7 +4,7 @@ Wewnętrzne narzędzie webowe do **zarządzania ofertami Allegro** — od tytuł
 i opisy aż po wykrywanie duplikatów. Część funkcji korzysta z **Anthropic API (Claude)**, część
 działa całkowicie offline i **nie generuje żadnych kosztów**.
 
-Aplikacja ma **sześć zakładek** (szczegóły niżej). Integracja z Allegro jest opcjonalna dla
+Aplikacja ma **siedem zakładek** (szczegóły niżej). Integracja z Allegro jest opcjonalna dla
 optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
 
 > 📌 **Pełny kontekst techniczny — decyzje, pułapki, koszty API, stan wdrożeń — jest w
@@ -42,6 +42,7 @@ optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
 | **Analiza zaśmieconych ofert** | Mimo nazwy to pełne **zarządzanie zdjęciami oferty**: darmowe wczytanie galerii, usuwanie zaznaczonych zdjęć, podmiana zdjęcia plikiem z dysku (także zdjęć w treści opisu), a opcjonalnie **płatna** analiza modelem vision wykrywająca plansze, logotypy, nakładki i kolaże. | Wczytanie i podmiana: **0**. Analiza: 1 wywołanie **na każde ZDJĘCIE** |
 | **Edycja opisów** | Masowa edycja opisów: tryb bez API (znajdź-i-zamień, sekcje, edytor wizualny „jak na Allegro") albo tryb AI, w obu z ochroną nazwy, nagłówków i nazw kolorów. | Tryb bez API: **0**. Tryb AI: 1 wywołanie na ofertę |
 | **Duplikaty ofert** | Grupuje oferty po EAN i pozwala **ręcznie** wygasić zbędne. Zero AI — wykrywanie to deterministyczny kod offline. | **0** |
+| **Dodatkowe akapity** | Dokleja jeden blok treści (zdjęcie + tekst albo sam komunikat) na początku lub końcu opisu wielu ofert naraz — i tak samo hurtowo go wycofuje. Reszta opisu nie jest ruszana ani przy dodawaniu, ani przy wycofywaniu. Zero AI. | **0** |
 
 > 💰 **Analiza zdjęć jest jedyną funkcją, która potrafi kosztować dużo** — płacisz za każde
 > zdjęcie, a oferta ma ich zwykle ~6. Powyżej 5 ofert aplikacja pokazuje dialog z szacowanym
@@ -141,7 +142,7 @@ Po skonfigurowaniu otwórz **⚙️ Ustawienia** w aplikacji i kliknij **„Zalo
 
 ## Jak używać
 
-Poniżej opisana jest zakładka **Optymalizacja tytułów**. Pozostałe pięć zakładek ma
+Poniżej opisana jest zakładka **Optymalizacja tytułów**. Pozostałe sześć zakładek ma
 własne instrukcje wprost w interfejsie (opisy pól, dialogi potwierdzeń, kalkulator kosztu),
 a ich zasady działania i ograniczenia są udokumentowane w `CLAUDE.md`.
 
@@ -271,6 +272,12 @@ lib/
   dedup-apply.ts        ← wygaszanie z ponowną klasyfikacją na serwerze
   dedup-store.ts        ← lista wyjątków, dziennik decyzji, zrzuty ofert
   export-duplicates.ts  ← eksport grup (CSV/XLSX)
+  ── dodatkowe akapity ──
+  content-blocks.ts     ← CZYSTA logika: budowa sekcji, kanonizacja, SHA-256, bramka zapisu
+  content-blocks-locate.ts ← CZYSTA logika: czterostopniowa kaskada WYCOFYWANIA bloku
+  content-blocks-store.ts  ← biblioteka bloków, ewidencja zastosowań, kopie opisów
+  content-blocks-apply.ts  ← apply/remove na ofercie + odczyt potwierdzający po PATCH
+  export-blocks.ts      ← eksport raportu operacji (CSV/XLSX)
 
 app/
   layout.tsx, page.tsx, globals.css, login/page.tsx
@@ -296,10 +303,14 @@ app/
     dedup/offers/               ← pobranie danych do wykrywania duplikatów
     dedup/end/                  ← wygaszanie duplikatów (tryb próbny domyślny)
     dedup/allowlist/, audit/    ← lista wyjątków i dziennik decyzji
+    blocks/library/             ← biblioteka bloków treści (CRUD)
+    blocks/image/               ← upload zdjęcia bloku do Allegro
+    blocks/apply/, remove/      ← dodanie i wycofanie bloku (tryb próbny domyślny)
+    blocks/applications/        ← ewidencja: gdzie blok wisi i w jakim stanie
 
 components/
   ui/…                      ← komponenty shadcn/ui
-  main-tabs.tsx             ← sześć zakładek
+  main-tabs.tsx             ← siedem zakładek
   title-optimizer.tsx       ← Optymalizacja tytułów (orkiestracja)
   results-table.tsx         ← tabela wyników + licznik znaków
   advanced-settings.tsx     ← edytor system promptu
@@ -310,24 +321,28 @@ components/
   description-visual-editor.tsx ← edytor opisu „jak na Allegro"
   description-preview.tsx   ← podgląd opisu w układzie Allegro
   offer-duplicates.tsx      ← Duplikaty ofert
+  offer-blocks.tsx          ← Dodatkowe akapity (biblioteka, kreator, zastosowania)
+  block-editor.tsx          ← edytor bloku z podglądem na żywo
   settings-provider.tsx     ← kontekst ustawień (model, klucz API, konta Allegro)
   settings-dialog.tsx       ← okno ⚙️ Ustawienia
   account-bar.tsx, header-actions.tsx, app-header.tsx
   theme-provider.tsx, theme-toggle.tsx
 
 tests/
-  description-logic.test.js ← 111 testów: HTML Allegro, ochrona wariantów, szablon, diff
-  dedup-logic.test.js       ← 149 testów: EAN, podobieństwo tytułów, wykrywanie zestawów
+  description-logic.test.js ← 137 testów: HTML Allegro, ochrona wariantów, szablon, diff
+  dedup-logic.test.js       ← 165 testów: EAN, podobieństwo tytułów, wykrywanie zestawów
+  content-blocks.test.js    ← 131 testów: fingerprint sekcji, kaskada wycofywania, cykl życia
 docs/dedup/                 ← kontekst, decyzje i postęp funkcji „Duplikaty ofert"
+docs/blocks/                ← kontekst, decyzje i postęp funkcji „Dodatkowe akapity"
 ```
 
 ## Testy
 
-Logika jest pokryta **260 testami bez żadnego frameworka** (czysty Node) — to najtańszy sposób
+Logika jest pokryta **433 testami bez żadnego frameworka** (czysty Node) — to najtańszy sposób
 sprawdzenia rdzenia po zmianie:
 
 ```bash
-npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js
 ```
 
 Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.

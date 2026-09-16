@@ -896,6 +896,10 @@ export function buildDedupReport(
     }
     const variantMismatch = variantDiffs.length > 0;
 
+    // Oferta z KILKOMA kodami EAN: grupowanie po pierwszym z nich jest domysłem,
+    // więc grupa nie może wyjść jako czysty duplikat.
+    const ambiguousEan = candidates.some((c) => (c.input.eanValueCount ?? 0) > 1);
+
     const hasSet = offersOut.some((o) => o.kind === "ZESTAW");
     // Najsłabiej dopasowana oferta w grupie: jeśli choć jedna nie ma bliźniaka,
     // grupa idzie do weryfikacji.
@@ -922,6 +926,12 @@ export function buildDedupReport(
         "Ceny w grupie znacznie się różnią — sprawdź, czy droższa oferta nie jest zestawem lub większym opakowaniem.",
       );
     }
+    if (ambiguousEan) {
+      reasons.push(
+        "Któraś oferta w grupie ma WIĘCEJ NIŻ JEDEN kod EAN — zgrupowano po pierwszym z nich, " +
+          "co jest tylko domysłem. Sprawdź, czy to na pewno ten sam produkt.",
+      );
+    }
     if (variantMismatch) {
       reasons.push(
         "🔴 Oferty w grupie różnią się znacznikiem WARIANTU: " +
@@ -937,7 +947,7 @@ export function buildDedupReport(
     }
 
     const status: DuplicateGroupStatus =
-      hasSet || titlesDiverge || hasPriceOutlier || variantMismatch
+      hasSet || titlesDiverge || hasPriceOutlier || variantMismatch || ambiguousEan
         ? "DO_WERYFIKACJI"
         : "DUPLIKAT";
 
@@ -950,6 +960,7 @@ export function buildDedupReport(
       titlesDiverge,
       variantMismatch,
       variantDifferences: variantDiffs,
+      ambiguousEan,
       minTitleSimilarity: Number(minTitleSimilarity.toFixed(4)),
       reasons,
     });

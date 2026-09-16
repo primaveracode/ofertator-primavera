@@ -957,6 +957,59 @@ checkTrue(
     .groups[0].variantDifferences || []).length > 0,
 );
 
+/* ============================================================================
+ * W. OFERTA Z WIELOMA KODAMI EAN (znalezisko D-12)
+ *
+ * Parametr GTIN bywa wielowartosciowy — tak Allegro opisuje oferte niosaca
+ * kilka kodow. Wczesniej brano po cichu PIERWSZA wartosc, wiec taka oferta
+ * ladowala w grupie EAN-u swojego pierwszego skladnika i wygladala tam jak
+ * zwykly duplikat.
+ * ========================================================================== */
+const ambiguousOffer = (id, name, ean, count) => ({
+  id,
+  name,
+  status: "ACTIVE",
+  rawEan: ean,
+  eanSource: "parameter",
+  eanValueCount: count,
+  price: 100,
+});
+
+check(
+  "W: oferta z DWOMA kodami EAN -> grupa DO_WERYFIKACJI, nie czysty duplikat",
+  d.buildDedupReport([
+    ambiguousOffer("1", "Krem Nivea Soft 100 ml", "5901234123457", 2),
+    ambiguousOffer("2", "Krem Nivea Soft 100 ml", "5901234123457", 1),
+  ]).groups[0].status,
+  "DO_WERYFIKACJI",
+);
+check(
+  "W: jeden kod EAN po obu stronach -> nadal czysty DUPLIKAT",
+  d.buildDedupReport([
+    ambiguousOffer("1", "Krem Nivea Soft 100 ml", "5901234123457", 1),
+    ambiguousOffer("2", "Krem Nivea Soft 100 ml", "5901234123457", 1),
+  ]).groups[0].status,
+  "DUPLIKAT",
+);
+checkTrue(
+  "W: grupa niesie flage ambiguousEan i uzasadnienie",
+  (() => {
+    const g = d.buildDedupReport([
+      ambiguousOffer("1", "Krem Nivea Soft 100 ml", "5901234123457", 3),
+      ambiguousOffer("2", "Krem Nivea Soft 100 ml", "5901234123457", 1),
+    ]).groups[0];
+    return g.ambiguousEan === true && g.reasons.some((r) => r.includes("WIĘCEJ NIŻ JEDEN"));
+  })(),
+);
+check(
+  "W: brak informacji o liczbie kodow nie podnosi statusu",
+  d.buildDedupReport([
+    { id: "1", name: "Krem Nivea Soft 100 ml", status: "ACTIVE", rawEan: "5901234123457", eanSource: "parameter", price: 100 },
+    { id: "2", name: "Krem Nivea Soft 100 ml", status: "ACTIVE", rawEan: "5901234123457", eanSource: "parameter", price: 100 },
+  ]).groups[0].status,
+  "DUPLIKAT",
+);
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

@@ -798,6 +798,8 @@ export interface DuplicateGroup {
   variantMismatch: boolean;
   /** Które tokeny odróżniają oferty — do pokazania użytkownikowi. */
   variantDifferences: VariantDifference[];
+  /** Czy któraś oferta w grupie ma WIELE kodów EAN (grupowanie jest domysłem). */
+  ambiguousEan: boolean;
   /**
    * Najsłabiej dopasowana oferta w grupie — minimum z `titleSimilarity`
    * wszystkich ofert. Poniżej progu grupa idzie do ręcznej weryfikacji.
@@ -985,6 +987,12 @@ export interface DedupOfferInput {
   /** Surowy EAN, jak przyszedł z Allegro (walidacja jest w `normalizeEan`). */
   rawEan?: string | null;
   eanSource?: EanSource;
+  /**
+   * Ile wartości niósł parametr GTIN, z którego wzięto kod.
+   * `> 1` znaczy, że oferta ma KILKA kodów — wtedy grupowanie po pierwszym
+   * z nich jest tylko domysłem i grupa musi trafić do ręcznej weryfikacji.
+   */
+  eanValueCount?: number;
   price?: number | null;
   currency?: string;
   stockAvailable?: number | null;

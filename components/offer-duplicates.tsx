@@ -340,26 +340,58 @@ export function OfferDuplicates() {
     }
   };
 
-  const loadAllActiveIds = async (signal: AbortSignal): Promise<string[]> => {
-    if (!activeId) return [];
+  /** Ile stron listy ofert wolno pobrać (1000 ofert na stronę). */
+  const MAX_LIST_PAGES = 100;
+
+  /**
+   * Pobiera ID wszystkich aktywnych ofert konta.
+   *
+   * 🔴 Błąd w połowie paginacji NIE kasuje już zebranych ID. Wcześniej wyjątek
+   * z ósmej strony wyrzucał komplet z siedmiu poprzednich i użytkownik dostawał
+   * zero wyników — czyli fałszywie ujemny wynik skanu, podany jako zwykły błąd.
+   * Teraz zwracamy to, co udało się pobrać, i mówimy WPROST, że lista jest
+   * niepełna — skan częściowy jest użyteczny, ale nie wolno go podać jako pełny.
+   */
+  const loadAllActiveIds = async (
+    signal: AbortSignal,
+  ): Promise<{ ids: string[]; complete: boolean; note?: string }> => {
+    if (!activeId) return { ids: [], complete: true };
     const ids: string[] = [];
     let off = 0;
-    for (let page = 0; page < 100; page++) {
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
       const params = new URLSearchParams({
         accountId: activeId,
         limit: "1000",
         offset: String(off),
         status: "ACTIVE",
       });
-      const res = await fetch(`/api/allegro/offers?${params.toString()}`, { signal });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || "Błąd pobierania ofert.");
-      const r = data as ListOffersResponse;
+      let r: ListOffersResponse;
+      try {
+        const res = await fetch(`/api/allegro/offers?${params.toString()}`, { signal });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || "Błąd pobierania ofert.");
+        r = data as ListOffersResponse;
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") throw err;
+        return {
+          ids,
+          complete: false,
+          note: `Lista ofert urwała się na stronie ${page + 1}: ${
+            err instanceof Error ? err.message : "błąd pobierania"
+          }. Skan obejmie ${ids.length} ofert — to NIE jest całe konto.`,
+        };
+      }
       ids.push(...r.offers.map((o) => o.id).filter(Boolean));
       off += r.offers.length;
-      if (r.offers.length === 0 || off >= r.totalCount) break;
+      if (r.offers.length === 0 || off >= r.totalCount) {
+        return { ids, complete: true };
+      }
     }
-    return ids;
+    return {
+      ids,
+      complete: false,
+      note: `Konto ma więcej niż ${MAX_LIST_PAGES * 1000} aktywnych ofert — skan obejmie pierwsze ${ids.length}.`,
+    };
   };
 
   // --- Skanowanie -----------------------------------------------------------
@@ -437,11 +469,14 @@ export function OfferDuplicates() {
     abortRef.current = controller;
     try {
       toast.info("Pobieram listę aktywnych ofert z konta…");
-      const ids = await loadAllActiveIds(controller.signal);
+      const { ids, complete, note } = await loadAllActiveIds(controller.signal);
       if (ids.length === 0) {
-        toast.warning("Konto nie ma aktywnych ofert.");
+        toast.warning(note || "Konto nie ma aktywnych ofert.");
         return;
       }
+      // Niepełna lista to fałszywie ujemny wynik skanu — duplikat, którego nie
+      // pobrano, po prostu się nie pokaże. Użytkownik musi o tym wiedzieć.
+      if (!complete && note) toast.warning(note);
       setText(ids.join("\n"));
       await runScan(ids);
     } catch (err) {

@@ -653,12 +653,15 @@ async function getValidTokenForAccount(account: AllegroAccount): Promise<string>
   return account.accessToken;
 }
 
+/** Ile razy wolno ponowić żądanie do Allegro (429 oraz 5xx przy GET). */
+const MAX_ALLEGRO_RETRIES = 2;
+
 /** Zapytanie do API Allegro z tokenem konkretnego konta. */
 async function allegroFetchByToken(
   token: string,
   pathOrUrl: string,
   init: RequestInit = {},
-  retries = 2,
+  retries = MAX_ALLEGRO_RETRIES,
 ): Promise<Response> {
   const cfg = getAllegroConfig();
   const url = pathOrUrl.startsWith("http")
@@ -671,14 +674,37 @@ async function allegroFetchByToken(
     headers.set("Content-Type", ALLEGRO_MEDIA_TYPE);
   }
   const res = await fetch(url, { ...init, headers });
-  // Limit zapytań Allegro (429) — odczekaj wg Retry-After (maks. 30 s) i ponów.
+
+  // ---- Limit zapytań Allegro (429) --------------------------------------
+  // `Retry-After` ma pierwszeństwo; gdy Allegro go nie poda, czekamy
+  // WYKŁADNICZO (2 s, 4 s, 8 s) zamiast stale 2 s. Stała przerwa przy
+  // wyczerpanym limicie tylko dokłada żądań do już przeciążonego okna.
   if (res.status === 429 && retries > 0) {
+    const attempt = MAX_ALLEGRO_RETRIES - retries; // 0, 1, 2…
     const retryAfter = Number(res.headers.get("retry-after"));
     const waitS =
-      Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 30) : 2;
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter, 30)
+        : Math.min(2 * Math.pow(2, attempt), 30);
     await delay(waitS * 1000);
     return allegroFetchByToken(token, pathOrUrl, init, retries - 1);
   }
+
+  // ---- Chwilowa awaria serwera (5xx) ------------------------------------
+  // 🔴 Ponawiamy WYŁĄCZNIE odczyty (GET). Zapis (POST/PUT/PATCH) ponowiony po
+  // 5xx mógłby wykonać operację drugi raz — Allegro mogło ją przyjąć i dopiero
+  // potem stracić połączenie. Odczyt jest bezpieczny, a to właśnie od odczytu
+  // zależy teraz słowo „potwierdzone", więc jego niezawodność ma znaczenie.
+  //
+  // Błędy 4xx (walidacja, brak uprawnień, 404) NIE są ponawiane nigdy —
+  // powtórzenie ich nie zmienia wyniku, a tylko zużywa limit zapytań.
+  const method = String(init.method ?? "GET").toUpperCase();
+  if (res.status >= 500 && retries > 0 && method === "GET") {
+    const attempt = MAX_ALLEGRO_RETRIES - retries;
+    await delay(Math.min(1000 * Math.pow(2, attempt), 8000));
+    return allegroFetchByToken(token, pathOrUrl, init, retries - 1);
+  }
+
   return res;
 }
 

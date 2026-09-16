@@ -1,7 +1,8 @@
 # ANALIZA-DUPLIKATY.md — audyt techniczny funkcji „Duplikaty ofert"
 
 Dokument roboczy audytu. Prowadzony na bieżąco.
-Rozpoczęty: **2026-09-16** · Faza bieżąca: **I — inwentaryzacja (ZAKOŃCZONA, nic jeszcze nie zmienione)**
+Rozpoczęty: **2026-09-16** · Stan: **FAZY I–V ZAKOŃCZONE**
+Naprawy w 8 commitach na `main`; powtórny audyt przeszedł 4 przebiegi (ostatni bez znalezisk).
 
 Legenda pewności:
 - ✅ **UDOWODNIONE W KODZIE** — cytat + plik:linia.
@@ -24,6 +25,10 @@ Legenda pewności:
 ---
 
 ## 1. FAZA I — mapa przepływu
+
+> ⚠️ **Ta sekcja opisuje stan PRZED naprawami** — jest zapisem inwentaryzacji i celowo nie
+> była aktualizowana, żeby dało się porównać „jak było" z „jak jest". Stan po naprawach:
+> sekcja 5 (tabela wpływu) i sekcja 6 (powtórny audyt).
 
 ### 1.1. Punkty wejścia
 
@@ -292,23 +297,23 @@ Waga: 🔴 krytyczny · 🟠 wysoki · 🟡 średni · ⚪ niski.
 
 | ID | Waga | Plik:linia | Nazwa | Status |
 |---|---|---|---|---|
-| **D-01** | 🔴 | `lib/allegro.ts:2360-2370` | Wynik polecenia **per oferta nigdy nie jest czytany przy sukcesie** — `/tasks` wołane tylko gdy `failed>0` | do naprawy |
-| **D-02** | 🔴 | `lib/allegro.ts:2251-2258, 2368-2370` | `waitForCommand` może zwrócić `done=true, total=0` → **cała paczka znika**: 0 sukcesów, 0 błędów, 0 „w toku", a `summarizeOutcome` melduje `ok: true` | do naprawy |
-| **D-03** | 🔴 | `lib/dedup-apply.ts:68-161` | `reviewOffer` **nie czyta stanu oferty przed zmianą** — brak punktu odniesienia, więc „potwierdzone zakończenie" nie odróżnia oferty zakończonej TERAZ od zakończonej wcześniej | do naprawy |
-| **D-04** | 🟠 | `lib/dedup-apply.ts:409-438` | Brak stanu **`INCONSISTENT`**: „Allegro zgłosiło sukces, a oferta jest aktywna" zlewa się z „polecenie jeszcze się przetwarza" w jedno `pending` | do naprawy |
-| **D-05** | 🟠 | `components/offer-duplicates.tsx:460-491` | **„Przywróć zakończone" nie weryfikuje niczego** — `toast.success("Przywrócono N")` na podstawie samego `r.ok` z agregatów | do naprawy |
-| **D-06** | 🟠 | `lib/allegro.ts:2275` | `fetchCommandTaskErrors`: `if (!res.ok) break;` — przy nieudanym odczycie `/tasks` raport mówi „błędy N" **bez ani jednego powodu** | do naprawy |
-| **D-07** | 🟠 | brak | **Brak ponownej weryfikacji** ofert `pending`. Jedyna droga to ponowne wysłanie END (kolejny zapis), a nie sam odczyt | do naprawy |
-| **D-08** | 🟡 | `lib/allegro.ts:609-635` | 429 bez wykładniczego backoffu (stałe `Retry-After`/2 s, 2 próby); **5xx nie ponawiane wcale** | do naprawy |
-| **D-09** | 🟡 | `lib/dedup-apply.ts:197-219`, `lib/dedup-fetch.ts:280` | Odczyty kontrolne **nie mają jawnego `cache: "no-store"`** — poprawność zależy od `dynamic = "force-dynamic"` w segmencie trasy. Weryfikacja nie może zależeć od konfiguracji sąsiedniego pliku | do naprawy |
-| **D-10** | 🟡 | `components/offer-duplicates.tsx:266-286` | `loadAllActiveIds`: błąd w połowie paginacji **wyrzuca całą listę** (zebrane ID przepadają), a limit 100 stron obcina po cichu przy >100 000 ofert | do naprawy |
-| **D-11** | 🟡 | `lib/dedup-apply.ts:51`, `app/api/dedup/end/route.ts:46` | Limit bezpieczeństwa jest **stały (20)** i nie zna wielkości konta. Zadanie wymaga progu względnego („>20 % konta → wstrzymaj") | do naprawy |
-| **D-12** | 🟡 | `lib/dedup-fetch.ts:61-71` | `firstParameterValue` bierze **pierwszą** wartość parametru wielowartościowego — oferta-zestaw z kilkoma EAN-ami może zostać zgrupowana po EAN-ie pierwszego składnika | do naprawy |
-| **D-13** | ⚪ | `lib/dedup-detect.ts:624-628` | `isLiveOffer` przepuszcza ofertę **bez statusu** (świadoma decyzja, `CLAUDE.md` sekcja 9). Bezpieczne dla wykrywania; w ścieżce zamykania brak statusu nie powinien jednak być traktowany jak „aktywna" bez adnotacji | do rozważenia |
-| **D-14** | ⚪ | `types/index.ts:850-874` | Model statusów ma 5 wartości; zadanie wymaga 8 rozłącznych stanów | do naprawy |
-| **D-15** | ⚪ | brak | **Brak skryptu korekty danych historycznych** — dziennik `dedup-audit` zawiera wpisy `result: "ok"` sprzed naprawy z 2026-09-02, których nikt nie zweryfikował | do przygotowania |
-| **D-16** | 🔴 | `lib/dedup-detect.ts:252-262` | **Warianty (kolor / pojemność / odcień) o wspólnym EAN-ie wychodzą jako CZYSTY duplikat.** `Math.max(jaccard, levenshtein)` może wynik tylko podnieść, a Levenshtein na sklejonych tokenach jest zależny od długości tytułu: zmierzone 0,9310 / 0,9726 / 0,9655 przy progu 0,90 | do naprawy |
-| **D-17** | 🟡 | `lib/dedup-detect.ts:367` | Próg 0,90 **nigdy nie skalibrowany na danych tego sklepu** (Faza 6 niewykonana) — a przy `max` z dwóch miar jego podniesienie samo w sobie problemu z D-16 nie rozwiązuje | do naprawy razem z D-16 |
+| **D-01** | 🔴 | `lib/allegro.ts:2360-2370` | Wynik polecenia **per oferta nigdy nie jest czytany przy sukcesie** — `/tasks` wołane tylko gdy `failed>0` | ✅ NAPRAWIONE |
+| **D-02** | 🔴 | `lib/allegro.ts:2251-2258, 2368-2370` | `waitForCommand` może zwrócić `done=true, total=0` → **cała paczka znika**: 0 sukcesów, 0 błędów, 0 „w toku", a `summarizeOutcome` melduje `ok: true` | ✅ NAPRAWIONE |
+| **D-03** | 🔴 | `lib/dedup-apply.ts:68-161` | `reviewOffer` **nie czyta stanu oferty przed zmianą** — brak punktu odniesienia, więc „potwierdzone zakończenie" nie odróżnia oferty zakończonej TERAZ od zakończonej wcześniej | ✅ NAPRAWIONE |
+| **D-04** | 🟠 | `lib/dedup-apply.ts:409-438` | Brak stanu **`INCONSISTENT`**: „Allegro zgłosiło sukces, a oferta jest aktywna" zlewa się z „polecenie jeszcze się przetwarza" w jedno `pending` | ✅ NAPRAWIONE |
+| **D-05** | 🟠 | `components/offer-duplicates.tsx:460-491` | **„Przywróć zakończone" nie weryfikuje niczego** — `toast.success("Przywrócono N")` na podstawie samego `r.ok` z agregatów | ✅ NAPRAWIONE |
+| **D-06** | 🟠 | `lib/allegro.ts:2275` | `fetchCommandTaskErrors`: `if (!res.ok) break;` — przy nieudanym odczycie `/tasks` raport mówi „błędy N" **bez ani jednego powodu** | ✅ NAPRAWIONE |
+| **D-07** | 🟠 | brak | **Brak ponownej weryfikacji** ofert `pending`. Jedyna droga to ponowne wysłanie END (kolejny zapis), a nie sam odczyt | ✅ NAPRAWIONE |
+| **D-08** | 🟡 | `lib/allegro.ts:609-635` | 429 bez wykładniczego backoffu (stałe `Retry-After`/2 s, 2 próby); **5xx nie ponawiane wcale** | ✅ NAPRAWIONE |
+| **D-09** | 🟡 | `lib/dedup-apply.ts:197-219`, `lib/dedup-fetch.ts:280` | Odczyty kontrolne **nie mają jawnego `cache: "no-store"`** — poprawność zależy od `dynamic = "force-dynamic"` w segmencie trasy. Weryfikacja nie może zależeć od konfiguracji sąsiedniego pliku | ✅ NAPRAWIONE |
+| **D-10** | 🟡 | `components/offer-duplicates.tsx:266-286` | `loadAllActiveIds`: błąd w połowie paginacji **wyrzuca całą listę** (zebrane ID przepadają), a limit 100 stron obcina po cichu przy >100 000 ofert | ✅ NAPRAWIONE |
+| **D-11** | 🟡 | `lib/dedup-apply.ts:51`, `app/api/dedup/end/route.ts:46` | Limit bezpieczeństwa jest **stały (20)** i nie zna wielkości konta. Zadanie wymaga progu względnego („>20 % konta → wstrzymaj") | ✅ NAPRAWIONE |
+| **D-12** | 🟡 | `lib/dedup-fetch.ts:61-71` | `firstParameterValue` bierze **pierwszą** wartość parametru wielowartościowego — oferta-zestaw z kilkoma EAN-ami może zostać zgrupowana po EAN-ie pierwszego składnika | ✅ NAPRAWIONE |
+| **D-13** | ⚪ | `lib/dedup-detect.ts:624-628` | `isLiveOffer` przepuszcza ofertę **bez statusu** (świadoma decyzja, `CLAUDE.md` sekcja 9). Bezpieczne dla wykrywania; w ścieżce zamykania brak statusu nie powinien jednak być traktowany jak „aktywna" bez adnotacji | ✅ ROZSTRZYGNIĘTE |
+| **D-14** | ⚪ | `types/index.ts:850-874` | Model statusów ma 5 wartości; zadanie wymaga 8 rozłącznych stanów | ✅ NAPRAWIONE |
+| **D-15** | ⚪ | brak | **Brak skryptu korekty danych historycznych** — dziennik `dedup-audit` zawiera wpisy `result: "ok"` sprzed naprawy z 2026-09-02, których nikt nie zweryfikował | ✅ SKRYPT GOTOWY (nieuruchomiony) |
+| **D-16** | 🔴 | `lib/dedup-detect.ts:252-262` | **Warianty (kolor / pojemność / odcień) o wspólnym EAN-ie wychodzą jako CZYSTY duplikat.** `Math.max(jaccard, levenshtein)` może wynik tylko podnieść, a Levenshtein na sklejonych tokenach jest zależny od długości tytułu: zmierzone 0,9310 / 0,9726 / 0,9655 przy progu 0,90 | ✅ NAPRAWIONE |
+| **D-17** | 🟡 | `lib/dedup-detect.ts:367` | Próg 0,90 **nigdy nie skalibrowany na danych tego sklepu** (Faza 6 niewykonana) — a przy `max` z dwóch miar jego podniesienie samo w sobie problemu z D-16 nie rozwiązuje | ✅ ROZSTRZYGNIĘTE (patrz D-16) |
 
 ---
 
@@ -371,14 +376,107 @@ w obu przypadkach, bo D-01 i D-02 są udowodnione w kodzie niezależnie od objaw
 
 ## 5. Tabela wpływu zmian
 
-*(wypełniana w Fazie IV — na razie pusta, bo nic nie zostało zmienione)*
+Dla każdej zmiany: **co jeszcze z tego korzysta → jakie miało założenia → co się stało po zmianie → jak to zweryfikowano**.
 
-| Zmiana | Co jeszcze z tego korzysta | Założenia tych miejsc | Efekt zmiany | Zweryfikowane |
+| Zmiana | Co jeszcze z tego korzysta | Założenie tych miejsc | Efekt po zmianie | Zweryfikowane |
 |---|---|---|---|---|
-| — | — | — | — | — |
+| `runOfferCommand` liczy wynik z zadań per oferta | `changeOffersPublication` (Duplikaty, „Wyłączanie ofert", „Przywróć zakończone"), `hardEndOffers`, `restoreOfferQuantities` | „`success` = licznik `taskCount.success` z Allegro" | `success` = liczba ofert z zadaniem `SUCCESS`; brak zadania → `pending` | 22 testy ścieżki zamykania + sonda na atrapie dla `/api/allegro/publication` |
+| `waitForCommand` wymaga rozpisanych zadań | jw. | „`completedAt` = koniec pracy" | polecenie bez zadań nie jest rozliczone; log `completedAt bez rozpisanych zadań` | test 1C; sonda: `ok:true→ok:false`, `pending:2` |
+| `summarizeOutcome`: `ok` wymaga `success === requested`, nowe pole `pending` | `PublicationResult` — `offer-disable.tsx`, `offer-duplicates.tsx` (restore), trasa `/api/allegro/publication` | „`ok` = brak błędów" | `ok` tylko przy komplecie potwierdzeń; `offer-disable` dostał pieczątkę „Bez potwierdzenia" | `tsc` wskazał wszystkie odczyty; poprawka w Fazie V |
+| `DedupEndItemResult.status` → 8 stanów | panel wyniku, usuwanie z listy, „Przywróć zakończone", toasty, dziennik | porównania do `"ok"`/`"pending"`/`"skipped"`/`"error"`/`"dry-run"` | wszystkie odczyty przepisane; `tsc` wyłapał 20 miejsc | przegląd w przeglądarce: wszystkie 8 stanów renderuje się z własną etykietą |
+| `reviewOffer` czyta stan PRZED operacją | tylko moduł duplikatów | brak — bramki nie było | oferta nieaktywna / aukcja / bez EAN-u → pominięta; idempotencja przebiegu | testy 2A, 2B, 2C, 2D, 2E, 3B |
+| `expectedEans` w żądaniu | `components/offer-duplicates.tsx` (jedyny klient trasy) | brak — pola nie było | raport nieaktualny = oferta pominięta, nie zamknięta | test 2D + podgląd ciała żądania w przeglądarce |
+| Próg udziału w koncie | jw. | brak | wstrzymanie + osobne potwierdzenie; próg od 50 ofert, żeby nie zapalał się zawsze | testy 3D i 3E |
+| `findVariantDifferences` | `buildDedupReport` → raport, eksport CSV/XLSX, liczniki „Czyste duplikaty" | „status grupy zależy od zestawu, tytułów i ceny" | doszedł czwarty powód; eksport ma osobną kolumnę | 17 testów logiki + podgląd: grupa z podobieństwem 91 % idzie do weryfikacji |
+| `eanValueCount` (wiele kodów EAN) | jw. | „parametr GTIN ma jedną wartość" | grupa z ofertą wielokodową → DO_WERYFIKACJI | 4 testy logiki |
+| 429 z backoffem + 5xx na GET | **cały** `lib/allegro.ts` — wszystkie zakładki | „429 → stałe 2 s; 5xx → poddaj się" | odczyty są odporniejsze; zapisy NIE są ponawiane | testy 4A, 4B, 4C |
+| `cache: "no-store"` na odczytach oferty | moduł duplikatów | „`force-dynamic` w trasie wystarczy" | poprawność nie zależy od konfiguracji sąsiedniego pliku | przegląd kodu |
+| `loadAllActiveIds` zwraca wynik częściowy | zakładka Duplikaty | „błąd = brak wyników" | częściowy skan + jawne ostrzeżenie | przegląd kodu |
+| Migracja dziennika (`legacy`) | dialog „Dziennik decyzji" | „`result` ma 4 wartości" | stare `"ok"` → `CLOSE_REQUESTED` + pieczątka „sprzed weryfikacji" | `tsc`; wynik wpisu jest teraz w ogóle pokazywany |
+| `auditDecision(state)` | dziennik audytu | „decyzja wynika z trybu uruchomienia" | oferta zablokowana ma `SKIPPED`, nie `END` | test 2F |
+| Wyjątek polecenia nie wywraca żądania | zakładka Duplikaty | „błąd = 500 bez raportu" | pełny raport per oferta mimo awarii polecenia | test 1F |
+| Budżet czasu weryfikacji (90 s) | jw. | brak budżetu | po wyczerpaniu → `VERIFICATION_PENDING`, nigdy „gotowe" | przegląd kodu; `maxDuration = 300` |
 
 ---
 
-## 6. Wynik powtórnego audytu (Faza V)
+## 6. FAZA V — powtórny audyt całościowy
 
-*(do wypełnienia po Fazie IV)*
+Przejście całej ścieżki z sekcji 2 od nowa, **cztery razy**, do przebiegu bez znalezisk.
+
+### Przebieg 1 — 3 znaleziska
+
+| # | Znalezisko | Naprawa |
+|---|---|---|
+| V-1 | `offer-disable.tsx` pokazywał „Sukces / Błędy / Wysłano", ale nie nową kategorię `pending`. Po zaostrzeniu warunku sukcesu podsumowanie mówiłoby „Potwierdzone: 0, Wysłano: 5" i nie tłumaczyło, gdzie podziało się pięć ofert. | pieczątka „Bez potwierdzenia: N" (ton ostrzegawczy, nie błąd) + „Sukces" → „Potwierdzone" |
+| V-2 | Próg udziału w koncie odpalał się przy **każdym** normalnym przebiegu (skan kilkunastu ID → zamknięcie kilku zawsze przekracza 20 %). Ostrzeżenie, które zapala się zawsze, przestaje być ostrzeżeniem. | próg działa od 50 przeskanowanych ofert; test 3E pilnuje, że mały skan przechodzi bez tarcia |
+| V-3 | Klient rozstrzygał „czy coś poleciało" po własnym parametrze żądania, a nagłówek panelu po odpowiedzi serwera — dwa źródła prawdy. | oba czytają odpowiedź serwera |
+
+### Przebieg 2 — 4 znaleziska
+
+| # | Znalezisko | Naprawa |
+|---|---|---|
+| V-4 | Tablica szerokości kolumn XLSX miała 17 pozycji przy 18 nagłówkach (po dołożeniu „Różnice wariantu"). W Excelu wygląda jak zła kolumna danych, nie jak zła szerokość. | brakująca pozycja + ostrzeżenie w konsoli przy przyszłym rozjeździe |
+| V-5 | `recheckUnresolved` przeliczał liczniki, ale zostawiał **zdanie podsumowania z poprzedniego przebiegu** — raport mógłby mówić „ROZBIEŻNOŚCI 1" nad odświeżoną listą, w której rozbieżności już nie ma. | `message` przeliczany razem z licznikami, z przedrostkiem „Po ponownym sprawdzeniu:" |
+| V-6 | Wyjątek z polecenia END wywracał całe żądanie. Polecenie mogło już polecieć, więc odpowiedź 500 zostawiała użytkownika **bez żadnej informacji** o ofertach, które właśnie tknięto. | błąd łapany, stan ustala odczyt kontrolny; test 1F |
+| V-7 | `verifyEnded` bez budżetu czasu — seria 429 (`Retry-After` do 30 s) mogła przekroczyć `maxDuration`. | budżet 90 s; po wyczerpaniu „nie wiadomo", nigdy „gotowe" |
+
+### Przebieg 3 — 1 znalezisko
+
+| # | Znalezisko | Naprawa |
+|---|---|---|
+| V-8 | `decision` w dzienniku wyprowadzana z trybu uruchomienia, nie ze stanu. Oferta **zablokowana przed wysłaniem czegokolwiek** trafiała do dziennika jako `decision: "END"` — dziennik twierdziłby, że próbowaliśmy ją zakończyć. | `auditDecision(state)`; test 2F |
+
+### Przebieg 4 — BEZ ZNALEZISK ✅
+
+Sprawdzone w tym przebiegu:
+- odczyt `lib/dedup-apply.ts`, `lib/publication-outcome.ts` i zmienionego fragmentu `lib/allegro.ts` linia po linii;
+- `@typescript-eslint/no-unused-vars` na wszystkich zmienionych plikach → **czysto**
+  (3 nieużywane importy w `offer-disable.tsx` **są starsze niż ten audyt** — potwierdzone `git stash`);
+- `tsc --noEmit`, `next lint`, `npm run build` — zielone, `/api/dedup/verify` w wypisie `Route (app)`;
+- 137 + 186 + 131 + 22 = **476 testów** przechodzi.
+
+### Odpowiedzi na pytania kontrolne z sekcji 7 zadania
+
+| Pytanie | Odpowiedź |
+|---|---|
+| Czy zmiana modelu statusów rozjechała odczyty w innych modułach? | Nie. `tsc` wskazał wszystkie 20 miejsc, wszystkie przepisane. Jedyny moduł spoza dedupu (`offer-disable.tsx`) dostał brakującą kategorię (V-1). Eksport CSV/XLSX czyta **raport wykrywania**, nie wynik zamykania — nietknięty poza dodaną kolumną. |
+| Czy migracja statusów historycznych zachowuje sens danych? | Tak — i celowo **nie awansuje** starych wpisów. `"ok"` znaczyło „polecenie wysłane, stanu nie sprawdzano", więc mapuje się na `CLOSE_REQUESTED`, nie `CLOSE_CONFIRMED`. Przepisanie na „potwierdzone" utrwaliłoby to samo kłamstwo pod nową nazwą. |
+| Czy dodane odczyty kontrolne nie podwoiły liczby zapytań i nie wpadają w limit? | Podwoiły — z ~2N+3 do ~4N+3 na przebieg, przy twardym pułapie N = 20, czyli maks. ~83 żądania. Limit Allegro liczy się w tysiącach na minutę. Doszło **jedno** żądanie `/tasks` na paczkę (paczka to do 1000 ofert). |
+| Czy zaostrzenie reguł nie wyłączyło funkcji w praktyce? | Nie. Detektor wariantu patrzy wyłącznie na tokeny różnicujące — różnica w słowie opisowym i liczba obecna po obu stronach nie zapalają sygnału (4 testy). Bramki serwerowe `SKIPPED_UNCERTAIN` odpalają się tylko przy braku/niezgodności EAN-u. Próg udziału naprawiony w V-2. Sprawdzone w przeglądarce: 3 grupy → 1 czysty duplikat, 2 do weryfikacji (obie faktycznie różne warianty). |
+| Czy nowe ścieżki błędów nie blokują przetwarzania pozostałych ofert? | Nie. `reviewOffer` łapie własne błędy (wymóg `runWithConcurrency`), `fetchCommandTasks` zwraca `readFailed` zamiast rzucać, a wyjątek samego polecenia jest łapany (V-6). Test 1F: odrzucone polecenie daje pełny raport per oferta. |
+| Czy nie powstały wyścigi między weryfikacją a zamykaniem? | Nie. `/api/dedup/verify` jest **wyłącznie czytająca** — nie ma czym ścigać się o zapis, a jej odpowiedź zawsze dotyczy stanu faktycznego w chwili odczytu. |
+| Czy wszystkie testy — również spoza tej funkcji — przechodzą? | Tak: 137 opisów, 186 dedupu, 131 bloków, 22 ścieżki zamykania. |
+
+---
+
+## 7. Czego NIE naprawiono — z uzasadnieniem
+
+| Rzecz | Dlaczego zostawiona | Rekomendacja |
+|---|---|---|
+| **Brak odczytu kontrolnego w zakładce „Wyłączanie ofert"** | Ta zakładka dopuszcza 2000 ofert na żądanie. Odczyt kontrolny każdej z nich nie zmieściłby się w `maxDuration = 300`, a obcięcie weryfikacji „do pierwszych N" byłoby gorsze niż jej brak — sugerowałoby, że resztę sprawdzono. Dostała za to **uczciwe liczniki**: `ok` wymaga kompletu potwierdzeń, a `pending` jest pokazywany osobno. | Jeśli ma mieć pełną weryfikację, potrzebny osobny przycisk „sprawdź stan" działający porcjami (jak `/api/dedup/verify`), a nie weryfikacja wpięta w zapis. |
+| **`titleSimilarity` nadal bierze `Math.max` z dwóch miar** | Decyzja użytkownika (wybrany wariant „detektor tokenów różnicujących"). Zmiana miary przesunęłaby do weryfikacji także realne duplikaty, a próg problemu nie rozwiązuje — zmierzone przypadki dają 0,9655 i 0,9726. | Po pierwszym realnym skanie sprawdzić rozkład podobieństw i dopiero wtedy kalibrować (to jest Faza 6 w `docs/dedup/PROGRESS.md`). |
+| **Próg 0,90 nadal nieskalibrowany** | Kalibracja wymaga realnych nazw z tego sklepu. Detektor wariantu zdejmuje najgroźniejszą konsekwencję złego progu. | Faza 6. |
+| **`hardEndOffers` / `restoreOfferQuantities` bez odczytu kontrolnego** | Poza zakresem tego audytu (zakładka „Wyłączanie ofert"). Korzystają z naprawionego silnika, więc ich liczniki są już uczciwe. | Jeśli „Trwałe wyłączenie" ma być potwierdzane, wzorzec jest gotowy w `verifyEnded`. |
+| **Nie znamy słownictwa statusów zadań dla poleceń ILOŚCIOWYCH** | `normalizeTaskStatus` rozpoznaje `SUCCESS/SUCCEEDED/DONE/OK`. Gdyby Allegro używało w `offer-quantity-change-commands` innego słowa, HARD_END raportowałby „bez potwierdzenia". **Myli się w stronę bezpieczną** (zaniża). | Przy pierwszym realnym HARD_END sprawdzić, czy licznik „Potwierdzone" się zgadza; jeśli nie — dopisać słowo do `normalizeTaskStatus`. |
+| **3 nieużywane importy w `offer-disable.tsx`** | Starsze niż ten audyt (potwierdzone `git stash`), poza zakresem. | Sprzątnąć przy najbliższej pracy nad tą zakładką. |
+| **Skrypt korekty danych historycznych NIE URUCHOMIONY** | Wymaga zgody właściciela konta; `--apply` zapisuje do produkcyjnego dziennika. | Uruchomić najpierw w trybie podglądu: `node scripts/dedup-audit-recheck.mjs --account=<ID>`. |
+| **Pozostałe punkty audytu 2026-08-12** (brak limitu prób logowania, ciasteczko = SHA-256 hasła bez soli, nagłówki bezpieczeństwa, ReDoS, martwa trasa `/api/allegro/disconnect`) | Nie dotyczą funkcji „Duplikaty oferty". | Osobne zadanie — lista w `CLAUDE.md`, sekcja „Audyt 2026-08-12". |
+
+---
+
+## 8. Czego NADAL nie wiadomo bez realnego konta
+
+🔴 Cała ścieżka jest teraz sprawdzona **przeciwko atrapie API Allegro**, a nie przeciwko Allegro.
+Atrapa odtwarza zachowania opisane w dokumentacji (polecenie asynchroniczne, zadania per oferta,
+statusy publikacji), ale nie może potwierdzić, że prawdziwe Allegro zachowuje się tak samo.
+
+Co rozstrzygnie dopiero pierwszy realny przebieg:
+1. **Czy w raporcie pojawi się `ROZBIEŻNOŚĆ`.** Jeśli tak — to jest właśnie ten objaw, który
+   zgłosiłaś, i mamy teraz numer oferty oraz log `[dedup] ROZBIEŻNOŚĆ dla oferty …` z wynikiem
+   zadania Allegro i statusem po zapisie.
+2. **Czy `waitForCommand` loguje `completedAt bez rozpisanych zadań`.** To by znaczyło, że
+   Allegro faktycznie odpowiada „zrobione" nic nie robiąc.
+3. **Czy statusy zadań w `offer-quantity-change-commands` używają słowa `SUCCESS`** (patrz sekcja 7).
+
+**Pierwszy przebieg rób w trybie próbnym, na JEDNEJ ofercie**, i przeczytaj sekcję „Wynik"
+w całości — każdy z ośmiu stanów mówi dokładnie, co się stało.

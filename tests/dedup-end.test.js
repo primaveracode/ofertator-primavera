@@ -341,6 +341,45 @@ async function main() {
     );
   });
 
+  await test("2F: oferta ZABLOKOWANA trafia do dziennika jako SKIPPED, nie END", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "550000001", ean: "5901234123457", format: "AUCTION" },
+          { id: "550000002", ean: "5901234123457" },
+        ],
+      },
+      async () => {
+        await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["550000001", "550000002"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        const { listDedupAudit } = require(
+          require("node:path").join(
+            __dirname,
+            "out-server",
+            "lib",
+            "dedup-store.js",
+          ),
+        );
+        const entries = await listDedupAudit(env.accountId);
+        const aukcja = entries.find((e) => e.offerId === "550000001");
+        const zwykla = entries.find((e) => e.offerId === "550000002");
+        // Dziennik nie moze twierdzic, ze probowalismy zakonczyc oferte,
+        // ktorej polecenie nigdy nie objelo.
+        assert.strictEqual(aukcja.decision, "SKIPPED");
+        assert.strictEqual(aukcja.result, "SKIPPED_BLOCKED");
+        assert.strictEqual(zwykla.decision, "END");
+        assert.strictEqual(zwykla.result, "CLOSE_CONFIRMED");
+        // Stan PRZED operacja jest zapisany — bez niego nie da sie odroznic
+        // „zamknelismy" od „bylo juz zamkniete".
+        assert.strictEqual(zwykla.statusBefore, "ACTIVE");
+      },
+    );
+  });
+
   // ======================================================================
   // GRUPA 3 — tryb probny, idempotencja, limity
   // ======================================================================

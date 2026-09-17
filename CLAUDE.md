@@ -1263,14 +1263,15 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 | Warstwa | Stan na 2026-09-15 (po wdrożeniu zakładki 07) |
 |---|---|
 | **Drzewo robocze** | czyste |
-| **Git (`main`)** | ostatni commit z KODEM: `183a5f8` — **audyt i naprawa „Duplikatów ofert"** (sekcja 13); poprzedni z kodem: `587432a` — zakładka 07 „Dodatkowe akapity" (sekcja 12) |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_wqbrGDVQdSRkGbv44s173WYZ9J44` (16.09.2026) = commit `183a5f8` — z danymi handlowymi w raporcie duplikatów, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
+| **Git (`main`)** | ostatni commit z KODEM: `5caa474` — **sprzątanie galerii przy wycofywaniu bloku** (sekcja 14); poprzedni: `183a5f8` — **audyt i naprawa „Duplikatów ofert"** (sekcja 13); poprzedni z kodem: `587432a` — zakładka 07 „Dodatkowe akapity" (sekcja 12) |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09.2026) = commit `5caa474` — sprzątanie galerii przy wycofywaniu bloku, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
 | **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
-> `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie **pięć** tras `/api/dedup/*`
-> (w tym NOWA `/api/dedup/verify`), `Build Completed in /vercel/output [44s]`,
-> `Deployment completed`. `GET /` → 307, `GET /login` → 200.
+> `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie pięć tras `/api/blocks/*`,
+> `Build Completed in /vercel/output [47s]`, `Deployment completed`.
+> `vercel inspect` na aliasie produkcyjnym zwraca **to samo `dpl_`**.
+> `GET /` → **307**, `GET /login` → **200**.
 > Dodatkowo dowód, że wdrożona jest NOWA warstwa UI, a nie tylko nowy build: w treści
 > `/login` jest **„Siedem narzędzi"**, **7** pozycji spisu i **„Dodatkowe akapity"**,
 > a fraza „Sześć narzędzi" zniknęła.
@@ -1289,7 +1290,15 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 > użytkownika**, potwierdzenie logami builda (patrz „Weryfikacja i pułapki środowiska”),
 > NIE metodą „401 = trasa istnieje”.
 
-**NA PRODUKCJI — najnowsze (16.09)**: **audyt i naprawa „Duplikatów ofert"** (sekcja 13).
+**NA PRODUKCJI — najnowsze (17.09)**: **wycofanie bloku sprząta też GALERIĘ** (sekcja 14).
+Checkbox w dialogu wycofywania (domyślnie włączony) zdejmuje zdjęcie bloku także z pola
+`images` oferty. Galeria i opis to dwa niezależne pola — moduł bloków patchował wyłącznie
+opis, więc zdjęcie zostawało na karcie oferty. Bramki: tylko dokładne dopasowanie adresu,
+nigdy miniatura, nigdy 0 zdjęć, najpierw opis → potem galeria, a nieudane sprzątnięcie
+galerii nie przerywa wycofania. Przy okazji naprawiony `STATUS_BADGE` — nieznany status
+wpisu ewidencji wywracał CAŁY panel zastosowań w białą stronę.
+
+**NA PRODUKCJI (16.09)**: **audyt i naprawa „Duplikatów ofert"** (sekcja 13).
 Przyczyna źródłowa fałszywych raportów zamknięcia była we WSPÓŁDZIELONYM silniku poleceń
 (`runOfferCommand` czytał wynik per oferta tylko przy błędach; `waitForCommand` ufał samemu
 `completedAt`) — więc dotyczyła też zakładki „Wyłączanie ofert". Doszedł jawny model 8 stanów

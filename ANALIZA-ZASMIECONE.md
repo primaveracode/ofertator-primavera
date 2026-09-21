@@ -395,6 +395,40 @@ na dowolnym wierszu.
 | 3 | **ETAP 1b** — podpięcie rulesetu: `ImageVerdict` na 5 stanów, trzy rozdzielne liczniki, `too_many_offers`, budżet czasu | `lib/image-analysis.ts` (przepisany), `app/api/cleanup/analyze/route.ts`, `components/offer-cleanup.tsx`, `lib/export-cleanup.ts`, `types/index.ts` | Zakładały 4 werdykty (`OK/PODEJRZANE/ZASMIECONE/BLAD`), `flaggedCount` sumujący naruszenia z niepewnymi, `confidence` 0–100, 6 kryteriów wykrywania | 5 werdyktów; `violationCount` / `uncertainCount` / `failedCount` osobno; `confidence` 0–1 (formatowane przy wyświetlaniu); 9 kryteriów = filtr wyświetlania; nowa kolumna „Kategorie naruszenia" w eksporcie | `tsc` ✅, `lint` ✅, `npm run build` ✅, **665 testów** ✅, **weryfikacja w przeglądarce w izolacji od produkcji** (tabela niżej) |
 | 4 | **ETAP 1b** — ścieżki ZAPISUJĄCE do Allegro | `app/api/cleanup/{remove,replace,backups}`, `patchOfferImages`, `removeOfferImages`, `replaceOfferImage`, `restoreOfferImages` | Dostają z UI gotową listę adresów; nie czytają werdyktów | **NIC — nietknięte.** Sprawdzone: `grep` po werdyktach nie znajduje ich w tych plikach; bramki z §11 CLAUDE.md (odczyt potwierdzający, `pending`, druga idempotentna próba) bez zmian | `npm run build` wypisuje wszystkie 5 tras `/api/cleanup/*` ✅ |
 
+### 🔴 Znalezisko środowiskowe (2026-09-21) — CLAUDE.md jest w tym punkcie NIEAKTUALNY
+
+CLAUDE.md twierdzi w dwóch miejscach, że „lokalny `.env.local` wskazuje na **produkcyjny
+Redis**, więc `npm run dev` na tym komputerze pracuje na PRAWDZIWYCH kontach i ofertach".
+
+**Na tym komputerze, na dzień 2026-09-21, jest odwrotnie.** Odczytane wprost z pliku:
+
+| Zmienna | Stan |
+|---|---|
+| `UPSTASH_REDIS_REST_URL` | **PUSTE** |
+| `UPSTASH_REDIS_REST_TOKEN` | **PUSTE** |
+| `ALLEGRO_CLIENT_ID` | **PUSTE** |
+| `ANTHROPIC_API_KEY` | **PUSTE** |
+| `ALLEGRO_ENV` | `sandbox` |
+
+Potwierdzone uruchomieniem `getConnectionStatus()` przez warstwę serwerową:
+`{ env: "sandbox", connected: false, activeId: null, accounts: [] }`.
+
+**Konsekwencje dla tego zadania:**
+1. **Konta Allegro istnieją WYŁĄCZNIE w magazynie produkcyjnym.** Lokalnie nie da się odczytać
+   ani ich listy, ani ID — nie ma czym się połączyć. Poświadczenia produkcyjne są w zmiennych
+   środowiskowych Vercela i świadomie po nie nie sięgam.
+2. Etap 2 (zbiór złoty) nie może pobrać zdjęć z konta. Ścieżką jest **eksport CSV z aplikacji**
+   — `scripts/measure-vision-tokens.mjs --urls-file=` przyjmuje go od 2026-09-21 wprost,
+   wyłuskując adresy z dowolnego miejsca w linii.
+3. Rytuał izolacji (tymczasowy `.env.development.local` z pustym Upstash) okazał się
+   zabezpieczeniem na wyrost — środowisko było już odcięte. Zostaje jako procedura, bo
+   `.env.local` może zostać wypełniony w każdej chwili.
+
+> ➡️ **Do poprawienia w CLAUDE.md.** Ostrzeżenie zostawiam nietknięte, bo myli się w stronę
+> BEZPIECZNĄ (każe zakładać kontakt z produkcją, którego nie ma). Ale planowanie na jego
+> podstawie prowadzi do wniosku, że lokalnie da się sięgnąć po realne oferty — a nie da się.
+> Właściwe brzmienie: „sprawdź, czy `.env.local` ma wypełniony Upstash — bywa pusty".
+
 ### Etap 1b — jak to sprawdzono w przeglądarce
 
 Dev server w pełnej izolacji: tymczasowy `.env.development.local` z **PUSTYM Upstash**,

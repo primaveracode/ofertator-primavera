@@ -432,6 +432,73 @@ checkTrue(
 check("klasa pozycji: miniaturka", rs.positionClassFor(true), "main");
 check("klasa pozycji: galeria", rs.positionClassFor(false), "gallery");
 
+/* =========================================================================
+ * MAPOWANIE PRZEŁĄCZNIKÓW UI NA KATEGORIE
+ * ========================================================================= */
+
+const ALL_ON = {
+  infographic: true,
+  marketingOverlay: true,
+  sellerBranding: true,
+  contactData: true,
+  logistics: true,
+  watermark: true,
+  collage: true,
+  mainPhotoRules: true,
+  prohibited: true,
+};
+
+checkTrue(
+  "wszystkie przełączniki włączone pokrywają CAŁY ruleset",
+  rs.coversAllCategories(rs.enabledCategoriesFrom(ALL_ON)),
+);
+check(
+  "wszystkie 12 kategorii jest osiągalnych z 9 przełączników",
+  rs.enabledCategoriesFrom(ALL_ON).length,
+  12,
+);
+check(
+  "jeden przełącznik może kryć dwie kategorie",
+  rs.enabledCategoriesFrom({ contactData: true }),
+  ["CONTACT_DATA", "EXTERNAL_LINK"],
+);
+check(
+  "przełącznik miniaturki kryje obie reguły MAIN_*",
+  rs.enabledCategoriesFrom({ mainPhotoRules: true }),
+  ["MAIN_NOT_WHITE_BG", "MAIN_HAS_TEXT_OR_GRAPHICS"],
+);
+
+/*
+ * 🔴 PUŁAPKA. W `applyDetectionFilter` pusta lista kategorii znaczy
+ * „wszystkie włączone". Gdyby `enabledCategoriesFrom` zwracało pustą listę
+ * przy wszystkich przełącznikach WYŁĄCZONYCH, użytkownik zobaczyłby wszystko
+ * zamiast niczego — dokładnie odwrotnie, niż poprosił.
+ */
+{
+  const none = rs.enabledCategoriesFrom({});
+  checkTrue("nic nie zaznaczone → lista NIE jest pusta", none.length > 0);
+  checkTrue(
+    "nic nie zaznaczone → lista nie zawiera prawdziwej kategorii",
+    none.every((c) => !rs.isViolationCategory(c)),
+  );
+  const filtered = rs.applyDetectionFilter(
+    {
+      photoIndex: 0,
+      verdict: "VIOLATION",
+      categories: ["INFOGRAPHIC"],
+      confidence: 0.99,
+      evidence: "plansza",
+    },
+    { sensitivity: "high", enabledCategories: none },
+  );
+  check("nic nie zaznaczone → zero naruszeń, nie wszystkie", filtered.verdict, "CLEAN");
+}
+
+checkTrue(
+  "częściowy wybór NIE pokrywa całego rulesetu",
+  rs.coversAllCategories(rs.enabledCategoriesFrom({ infographic: true })) === false,
+);
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nimage-ruleset: ${pass} testów przeszło`);
 if (failures.length) {

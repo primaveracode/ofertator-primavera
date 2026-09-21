@@ -20,6 +20,17 @@ export const maxDuration = 300;
 const MAX_OFFERS_PER_REQUEST = 5;
 
 /**
+ * Budżet czasu pod `maxDuration = 300`.
+ *
+ * 🔴 Trasa nie miała go dotąd w ogóle, mimo że na jedną ofertę przypada nawet
+ * kilkanaście wywołań modelu. Po ubiciu funkcji przez platformę klient widzi
+ * błąd sieci, TOKENY ZA WYKONANE JUŻ WYWOŁANIA SĄ ZAPŁACONE, a jeśli scalenie
+ * cache nie zdążyło — bezpowrotnie stracone. Przy następnym podejściu płacimy
+ * za te same zdjęcia po raz drugi.
+ */
+const TIME_BUDGET_MS = 250_000;
+
+/**
  * POST /api/cleanup/analyze
  * Pobiera zdjęcia wskazanych ofert i klasyfikuje je modelem wizualnym.
  * Body: { accountId?, offerIds: string[], settings }.
@@ -41,11 +52,28 @@ export async function POST(req: NextRequest) {
         .map((s) => String(s).trim())
         .filter((s) => /^\d+$/.test(s)),
     ),
-  ).slice(0, MAX_OFFERS_PER_REQUEST);
+  );
 
   if (offerIds.length === 0) {
     return NextResponse.json<ApiErrorBody>(
       { error: "Brak prawidłowych ID ofert do analizy." },
+      { status: 400 },
+    );
+  }
+
+  /*
+   * 🔴 ODMOWA CAŁEGO ŻĄDANIA, NIE CICHE OBCIĘCIE.
+   * Wcześniej stało tu `.slice(0, MAX_OFFERS_PER_REQUEST)`, więc żądanie
+   * z 20 ofertami dostawało HTTP 200 i wynik dla pięciu. Obcięcie wygląda
+   * jak udana analiza wszystkiego — to ta sama pułapka, którą zamknięto
+   * w `/api/allegro/publication`, `/api/allegro/copy` i `/api/blocks/apply`.
+   */
+  if (offerIds.length > MAX_OFFERS_PER_REQUEST) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Za dużo ofert w jednym żądaniu: ${offerIds.length}. Limit to ${MAX_OFFERS_PER_REQUEST}.`,
+        code: "too_many_offers",
+      },
       { status: 400 },
     );
   }
@@ -77,7 +105,30 @@ export async function POST(req: NextRequest) {
     let cachedImages = 0;
     let failedImages = 0;
 
+    const startedAt = Date.now();
+
     for (const offerId of offerIds) {
+      /*
+       * Oferta, do której zabrakło czasu, wraca jako „nie podjęto próby" —
+       * NIGDY jako pusty, udany wynik. Pusta analiza wygląda jak oferta bez
+       * naruszeń, a to najgorsza możliwa pomyłka tej funkcji.
+       */
+      if (Date.now() - startedAt > TIME_BUDGET_MS) {
+        results.push({
+          offerId,
+          name: "",
+          imageCount: 0,
+          violationCount: 0,
+          uncertainCount: 0,
+          failedCount: 0,
+          maxConfidence: 0,
+          images: [],
+          catalogOnly: false,
+          error: "Nie podjęto próby analizy (limit czasu żądania).",
+        });
+        continue;
+      }
+
       try {
         const info = await getOfferImages(accountId, offerId);
 
@@ -89,8 +140,9 @@ export async function POST(req: NextRequest) {
             status: info.status,
             thumbnail: info.catalogImages[0],
             imageCount: info.catalogImages.length,
-            flaggedCount: 0,
-            dirtyCount: 0,
+            violationCount: 0,
+            uncertainCount: 0,
+            failedCount: 0,
             maxConfidence: 0,
             images: [],
             catalogOnly: true,
@@ -105,8 +157,9 @@ export async function POST(req: NextRequest) {
             name: info.name,
             status: info.status,
             imageCount: 0,
-            flaggedCount: 0,
-            dirtyCount: 0,
+            violationCount: 0,
+            uncertainCount: 0,
+            failedCount: 0,
             maxConfidence: 0,
             images: [],
             catalogOnly: false,
@@ -123,14 +176,24 @@ export async function POST(req: NextRequest) {
         cachedImages += fromCache;
         failedImages += failed;
 
-        // BLAD (awaria/odmowa) NIE jest werdyktem — nie liczymy go do oznaczonych.
-        const flagged = images.filter(
-          (i) =>
-            !i.skipped &&
-            (i.verdict === "ZASMIECONE" || i.verdict === "PODEJRZANE"),
+        /*
+         * 🔴 TRZY ROZDZIELNE LICZNIKI — naruszenia, niepewne, bez oceny.
+         * Poprzednia wersja sumowała naruszenia z niepewnymi w jednym
+         * `flaggedCount`, więc „8 oznaczonych" znaczyło w praktyce
+         * 2 naruszenia i 6 zdjęć do obejrzenia. Mieszanie pewności
+         * z niepewnością kosztuje czas człowieka — czyli to, co ta funkcja
+         * ma oszczędzać.
+         */
+        const violations = images.filter(
+          (i) => !i.skipped && i.verdict === "VIOLATION",
         );
-        const dirty = images.filter((i) => !i.skipped && i.verdict === "ZASMIECONE");
-        const errored = images.filter((i) => i.verdict === "BLAD");
+        const uncertain = images.filter(
+          (i) => !i.skipped && i.verdict === "UNCERTAIN",
+        );
+        const withoutVerdict = images.filter(
+          (i) =>
+            i.verdict === "ANALYSIS_FAILED" || i.verdict === "IMAGE_UNAVAILABLE",
+        );
 
         results.push({
           offerId: info.offerId,
@@ -138,10 +201,10 @@ export async function POST(req: NextRequest) {
           status: info.status,
           thumbnail: info.images[0],
           imageCount: info.images.length,
-          flaggedCount: flagged.length,
-          dirtyCount: dirty.length,
-          errorCount: errored.length,
-          maxConfidence: flagged.reduce((m, i) => Math.max(m, i.confidence), 0),
+          violationCount: violations.length,
+          uncertainCount: uncertain.length,
+          failedCount: withoutVerdict.length,
+          maxConfidence: violations.reduce((m, i) => Math.max(m, i.confidence), 0),
           images,
           catalogOnly: false,
           // Zdjęcia z karty produktu — Allegro pokazuje je w ofercie obok
@@ -152,9 +215,9 @@ export async function POST(req: NextRequest) {
           // Gdy ŻADNEGO zdjęcia nie udało się ocenić, powiedz to wprost —
           // inaczej „0 oznaczonych" wyglądałoby jak czysta oferta.
           error:
-            errored.length === images.filter((i) => !i.skipped).length &&
-            errored.length > 0
-              ? `Nie udało się ocenić żadnego zdjęcia: ${errored[0].error ?? "błąd analizy"}`
+            withoutVerdict.length === images.filter((i) => !i.skipped).length &&
+            withoutVerdict.length > 0
+              ? `Nie udało się ocenić żadnego zdjęcia: ${withoutVerdict[0].error ?? "błąd analizy"}`
               : undefined,
         });
       } catch (err) {
@@ -163,8 +226,9 @@ export async function POST(req: NextRequest) {
           offerId,
           name: "",
           imageCount: 0,
-          flaggedCount: 0,
-          dirtyCount: 0,
+          violationCount: 0,
+          uncertainCount: 0,
+          failedCount: 0,
           maxConfidence: 0,
           images: [],
           catalogOnly: false,

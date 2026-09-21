@@ -391,6 +391,37 @@ na dowolnym wierszu.
 | # | Zmiana | Co jeszcze z tego korzysta | Założenia tych miejsc | Co się zmienia | Zweryfikowano |
 |---|---|---|---|---|---|
 | 1 | **ETAP 0** — nowe moduły `lib/image-cost.ts` i `lib/image-dimensions.ts` + `scripts/measure-vision-tokens.mjs` | **NIC.** Oba moduły są nowe i jeszcze nieużywane przez aplikację; skrypt jest uruchamiany ręcznie | — | Nic w działającej aplikacji. Dochodzi model kosztu świadomy rozdzielczości, gotowy do podpięcia w etapie 5 | `npx tsc --noEmit` ✅, `npx next lint` ✅, **91 nowych testów** ✅, pozostałe 454 testy bez zmian ✅ |
+| 2 | **ETAP 1a** — nowy czysty moduł `lib/image-ruleset.ts` (ruleset v3, kontrakt odpowiedzi, filtr czułości) | **NIC** — moduł nowy, jeszcze niepodpięty | — | Nic w działającej aplikacji | `tsc` ✅, `lint` ✅, **112 nowych testów** ✅ |
+| 3 | **ETAP 1b** — podpięcie rulesetu: `ImageVerdict` na 5 stanów, trzy rozdzielne liczniki, `too_many_offers`, budżet czasu | `lib/image-analysis.ts` (przepisany), `app/api/cleanup/analyze/route.ts`, `components/offer-cleanup.tsx`, `lib/export-cleanup.ts`, `types/index.ts` | Zakładały 4 werdykty (`OK/PODEJRZANE/ZASMIECONE/BLAD`), `flaggedCount` sumujący naruszenia z niepewnymi, `confidence` 0–100, 6 kryteriów wykrywania | 5 werdyktów; `violationCount` / `uncertainCount` / `failedCount` osobno; `confidence` 0–1 (formatowane przy wyświetlaniu); 9 kryteriów = filtr wyświetlania; nowa kolumna „Kategorie naruszenia" w eksporcie | `tsc` ✅, `lint` ✅, `npm run build` ✅, **665 testów** ✅, **weryfikacja w przeglądarce w izolacji od produkcji** (tabela niżej) |
+| 4 | **ETAP 1b** — ścieżki ZAPISUJĄCE do Allegro | `app/api/cleanup/{remove,replace,backups}`, `patchOfferImages`, `removeOfferImages`, `replaceOfferImage`, `restoreOfferImages` | Dostają z UI gotową listę adresów; nie czytają werdyktów | **NIC — nietknięte.** Sprawdzone: `grep` po werdyktach nie znajduje ich w tych plikach; bramki z §11 CLAUDE.md (odczyt potwierdzający, `pending`, druga idempotentna próba) bez zmian | `npm run build` wypisuje wszystkie 5 tras `/api/cleanup/*` ✅ |
+
+### Etap 1b — jak to sprawdzono w przeglądarce
+
+Dev server w pełnej izolacji: tymczasowy `.env.development.local` z **PUSTYM Upstash**,
+sandbox, atrapa konta w `.data/` — zero kontaktu z produkcją. **Oba pliki tymczasowe usunięte
+po testach.** Raport Z DANYMI obejrzany przez podstawienie odpowiedzi trasy (ta sama technika
+co przy naprawie usuwania zdjęć, §11 CLAUDE.md) — pozwala zobaczyć wszystkie pięć stanów
+naraz, bez konta i **bez ani jednego wywołania płatnego API**.
+
+| Sprawdzenie | Wynik |
+|---|---|
+| 9 nowych kryteriów w panelu ustawień | ✅ wszystkie widoczne; słowo „telefonem" zniknęło z całej zakładki |
+| Ciało żądania do `/api/cleanup/analyze` | ✅ nowe klucze kryteriów, `sensitivity`, `model` |
+| Pieczątki kafli — 5 stanów | ✅ NARUSZENIE (czerwone) · ZGODNE (zielone) · NIEPEWNE (ostrzegawcze) · BEZ OCENY · BRAK ZDJĘCIA |
+| Żetony kategorii na kaflu | ✅ „MINIATURKA: TŁO NIE JEST BIAŁE" + „MINIATURKA: NAPIS LUB GRAFIKA" |
+| **Domyślne zaznaczenie do usunięcia** | ✅ **wyłącznie 2 naruszenia**; niepewne odznaczone, ale klikalne |
+| **Checkbox przy zdjęciu bez oceny** | ✅ **zablokowany**, etykieta „brak oceny — sprawdź ręcznie" |
+| Pewność na kaflu | ✅ `#1 · 96%` (model zwraca 0,96 — konwersja działa) |
+| Podsumowanie — rozdzielone liczniki | ✅ „naruszenia w 1 ofercie (2 zdjęcia do usunięcia)", osobno „Niepewne … 1 zdjęcie. Nie są liczone jako naruszenia", osobno „Bez oceny: 2 zdjęcia" |
+| Render 7 zakładek + konsola | ✅ bez błędów aplikacji |
+
+> ⚠️ **Dwa błędy znalezione dopiero w przeglądarce i naprawione** — obu nie złapałby żaden test:
+> 1. **Odmiana polska:** „naruszenia w 1 **oferta**" — `plOffers` daje mianownik, a po przyimku
+>    „w" potrzeba miejscownika. Dodane lokalne `plOffersLoc`. Ta sama pułapka co w module
+>    bloków (§12 CLAUDE.md).
+> 2. **Nieaktualna treść:** opis sekcji nadal obiecywał wykrywanie „zdjęć zrobionych telefonem",
+>    a ostrzeżenie zbiorcze mówiło o pieczątce „BŁĄD ANALIZY", której już nie ma. Oba teksty
+>    przepisane — stara treść przestała być prawdziwa, więc musiała się zmienić razem z kodem.
 
 ### Etap 0 — co powstało i dlaczego tak
 

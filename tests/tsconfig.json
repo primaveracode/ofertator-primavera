@@ -22,6 +22,8 @@
     "../lib/parse-offer-titles.ts",
     "../lib/dedup-detect.ts",
     "../lib/content-blocks.ts",
-    "../lib/content-blocks-locate.ts"
+    "../lib/content-blocks-locate.ts",
+    "../lib/image-cost.ts",
+    "../lib/image-dimensions.ts"
   ]
 }

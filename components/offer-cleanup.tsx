@@ -75,6 +75,7 @@ import {
   exportRowsToXlsx,
   toExportRows,
 } from "@/lib/export-cleanup";
+import { CATEGORY_DEFINITIONS } from "@/lib/image-ruleset";
 import { cn } from "@/lib/utils";
 import type {
   AnalysisSettings,
@@ -101,19 +102,39 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "ALL", label: "Wszystkie" },
 ];
 
+/**
+ * Nazwy kategorii dla człowieka. Budowane Z RULESETU, nie przepisane ręcznie —
+ * druga kopia listy rozjechałaby się przy pierwszej zmianie reguł, a użytkownik
+ * zobaczyłby w pieczątce inną nazwę niż ta, którą dostaje model.
+ */
+const CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
+  CATEGORY_DEFINITIONS.map((d) => [d.code, d.label]),
+);
+
 const SENSITIVITY_OPTIONS: { value: DetectionSensitivity; label: string }[] = [
   { value: "low", label: "Niska (tylko oczywiste)" },
   { value: "medium", label: "Średnia (zalecana)" },
   { value: "high", label: "Wysoka (surowa)" },
 ];
 
+/*
+ * Kryteria = FILTR WYŚWIETLANIA, nie instrukcja dla modelu. Model zawsze ocenia
+ * pełnym zestawem kategorii, więc odznaczenie czegokolwiek jest darmowe i nie
+ * unieważnia cache. Etykiety odpowiadają kategoriom z `lib/image-ruleset.ts`.
+ *
+ * ⚠️ Nie ma już „zdjęcia zrobionego telefonem": amatorski kadr nie łamie żadnej
+ * reguły Allegro, więc nie jest tym, co Allegro mogłoby z oferty zdjąć.
+ */
 const CRITERIA_OPTIONS: { key: keyof DetectionCriteria; label: string }[] = [
-  { key: "infographic", label: "Plansza / infografika (dowolny język)" },
-  { key: "marketingOverlay", label: "Nakładki: ceny, promocje, hasła" },
-  { key: "logo", label: "Sam logotyp firmy / sprzedawcy" },
-  { key: "phonePhoto", label: "Zdjęcie zrobione telefonem" },
-  { key: "collage", label: "Kolaż / kilka kadrów" },
-  { key: "watermark", label: "Znak wodny / adres strony" },
+  { key: "infographic", label: "Infografika / plansza z opisami (dowolny język)" },
+  { key: "marketingOverlay", label: "Treści promocyjne: ceny, promocje, hasła" },
+  { key: "sellerBranding", label: "Logo lub nazwa sklepu sprzedawcy" },
+  { key: "contactData", label: "Dane kontaktowe, adres WWW, kod QR" },
+  { key: "logistics", label: "Informacje o wysyłce, płatności, zwrotach" },
+  { key: "watermark", label: "Znak wodny innego podmiotu" },
+  { key: "collage", label: "Kolaż, nie ten towar, grafika myląca" },
+  { key: "mainPhotoRules", label: "Miniaturka: białe tło, bez napisów i ramek" },
+  { key: "prohibited", label: "Treści zakazane regulaminem" },
 ];
 
 const DEFAULT_SETTINGS: AnalysisSettings = {
@@ -121,24 +142,53 @@ const DEFAULT_SETTINGS: AnalysisSettings = {
   criteria: {
     infographic: true,
     marketingOverlay: true,
-    logo: true,
-    phonePhoto: true,
-    collage: true,
+    sellerBranding: true,
+    contactData: true,
+    logistics: true,
     watermark: true,
+    collage: true,
+    mainPhotoRules: true,
+    prohibited: true,
   },
   skipFirstImage: false,
   model: DEFAULT_VISION_MODEL_ID,
 };
 
-type ResultFilter = "all" | "dirty" | "suspicious";
+type ResultFilter = "all" | "violations" | "uncertain";
 type SortMode = "flagged" | "confidence";
 
+/** Czy dla tego zdjęcia w ogóle jest ocena (a nie informacja o jej braku). */
+function hasVerdict(verdict: ImageVerdict): boolean {
+  return verdict !== "ANALYSIS_FAILED" && verdict !== "IMAGE_UNAVAILABLE";
+}
+
+/*
+ * 🔴 PIĘĆ STANÓW, TRZY ZNACZENIA. „Niepewne" i „bez oceny" MUSZĄ wyglądać
+ * inaczej niż naruszenie i inaczej niż zgodne z regulaminem — inaczej
+ * użytkownik nie wie, czy zdjęcie jest w porządku, czy tylko nie udało się
+ * go sprawdzić. Ton ostrzegawczy (nie czerwony) dla niepewnych, tak jak
+ * „niepotwierdzone" w Duplikatach i w usuwaniu zdjęć.
+ */
 function verdictBadge(verdict: ImageVerdict, skipped?: boolean) {
   if (skipped) return <Badge variant="secondary">POMINIĘTE</Badge>;
-  if (verdict === "BLAD") return <Badge variant="secondary">BŁĄD ANALIZY</Badge>;
-  if (verdict === "ZASMIECONE") return <Badge variant="destructive">ZAŚMIECONE</Badge>;
-  if (verdict === "PODEJRZANE") return <Badge variant="warning">PODEJRZANE</Badge>;
-  return <Badge variant="success">OK</Badge>;
+  if (verdict === "IMAGE_UNAVAILABLE")
+    return <Badge variant="secondary">BRAK ZDJĘCIA</Badge>;
+  if (verdict === "ANALYSIS_FAILED")
+    return <Badge variant="secondary">BEZ OCENY</Badge>;
+  if (verdict === "VIOLATION") return <Badge variant="destructive">NARUSZENIE</Badge>;
+  if (verdict === "UNCERTAIN") return <Badge variant="warning">NIEPEWNE</Badge>;
+  return <Badge variant="success">ZGODNE</Badge>;
+}
+
+/**
+ * Polska odmiana oferty w MIEJSCOWNIKU: „w 1 ofercie / 2 ofertach / 5 ofertach".
+ *
+ * ⚠️ `plOffers` z `lib/parse-offer-ids.ts` daje MIANOWNIK, więc po przyimku „w"
+ * wychodziło „naruszenia w 1 oferta". Ta sama pułapka co w module bloków
+ * (`plOffersGen` / `plOffersLoc` w `offer-blocks.tsx`, CLAUDE.md §12).
+ */
+function plOffersLoc(n: number): string {
+  return n === 1 ? "ofercie" : "ofertach";
 }
 
 /** Polska odmiana „zdjęcie": 1 zdjęcie / 2 zdjęcia / 5 zdjęć. */
@@ -496,14 +546,19 @@ export function OfferCleanup() {
         });
 
         setResults((prev) => [...prev, ...r.results]);
-        // Domyślnie do usunięcia zaznaczamy TYLKO zdjęcia ZAŚMIECONE.
+        /*
+         * 🔴 Zaznaczamy WYŁĄCZNIE potwierdzone naruszenia. Zdjęcia niepewne
+         * (UNCERTAIN) i te bez oceny trafiają na listę do obejrzenia, ale
+         * NIGDY nie są zaznaczone do usunięcia — usunięcie zdjęcia z oferty
+         * to zmiana na żywej ofercie, a niepewność nie jest podstawą.
+         */
         setSelectedImages((prev) => {
           const next = new Map(prev);
           for (const offer of r.results) {
-            const dirty = offer.images
-              .filter((im) => !im.skipped && im.verdict === "ZASMIECONE")
+            const violating = offer.images
+              .filter((im) => !im.skipped && im.verdict === "VIOLATION")
               .map((im) => im.url);
-            if (dirty.length) next.set(offer.offerId, new Set(dirty));
+            if (violating.length) next.set(offer.offerId, new Set(violating));
           }
           return next;
         });
@@ -536,14 +591,15 @@ export function OfferCleanup() {
       status: o.status,
       thumbnail: urls[0],
       imageCount: urls.length,
-      flaggedCount: 0,
-      dirtyCount: 0,
+      violationCount: 0,
+      uncertainCount: 0,
+      failedCount: 0,
       maxConfidence: 0,
       images: urls.map((url, i) => ({
         url,
         position: i + 1,
         isThumbnail: i === 0,
-        verdict: "OK" as const,
+        verdict: "CLEAN" as const,
         reason: "Wczytane bez analizy — model nie oceniał tego zdjęcia.",
         confidence: 0,
         notAnalyzed: true,
@@ -789,7 +845,7 @@ export function OfferCleanup() {
                       ? {
                           ...im,
                           url: newUrl,
-                          verdict: "OK" as const,
+                          verdict: "CLEAN" as const,
                           reason: "Zdjęcie podmienione — model go nie oceniał.",
                           confidence: 0,
                           notAnalyzed: true,
@@ -855,8 +911,10 @@ export function OfferCleanup() {
   );
   const offersWithSelection = selectedImages.size;
 
-  const dirtyOffers = results.filter((r) => r.dirtyCount > 0).length;
-  const totalDirtyImages = results.reduce((s, r) => s + r.dirtyCount, 0);
+  const dirtyOffers = results.filter((r) => r.violationCount > 0).length;
+  const totalDirtyImages = results.reduce((s, r) => s + r.violationCount, 0);
+  const totalUncertainImages = results.reduce((s, r) => s + r.uncertainCount, 0);
+  const totalUnratedImages = results.reduce((s, r) => s + r.failedCount, 0);
 
   /** Czy w zaznaczeniu jest miniatura (pierwsze zdjęcie którejkolwiek oferty). */
   const selectionTouchesThumbnail = React.useMemo(() => {
@@ -871,15 +929,14 @@ export function OfferCleanup() {
 
   const visibleResults = React.useMemo(() => {
     const filtered = results.filter((r) => {
-      if (filter === "dirty") return r.dirtyCount > 0;
-      if (filter === "suspicious")
-        return r.flaggedCount - r.dirtyCount > 0;
+      if (filter === "violations") return r.violationCount > 0;
+      if (filter === "uncertain") return r.uncertainCount > 0;
       return true;
     });
     return [...filtered].sort((a, b) =>
       sortMode === "confidence"
         ? b.maxConfidence - a.maxConfidence
-        : b.flaggedCount - a.flaggedCount,
+        : b.violationCount - a.violationCount,
     );
   }, [results, filter, sortMode]);
 
@@ -1056,10 +1113,16 @@ export function OfferCleanup() {
         title="Analiza zaśmieconych ofert"
         description={
           <>
-              Wykrywa materiały doklejone do galerii: plansze i infografiki (w
-              dowolnym języku), logotypy firm, zdjęcia zrobione telefonem, nakładki
-              reklamowe, kolaże i znaki wodne. Profesjonalne zdjęcia produktowe są
-              OK niezależnie od tła, a nadruk na produkcie nie jest zaśmieceniem.
+              Wskazuje zdjęcia, które Allegro mogłoby z oferty usunąć, oraz
+              infografiki: plansze z opisami cech (w dowolnym języku), treści
+              promocyjne, logo sklepu, dane kontaktowe i adresy WWW, informacje
+              o wysyłce, cudze znaki wodne, kolaże. Miniaturka ma surowsze
+              zasady — białe tło, bez napisów, piktogramów i ramek.
+              {" "}
+              <strong>Nie jest naruszeniem</strong> zdjęcie aranżacyjne na
+              dowolnym tle, nadruk i logo marki na samym produkcie, certyfikat,
+              strzałka wskazująca detal ani „500 ml". Jakość zdjęcia i oświetlenie
+              nie są przedmiotem tej oceny.
           </>
         }
         actions={
@@ -1343,10 +1406,35 @@ export function OfferCleanup() {
             <CardTitle className="text-base">Wyniki analizy</CardTitle>
             <p className="text-sm text-muted-foreground">
               Przeanalizowano <strong>{results.length}</strong>{" "}
-              {plOffers(results.length)}, znaleziono{" "}
+              {plOffers(results.length)}, naruszenia w{" "}
               <strong className="text-destructive">{dirtyOffers}</strong>{" "}
-              zaśmieconych ({totalDirtyImages} {plImages(totalDirtyImages)} do
-              usunięcia).
+              {plOffersLoc(dirtyOffers)} ({totalDirtyImages}{" "}
+              {plImages(totalDirtyImages)} do usunięcia).
+              {/*
+                🔴 Niepewne i bez oceny podajemy OSOBNO, nigdy w sumie
+                z naruszeniami. Wcześniej jeden licznik sumował naruszenia
+                z niepewnymi, więc „8 oznaczonych" znaczyło w praktyce
+                2 naruszenia i 6 zdjęć do obejrzenia.
+              */}
+              {totalUncertainImages > 0 && (
+                <>
+                  {" "}
+                  Niepewne (do ręcznego przejrzenia):{" "}
+                  <strong className="text-warning-ink">
+                    {totalUncertainImages}
+                  </strong>{" "}
+                  {plImages(totalUncertainImages)}. Nie są liczone jako
+                  naruszenia i nie zostaną zaznaczone do usunięcia.
+                </>
+              )}
+              {totalUnratedImages > 0 && (
+                <>
+                  {" "}
+                  Bez oceny: <strong>{totalUnratedImages}</strong>{" "}
+                  {plImages(totalUnratedImages)} — analiza się nie powiodła,
+                  sprawdź ręcznie.
+                </>
+              )}
               {stats.cached > 0 && (
                 <span className="text-xs">
                   {" "}
@@ -1363,9 +1451,12 @@ export function OfferCleanup() {
                   <strong>
                     Nie udało się ocenić {stats.failed} {plImages(stats.failed)}
                   </strong>{" "}
-                  — oznaczono je jako „BŁĄD ANALIZY" i nie zostaną zaproponowane do
-                  usunięcia. Powód każdego błędu znajdziesz w szczegółach oferty
-                  (najczęściej: model odmówił oceny zdjęcia albo nie zwrócił wyniku).
+                  — te zdjęcia nie mają werdyktu („BEZ OCENY" albo „BRAK
+                  ZDJĘCIA") i nie da się ich zaznaczyć do usunięcia. To NIE
+                  znaczy, że są zgodne z regulaminem — znaczy, że nie zostały
+                  sprawdzone. Powód każdego przypadku jest w szczegółach oferty
+                  (najczęściej: model odmówił oceny, nie zwrócił odpowiedzi
+                  zgodnej z kontraktem albo zdjęcia nie dało się pobrać).
                 </span>
               </div>
             )}
@@ -1380,8 +1471,8 @@ export function OfferCleanup() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Wszystkie oferty</SelectItem>
-                  <SelectItem value="dirty">Tylko zaśmiecone</SelectItem>
-                  <SelectItem value="suspicious">Tylko podejrzane</SelectItem>
+                  <SelectItem value="violations">Tylko naruszenia</SelectItem>
+                  <SelectItem value="uncertain">Tylko niepewne</SelectItem>
                 </SelectContent>
               </Select>
               <Select
@@ -1454,7 +1545,7 @@ export function OfferCleanup() {
                               else {
                                 const dirty = offer.images
                                   .filter(
-                                    (im) => !im.skipped && im.verdict === "ZASMIECONE",
+                                    (im) => !im.skipped && im.verdict === "VIOLATION",
                                   )
                                   .map((im) => im.url);
                                 if (dirty.length) next.set(offer.offerId, new Set(dirty));
@@ -1503,17 +1594,23 @@ export function OfferCleanup() {
                         </span>
                         <span className="w-16 text-center">{offer.imageCount}</span>
                         <span className="w-20 text-center">
-                          {offer.errorCount && offer.errorCount > 0 && offer.flaggedCount === 0 ? (
-                            <Badge variant="secondary" className="font-normal">
-                              błąd: {offer.errorCount}
-                            </Badge>
-                          ) : offer.dirtyCount > 0 ? (
+                          {/*
+                            🔴 Naruszenia, niepewne i brak oceny to TRZY RÓŻNE
+                            rzeczy i muszą wyglądać różnie. „0" na zielono ma
+                            znaczyć „sprawdzone, czyste" — nigdy „nie udało się
+                            sprawdzić". Dlatego brak oceny wygrywa nad zerem.
+                          */}
+                          {offer.violationCount > 0 ? (
                             <Badge variant="destructive" className="font-normal">
-                              {offer.flaggedCount}
+                              {offer.violationCount}
                             </Badge>
-                          ) : offer.flaggedCount > 0 ? (
+                          ) : offer.uncertainCount > 0 ? (
                             <Badge variant="warning" className="font-normal">
-                              {offer.flaggedCount}
+                              ? {offer.uncertainCount}
+                            </Badge>
+                          ) : offer.failedCount > 0 ? (
+                            <Badge variant="secondary" className="font-normal">
+                              bez oceny: {offer.failedCount}
                             </Badge>
                           ) : (
                             <Badge variant="success" className="font-normal">
@@ -1522,7 +1619,9 @@ export function OfferCleanup() {
                           )}
                         </span>
                         <span className="w-20 text-center text-xs text-muted-foreground">
-                          {offer.flaggedCount > 0 ? `${offer.maxConfidence}%` : "—"}
+                          {offer.violationCount > 0
+                            ? `${Math.round(offer.maxConfidence * 100)}%`
+                            : "—"}
                         </span>
                         <span className="flex w-32 justify-end gap-1">
                           <Button
@@ -1561,11 +1660,11 @@ export function OfferCleanup() {
                                 key={img.url}
                                 className={cn(
                                   "space-y-2 rounded-[12px] border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40",
-                                  img.verdict === "ZASMIECONE" && !img.skipped
+                                  img.verdict === "VIOLATION" && !img.skipped
                                     ? "border-destructive/55 bg-destructive/[0.07]"
-                                    : img.verdict === "PODEJRZANE" && !img.skipped
+                                    : img.verdict === "UNCERTAIN" && !img.skipped
                                       ? "border-warning/55 bg-warning/[0.07]"
-                                      : img.verdict === "BLAD"
+                                      : !hasVerdict(img.verdict)
                                         ? "border-dashed border-hairline/70"
                                         : "",
                                 )}
@@ -1592,21 +1691,30 @@ export function OfferCleanup() {
                                   )}
                                   <span className="font-mono text-[11px] text-muted-foreground">
                                     #{img.position}
-                                    {!img.skipped && ` · ${img.confidence}%`}
+                                    {!img.skipped &&
+                                      ` · ${Math.round(img.confidence * 100)}%`}
                                   </span>
                                 </div>
                                 <p className="min-h-[2.5rem] text-[11px] leading-snug text-muted-foreground">
                                   {img.error ?? img.reason}
                                 </p>
-                                {img.detectedText && (
-                                  <p className="text-[11px] italic text-muted-foreground">
-                                    Tekst: „{img.detectedText}"
-                                  </p>
+                                {img.categories && img.categories.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {img.categories.map((code) => (
+                                      <Badge
+                                        key={code}
+                                        variant="outline"
+                                        className="text-[9.5px]"
+                                      >
+                                        {CATEGORY_LABELS[code] ?? code}
+                                      </Badge>
+                                    ))}
+                                  </div>
                                 )}
                                 <label
                                   className={cn(
                                     "flex items-center gap-2 text-[11px]",
-                                    img.verdict === "BLAD" || offer.catalogOnly
+                                    !hasVerdict(img.verdict) || offer.catalogOnly
                                       ? "cursor-not-allowed text-muted-foreground"
                                       : "cursor-pointer",
                                   )}
@@ -1616,12 +1724,17 @@ export function OfferCleanup() {
                                     onCheckedChange={() =>
                                       toggleImage(offer.offerId, img.url)
                                     }
-                                    // Nieocenionego zdjęcia nie wolno usuwać.
+                                    /*
+                                     * Zdjęcia BEZ OCENY nie wolno zaznaczyć do
+                                     * usunięcia. Brak oceny to nie jest łagodna
+                                     * wersja naruszenia — o tym zdjęciu nie
+                                     * wiemy nic i decyzja należy do człowieka.
+                                     */
                                     disabled={
-                                      offer.catalogOnly || img.verdict === "BLAD"
+                                      offer.catalogOnly || !hasVerdict(img.verdict)
                                     }
                                   />
-                                  {img.verdict === "BLAD"
+                                  {!hasVerdict(img.verdict)
                                     ? "brak oceny — sprawdź ręcznie"
                                     : "usuń to zdjęcie"}
                                 </label>

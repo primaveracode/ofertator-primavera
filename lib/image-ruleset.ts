@@ -598,3 +598,52 @@ export type PositionClass = "main" | "gallery";
 export function positionClassFor(isMainPhoto: boolean): PositionClass {
   return isMainPhoto ? "main" : "gallery";
 }
+
+// ---- Mapowanie pól interfejsu na kategorie ---------------------------------
+
+/**
+ * Które kategorie kryje pod sobą jeden przełącznik w panelu ustawień.
+ *
+ * Kategorii jest 12, a przełączników 9 — kilka kategorii naturalnie chodzi
+ * w parach i rozbijanie ich dałoby użytkownikowi wybór bez znaczenia
+ * (nikt nie chce ścigać numeru telefonu na zdjęciu, ale już adresu strony nie).
+ */
+export const CRITERIA_TO_CATEGORIES: Record<string, ViolationCategory[]> = {
+  infographic: ["INFOGRAPHIC"],
+  marketingOverlay: ["PROMO_TEXT_BADGE"],
+  sellerBranding: ["SELLER_BRANDING"],
+  contactData: ["CONTACT_DATA", "EXTERNAL_LINK"],
+  logistics: ["LOGISTICS_INFO"],
+  watermark: ["THIRD_PARTY_WATERMARK"],
+  collage: ["COLLAGE_UNRELATED", "MISLEADING_GRAPHIC"],
+  mainPhotoRules: ["MAIN_NOT_WHITE_BG", "MAIN_HAS_TEXT_OR_GRAPHICS"],
+  prohibited: ["PROHIBITED_CONTENT"],
+};
+
+/**
+ * Zamienia zaznaczone przełączniki na listę kategorii do pokazania.
+ *
+ * ⚠️ Gdy użytkownik odznaczy WSZYSTKO, zwracamy listę jednoelementową
+ * z wartością niemożliwą do wystąpienia zamiast pustej — pusta lista znaczy
+ * w `applyDetectionFilter` „wszystkie włączone", więc odznaczenie wszystkiego
+ * pokazałoby wszystko. Dokładnie odwrotnie, niż chciał użytkownik.
+ */
+export function enabledCategoriesFrom(
+  criteria: Record<string, boolean>,
+): ViolationCategory[] {
+  const out: ViolationCategory[] = [];
+  for (const [key, categories] of Object.entries(CRITERIA_TO_CATEGORIES)) {
+    if (criteria[key]) out.push(...categories);
+  }
+  if (out.length === 0) {
+    // Żadna prawdziwa kategoria się z tym nie zrówna, więc filtr wypuści zero
+    // naruszeń — czyli to, o co użytkownik poprosił.
+    return ["__NIC__" as ViolationCategory];
+  }
+  return out;
+}
+
+/** Czy lista kategorii pokrywa cały ruleset (wtedy filtrowanie jest zbędne). */
+export function coversAllCategories(categories: ViolationCategory[]): boolean {
+  return CATEGORY_DEFINITIONS.every((d) => categories.includes(d.code));
+}

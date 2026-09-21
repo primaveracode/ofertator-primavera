@@ -310,30 +310,77 @@ export interface StockBackupsResponse {
 // ---- Analiza zaśmieconych ofert ---------------------------------------------
 
 /**
- * Klasyfikacja pojedynczego zdjęcia przez model wizualny.
- * BLAD = analiza się nie udała (awaria techniczna / odmowa modelu) — to NIE jest
- * ocena zdjęcia. Nie wolno go mieszać z PODEJRZANE, bo błąd wyglądałby wtedy jak
- * werdykt i fałszywie zawyżał liczbę oznaczonych zdjęć.
+ * Klasyfikacja pojedynczego zdjęcia (ruleset v3 — patrz `lib/image-ruleset.ts`).
+ *
+ * 🔴 PIĘĆ STANÓW, TRZY ZNACZENIA — i nie wolno ich mieszać:
+ *  - `CLEAN`      — model ocenił i nie widzi naruszenia,
+ *  - `VIOLATION`  — model ocenił i widzi naruszenie regulaminu (jedyny stan,
+ *                   który wolno policzyć jako naruszenie i zaproponować
+ *                   do usunięcia),
+ *  - `UNCERTAIN`  — model ocenił, ale NIE MA PEWNOŚCI. To NIE jest naruszenie:
+ *                   nie liczy się do licznika naruszeń i nie jest zaznaczane
+ *                   do usunięcia. Idzie na osobną listę do obejrzenia,
+ *  - `ANALYSIS_FAILED`   — oceny NIE MA (awaria, odmowa modelu, odpowiedź
+ *                   niezgodna z kontraktem po ponowieniu),
+ *  - `IMAGE_UNAVAILABLE` — zdjęcia nie dało się pobrać lub odczytać.
+ *
+ * Dwa ostatnie to BRAK WYNIKU, nie wynik. Pokazanie ich jako „czyste" byłoby
+ * tym samym błędem, który naprawiono w §6, §9 i §11 CLAUDE.md: awaria udająca
+ * rezultat. Poprzednia wersja miała jeden stan `BLAD` i — co gorsza —
+ * zamieniała nierozpoznaną odpowiedź modelu w `OK`.
  */
-export type ImageVerdict = "OK" | "PODEJRZANE" | "ZASMIECONE" | "BLAD";
+export type ImageVerdict =
+  | "CLEAN"
+  | "VIOLATION"
+  | "UNCERTAIN"
+  | "ANALYSIS_FAILED"
+  | "IMAGE_UNAVAILABLE";
+
+/** Kody kategorii naruszeń — pełne definicje w `lib/image-ruleset.ts`. */
+export type ImageViolationCategory =
+  | "INFOGRAPHIC"
+  | "PROMO_TEXT_BADGE"
+  | "SELLER_BRANDING"
+  | "CONTACT_DATA"
+  | "EXTERNAL_LINK"
+  | "LOGISTICS_INFO"
+  | "THIRD_PARTY_WATERMARK"
+  | "COLLAGE_UNRELATED"
+  | "MISLEADING_GRAPHIC"
+  | "MAIN_NOT_WHITE_BG"
+  | "MAIN_HAS_TEXT_OR_GRAPHICS"
+  | "PROHIBITED_CONTENT";
+
+/** Skąd wziął się werdykt — wymagane w raporcie kosztowym. */
+export type VerdictSource = "cache" | "heuristic" | "ai" | "ai_escalated";
 
 /** Czułość wykrywania — steruje progami i głębokością analizy. */
 export type DetectionSensitivity = "low" | "medium" | "high";
 
 /**
- * Kryteria, które można włączać/wyłączać w panelu ustawień.
+ * Kryteria, którymi użytkownik jest zainteresowany.
  *
- * UWAGA: profesjonalne zdjęcie produktowe jest OK niezależnie od tła (białe,
- * kolorowe, gradientowe, studyjne, aranżacja). Zaśmieceniem jest materiał
- * DOKLEJONY do galerii — infografiki, plansze, logotypy, amatorskie fotki.
+ * 🔴 TO JEST FILTR WYŚWIETLANIA, NIE INSTRUKCJA DLA MODELU. Model ZAWSZE
+ * ocenia pełnym zestawem kategorii; odznaczenie kryterium tylko ukrywa wynik.
+ * Dzięki temu prompt systemowy jest stały co do bajtu, cache trafia, a zmiana
+ * ustawień nic nie kosztuje. Poprzednia wersja wstawiała kryteria do promptu,
+ * przez co jedno zdjęcie miało do 192 kluczy cache i przestawienie suwaka
+ * kazało kupić cały skan od nowa.
+ *
+ * Nazwy pól odpowiadają kategoriom z `lib/image-ruleset.ts`. Kryterium
+ * „fotka telefonem" ZOSTAŁO USUNIĘTE: amatorski kadr nie łamie żadnej reguły
+ * Allegro, więc nie jest tym, co Allegro mogłoby z oferty zdjąć.
  */
 export interface DetectionCriteria {
-  infographic: boolean; // plansza / infografika z opisami cech (DOWOLNY język)
-  marketingOverlay: boolean; // ceny, promocje, hasła sprzedażowe nałożone na zdjęcie
-  logo: boolean; // logotyp firmy/marki/sprzedawcy zamiast zdjęcia produktu
-  phonePhoto: boolean; // zdjęcie amatorskie, zrobione telefonem
-  collage: boolean; // kolaż / kilka kadrów w jednym pliku
-  watermark: boolean; // znak wodny, adres strony, dane kontaktowe
+  infographic: boolean; // INFOGRAPHIC
+  marketingOverlay: boolean; // PROMO_TEXT_BADGE
+  sellerBranding: boolean; // SELLER_BRANDING
+  contactData: boolean; // CONTACT_DATA + EXTERNAL_LINK
+  logistics: boolean; // LOGISTICS_INFO
+  watermark: boolean; // THIRD_PARTY_WATERMARK
+  collage: boolean; // COLLAGE_UNRELATED + MISLEADING_GRAPHIC
+  mainPhotoRules: boolean; // MAIN_NOT_WHITE_BG + MAIN_HAS_TEXT_OR_GRAPHICS
+  prohibited: boolean; // PROHIBITED_CONTENT
 }
 
 export interface AnalysisSettings {
@@ -343,40 +390,23 @@ export interface AnalysisSettings {
   model?: string; // nadpisanie modelu (domyślnie z konfiguracji)
 }
 
-/** Surowa odpowiedź modelu dla jednego zdjęcia (klucze po polsku — jak w prompcie). */
-export interface RawImageClassification {
-  klasyfikacja: ImageVerdict;
-  profesjonalne_zdjecie: boolean; // packshot / sesja studyjna (dowolne tło)
-  infografika: boolean; // plansza z opisami cech, linie prowadzące, strzałki
-  nalozony_tekst: boolean; // tekst doklejony na zdjęcie (dowolny język)
-  wykryty_tekst: string;
-  logo_bez_produktu: boolean; // sam logotyp / grafika marki
-  zdjecie_telefonem: boolean; // amatorska fotka
-  kolaz: boolean;
-  znak_wodny: boolean;
-  powod: string;
-  pewnosc: number; // 0–100
-}
-
 /** Wynik analizy jednego zdjęcia w formie używanej przez UI. */
 export interface AnalyzedImage {
   url: string;
   position: number; // 1 = miniatura
   isThumbnail: boolean;
   verdict: ImageVerdict;
+  /** Kategorie naruszenia. Niepuste WYŁĄCZNIE przy `verdict === "VIOLATION"`. */
+  categories?: ImageViolationCategory[];
+  /** Jedno zdanie od modelu: co konkretnie widać. */
   reason: string;
-  confidence: number; // 0–100
-  professional?: boolean;
-  infographic?: boolean;
-  overlayText?: boolean;
-  detectedText?: string;
-  logoOnly?: boolean;
-  phonePhoto?: boolean;
-  collage?: boolean;
-  watermark?: boolean;
+  /** 0–1. Sformatuj do procentów dopiero przy wyświetlaniu. */
+  confidence: number;
+  /** Skąd wziął się werdykt — do raportu kosztowego. */
+  source?: VerdictSource;
   skipped?: boolean; // pominięte (np. miniatura przy skipFirstImage)
   notAnalyzed?: boolean; // wczytane bez modelu (podmiana zdjęć nie wymaga analizy)
-  error?: string; // analiza się nie udała
+  error?: string; // powód, dla którego nie ma oceny
 }
 
 /** Zdjęcia oferty rozdzielone na edytowalne i katalogowe. */
@@ -402,10 +432,18 @@ export interface OfferAnalysisResult {
   status?: string;
   thumbnail?: string;
   imageCount: number;
-  flaggedCount: number; // PODEJRZANE + ZASMIECONE (bez BLAD)
-  dirtyCount: number; // tylko ZASMIECONE
-  errorCount?: number; // zdjęcia, których nie udało się ocenić (BLAD)
-  maxConfidence: number; // najwyższa pewność wśród oznaczonych
+  /**
+   * 🔴 TRZY ROZDZIELNE LICZNIKI. Poprzednia wersja miała `flaggedCount`
+   * sumujący naruszenia z niepewnymi, przez co „8 oznaczonych" oznaczało
+   * w praktyce 2 naruszenia i 6 zdjęć do obejrzenia. Mieszanie pewności
+   * z niepewnością kosztuje czas człowieka — czyli dokładnie to, co ta
+   * funkcja ma oszczędzać.
+   */
+  violationCount: number; // tylko VIOLATION
+  uncertainCount: number; // tylko UNCERTAIN — NIE są to naruszenia
+  failedCount: number; // ANALYSIS_FAILED + IMAGE_UNAVAILABLE — brak oceny
+  /** Najwyższa pewność wśród NARUSZEŃ (0–1). */
+  maxConfidence: number;
   images: AnalyzedImage[];
   catalogOnly: boolean; // oferta korzysta WYŁĄCZNIE ze zdjęć z katalogu
   /**
@@ -516,7 +554,10 @@ export interface CleanupExportRow {
   imageUrl: string;
   position: number;
   verdict: string;
+  /** Kody kategorii naruszenia, po przecinku. Pusty string, gdy brak. */
+  categories: string;
   reason: string;
+  /** 0–100 (w arkuszu wygodniej w procentach niż w ułamku). */
   confidence: number;
 }
 

@@ -10,10 +10,26 @@ const HEADERS = [
   "Nazwa",
   "URL zdjęcia",
   "Pozycja",
-  "Klasyfikacja",
-  "Powód",
+  "Werdykt",
+  "Kategorie naruszenia",
+  "Uzasadnienie",
   "Pewność (%)",
 ] as const;
+
+/**
+ * Werdykt po polsku.
+ *
+ * 🔴 Każdy stan ma WŁASNĄ nazwę. Arkusz trafia do człowieka, który filtruje po
+ * tej kolumnie — gdyby „niepewne" albo „bez oceny" wpadły do jednego worka
+ * z „zgodne", zdjęcia niesprawdzone zniknęłyby z pola widzenia.
+ */
+const VERDICT_LABEL: Record<string, string> = {
+  CLEAN: "ZGODNE",
+  VIOLATION: "NARUSZENIE",
+  UNCERTAIN: "NIEPEWNE (do przejrzenia)",
+  ANALYSIS_FAILED: "BEZ OCENY (analiza nieudana)",
+  IMAGE_UNAVAILABLE: "BEZ OCENY (brak zdjęcia)",
+};
 
 /** Spłaszcza wyniki analizy do wierszy eksportu. */
 export function toExportRows(
@@ -29,6 +45,7 @@ export function toExportRows(
         imageUrl: "",
         position: 0,
         verdict: offer.catalogOnly ? "ZDJĘCIA Z KATALOGU" : "BRAK ZDJĘĆ",
+        categories: "",
         reason: offer.error ?? "",
         confidence: 0,
       });
@@ -40,9 +57,13 @@ export function toExportRows(
         name: offer.name,
         imageUrl: img.url,
         position: img.position,
-        verdict: img.skipped ? "POMINIĘTE (miniatura)" : img.verdict,
+        verdict: img.skipped
+          ? "POMINIĘTE (miniatura)"
+          : (VERDICT_LABEL[img.verdict] ?? img.verdict),
+        categories: (img.categories ?? []).join(", "),
         reason: img.error ?? img.reason,
-        confidence: img.confidence,
+        // Model zwraca 0–1; w arkuszu dajemy procenty, jak w nagłówku kolumny.
+        confidence: Math.round(img.confidence * 100),
       });
     }
   }
@@ -56,6 +77,7 @@ function rowToArray(r: CleanupExportRow): (string | number)[] {
     r.imageUrl,
     r.position,
     r.verdict,
+    r.categories,
     r.reason,
     r.confidence,
   ];

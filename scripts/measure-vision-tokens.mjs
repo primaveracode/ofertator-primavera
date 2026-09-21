@@ -129,11 +129,16 @@ async function measureUrl(url) {
 
 async function collectUrls() {
   if (URLS_FILE) {
+    /*
+     * Przyjmujemy zarówno goły spis adresów (jeden na linię), jak i EKSPORT
+     * CSV/TSV z zakładki „Analiza zaśmieconych ofert" — tam adres siedzi
+     * w kolumnie „URL zdjęcia", otoczony przecinkami i cudzysłowami.
+     * Dzięki temu nic nie trzeba przepisywać ręcznie: wystarczy w aplikacji
+     * kliknąć „Wczytaj zdjęcia (bez analizy)" (koszt 0) i wyeksportować.
+     */
     const raw = fs.readFileSync(URLS_FILE, "utf8");
-    return raw
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter((s) => /^https?:\/\//.test(s));
+    const found = raw.match(/https?:\/\/[^\s",;]+/g) ?? [];
+    return [...new Set(found)];
   }
 
   let offerIds = OFFERS;
@@ -153,10 +158,6 @@ async function collectUrls() {
     );
     process.exit(1);
   }
-  if (!ACCOUNT_ID) {
-    console.error("Tryb z ofertami wymaga --account=<ID_KONTA>.");
-    process.exit(1);
-  }
   if (!fs.existsSync(OUT_SERVER)) {
     console.error(
       "Brak skompilowanej warstwy serwerowej. Uruchom:\n" +
@@ -172,12 +173,35 @@ async function collectUrls() {
     }
     return originalResolve.call(this, request, ...rest);
   };
-  const { getOfferImages } = require_(path.join(OUT_SERVER, "lib", "allegro.js"));
+  const { getOfferImages, getConnectionStatus } = require_(
+    path.join(OUT_SERVER, "lib", "allegro.js"),
+  );
+
+  /*
+   * Bez `--account` bierzemy konto AKTYWNE — tak samo jak trasa
+   * `/api/cleanup/analyze`. Nie ma powodu, żeby ktokolwiek musiał ręcznie
+   * wyszukiwać wewnętrzne ID konta, skoro aplikacja i tak je zna.
+   */
+  let account = ACCOUNT_ID;
+  if (!account) {
+    const status = await getConnectionStatus();
+    account = status.activeId ?? null;
+    if (!account) {
+      console.error(
+        "Brak aktywnego konta Allegro w magazynie. To normalne na komputerze "
+          + "bez skonfigurowanego Upstash — konta zyja wylacznie w magazynie "
+          + "produkcyjnym. Uzyj wtedy trybu --urls-file, ktory przyjmuje eksport "
+          + "CSV z zakladki Analiza zasmieconych ofert.",
+      );
+      process.exit(1);
+    }
+    console.error(`Konto aktywne: ${account}`);
+  }
 
   const urls = [];
   for (const offerId of offerIds) {
     try {
-      const info = await getOfferImages(ACCOUNT_ID, offerId);
+      const info = await getOfferImages(account, offerId);
       // Interesuje nas WYŁĄCZNIE pole `images` — galeria oferty. Zdjęcia
       // katalogowe i te z opisu to inne pola i inna ścieżka (CLAUDE.md §5).
       info.images.forEach((u, index) => {

@@ -1,8 +1,83 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-09-15** (porządki w dokumentacji + sekcja „ZANIM DODASZ NOWĄ FUNKCJĘ”).
-Ostatnia zmiana KODU: **2026-09-15** — moduł „Dodatkowe akapity” KOMPLETNY, z zakładką 07 (sekcja 12).
+Ostatnia aktualizacja: **2026-09-28** (przegląd onboardingowy po zmianie konta — blok „START TUTAJ”, sekcja 15, korekty faktów).
+Ostatnia zmiana KODU: **2026-09-21** — analiza zdjęć „ruleset v3”, etapy 0/1a/1b (sekcja 15, commity `0a43b40`…`60a0d01`).
+
+---
+
+## 🚩 START TUTAJ — stan na 2026-09-28 (przeczytaj najpierw)
+
+> Ten blok powstał z pełnego przeglądu repo (tylko odczyt, 10 czytelników + niezależna
+> weryfikacja 139 rozbieżności notatki↔kod: 112 potwierdzonych, 27 częściowo, 0 obalonych).
+> Tam, gdzie reszta pliku przeczy temu blokowi — **ten blok jest aktualniejszy**.
+
+**Stan gita i produkcji**
+- Git: `main`, drzewo czyste, **brak remote'a** (jedyna kopia historii jest na dysku).
+  Ostatni commit z kodem: `60a0d01` (21.09). Kod aplikacji zmienia z nich `bca2638`.
+- Produkcja wg dokumentacji: `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` = commit `5caa474` (17.09).
+- ⚠️ **Git najpewniej WYPRZEDZA produkcję** o analizę zdjęć v3 (sekcja 15). Żaden dokument nie
+  odnotowuje wdrożenia commitów z 21.09. **Niepotwierdzone** — sprawdź `vercel inspect` na aliasie
+  produkcyjnym, zanim cokolwiek założysz.
+- Lokalny `.next` (build z 21.09 14:19) zawiera już kod v3 — to build lokalny, nie dowód wdrożenia.
+
+**Środowisko na TEJ maszynie (sprawdzone 24.09, tylko nazwy zmiennych)**
+- `.env.local`: ustawione wyłącznie `APP_PASSWORD`, `ALLEGRO_REDIRECT_URI`, `ALLEGRO_ENV=sandbox`.
+  **Puste**: `UPSTASH_*`, `ALLEGRO_CLIENT_ID/SECRET`, `ANTHROPIC_API_KEY`. `.data/settings.json` = `{}`.
+  → Lokalny serwer jest **odcięty od produkcji** (magazyn `.data/`, Allegro nieskonfigurowane).
+  Starsze ostrzeżenia „`.env.local` wskazuje na produkcyjny Redis” **nie opisują tej maszyny**
+  (poprawione niżej). Zasada izolacji nadal obowiązuje, gdyby ktoś wypełnił `.env.local`.
+- Wszystkie 58 commitów mają autora z bieżącej konfiguracji gita, innego niż obecne konto
+  użytkownika — przed pierwszym commitem zapytaj, pod jaką tożsamością commitować.
+- Vercel CLI jest w PATH (`%APPDATA%\npm\vercel`), choć hook sesji twierdzi inaczej; jego plik
+  logowania pochodzi z 17.09 — **może być zalogowane na poprzednie konto**. Sprawdź `vercel whoami`.
+
+**Testy: 8 plików, ~698 testów** (policzone statycznie 24.09, jeszcze nieuruchomione na HEAD) —
+polecenia w „Weryfikacja i pułapki środowiska”.
+
+**🔴 Błędy znalezione w przeglądzie 24.09 (NIEnaprawione, zweryfikowane w kodzie)**
+1. **Przywracanie bez trybu próbnego i bez dialogu** — `POST /api/descriptions/restore`
+   („Przywróć poprzednie opisy”) i `POST /api/cleanup/backups` („Przywróć poprzednie zdjęcia”)
+   zapisują do Allegro od razu. Po samym podglądzie / dry-runie działają na zaznaczonych
+   (opisy) albo WSZYSTKICH wczytanych (zdjęcia) ofertach, z najnowszej kopii (może mieć tygodnie).
+   Nie robią kopii stanu przed przywróceniem → nieodwracalne. `restore` opisów po cichu ucina do 50.
+2. **Powtórny HARD_END nadpisuje kopię stanów zerem** — `backupStocks` (`lib/allegro.ts` ~2578)
+   zapisuje bieżący stan (już 0) jako najnowszy, `getLatestStockBackups` bierze najnowszy →
+   `RESTORE_STOCK` przywróci 0.
+3. **Edycja opisów: sukces po samym HTTP 200/202** — `patchOfferDescription`
+   (`lib/offer-description.ts:256`) bez odczytu potwierdzającego; dotyczy zapisu, przywracania
+   i podmiany zdjęcia w opisie. Łamie zasadę domu nr 1.
+4. **Dialog kosztu analizy mówi nieprawdę** (`components/offer-cleanup.tsx` ~2067): „zmiana
+   czułości/kryteriów unieważnia pamięć” (od v3 nie), „szacunek to górna granica” (stałe 6 zdjęć
+   na ofertę, `costPer1k` Sonnet 5 = 9 vs wyliczone ~12 USD/1000, ponowienia kontraktu).
+5. **Eksport analizy oznacza nieocenione zdjęcia jako „ZGODNE”** (`lib/export-cleanup.ts` ~60 —
+   ignoruje `notAnalyzed`). Właśnie ten eksport ma zasilić zbiór złoty (etap 2).
+6. Drobniejsze: „Ponów tylko nieudane” w Kopiowaniu nadpisuje pole ID (kasuje nadwyżkę >30);
+   kopiowanie raportuje `ACTIVE`, gdy odpowiedź nie ma `publication.status`; `/api/allegro/save`
+   bez dryRun i bez odczytu po zapisie; bloki bez „joba aktualizującego” (D-12 → 409
+   `block_stale` po edycji bloku) i ponowienie `PENDING` przy dodawaniu kończy się „pominięte”;
+   `scripts/dedup-audit-recheck.mjs` nie ładuje `.env.local` (fałszywe „nic do korygowania”);
+   testy `dedup-end` 1D/1E nie sprawdzają `VERIFICATION_PENDING`, choć tak się nazywają;
+   `lib/publication-outcome.ts` NIE jest na liście `tests/tsconfig.json` i nie ma własnych testów.
+
+**Kolejność pracy zaproponowana 24.09**
+1. Ustalić stan produkcji i dostępy (tylko odczyt): `vercel whoami`, `vercel inspect`, tożsamość gita, ew. prywatny remote.
+2. Uruchomić wszystkie 8 plików testów na HEAD.
+3. Naprawić błędy 1–3 (bezpieczeństwo danych) PRZED realnymi przebiegami na koncie.
+4. Poprawić błędy 4–5, potem decyzja: wdrożyć v3 (za zgodą) albo najpierw etap 2 (zbiór złoty).
+5. Realne przebiegi z kolejki „Stan i następne kroki” (usuwanie zdjęć → 1 duplikat → blok TEXT_ONLY).
+
+**Mapa dokumentacji** (CLAUDE.md nie jest jedynym źródłem):
+- `ANALIZA-ZASMIECONE.md` — audyt analizy zdjęć (Z-01…Z-21, decyzje P-x, etapy 0–5).
+  ⚠️ jego nagłówek „ETAP 0, żaden kod nie zmieniony” jest nieaktualny — zrobione są 0, 1a, 1b.
+- `ANALIZA-DUPLIKATY.md` — audyt Duplikatów z 16.09 (sekcja 13).
+- `PODSUMOWANIE-SESJI-2026-09-16_17.md` — tabela „co udowodnione, a co nie” po 16–17.09.
+- `docs/dedup/*`, `docs/blocks/*` — CONTEXT / DECISIONS / PROGRESS modułów (PROGRESS obu częściowo nieaktualne).
+
+**Nie ma w kodzie ani jednego TODO/FIXME/HACK** — projekt używa polskich znaczników
+(`ZNANY PROBLEM (Z-09)`, `ROZWIĄZANIE TYMCZASOWE`, „etap 3/4” w `lib/image-analysis.ts`).
+
+---
 
 ## Czym jest projekt
 Wewnętrzne narzędzie webowe (**Next.js 14 App Router, TypeScript, Tailwind + shadcn/ui**) do zarządzania ofertami Allegro dla sklepu **beauty/perfumeria** (rynek PL; w asortymencie są też produkty erotyczne — Satisfyer, DORCEL). Działa na **produkcji (Vercel)**, za wspólnym hasłem.
@@ -60,7 +135,7 @@ Sekcje w nawiasach to miejsca, gdzie opisany jest incydent.
    kasowało 1900 z 2000 ID (audyt 12.08 p. 5), a pierwsza wersja podmiany zdjęcia czyściła
    zaznaczenie całej oferty (sekcja 5). Licznik pokazuj EFEKTYWNY, ale pole zostaw nietknięte.
 7. ⚙️ **Czysta logika → testy.** Nowy moduł bez sieci i bez AI dopisz do `tests/tsconfig.json`
-   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **433** i są
+   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **~698 w 8 plikach** i są
    najtańszym sposobem sprawdzenia rdzenia bez konta i bez klucza API.
 8. 🎨 **Nowa zakładka** = wpis w `components/main-tabs.tsx` (cyfra porządkowa + ikona
    `lucide-react`) + `SectionHeader` z `components/ui/section.tsx`. Trzymaj się rytmu
@@ -78,7 +153,7 @@ Kredyty Anthropic **skończyły się raz** przez masową analizę. Co płatne:
 
 | Funkcja | Wywołania | Koszt |
 |---|---|---|
-| **Analiza zaśmieconych ofert** | 1 **na każde ZDJĘCIE** | ~$9/1000 zdjęć (Sonnet 5), ~$4/1000 (Haiku 4.5), ~$13/1000 (Sonnet 4.6) |
+| **Analiza zaśmieconych ofert** | 1 **na każde ZDJĘCIE** | wg `costPer1k`: ~$9/1000 zdjęć (Sonnet 5), ~$4/1000 (Haiku 4.5), ~$13/1000 (Sonnet 4.6) — ⚠️ dla Sonnet 5 prawdopodobnie ZANIŻONE, patrz niżej |
 | **Edycja opisów — tryb AI** | 1 **na OFERTĘ** (tylko podgląd) | ~$0,80/100 ofert (Haiku 4.5), ~$1,60/100 (Sonnet 5), ~$4/100 (Opus 4.8) |
 | **Edycja opisów — tryb bez API** | — | **0** (czysta logika lokalna) |
 | **Optymalizacja tytułów** | 1 na tytuł | ~$0,002/tytuł |
@@ -86,7 +161,16 @@ Kredyty Anthropic **skończyły się raz** przez masową analizę. Co płatne:
 | Kopiowanie / Wyłączanie ofert | — | **0** (tylko Allegro API, darmowe) |
 | `/api/models` (`GET /v1/models`) | przy każdym otwarciu apki | **0** (nie zużywa tokenów) |
 
-Skala: analiza **jednej oferty** (~6 zdjęć) ≈ koszt **40 tytułów**. Jedno zdjęcie to ~1400 tokenów obrazu + ~2200–2600 tokenów promptu systemowego (6590 znaków — zmierzone).
+Skala: analiza **jednej oferty** (~6 zdjęć) ≈ koszt **40 tytułów**. Założenie `costPer1k` w `config/models.ts`: ~1400 tokenów obrazu + ~1800 tokenów promptu + ~200 odpowiedzi.
+
+> ⚠️ **STAN PO 21.09 (sekcja 15).** Prompt v2 (6590 znaków, ~2200–2600 tokenów — zmierzone)
+> został zastąpiony promptem rulesetu v3 (~4,1 tys. znaków, niezmierzony w tokenach).
+> `lib/image-cost.ts` liczy koszt z rozdzielczości: zdjęcie 2000×2000 na `claude-sonnet-5`
+> to **4761 tokenów obrazu** (warstwa „high” — przypisanie to WNIOSEK do potwierdzenia
+> `count_tokens`) → ~**$12/1000 zdjęć** zamiast $9 (wyliczenie, nie pomiar). Dla Haiku 4.5
+> i Sonnet 4.6 (warstwa standard, sufit 1568 tok.) stara stała jest bliska prawdy albo zawyżona.
+> **Moduł nie jest podpięty do UI** — bramka nadal liczy `ofert × 6 × costPer1k / 1000`.
+> Opis Sonnet 5 „cena wprowadzająca do 31.08.2026” — termin minął, cena do sprawdzenia.
 
 > 💡 **PROMPT CACHING (od 2026-08-24).** Prompt systemowy jest identyczny dla każdego zdjęcia
 > w przebiegu, więc leci teraz jako blok z `cache_control: { type: "ephemeral" }`. Pierwsze
@@ -95,8 +179,8 @@ Skala: analiza **jednej oferty** (~6 zdjęć) ≈ koszt **40 tytułów**. Jedno 
 > promptowej — realnie **rachunek za analizę spada, ale nie o rząd wielkości**.
 > Sprawdzenie: w logach linia `[image-analysis] zużycie tokenów` — `cacheReadTokens` rosnące
 > wraz z liczbą zdjęć znaczy, że cache trafia. **Jeszcze niezmierzone na realnym przebiegu.**
-> ⚠️ To NIE to samo co cache wyników analizy (`lib/image-analysis.ts`, klucz `PROMPT_VERSION +
-> URL + czułość + kryteria + model`). Ten drugi zeruje koszt POWTÓRKI tego samego zdjęcia;
+> ⚠️ To NIE to samo co cache wyników analizy (`lib/image-analysis.ts`, od v3 klucz
+> `sha256(r{RULESET_VERSION}|url|model|main/gallery)`). Ten drugi zeruje koszt POWTÓRKI tego samego zdjęcia;
 > prompt caching obniża koszt każdego NOWEGO zdjęcia. Działają niezależnie.
 
 > ✅ **NAPRAWIONE 2026-08-12 — bramka kosztu przed analizą.** Obie drogi do płatnej analizy
@@ -113,6 +197,9 @@ Skala: analiza **jednej oferty** (~6 zdjęć) ≈ koszt **40 tytułów**. Jedno 
 > ⚠️ Czego bramka NIE robi: nie ma **serwerowego** limitu wydatków. Limit 5 ofert na żądanie
 > w `app/api/cleanup/analyze/route.ts` dzieli pracę, ale nie chroni budżetu, bo klient pętli po
 > paczkach. Prawdziwy pułap wymagałby licznika wydatków w magazynie — świadomie poza zakresem.
+> Od v3 (21.09) powyżej 5 ofert trasa **odmawia całego żądania** (`too_many_offers`, wcześniej
+> ciche `.slice`) i ma budżet czasu `TIME_BUDGET_MS = 250 000`. Szacunek w dialogu NIE jest
+> górną granicą (błąd 4 w „START TUTAJ”).
 
 ---
 
@@ -271,7 +358,11 @@ Pliki: `lib/image-analysis.ts`, `lib/image-backup-store.ts`, `lib/export-cleanup
      > Reszta zakładki „Edycja opisów" nadal ma twardą bramkę „obrazy w opisie muszą zostać identyczne" — po to, żeby edycja TEKSTU nigdy ich nie ruszyła. `replaceDescriptionImage` uchyla ją **wyłącznie dla jawnie wskazanej pozycji** i weryfikuje, że różnica wystąpiła dokładnie tam i nigdzie więcej (`changedAt.length !== 1` → odmowa). Nie rozszerzaj tego wyjątku na zwykłą edycję opisu.
      > Wspólne okno podmiany w `components/offer-cleanup.tsx` rozróżnia źródła polem `replaceTarget.kind` („gallery" / „description") — inny endpoint, inne pole pozycji (`position` vs `index`), potwierdzenie miniatury tylko dla galerii.
 
-**Definicja zaśmiecenia — wersja 2 (`PROMPT_VERSION = 2`).** Wersja 1 była błędna (flagowała normalne zdjęcia) — poprawiona po uwagach użytkownika:
+> 🔁 **ZASTĄPIONE 21.09 przez ruleset v3 — patrz sekcja 15.** Opis definicji v2, klucza cache,
+> czułości i tabeli modeli poniżej jest HISTORYCZNY (zostaje dla kontekstu decyzji).
+> Zabezpieczenia usuwania/podmiany i ustalenia API Allegro w tej sekcji są nadal aktualne.
+
+**Definicja zaśmiecenia — wersja 2 (`PROMPT_VERSION = 2`, historyczna).** Wersja 1 była błędna (flagowała normalne zdjęcia) — poprawiona po uwagach użytkownika:
 - **REGUŁA 1: TŁO NIE JEST KRYTERIUM.** Profesjonalne zdjęcie produktowe jest OK na DOWOLNYM tle (białe, kolorowe, gradient, marmur, tkanina, aranżacja, model). W wersji 1 było odwrotnie („tło inne niż białe") — to była główna przyczyna fałszywych alarmów.
 - **REGUŁA 2**: nadruk NA produkcie/opakowaniu (etykieta, skład, gramatura) = **OK**, choćby po polsku.
 - **Śmieci** (kryteria w `DetectionCriteria`): `infographic` (plansza/infografika z opisami cech i liniami prowadzącymi — **W DOWOLNYM JĘZYKU**; wersja 1 szukała tylko polskiego i przepuszczała niemieckie/hiszpańskie plansze), `marketingOverlay` (ceny, promocje, hasła), `logo` (sam logotyp firmy/vendora bez produktu), `phonePhoto` (amatorska fotka telefonem), `collage`, `watermark`.
@@ -304,9 +395,9 @@ Ustalenia z **specyfikacji OpenAPI Allegro** (nie z domysłów — `POST /sale/i
 Podmiana zmienia **jeden adres na liście** — liczba i kolejność zdjęć zostają. Zabezpieczenia jak przy usuwaniu: dry-run domyślny, miniatura (poz. 1) wymaga osobnego potwierdzenia, oferty na zdjęciach katalogowych pomijane, kopia starej listy przed PATCH-em (więc „Przywróć poprzednie zdjęcia" cofa też podmianę).
 > ⚠️ ZAOBSERWOWANE, NIEZMIENIONE: istniejące `uploadImageByToken` (używane przez „Kopiowanie ofert") wysyła na `api.allegro.pl/sale/images`, czyli NIE na dedykowaną domenę uploadu. Kopiowanie działa na produkcji, więc api host to najwyraźniej toleruje — ale jeśli kiedyś zaczną ginąć zdjęcia przy kopiowaniu, to jest pierwsze miejsce do sprawdzenia.
 
-**Cache**: klucz = `PROMPT_VERSION + URL + czułość + kryteria + model` (Upstash). Powtórki darmowe. **Zmiana czułości / modelu / definicji unieważnia cache** → ponowna analiza kosztuje ponownie.
+**Cache (v2, historyczne — od v3 patrz sekcja 15)**: klucz = `PROMPT_VERSION + URL + czułość + kryteria + model` (Upstash). Powtórki darmowe. **Zmiana czułości / modelu / definicji unieważnia cache** → ponowna analiza kosztuje ponownie.
 
-**Czułość ≠ model!** „Czułość wykrywania" (niska/średnia/wysoka) to tylko fragment tekstu w prompcie (`SENSITIVITY_GUIDANCE`) przesuwający progi decyzyjne — nie zmienia modelu ani kosztu. Model wybiera się osobnym selektorem.
+**Czułość ≠ model!** (v2 — od v3 czułość to lokalny próg pewności 0,85/0,6/0,3, nie tekst w prompcie) „Czułość wykrywania" (niska/średnia/wysoka) to tylko fragment tekstu w prompcie (`SENSITIVITY_GUIDANCE`) przesuwający progi decyzyjne — nie zmienia modelu ani kosztu. Model wybiera się osobnym selektorem.
 
 **Modele analizy** (`VISION_MODELS` w `config/models.ts`; tylko aktywne Sonnet/Haiku, bez Opus/Fable i bez wycofanych Sonnet 4 / Haiku 3.5):
 | Model | ~$/1000 zdjęć |
@@ -319,6 +410,10 @@ Podmiana zmienia **jeden adres na liście** — liczba i kolejność zdjęć zos
 Model z przeglądarki jest **walidowany białą listą** na serwerze (`isAllowedVisionModel`) — inaczej dałoby się podstawić dowolny, drogi model. W UI jest kalkulator kosztu (zakłada ~6 zdjęć/ofertę).
 
 ### 6. ✅ Diagnostyka „wszystko oznaczone jako PODEJRZANE"
+> 🔁 **Nazwy z tej sekcji są historyczne.** Od v3 (sekcja 15) zamiast `BLAD` są `ANALYSIS_FAILED`
+> („BEZ OCENY”) i `IMAGE_UNAVAILABLE` („BRAK ZDJĘCIA”), zamiast `errorCount` — `failedCount`,
+> a `max_tokens = 250 × liczba wiadomości + 250`. Zasada „awaria nie udaje wyniku” przetrwała.
+
 **Prawdziwa przyczyna: BRAK ŚRODKÓW na koncie API.** (Moja pierwsza hipoteza — odmowa modelu dla treści erotycznych — była BŁĘDNA; URL obrazów i model ID też były poprawne.)
 
 Objaw wynikał z **błędu projektowego**: fallback w `catch` ustawiał `verdict: "PODEJRZANE"`, więc **awaria techniczna udawała ocenę zdjęcia** i maskowała prawdziwy problem. Naprawione:
@@ -857,7 +952,8 @@ dialog przy 30 ofertach zablokowany do wpisania dokładnie „30" · raport Z DA
 edytor z podglądem w układzie Allegro · 375 px bez przewijania poziomego · konsola bez błędów.
 
 > ⏳ **CZEGO NIE DA SIĘ SPRAWDZIĆ BEZ REALNEGO KONTA:** samego dodania i wycofania bloku na
-> ofercie. `apiBase` jest zaszyty w `getAllegroConfig`, a atrapa konta zwraca `invalid_token`
+> ofercie. `apiBase` był wtedy zaszyty w `getAllegroConfig` (od 16.09 jest `ALLEGRO_API_BASE_OVERRIDE`
+> dla sandboxa + localhost i atrapa w `tests/helpers/` — wycofanie ma testy, dodawanie wciąż nie), a atrapa konta zwraca `invalid_token`
 > już na `GET` oferty — potwierdzono wyłącznie, że żądanie do Allegro FAKTYCZNIE wychodzi.
 > **Pierwszy realny przebieg rób w trybie próbnym, na JEDNEJ ofercie.** Kolejność kroków jest
 > w `docs/blocks/PROGRESS.md`, sekcja „NASTĘPNY KROK".
@@ -1072,6 +1168,63 @@ npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js
 > (3) czy przy HARD_END licznik „Potwierdzone" się zgadza (statusy zadań poleceń ILOŚCIOWYCH
 > nie są potwierdzone w dokumentacji — `normalizeTaskStatus` myli się w stronę bezpieczną).
 
+### 15. 🟡 „Analiza zaśmieconych ofert” — ruleset v3 i model kosztu (2026-09-21, W GICIE, wdrożenie NIEPOTWIERDZONE)
+
+**Źródło prawdy: `ANALIZA-ZASMIECONE.md`** — mapa przepływu, znaleziska Z-01…Z-21, kolizje K-1…K-6,
+decyzje użytkownika P-0, P-3, P-6, K-3 (§0.4), tabela etapów (§4). Przeczytaj go, zanim tkniesz ten moduł.
+P-9: **nic nie jest wdrażane bez osobnej, wyraźnej zgody** — i w repo nie ma śladu wdrożenia.
+
+| Etap | Commit | Co | Używane przez aplikację? |
+|---|---|---|---|
+| 0 | `0a43b40` | `lib/image-cost.ts` (koszt z wymiarów: ⌈w/28⌉×⌈h/28⌉, warstwy standard 1568 px / high 2576 px, `MODEL_RATES`, cache 0,1×/1,25×, batch 0,5), `lib/image-dimensions.ts` (wymiary z nagłówka JPEG/PNG/WebP/GIF), `scripts/measure-vision-tokens.mjs` | **NIE** — tylko testy i skrypt |
+| 1a | `93189e7` | `lib/image-ruleset.ts`: `RULESET_VERSION = 3`, zamknięta lista 12 kategorii, stały `buildSystemPrompt()` bez argumentów, `buildUserInstruction` (pozycja zdjęcia), parser `parseAssessments` (8 kodów odrzucenia), `applyDetectionFilter` | tak (od 1b) |
+| 1b | `bca2638` | przepisany `lib/image-analysis.ts`, trasa `analyze`, `offer-cleanup.tsx`, `export-cleanup.ts`, `types/index.ts` | **tak — to jedyna zmiana działania aplikacji** |
+| — | `60a0d01` | skrypt pomiaru: `--account` opcjonalne, `--urls-file` przyjmuje eksport CSV z zakładki | nie (narzędzie ręczne) |
+
+**Co się zmieniło w działaniu (1b):**
+- **Werdykt ma 5 stanów**: `CLEAN` / `VIOLATION` / `UNCERTAIN` (zwraca model) + `ANALYSIS_FAILED` /
+  `IMAGE_UNAVAILABLE` (nadaje kod przy awarii). Pieczątki: ZGODNE, NARUSZENIE, NIEPEWNE, BEZ OCENY,
+  BRAK ZDJĘCIA. Stare `OK/PODEJRZANE/ZASMIECONE/BLAD`, `flaggedCount`, `errorCount` — usunięte.
+  Liczniki rozdzielne: `violationCount` / `uncertainCount` / `failedCount`.
+- **Kryteria: 9 przełączników** (infographic, marketingOverlay, sellerBranding, contactData,
+  logistics, watermark, collage, mainPhotoRules, prohibited) na 12 kategorii. `phonePhoto`
+  usunięte (K-3), `logo` zawężone do logo SKLEPU (`SELLER_BRANDING`; logo marki na produkcie OK).
+  ⚠️ `MAIN_NOT_WHITE_BG` przywraca kryterium tła, ale **tylko dla miniatury** — świadoma zmiana
+  wobec „REGUŁY 1” z v2. Lista wyjątków jasnoszarego tła (P-2) istnieje tylko w dokumencie, nie w kodzie.
+- **Czułość i kryteria to lokalny filtr wyniku**, nie tekst w prompcie: progi pewności
+  0,85 / 0,6 / 0,3. Filtr umie tylko ŁAGODZIĆ (VIOLATION → UNCERTAIN albo → CLEAN przy odznaczonej
+  kategorii) — „Wysoka” nie wykryje więcej, niż zgłosił model.
+- **Klucz cache**: `sha256(r{RULESET_VERSION}|url|model|main/gallery)` — czułość i kryteria poza
+  kluczem, więc ich zmiana jest darmowa. 🔴 **Wdrożenie v3 unieważni cały cache v2** — pierwsza
+  ponowna analiza zapłaci za wszystkie zdjęcia.
+- Kontrakt odpowiedzi: `CONTRACT_ATTEMPTS = 2` (druga, PŁATNA próba z korektą), potem `ANALYSIS_FAILED`.
+  `max_tokens = 250 × liczba WIADOMOŚCI + 250` (500 przy 1. próbie, 1000 przy ponowieniu) —
+  komentarz „250 na zdjęcie” jest mylący; przy podniesieniu `IMAGES_PER_CALL` limit NIE urośnie.
+- Trasa `analyze`: `too_many_offers` powyżej 5, `TIME_BUDGET_MS = 250 000` (sprawdzany tylko
+  MIĘDZY ofertami, a klient wysyła po jednej — praktycznie nie działa).
+- Do usunięcia zaznaczane AUTOMATYCZNIE tylko `VIOLATION`; checkbox zablokowany dla zdjęć bez oceny.
+- Model spoza białej listy **po cichu** przechodzi na domyślny (w tytułach jest odmowa).
+- Ścieżki zapisu (remove / replace / backups) werdyktów nie czytają — nietknięte.
+
+**Co dalej (plan z `ANALIZA-ZASMIECONE.md`):**
+- **Etap 2 — zbiór złoty** (NASTĘPNY): 100–200 zdjęć; agent pobiera i wstępnie etykietuje, użytkownik
+  poprawia na wygenerowanej stronie przeglądu (P-6). Źródło: eksport CSV po „Wczytaj zdjęcia (bez
+  analizy)” → `--urls-file`. Cele: precision(INFOGRAPHIC) ≥ 0,95, recall ≥ 0,90, UNCERTAIN ≤ 10 %.
+  ⚠️ Najpierw napraw eksport (błąd 5 w „START TUTAJ”), inaczej nieocenione zdjęcia wejdą jako „ZGODNE”.
+- Pomiar za 0 USD: `measure-vision-tokens.mjs` (rozkład wymiarów) i `--count-tokens`
+  (warstwa Sonnet 5, tokeny promptu v3 — czy przekracza próg prompt cachingu). Wymaga klucza API.
+- **Etap 3**: cache po TREŚCI (SHA-256 bajtów + pHash) pod osobnymi kluczami (dziś jeden klucz,
+  eksmisja przy 5000 kasuje opłacone wyniki — Z-09), pobieranie i zmniejszanie zdjęć na serwerze
+  przez `sharp` (P-3; paczki jeszcze nie ma w `package.json` — ryzyko dla builda).
+- **Etap 4**: kilka zdjęć w jednym wywołaniu (`IMAGES_PER_CALL`, dziś 1 i nieużywane) — po przemiarze.
+- **Etap 5**: podpięcie `lib/image-cost.ts` do dialogu kosztu (realna liczba zdjęć i wymiary).
+- Nierozstrzygnięte: P-7 (Batch API −50 % vs licznik na żywo), serwerowy kill-switch wydatków (Z-12),
+  wznawianie przebiegu (Z-14), potwierdzenie brzmienia Załącznika nr 2 regulaminu u źródła.
+- Ryzyko kalibracji: kategoria `PROHIBITED_CONTENT` przy asortymencie erotycznym może dawać
+  fałszywe naruszenia albo odmowy modelu → `ANALYSIS_FAILED`. Nieskalibrowane.
+
+**Testy**: 3 nowe pliki — `image-cost` 72, `image-dimensions` 19, `image-ruleset` 120 (liczone statycznie).
+
 ---
 
 ## 🔍 Audyt całej aplikacji — 2026-08-12
@@ -1192,26 +1345,33 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **487 testów** w PIĘCIU plikach (bez frameworka, czysty Node) — najtańszy sposób sprawdzenia rdzenia:
+- **~698 testów w OŚMIU plikach** (bez frameworka, czysty Node; policzone statycznie 24.09):
+  665 czystej logiki (137 + 186 + 131 + 72 + 19 + 120) + 33 ścieżek zapisu na atrapie (24 + 9).
+  Brak skryptu `npm test` — dwie kompilacje. Czysta logika (WSZYSTKIE sześć plików):
   ```bash
-  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js
+  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js
   ```
+  Ścieżki zapisu (atrapa API Allegro):
+  ```bash
+  npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js
+  ```
+  - `image-cost` (**72**), `image-dimensions` (**19**), `image-ruleset` (**120**) — model kosztu, wymiary z nagłówka pliku, ruleset v3 i parser kontraktu (sekcja 15).
+  - ⚠️ `lib/publication-outcome.ts` NIE jest na liście `files:` (kompiluje się pośrednio przez `types/index.ts`) i nie ma własnych testów tablicy decyzyjnej — sprawdza ją tylko `dedup-end`.
   - `description-logic.test.js` (**137**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela oraz **import par „ID oferty + tytuł" z pliku** (rozpoznawanie nagłówków). Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`, `lib/parse-offer-titles.ts`.
-  - `dedup-logic.test.js` (**165**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
-  - `content-blocks.test.js` (**131**): kanonizacja i fingerprint sekcji (SHA-256 sprawdzony wektorami NIST), bramka „dokładnie jedna sekcja różnicy”, **czterostopniowa kaskada wycofywania bloku** oraz 22 scenariusze pełnego cyklu życia porównujące CAŁY opis po wycofaniu. Uruchamiaj po zmianie w `lib/content-blocks*.ts`.
+  - `dedup-logic.test.js` (**186**): EAN (cyfra kontrolna, klucz GTIN-14), podobieństwo tytułów, wykrywanie zestawów wraz z fałszywymi alarmami z perfumerii, sortowanie grup oraz **test, że `lib/dedup-detect.ts` nie ma w skompilowanym pliku ani `fetch`, ani importu Allegro/AI**. Uruchamiaj po zmianie w `lib/dedup-detect.ts`.
+  - `content-blocks.test.js` (**131**): kanonizacja i fingerprint sekcji (SHA-256 sprawdzony wektorami NIST), bramka „dokładnie jedna sekcja różnicy”, **czterostopniowa kaskada wycofywania bloku** oraz 9 scenariuszy pełnego cyklu życia (22 asercje) porównujących CAŁY opis po wycofaniu. Uruchamiaj po zmianie w `lib/content-blocks*.ts`.
   - `dedup-end.test.js` (**24**) — 🔴 **JEDYNE testy przechodzące PEŁNĄ ŚCIEŻKĘ ZAPISU**
     (ocena oferty → polecenie publikacji → odczyt zadań → odczyt kontrolny → status w raporcie),
     przeciwko atrapie API Allegro. Wymagają osobnej kompilacji, bo dotykają warstwy serwerowej:
-    ```bash
-    npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js
-    ```
+    ⚠️ Testy 1D i 1E nazywają się „→ VERIFICATION_PENDING”, ale sprawdzają co innego; przypadku
+    „zapis poszedł, odczyt po nim zawiódł” nie pokrywa żaden test. Atrapa zmienia status
+    synchronicznie, więc pętla ponowień `verifyEnded` nie jest ćwiczona.
     Uruchamiaj po KAŻDEJ zmianie w `lib/allegro.ts` (silnik poleceń), `lib/dedup-apply.ts`
     lub `lib/publication-outcome.ts`.
   - `blocks-gallery.test.js` (**9**) — sprzątanie zdjęcia bloku z GALERII przy wycofywaniu
-    (sekcja 14). Ta sama atrapa i ta sama kompilacja co wyżej:
-    ```bash
-    npx tsc -p tests/tsconfig.server.json && node tests/blocks-gallery.test.js
-    ```
+    (sekcja 14). Ta sama atrapa i ta sama kompilacja co wyżej. ⚠️ Fikstura bloku ma pola spoza
+    typu `ContentBlock` (`kind`, `position: "END"`), a tytuł testu 9 przeczy jego asercji.
+    `applyBlockToOffer` (dodawanie) nie ma ŻADNEGO testu na atrapie.
   > `tests/tsconfig.json` ma **jawną listę `files:`** — nowy czysty moduł logiki trzeba tam dopisać, inaczej testy go nie zobaczą.
 - `npx next lint` łapie osierocone importy po usuwaniu kodu — tańsze niż szukanie ich ręcznie.
 - ⚠️ **Nie ufaj kolumnie „Age" w `vercel ls`** — dzisiejsze wdrożenia pokazywały się jako „6d", a `vercel inspect` podawał datę sprzed tygodnia (rozjazd zegarów).
@@ -1233,7 +1393,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
   UPSTASH_REDIS_REST_TOKEN=
   ANTHROPIC_API_KEY=
   ```
-  > 🔴 **PUSTE zmienne Upstash są tu najważniejsze.** `.env.local` wskazuje na PRODUKCYJNY Redis, więc bez ich wyzerowania dev server pracuje na prawdziwych kontach i ofertach. Puste = `lib/storage.ts` przełącza się na pliki w `.data/` i produkcja jest fizycznie odcięta. `sandbox` dokłada drugą barierę (konta produkcyjne mają `env: "production"`).
+  > 🔴 **PUSTE zmienne Upstash są tu najważniejsze.** Jeśli `.env.local` wskazuje na PRODUKCYJNY Redis, bez ich wyzerowania dev server pracuje na prawdziwych kontach i ofertach. (Stan 24.09 na obecnej maszynie: `UPSTASH_*` w `.env.local` są PUSTE — ale sprawdzaj to przy każdej sesji, plik mógł zostać uzupełniony.) Puste = `lib/storage.ts` przełącza się na pliki w `.data/` i produkcja jest fizycznie odcięta. `sandbox` dokłada drugą barierę (konta produkcyjne mają `env: "production"`).
 
 - **Jak przetestować ścieżkę wymagającą zalogowanego konta** (bez dotykania produkcji): dopisz atrapę konta do `.data/allegro-accounts.json` — wtedy `allegro.connected = true` i przyciski się odblokowują:
   ```json
@@ -1260,12 +1420,12 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ### 🔺 CO JEST GDZIE (sprawdź to NAJPIERW — trzy różne stany)
 
-| Warstwa | Stan na 2026-09-15 (po wdrożeniu zakładki 07) |
+| Warstwa | Stan na 2026-09-28 (przegląd onboardingowy) |
 |---|---|
-| **Drzewo robocze** | czyste |
-| **Git (`main`)** | ostatni commit z KODEM: `5caa474` — **sprzątanie galerii przy wycofywaniu bloku** (sekcja 14); poprzedni: `183a5f8` — **audyt i naprawa „Duplikatów ofert"** (sekcja 13); poprzedni z kodem: `587432a` — zakładka 07 „Dodatkowe akapity" (sekcja 12) |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09.2026) = commit `5caa474` — sprzątanie galerii przy wycofywaniu bloku, `target: production`; alias sprawdzony `vercel inspect` — wskazuje właśnie to wdrożenie |
-| **Różnica prod ↔ git** | ✅ **BRAK** — produkcja zrównana z gitem |
+| **Drzewo robocze** | czyste (poza tą aktualizacją dokumentacji) |
+| **Git (`main`)** | ostatni commit z KODEM: `60a0d01` (21.09, skrypt pomiaru); zmianę działania aplikacji wnosi `bca2638` (21.09, ruleset v3 — sekcja 15); przed nimi `0a43b40`, `93189e7` (moduły niepodpięte / podpięte w 1b); dalej `5caa474` — sprzątanie galerii przy wycofywaniu bloku (sekcja 14); `37a6f0c`…`5d34bfb` + `183a5f8` — audyt Duplikatów i dane handlowe (sekcja 13) |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09.2026) = commit `5caa474` — sprzątanie galerii przy wycofywaniu bloku, `target: production`; alias sprawdzony `vercel inspect` 17.09 — wskazywał właśnie to wdrożenie. **Po 17.09 nieweryfikowane.** |
+| **Różnica prod ↔ git** | ⚠️ **NAJPEWNIEJ JEST** — git ma `bca2638` (ruleset v3 analizy zdjęć), a nigdzie nie odnotowano jego wdrożenia. Potwierdź `vercel inspect` przed założeniem czegokolwiek. |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
 > `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie pięć tras `/api/blocks/*`,
@@ -1349,7 +1509,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 | 14.09 | **Naprawa usuwania zdjęć**: odczyt potwierdzający po PATCH, druga idempotentna próba zapisu, status „niepotwierdzone"; ta sama bramka na podmianie i przywracaniu | 11 | ❌ **pierwsze realne usunięcie na nowej wersji jeszcze NIE zrobione** |
 | 15.09 | **Nowa zakładka 07 „Dodatkowe akapity”**: fingerprint sekcji, kaskada wycofywania, własna bramka zapisu, trasy `/api/blocks/*`, silnik wsadowy po stronie klienta, biblioteka + edytor + kreator + widok zastosowań | 12 | ⚠️ UI sprawdzone w przeglądarce; **realne dodanie/wycofanie bloku na ofercie NIE wykonane** |
 
-**Testy logiki: 433** (`description-logic` 137 + `dedup-logic` 165 + `content-blocks` 131). `tsc`, `lint`, `build` zielone.
+**Testy logiki na 14.09: 433** (`description-logic` 137 + `dedup-logic` 165 + `content-blocks` 131). Stan na 28.09: ~698 w 8 plikach — patrz „Weryfikacja i pułapki środowiska”.
 
 ---
 
@@ -1439,20 +1599,19 @@ tu tylko mapa, żeby nie czytać całego pliku.
 - Decyzje o wygaszaniu/usuwaniu ofert chce podejmować **ręcznie** — bez automatycznego typowania (patrz D-7 w `docs/dedup/DECISIONS.md`).
 
 **Uwagi:**
-- ✅ **Git i produkcja są zrównane** (commit `e01c8b2` na `main` = wdrożenie `dpl_CMMyBQ5rcskWX4rkAP3GMcH73ZJe`, 2026-09-14). Repozytorium **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI — dlatego te dwa stany trzeba sprawdzać osobno i potrafią się rozjechać w obie strony.
-- `README.md` zaktualizowane **2026-09-16**: opisuje wszystkie **siedem** zakładek (doszły „Dodatkowe akapity"), pliki modułu bloków, trasy `/api/blocks/*` oraz aktualne liczby testów (433). ⚠️ Przy KAŻDEJ nowej zakładce trzeba poprawić README w pięciu miejscach: liczba zakładek, tabela zakładek, zdanie „Pozostałe N zakładek", spis plików i sekcja Testy — łatwo o tym zapomnieć, bo CLAUDE.md aktualizuje się osobno.
+- ⚠️ **Git i produkcja NAJPEWNIEJ się rozjechały** — ostatnie potwierdzone zrównanie: `5caa474` = `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09); po nim `bca2638` (21.09) bez zapisu o wdrożeniu. Repozytorium **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI — dlatego te dwa stany trzeba sprawdzać osobno i potrafią się rozjechać w obie strony.
+- `README.md` zaktualizowane **2026-09-28**: siedem zakładek, pełna lista tras i plików (w tym `scripts/`, `tests/helpers/`, moduły `image-*`), liczby testów (~698 w 8 plikach). ⚠️ Przy KAŻDEJ nowej zakładce trzeba poprawić README w pięciu miejscach: liczba zakładek, tabela zakładek, zdanie „Pozostałe N zakładek", spis plików i sekcja Testy — łatwo o tym zapomnieć, bo CLAUDE.md aktualizuje się osobno.
 - `.env.development.local` (podgląd UI z wyłączonym hasłem) był używany wielokrotnie i **jest usunięty** — jeśli go zobaczysz, ktoś zapomniał posprzątać.
 
 ---
 
 ## 🧬 Duplikaty ofert — zasady stałe
 
-**Stan (2026-08-12): NA PRODUKCJI**, ale jeszcze NIE URUCHOMIONA na realnym koncie.
-Szósta zakładka „Duplikaty ofert". **302 testy logiki** (165 dedup + 137 opisów) przechodzą, `tsc`,
-`lint` i `build` zielone, render i limity sprawdzone w przeglądarce w izolacji od produkcji,
-wdrożenie potwierdzone logami builda z chmury (wszystkie 4 trasy `/api/dedup/*`).
+**Stan (aktualizacja 2026-09-28): NA PRODUKCJI** w wersji po audycie z 16.09 (sekcja 13).
+Na realnym koncie przeszła wyłącznie ścieżka ODCZYTU (skan, w wersji sprzed danych handlowych).
+Zamknięcie ofert (END + odczyt kontrolny, model 8 stanów) — **nigdy nie wykonane na koncie**.
+Testy: 186 w `dedup-logic` + 24 w `dedup-end` (atrapa). Tras jest **5** (doszła `verify`).
 Zostaje **Faza 6**: pierwszy skan na żywym koncie + kalibracja progów na realnych nazwach.
-Pliki tej funkcji są **w gicie** (commit `500dd1a`).
 
 **Zanim tkniesz ten temat, przeczytaj `docs/dedup/CONTEXT.md`, `docs/dedup/PROGRESS.md`
 i `docs/dedup/DECISIONS.md` w całości** i kontynuuj od pierwszego niezakończonego punktu
@@ -1462,8 +1621,10 @@ je aktualizuj.
 **Pliki funkcji:** `lib/dedup-detect.ts` (czysta logika — tu NIE wolno wnieść sieci ani AI),
 `lib/dedup-fetch.ts` (pobranie EAN-u), `lib/dedup-apply.ts` (wygaszanie + zabezpieczenia),
 `lib/dedup-store.ts` (wyjątki, dziennik, kopie), `lib/export-duplicates.ts`,
-`components/offer-duplicates.tsx`, `app/api/dedup/{offers,end,allowlist,audit}/route.ts`,
-`tests/dedup-logic.test.js`.
+`lib/publication-outcome.ts` (model 8 stanów, czysty), `components/offer-duplicates.tsx`,
+`app/api/dedup/{offers,end,verify,allowlist,audit}/route.ts`, `scripts/dedup-audit-recheck.mjs`
+(NIEURUCHOMIONY; ⚠️ nie ładuje `.env.local` — uruchamiaj z `node --env-file=…`),
+`tests/dedup-logic.test.js`, `tests/dedup-end.test.js`, `tests/helpers/*`.
 
 **Cel:** wykrywanie zduplikowanych ofert (duplikat = ≥2 oferty na ten sam poprawny EAN, będące
 tym samym POJEDYNCZYM produktem) i — po zatwierdzeniu przez człowieka — ich bezpieczne wygaszenie.
@@ -1479,7 +1640,7 @@ tym samym POJEDYNCZYM produktem) i — po zatwierdzeniu przez człowieka — ich
 4. **Ochrona zestawów.** Oferta będąca zestawem/kompletem/wielopakiem **NIGDY** nie może zostać
    wygaszona automatycznie, choćby dzieliła EAN z ofertą pojedynczego produktu. Jeden ZESTAW
    w grupie → **cała grupa** do ręcznej weryfikacji. W razie wątpliwości: `DO_WERYFIKACJI`.
-5. **Tylko END (odwracalne).** Wygaszanie przez istniejące `changeOffersPublication(…, "END")`.
+5. **Tylko END (odwracalne).** Wygaszanie przez `changeOffersPublicationDetailed(…, "END")` (od 16.09; `changeOffersPublication` do niego deleguje).
    `hardEndOffers` (zerowanie stanu) i próby trwałego usunięcia są **poza zakresem** — Allegro
    i tak nie pozwala trwale usunąć wystawionej oferty przez API.
 6. **Pytaj przed:** jakimkolwiek realnym wygaszeniem; zmianą w plikach z listy poniżej;
@@ -1492,7 +1653,9 @@ tym samym POJEDYNCZYM produktem) i — po zatwierdzeniu przez człowieka — ich
 odświeżania tokenów w `lib/allegro.ts` · istniejące funkcje `lib/allegro.ts` (`copyOffer`,
 `getOfferImages`, `removeOfferImages`, `patchOfferImages`, `replaceOfferImage`,
 `changeOffersPublication`, `hardEndOffers`, `runOfferCommand`, `allegroFetchByToken`) —
-wolno **tylko dodawać** nowe eksporty · `app/api/allegro/copy` + `components/offer-copy.tsx` ·
+wolno **tylko dodawać** nowe eksporty (⚠️ wyjątek już się zdarzył: audyt 16.09 za zgodą
+użytkownika zmienił wnętrze `runOfferCommand`, `waitForCommand`, `summarizeOutcome`,
+`allegroFetchByToken` — uzasadnienie w `ANALIZA-DUPLIKATY.md`; kolejny wyjątek też tylko za zgodą) · `app/api/allegro/copy` + `components/offer-copy.tsx` ·
 `app/api/cleanup/*`, `lib/image-*.ts`, `components/offer-cleanup.tsx` ·
 `lib/allegro-description-html.ts`, `lib/offer-description.ts`, `lib/description-*.ts`,
 `app/api/descriptions/*`, `components/offer-description-edit.tsx`,
@@ -1504,7 +1667,8 @@ wolno **tylko dodawać** nowe eksporty · `app/api/allegro/copy` + `components/o
   **1 żądania `GET /sale/product-offers/{id}` na ofertę**; zbiorczego endpointu nie ma,
   a `/parts` obsługuje dziś tylko `stock` i `price`. EAN żyje w parametrze **`id: "225693"`**
   (stare pole `ean` jest już tylko do odczytu i będzie usunięte).
-- **`stock.sold` to sprzedaż z ostatnich 30 dni**, nie z całego życia oferty — reguła keepera
-  „najwięcej sprzedaży" nie ma prostego pokrycia w API.
-- **Lokalny `.env.local` wskazuje na produkcyjny Redis** → `npm run dev` na tym komputerze pracuje
-  na PRAWDZIWYCH kontach i ofertach. Lokalnie wyłącznie odczyt i dry-run.
+- **`stock.sold` to wg dokumentacji Allegro sprzedaż z ostatnich 30 dni**, nie z całego życia
+  oferty — ⚠️ NIEROZSTRZYGNIĘTE, do porównania raz z panelem Allegro (sekcja 13).
+- **Sprawdź, dokąd wskazuje `.env.local`, zanim uruchomisz `npm run dev`.** Jeśli `UPSTASH_*`
+  są wypełnione, dev server pracuje na PRAWDZIWYCH kontach i ofertach. Stan 24.09 na obecnej
+  maszynie: puste (lokalnie odcięte od produkcji). Lokalnie wyłącznie odczyt i dry-run.

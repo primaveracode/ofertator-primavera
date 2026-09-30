@@ -183,12 +183,11 @@ tekst obok albo na nim); napis na opakowaniu to nie infografika. Szczegóły: CL
 |---|---|---|
 | Wywołania | 1 na zdjęcie | 1 na ofertę (do 8 zdjęć) |
 | Rozdzielczość | oryginał (do 4784 tok. na Sonnet 5) | 512 px, wariant `/s512/` Allegro (361 tok.) |
-| Model domyślny | Sonnet 5 (myślenie włączone domyślnie) | Haiku 4.5; na Sonnet 5 myślenie wyłączone |
+| Model domyślny | Sonnet 5 (myślenie włączone domyślnie) | Sonnet 5, myślenie wyłączone (Haiku odrzucony po teście) |
 | Odpowiedź | tablica JSON z obiektem na zdjęcie | jedna litera na zdjęcie + opis zgłoszonych |
-| **$/1000 zdjęć** (szacunek) | **~6–11** (Sonnet 5) | **~0,68** (Haiku) / ~1,36 (Sonnet 5) |
+| **$/1000 zdjęć** | **6,04 zmierzone** (Sonnet 5, 8 zdjęć) | **1,11 zmierzone** (Sonnet 5, 25 zdjęć) |
 
-⚠️ Liczby po prawej to wyliczenie z cennika i wymiarów, **nie pomiar**. Pomiar `usage` i zgodność
-werdyktów — po wpisaniu klucza API, na ~20 realnych zdjęciach (koszt: centy).
+Liczby w ostatnim wierszu to POMIAR z pola `usage` (sekcja 7).
 
 Commity: `b72c458` (tryb + poprawki w tych samych miejscach), `470e7e4` (`temperature`).
 Testy: 698 → **798**, wszystkie zielone; `tsc`, lint, build zielone. **Nic nie wdrożono.**
@@ -213,3 +212,39 @@ Testy: 698 → **798**, wszystkie zielone; `tsc`, lint, build zielone. **Nic nie
 
 Etap 1 (pełny przegląd funkcji) **nie został jeszcze wykonany** — tabela obejmuje błędy znane
 z przeglądu 24.09 i znalezione przy pracy nad trybem infografik.
+
+---
+
+## 7. Pomiar na żywym modelu — 2026-09-30
+
+Klucz testowy użytkownika w `.env.local`, magazyn w katalogu tymczasowym (puste Upstash), prawdziwy
+kod aplikacji (`analyzeOfferImages`) na publicznych zdjęciach Allegro. Łączny koszt wszystkich
+przebiegów testowych: ~$0,20.
+
+**Zestaw:** 25 zdjęć z Allegro (8 packshotów perfum z napisami na pudełkach, galerie „Francuskie
+Perfumy”, masażera i uchwytu samochodowego, w tym 6 przypadków granicznych) + 9 infografik
+syntetycznych złożonych na canvasie z prawdziwych zdjęć produktów (7 z tekstem, 2 bez).
+⚠️ Najpopularniejsze listingi Allegro mają dziś czyste galerie (Allegro egzekwuje zasady zdjęć),
+więc prawdziwych infografik w próbce nie było — stąd syntetyczne. To test dymny, nie zbiór złoty.
+
+| | Haiku 4.5 v1 | Sonnet 5 v1 | Haiku 4.5 v2 | **Sonnet 5 v2** |
+|---|---|---|---|---|
+| paczki niezgodne z kontraktem | 4/6 | 1/6 (obcięta) | 0/6 | 0/6 |
+| infografiki syntetyczne wykryte | 2/7 | 7/7 | 7/7 | **7/7** |
+| czyste zdjęcia (16) zgłoszone błędnie | 3 | 2 | 4 | **1** |
+| graniczne (6) zgłoszone jako infografika | 1 | 1 | 5 | 2–3 (zależnie od przebiegu) |
+| $/1000 zdjęć (zmierzone) | 0,85 (z ponowieniami) | 1,07 | 0,53 | **1,11** |
+
+Punkt odniesienia — pełny ruleset v3, Sonnet 5, te same 8 packshotów: **$6,04/1000 zdjęć**
+(8 wywołań, 10,6 tys. tok. wejścia bez cache + 11,5 tys. z cache + 6,9 tys. zapisu, 760 wyjścia),
+~8 s. Tryb infografik: 1 wywołanie, 3,8 tys. tok. wejścia, 63 wyjścia, ~3 s.
+**Oszczędność ~5,4× na zdjęcie** (mniej niż szacowane 10–15×, bo oryginały w próbce miały 1280 px,
+a nie 2000+; przy większych oryginałach różnica rośnie).
+
+Pozostały błąd Sonneta 5: pudełko stojące obok produktu z NADRUKOWANYMI ikonami i podpisami.
+Przy zdjęciu głównym usunięcie wymaga osobnego potwierdzenia w UI; zawsze decyduje człowiek.
+
+| # | Ważność | Plik | Opis | Status |
+|---|---|---|---|---|
+| 14 | wysoki (warunkowo) | konfiguracja produkcji | klucz bez workspace'u daje 400 na każdym wywołaniu Anthropic — jeśli produkcja ma taki klucz, żadna funkcja AI tam nie działa | do sprawdzenia |
+| 15 | niski | `lib/image-infographic.ts` | ikony z podpisami nadrukowane na pudełku obok produktu zgłaszane jako infografika (1/16) | znane, do zbioru złotego |

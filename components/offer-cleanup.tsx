@@ -1382,7 +1382,7 @@ export function OfferCleanup() {
                   <p className="text-xs text-warning-ink">
                     Niezalecany w tym trybie: w teście na żywych zdjęciach Haiku
                     zgłaszał jako infografikę napisy nadrukowane na pudełkach —
-                    9 z 25 czystych zdjęć. Sonnet 5 kosztuje ~2× więcej i mylił
+                    4 z 16 czystych zdjęć. Sonnet 5 kosztuje ~2× więcej i mylił
                     się raz na 16.
                   </p>
                 )}

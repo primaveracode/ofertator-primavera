@@ -67,7 +67,7 @@ export const INFOGRAPHIC_RULESET_VERSION = 2;
  * Domyślny model trybu: Sonnet 5.
  *
  * 🔴 NIE Haiku 4.5, choć jest o połowę tańszy (~$0,5/1000). Na żywym teście
- * (30.09) Haiku zgłaszał jako infografikę 9 z 25 CZYSTYCH zdjęć — głównie
+ * (30.09) Haiku zgłaszał jako infografikę 4 z 16 CZYSTYCH zdjęć i 5 z 6 granicznych — głównie
  * napisy nadrukowane na pudełkach perfum („OLYMPEA", „Sweet Tooth") i logo
  * marki. W perfumerii prawie każde zdjęcie ma napis na opakowaniu, więc taki
  * model zaznaczałby do usunięcia dobre zdjęcia. Sonnet 5 na tym samym zbiorze:

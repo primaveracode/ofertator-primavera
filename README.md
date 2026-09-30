@@ -350,10 +350,10 @@ tests/
   image-cost.test.js        ← 72 testy: model kosztu analizy zdjęć
   image-dimensions.test.js  ← 19 testów: wymiary z nagłówka pliku
   image-ruleset.test.js     ← 120 testów: ruleset v3 i parser odpowiedzi modelu
-  image-infographic.test.js ← 77 testów: tryb „tylko infografiki” (adres 512 px, kontrakt, koszt)
+  image-infographic.test.js ← 101 testów: tryb „tylko infografiki” (adres 512 px, kontrakt, koszt)
   dedup-end.test.js         ← 24 scenariusze ścieżki zamykania ofert (atrapa API Allegro)
   blocks-gallery.test.js    ← 9 scenariuszy sprzątania galerii przy wycofaniu bloku (atrapa)
-  infographic-analysis.test.js ← 16 scenariuszy trybu infografik (atrapa API Anthropic)
+  infographic-analysis.test.js ← 18 scenariuszy trybu infografik (atrapa API Anthropic)
   helpers/                  ← atrapa API Allegro + izolowane środowisko serwera
   tsconfig.json, tsconfig.server.json ← dwie kompilacje: czysta logika / warstwa serwerowa
 ANALIZA-ZASMIECONE.md       ← audyt analizy zdjęć (ruleset v3, plan etapów)
@@ -364,16 +364,16 @@ docs/blocks/                ← kontekst, decyzje i postęp funkcji „Dodatkowe
 
 ## Testy
 
-Logika jest pokryta **798 testami w 10 plikach, bez żadnego frameworka** (czysty Node) —
+Logika jest pokryta **824 testami w 10 plikach, bez żadnego frameworka** (czysty Node) —
 to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu `npm test`; są dwie kompilacje.
 
-Czysta logika (749 testów):
+Czysta logika (773 testy):
 
 ```bash
 npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (49 scenariuszy):
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (51 scenariuszy):
 
 ```bash
 npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js

@@ -28,6 +28,7 @@
     "../lib/image-ruleset.ts",
     "../lib/image-infographic.ts",
     "../config/models.ts",
-    "../lib/analysis-exclusions.ts"
+    "../lib/analysis-exclusions.ts",
+    "../lib/image-restore-plan.ts"
   ]
 }

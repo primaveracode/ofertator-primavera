@@ -1,0 +1,527 @@
+/**
+ * USUWANIE I PRZYWRACANIE ZDJĘĆ OFERT — test PRAWDZIWYCH tras
+ * `POST /api/cleanup/remove`, `POST|GET /api/cleanup/backups` i
+ * `POST /api/cleanup/replace` przeciwko atrapie API Allegro.
+ *
+ * 🔴 SEDNO: każdy test porównuje RAPORT trasy z RZECZYWISTĄ galerią oferty
+ * w atrapie. „ok" wolno zobaczyć tylko wtedy, gdy zdjęcia naprawdę zniknęły;
+ * awaria nie może udawać usunięcia, a usunięcie nie może udawać awarii.
+ *
+ * Audyt: docs/INFOGRAPHIC_DELETION_AUDIT.md.
+ *
+ * Uruchomienie:
+ *   npx tsc -p tests/tsconfig.server.json && node tests/cleanup-remove.test.js
+ */
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const { startAllegroMock } = require("./helpers/allegro-mock");
+const { loadServerModules, useMock, resetStore, OUT_DIR } = require("./helpers/server-env");
+
+let passed = 0;
+const failures = [];
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+  } catch (err) {
+    failures.push(name);
+    console.error(`NIE PRZESZEDL: ${name}\n   ${err && err.message ? err.message : err}`);
+  }
+}
+
+const IMG = (n) => `https://a.allegroimg.com/original/o/${n}.jpg`;
+const GALLERY = [IMG(1), IMG(2), IMG(3), IMG(4), IMG(5)];
+const OFFER = "10000000001";
+const OFFER_B = "10000000002";
+
+async function main() {
+  const boot = await startAllegroMock({ offers: [] });
+  const env = loadServerModules({ apiOrigin: boot.origin });
+  await boot.close();
+
+  // Logi diagnostyczne tras są tu oczekiwane — nie zaśmiecamy wyniku testów.
+  const log = { error: console.error, warn: console.warn };
+  const quiet = () => {
+    console.error = () => {};
+    console.warn = () => {};
+  };
+  const loud = () => {
+    console.error = log.error;
+    console.warn = log.warn;
+  };
+
+  const route = (name) =>
+    require(path.join(OUT_DIR, "app", "api", "cleanup", name, "route.js"));
+  const removeRoute = route("remove");
+  const backupsRoute = route("backups");
+  const replaceRoute = route("replace");
+  const backupStore = require(path.join(OUT_DIR, "lib", "image-backup-store.js"));
+  const { NextRequest } = require("next/server");
+
+  async function callJson(handler, url, body) {
+    const req = new Request(`http://localhost${url}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    quiet();
+    try {
+      const res = await handler(req);
+      return { status: res.status, body: await res.json() };
+    } finally {
+      loud();
+    }
+  }
+  const remove = (body) =>
+    callJson(removeRoute.POST, "/api/cleanup/remove", { accountId: env.accountId, ...body });
+  const restore = (body) =>
+    callJson(backupsRoute.POST, "/api/cleanup/backups", { accountId: env.accountId, ...body });
+
+  /** Świeża atrapa na scenariusz — stan jednego testu nie przecieka do drugiego. */
+  async function scenario(offers, options = {}, fn) {
+    resetStore(env.dataDir);
+    const mock = await startAllegroMock({ offers, ...options });
+    useMock(mock.origin);
+    try {
+      await fn(mock);
+    } finally {
+      await mock.close();
+    }
+  }
+  const offer = (extra = {}) => ({ id: OFFER, name: "Perfumy testowe", images: GALLERY, ...extra });
+
+  // =========================== USUWANIE ===========================
+
+  await test("brak dryRun = tryb próbny: zero zapisów, galeria nietknięta", () =>
+    scenario([offer()], {}, async (mock) => {
+      const r = await remove({ targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.body.dryRun, true);
+      assert.strictEqual(r.body.results[0].status, "dry-run");
+      assert.strictEqual(r.body.results[0].removed, 1);
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+    }));
+
+  await test("usunięcie 2 zdjęć: ok TYLKO po odczycie, reszta i kolejność nietknięte, kopia zapisana", () =>
+    scenario([offer()], {}, async (mock) => {
+      const r = await remove({
+        dryRun: false,
+        targets: [{ offerId: OFFER, removeUrls: [IMG(2), IMG(4)] }],
+      });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok");
+      assert.strictEqual(res.removed, 2);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(5)]);
+      assert.deepStrictEqual(res.removedUrls.sort(), [IMG(2), IMG(4)].sort());
+      assert.strictEqual(typeof res.backupTimestamp, "number");
+      assert.deepStrictEqual(mock.patchLog(OFFER), [[IMG(1), IMG(3), IMG(5)]]);
+      const backups = await backupStore.listOfferImageBackups(OFFER, env.accountId);
+      assert.strictEqual(backups.length, 1);
+      assert.deepStrictEqual(backups[0].images, GALLERY);
+      assert.strictEqual(backups[0].reason, "remove");
+      assert.strictEqual(backups[0].timestamp, res.backupTimestamp);
+    }));
+
+  await test("miniatura bez zgody: pominięta, zero zapisów", () =>
+    scenario([offer()], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(1)] }] });
+      assert.strictEqual(r.body.results[0].status, "skipped");
+      assert.match(r.body.results[0].message, /miniatura/i);
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+    }));
+
+  await test("zgoda na miniaturę PER OFERTA: obejmuje tylko wskazaną ofertę", () =>
+    scenario(
+      [offer(), { id: OFFER_B, name: "Druga", images: GALLERY }],
+      {},
+      async (mock) => {
+        const r = await remove({
+          dryRun: false,
+          allowThumbnailRemoval: true, // zbiorcza zgoda NIE wygrywa z polem per oferta
+          targets: [
+            { offerId: OFFER, removeUrls: [IMG(1)], allowThumbnailRemoval: true },
+            { offerId: OFFER_B, removeUrls: [IMG(1)], allowThumbnailRemoval: false },
+          ],
+        });
+        const [a, b] = r.body.results;
+        assert.strictEqual(a.status, "ok");
+        assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY.slice(1));
+        assert.strictEqual(b.status, "skipped");
+        assert.deepStrictEqual(mock.offerImages(OFFER_B), GALLERY);
+      },
+    ));
+
+  await test("zgoda zbiorcza (stary klient bez pola per oferta) nadal działa", () =>
+    scenario([offer()], {}, async (mock) => {
+      const r = await remove({
+        dryRun: false,
+        allowThumbnailRemoval: true,
+        targets: [{ offerId: OFFER, removeUrls: [IMG(1)] }],
+      });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY.slice(1));
+    }));
+
+  await test("wszystkie zdjęcia zaznaczone: pominięte, oferta zachowuje galerię", () =>
+    scenario([offer({ images: [IMG(1), IMG(2)] })], {}, async (mock) => {
+      const r = await remove({
+        dryRun: false,
+        allowThumbnailRemoval: true,
+        targets: [{ offerId: OFFER, removeUrls: [IMG(1), IMG(2)] }],
+      });
+      assert.strictEqual(r.body.results[0].status, "skipped");
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(2)]);
+    }));
+
+  await test("częściowo nieaktualne zaznaczenie: ok + wprost podane, czego nie znaleziono", () =>
+    scenario([offer()], {}, async (mock) => {
+      const ghost = IMG(99);
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2), ghost] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok");
+      assert.strictEqual(res.removed, 1);
+      assert.deepStrictEqual(res.notFound, [ghost]);
+      assert.match(res.message, /nie było już w ofercie/);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(4), IMG(5)]);
+    }));
+
+  await test("powtórne kliknięcie: idempotentne, bez zapisu i BEZ nowej kopii", () =>
+    scenario([offer()], {}, async (mock) => {
+      const body = { dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(3)] }] };
+      await remove(body);
+      const second = await remove(body);
+      assert.strictEqual(second.body.results[0].status, "skipped");
+      assert.match(second.body.results[0].message, /Nie znaleziono/);
+      assert.strictEqual(mock.patchLog(OFFER).length, 1);
+      const backups = await backupStore.listOfferImageBackups(OFFER, env.accountId);
+      assert.strictEqual(backups.length, 1, "kopia sprzed usunięcia nie może zostać przykryta");
+      assert.deepStrictEqual(backups[0].images, GALLERY);
+    }));
+
+  await test("Allegro przyjmuje (200), ale nie zapisuje: NIEPOTWIERDZONE, druga próba wysłana", () =>
+    scenario([offer({ patchScript: ["ignore", "ignore"] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "pending");
+      assert.deepStrictEqual(res.stillPresent, [IMG(2)]);
+      assert.strictEqual(mock.patchLog(OFFER).length, 2);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+    }));
+
+  await test("zapis asynchroniczny (202, widoczny po chwili): ok po ponownym odczycie", () =>
+    scenario([offer({ patchScript: ["delayed"], delayReads: 1 })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(5)] }] });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.strictEqual(mock.patchLog(OFFER).length, 1);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY.slice(0, 4));
+    }));
+
+  await test("503, ale Allegro ZAPISAŁO: ok (rozstrzyga odczyt), bez drugiego zapisu", () =>
+    scenario([offer({ patchScript: ["503-applied"] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok", "wcześniej raport mówił „błąd”, a zdjęcie znikało");
+      assert.match(res.message, /potwierdza zapis/);
+      assert.strictEqual(mock.patchLog(OFFER).length, 1);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(4), IMG(5)]);
+    }));
+
+  await test("503 dwa razy, bez zapisu: błąd z informacją, że odczyt potwierdza brak zmian", () =>
+    scenario([offer({ patchScript: ["503", "503"] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "error");
+      assert.match(res.message, /bez zmian/);
+      assert.strictEqual(mock.patchLog(OFFER).length, 2);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+    }));
+
+  await test("503 raz, potem zapis: ok po drugiej (idempotentnej) próbie", () =>
+    scenario([offer({ patchScript: ["503", "sync"] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.strictEqual(mock.patchLog(OFFER).length, 2);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(4), IMG(5)]);
+    }));
+
+  await test("zerwane połączenie PO zapisie: ok (rozstrzyga odczyt)", () =>
+    scenario([offer({ patchScript: ["drop-applied"] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(2), IMG(3), IMG(5)]);
+    }));
+
+  await test("zerwane połączenie bez zapisu, potem zapis: ok po drugiej próbie", () =>
+    scenario([offer({ patchScript: ["drop", "sync"] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.strictEqual(mock.patchLog(OFFER).length, 2);
+    }));
+
+  await test("odmowa walidacji (422): błąd od razu, jedna próba, galeria nietknięta", () =>
+    scenario([offer({ patchScript: ["422"] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      assert.strictEqual(r.body.results[0].status, "error");
+      assert.strictEqual(mock.patchLog(OFFER).length, 1);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+    }));
+
+  await test("limit zapytań (429) na odczycie: ponowione, usunięcie ok", () =>
+    scenario([offer()], { rateLimitFirstN: 1 }, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(4), IMG(5)]);
+    }));
+
+  await test("oferty nie da się odczytać (403): błąd, bez kopii i bez zapisu", () =>
+    scenario([offer({ httpStatus: 403 })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      assert.strictEqual(r.body.results[0].status, "error");
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+      const backups = await backupStore.listOfferImageBackups(OFFER, env.accountId);
+      assert.strictEqual(backups.length, 0);
+    }));
+
+  await test("11 ofert w jednym żądaniu: odmowa CAŁOŚCI, zero wywołań Allegro", () =>
+    scenario([offer()], {}, async (mock) => {
+      const targets = Array.from({ length: 11 }, (_, i) => ({
+        offerId: String(20000000000 + i),
+        removeUrls: [IMG(2)],
+      }));
+      const r = await remove({ dryRun: false, targets });
+      assert.strictEqual(r.status, 400);
+      assert.strictEqual(r.body.code, "too_many_offers");
+      assert.strictEqual(mock.calls.length, 0);
+    }));
+
+  await test("ta sama oferta dwa razy w żądaniu: odmowa", () =>
+    scenario([offer()], {}, async (mock) => {
+      const r = await remove({
+        dryRun: false,
+        targets: [
+          { offerId: OFFER, removeUrls: [IMG(2)] },
+          { offerId: OFFER, removeUrls: [IMG(3)] },
+        ],
+      });
+      assert.strictEqual(r.status, 400);
+      assert.strictEqual(mock.calls.length, 0);
+    }));
+
+  await test("stary wspólny magazyn kopii NIE jest już nadpisywany (osobny klucz na ofertę)", () =>
+    scenario([offer()], {}, async () => {
+      await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      const dataDir = path.join(env.dataDir, ".data");
+      assert.ok(!fs.existsSync(path.join(dataDir, "image-backups.json")));
+      assert.ok(
+        fs.existsSync(path.join(dataDir, `image-backup.${env.accountId}.${OFFER}.json`)),
+      );
+    }));
+
+  // =========================== PRZYWRACANIE ===========================
+
+  /** Usunięcie 2 i 4 — wspólny punkt wyjścia testów przywracania. */
+  async function removeTwoAndFour() {
+    const r = await remove({
+      dryRun: false,
+      targets: [{ offerId: OFFER, removeUrls: [IMG(2), IMG(4)] }],
+    });
+    assert.strictEqual(r.body.results[0].status, "ok");
+    return r.body.results[0].backupTimestamp;
+  }
+
+  await test("przywracanie bez dryRun = PODGLĄD: nic nie zapisane", () =>
+    scenario([offer()], {}, async (mock) => {
+      const ts = await removeTwoAndFour();
+      const r = await restore({ items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      assert.strictEqual(r.body.dryRun, true);
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "dry-run");
+      assert.deepStrictEqual(res.restoredUrls, [IMG(2), IMG(4)]);
+      assert.deepStrictEqual(res.targetImages, GALLERY);
+      assert.strictEqual(mock.patchLog(OFFER).length, 1, "tylko zapis usunięcia");
+    }));
+
+  await test("stary kształt żądania (offerIds, bez dryRun) też jest tylko podglądem", () =>
+    scenario([offer()], {}, async (mock) => {
+      await removeTwoAndFour();
+      const r = await restore({ offerIds: [OFFER] });
+      assert.strictEqual(r.body.dryRun, true);
+      assert.strictEqual(mock.patchLog(OFFER).length, 1);
+    }));
+
+  await test("przywrócenie: zdjęcia wracają NA TE SAME POZYCJE, kopia stanu sprzed zapisana", () =>
+    scenario([offer()], {}, async (mock) => {
+      const ts = await removeTwoAndFour();
+      const r = await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok");
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+      const backups = await backupStore.listOfferImageBackups(OFFER, env.accountId);
+      assert.strictEqual(backups[0].reason, "before-restore");
+      assert.deepStrictEqual(backups[0].images, [IMG(1), IMG(3), IMG(5)]);
+    }));
+
+  await test("drugie przywrócenie tej samej kopii: bez zmian, bez zapisu", () =>
+    scenario([offer()], {}, async (mock) => {
+      const ts = await removeTwoAndFour();
+      await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      const again = await restore({ dryRun: false, items: [{ offerId: OFFER }] });
+      assert.strictEqual(again.body.results[0].status, "skipped");
+      assert.strictEqual(mock.patchLog(OFFER).length, 2);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+    }));
+
+  await test("zdjęcie dodane po usunięciu ZOSTAJE po przywróceniu", () =>
+    scenario([offer()], {}, async (mock) => {
+      const ts = await removeTwoAndFour();
+      mock.setOfferImages(OFFER, [IMG(1), IMG(3), IMG(5), IMG(6)]);
+      const r = await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.deepStrictEqual(r.body.results[0].droppedUrls, []);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [...GALLERY, IMG(6)]);
+    }));
+
+  await test("dwa usunięcia: wskazana PIERWSZA kopia cofa oba, najnowsza — tylko drugie", () =>
+    scenario([offer()], {}, async (mock) => {
+      const first = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      // Znacznik czasu kopii ma rozdzielczość 1 ms — rozsuwamy zapisy.
+      await new Promise((r) => setTimeout(r, 5));
+      await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      const latest = await restore({ items: [{ offerId: OFFER }] });
+      assert.deepStrictEqual(latest.body.results[0].restoredUrls, [IMG(4)]);
+      const r = await restore({
+        dryRun: false,
+        items: [{ offerId: OFFER, backupTimestamp: first.body.results[0].backupTimestamp }],
+      });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+    }));
+
+  await test("Allegro odrzuca stary adres: zdjęcie wgrane ponownie NA TĘ SAMĄ pozycję", () =>
+    scenario([offer()], {}, async (mock) => {
+      const ts = await removeTwoAndFour();
+      mock.setDeadUrls(OFFER, [IMG(2)]);
+      const r = await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok");
+      assert.strictEqual(res.reuploaded.length, 2);
+      const fresh = mock.offerImages(OFFER);
+      assert.strictEqual(fresh.length, 5);
+      assert.strictEqual(fresh[0], IMG(1));
+      assert.match(fresh[1], /\/reup\//);
+      assert.strictEqual(fresh[2], IMG(3));
+      assert.match(fresh[3], /\/reup\//);
+      assert.strictEqual(fresh[4], IMG(5));
+      assert.match(res.message, /Wgrano ponownie/);
+    }));
+
+  await test("adres martwy i pliku nie da się pobrać: błąd, galeria nietknięta", () =>
+    scenario([offer()], { uploadFailUrls: [IMG(2)] }, async (mock) => {
+      const ts = await removeTwoAndFour();
+      mock.setDeadUrls(OFFER, [IMG(2)]);
+      const r = await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "error");
+      assert.match(res.message, /nie da się już pobrać/);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(5)]);
+    }));
+
+  await test("stara kopia (wspólny magazyn, bez reason): podgląd pokazuje zdjęcia do zdjęcia", () =>
+    scenario([offer({ images: [IMG(1), IMG(2), IMG(3)] })], {}, async (mock) => {
+      fs.writeFileSync(
+        path.join(env.dataDir, ".data", "image-backups.json"),
+        JSON.stringify({
+          entries: [{ offerId: OFFER, accountId: env.accountId, images: [IMG(1), IMG(2)], timestamp: 1000 }],
+        }),
+      );
+      const preview = await restore({ items: [{ offerId: OFFER }] });
+      assert.deepStrictEqual(preview.body.results[0].droppedUrls, [IMG(3)]);
+      const r = await restore({ dryRun: false, items: [{ offerId: OFFER }] });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(2)]);
+    }));
+
+  await test("brak kopii: błąd, zero zapisów", () =>
+    scenario([offer()], {}, async (mock) => {
+      const r = await restore({ dryRun: false, items: [{ offerId: OFFER }] });
+      assert.strictEqual(r.body.results[0].status, "error");
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+    }));
+
+  await test("11 ofert do przywrócenia: odmowa całości", () =>
+    scenario([offer()], {}, async (mock) => {
+      const items = Array.from({ length: 11 }, (_, i) => ({ offerId: String(30000000000 + i) }));
+      const r = await restore({ dryRun: false, items });
+      assert.strictEqual(r.status, 400);
+      assert.strictEqual(r.body.code, "too_many_offers");
+      assert.strictEqual(mock.calls.length, 0);
+    }));
+
+  await test("GET kopii jednej oferty (tylko odczyt)", () =>
+    scenario([offer()], {}, async () => {
+      await removeTwoAndFour();
+      const res = await backupsRoute.GET(
+        new NextRequest(`http://localhost/api/cleanup/backups?offerId=${OFFER}&accountId=${env.accountId}`),
+      );
+      const body = await res.json();
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(body.backups.length, 1);
+      assert.deepStrictEqual(body.backups[0].images, GALLERY);
+    }));
+
+  // =========================== PODMIANA ===========================
+
+  async function replace(fields) {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.set(k, v);
+    form.set("accountId", env.accountId);
+    form.set("image", new File([Buffer.from([0xff, 0xd8, 0xff])], "nowe.jpg", { type: "image/jpeg" }));
+    quiet();
+    try {
+      const res = await replaceRoute.POST(
+        new Request("http://localhost/api/cleanup/replace", { method: "POST", body: form }),
+      );
+      return { status: res.status, body: await res.json() };
+    } finally {
+      loud();
+    }
+  }
+
+  await test("podmiana po przesunięciu numeracji (podgląd): odmowa, bo pod pozycją jest inne zdjęcie", () =>
+    scenario([offer({ images: [IMG(1), IMG(3), IMG(4)] })], {}, async (mock) => {
+      // UI widział starą galerię: #3 = IMG(3). Po usunięciu IMG(2) w Allegro #3 to IMG(4).
+      const r = await replace({ offerId: OFFER, position: "3", expectedUrl: IMG(3), dryRun: "true" });
+      assert.strictEqual(r.body.status, "skipped");
+      assert.match(r.body.message, /inne zdjęcie/);
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+    }));
+
+  await test("podmiana po przesunięciu numeracji (zapis): odmowa PRZED wgraniem pliku", () =>
+    scenario([offer({ images: [IMG(1), IMG(3), IMG(4)] })], {}, async (mock) => {
+      const r = await replace({ offerId: OFFER, position: "3", expectedUrl: IMG(3), dryRun: "false" });
+      assert.strictEqual(r.body.status, "skipped");
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(4)]);
+    }));
+
+  await test("podmiana z aktualną pozycją (podgląd): przechodzi", () =>
+    scenario([offer()], {}, async () => {
+      const r = await replace({ offerId: OFFER, position: "3", expectedUrl: IMG(3), dryRun: "true" });
+      assert.strictEqual(r.body.status, "dry-run");
+      assert.strictEqual(r.body.oldUrl, IMG(3));
+    }));
+
+  if (failures.length) {
+    console.error(`\n${passed} OK, ${failures.length} NIE PRZESZŁO`);
+    process.exit(1);
+  }
+  console.log(`cleanup-remove: ${passed} testów OK`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

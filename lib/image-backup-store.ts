@@ -1,58 +1,92 @@
 /**
- * Kopie oryginalnych list zdjęć ofert — PO STRONIE SERWERA.
+ * Kopie list zdjęć ofert — PO STRONIE SERWERA.
  *
  * Zapisywane PRZED każdą modyfikacją zdjęć, żeby dało się cofnąć zmianę
  * („Przywróć poprzednie zdjęcia"). Allegro pozwala reużyć istniejące URL-e
- * allegroimg.com, więc przywrócenie to zwykły PATCH z zapisaną listą.
+ * allegroimg.com, więc przywrócenie to zwykły PATCH z listą adresów.
+ *
+ * UKŁAD KLUCZY (od 2026-09-30):
+ *   image-backup.{accountId}.{offerId}  — kopie JEDNEJ oferty, najnowsze pierwsze
+ *   image-backups                       — STARY wspólny magazyn (tylko odczyt)
+ *
+ * Dlaczego osobny klucz na ofertę: stary magazyn trzymał 500 wpisów ŁĄCZNIE
+ * dla wszystkich kont i ofert, więc przebieg na ponad 500 ofertach wypychał
+ * kopie z TEGO SAMEGO przebiegu — usunięcia nie dało się już cofnąć. Kropki
+ * zamiast dwukropków, bo w trybie plikowym na Windowsie dwukropek w nazwie
+ * pliku otwiera strumień NTFS zamiast tworzyć plik.
  */
 import { readJson, withLock, writeJson } from "@/lib/storage";
 import type { ImageBackupEntry } from "@/types";
 
-const STORE_KEY = "image-backups";
-/** Trzymamy ostatnie N kopii — starsze wypadają. */
-const MAX_ENTRIES = 500;
+const LEGACY_STORE_KEY = "image-backups";
+/** Ile kopii trzymamy na JEDNĄ ofertę (najnowsze). */
+const MAX_ENTRIES_PER_OFFER = 10;
+/** Po ilu dniach kopia wypada (liczone przy kolejnym zapisie tej oferty). */
+const RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 
 interface BackupStore {
   entries: ImageBackupEntry[];
 }
 
-async function readStore(): Promise<BackupStore> {
-  const data = await readJson<BackupStore>(STORE_KEY);
-  if (!data || !Array.isArray(data.entries)) return { entries: [] };
-  return { entries: data.entries };
+function offerKey(accountId: string, offerId: string): string {
+  return `image-backup.${accountId}.${offerId}`;
 }
 
-/** Dopisuje kopię listy zdjęć oferty (najnowsze na początku). */
+async function readEntries(key: string): Promise<ImageBackupEntry[]> {
+  const data = await readJson<BackupStore>(key);
+  return data && Array.isArray(data.entries) ? data.entries : [];
+}
+
+/**
+ * Dopisuje kopię listy zdjęć oferty (najnowsze na początku).
+ * Rzuca przy nieudanym zapisie — bez kopii zmiana zdjęć nie może ruszyć.
+ */
 export async function saveImageBackup(entry: ImageBackupEntry): Promise<void> {
-  await withLock(STORE_KEY, async () => {
-    const store = await readStore();
-    store.entries.unshift(entry);
-    if (store.entries.length > MAX_ENTRIES) {
-      store.entries = store.entries.slice(0, MAX_ENTRIES);
-    }
-    await writeJson(STORE_KEY, store);
+  const key = offerKey(entry.accountId, entry.offerId);
+  await withLock(key, async () => {
+    const now = Date.now();
+    const entries = [entry, ...(await readEntries(key))]
+      .filter((e) => now - e.timestamp <= RETENTION_MS)
+      .slice(0, MAX_ENTRIES_PER_OFFER);
+    await writeJson(key, { entries });
   });
 }
 
-/** Lista kopii (opcjonalnie dla jednego konta), najnowsze pierwsze. */
-export async function listImageBackups(
-  accountId?: string,
+/** Wszystkie kopie JEDNEJ oferty (nowy klucz + stary magazyn), najnowsze pierwsze. */
+export async function listOfferImageBackups(
+  offerId: string,
+  accountId: string,
 ): Promise<ImageBackupEntry[]> {
-  const store = await readStore();
-  return accountId
-    ? store.entries.filter((e) => e.accountId === accountId)
-    : store.entries;
+  const own = await readEntries(offerKey(accountId, offerId));
+  const legacy = (await readEntries(LEGACY_STORE_KEY)).filter(
+    (e) => e.offerId === offerId && e.accountId === accountId,
+  );
+  return [...own, ...legacy].sort((a, b) => b.timestamp - a.timestamp);
 }
 
-/** Najnowsza kopia dla danej oferty (do przywrócenia). */
+/**
+ * Kopia do przywrócenia: wskazana znacznikiem czasu albo najnowsza.
+ *
+ * Kopie `before-restore` (stan tuż przed przywróceniem) są pomijane przy
+ * wyborze „najnowszej" — inaczej drugie kliknięcie „Przywróć" cofałoby
+ * przywrócenie zamiast być pustą operacją. Da się je wskazać wprost.
+ */
+export async function getImageBackup(
+  offerId: string,
+  accountId: string,
+  timestamp?: number,
+): Promise<ImageBackupEntry | null> {
+  const all = await listOfferImageBackups(offerId, accountId);
+  if (typeof timestamp === "number") {
+    return all.find((e) => e.timestamp === timestamp) ?? null;
+  }
+  return all.find((e) => e.reason !== "before-restore") ?? null;
+}
+
+/** Najnowsza kopia dla danej oferty (zgodność wsteczna). */
 export async function getLatestImageBackup(
   offerId: string,
   accountId: string,
 ): Promise<ImageBackupEntry | null> {
-  const store = await readStore();
-  return (
-    store.entries.find(
-      (e) => e.offerId === offerId && e.accountId === accountId,
-    ) ?? null
-  );
+  return getImageBackup(offerId, accountId);
 }

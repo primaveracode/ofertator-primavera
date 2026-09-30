@@ -6,6 +6,23 @@ Ostatnia zmiana KODU: **2026-09-30** — zakaz analizy NIVEA (`46f3ae1`, sekcja 
 
 ---
 
+## 🟠 SESJA 2026-09-30 (popołudnie) — usuwanie i przywracanie zdjęć (NIEWDROŻONE, NIESCOMMITOWANE na koniec sesji)
+
+**Zlecenie:** sprawdzić, czy „Analiza zaśmieconych ofert” realnie usuwa infografiki z Allegro.
+Raport: **`docs/INFOGRAPHIC_DELETION_AUDIT.md`** (wniosek: usuwa warunkowo, fałszywego sukcesu nie ma).
+Test na żywej ofercie **pominięty na prośbę użytkownika** („upewnij się, że wszystko jest poprawne”)
+→ naprawione i sprawdzone na atrapie + w przeglądarce (sekcja 9 raportu). Najważniejsze:
+- przywracanie zdjęć: tryb próbny domyślny, dialog z podglądem, tylko oferty zmienione w sesji,
+  kopia `before-restore`, zdjęcia wracają na dawne pozycje (`lib/image-restore-plan.ts`, czysty),
+  ponowne wgranie spod adresu, gdy Allegro odrzuci stary (NIESPRAWDZONE na żywym Allegro);
+- kopie zdjęć per oferta (`image-backup.{konto}.{oferta}`), stary `image-backups` tylko do odczytu;
+- usuwanie: paczki po 5 (trasa odmawia >10), limit 25 s na wywołanie, 5xx/zerwane połączenie
+  rozstrzyga odczyt, zgoda na miniaturę per oferta, kolejność sprawdzana;
+- 🔴 naprawiony błąd: podmiana po usunięciu trafiała w złe zdjęcie (stara numeracja) — `expectedUrl`
+  + przenumerowanie galerii w UI;
+- testy: **13 plików, 908** (+`cleanup-remove` 36 na prawdziwych trasach, +`image-restore-plan` 30).
+Błąd nr 1 z listy niżej jest przez to naprawiony **dla zdjęć**; dla opisów (`/api/descriptions/restore`) nadal otwarty.
+
 ## 🟢 SESJA 2026-09-30 — CO SIĘ WYDARZYŁO (przeczytaj NAJPIERW, aktualniejsze niż wszystko niżej)
 
 **Zlecenie użytkownika:** audyt aplikacji + obniżenie kosztów API Anthropic, pracując etapami.
@@ -124,7 +141,7 @@ na pudełku" nadal zgłaszany — 1/16); decyzja o `thinking` w pełnym ruleseci
 polecenia w „Weryfikacja i pułapki środowiska”.
 
 **🔴 Błędy znalezione w przeglądzie 24.09 (status przy każdym punkcie; pełna tabela: `docs/AUDIT.md` sekcja 6)**
-1. **Przywracanie bez trybu próbnego i bez dialogu** — `POST /api/descriptions/restore`
+1. **Przywracanie bez trybu próbnego i bez dialogu** (✅ 30.09 naprawione dla ZDJĘĆ — w repo, niewdrożone; opisy nadal otwarte) — `POST /api/descriptions/restore`
    („Przywróć poprzednie opisy”) i `POST /api/cleanup/backups` („Przywróć poprzednie zdjęcia”)
    zapisują do Allegro od razu. Po samym podglądzie / dry-runie działają na zaznaczonych
    (opisy) albo WSZYSTKICH wczytanych (zdjęcia) ofertach, z najnowszej kopii (może mieć tygodnie).
@@ -1646,11 +1663,11 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
   787 czystej logiki (144 + 186 + 131 + 72 + 19 + 120 + 115) + 55 serwerowych na atrapach (24 + 9 + 18 + 4).
   Brak skryptu `npm test` — dwie kompilacje. Czysta logika (WSZYSTKIE siedem plików):
   ```bash
-  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js
+  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js
   ```
   Warstwa serwerowa (atrapa API Allegro + atrapa API Anthropic):
   ```bash
-  npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js
+  npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js
   ```
   - `image-infographic` (**115**: tryb infografik + zakaz NIVEA) i `infographic-analysis` (**18**, podmieniony `fetch` — zero sieci) — sekcje 16–17. Drugi sprawdza kształt żądania do Anthropic.
   - `analyze-exclusion` (**4**) — JEDYNY test wołający PRAWDZIWĄ trasę `POST /api/cleanup/analyze` (skompilowaną w `tests/out-server/app/…`) na atrapie Allegro, z podsłuchem Anthropic; pilnuje zakazu NIVEA.

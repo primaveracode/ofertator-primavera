@@ -29,7 +29,8 @@ const MAX_BYTES = 20 * 1024 * 1024;
  *   listą zdjęć, w której zmienia się wyłącznie jeden adres.
  *
  * Pola: accountId?, offerId, position (1 = miniatura), dryRun,
- *       allowThumbnailReplacement, image (plik).
+ *       allowThumbnailReplacement, image (plik), expectedUrl? (adres zdjęcia,
+ *       które użytkownik widział pod tą pozycją).
  *
  * ZABEZPIECZENIA (po stronie serwera):
  *  1. `dryRun` jest domyślny — bez jawnego `dryRun=false` NIC nie jest wgrywane
@@ -37,7 +38,10 @@ const MAX_BYTES = 20 * 1024 * 1024;
  *  2. format pliku sprawdzany przed wysyłką (JPEG/PNG/WEBP),
  *  3. podmiana miniatury wymaga `allowThumbnailReplacement=true`,
  *  4. kopia starej listy zdjęć zapisuje się przed PATCH-em,
- *  5. oferty na zdjęciach z katalogu produktów są pomijane z wyjaśnieniem.
+ *  5. oferty na zdjęciach z katalogu produktów są pomijane z wyjaśnieniem,
+ *  6. `expectedUrl`: gdy pod pozycją stoi dziś INNE zdjęcie niż to, które
+ *     użytkownik widział (np. po usunięciu wcześniejszego zdjęcia numeracja się
+ *     przesunęła), odmawiamy — podmiana trafiłaby w złe zdjęcie.
  */
 export async function POST(req: NextRequest) {
   let form: FormData;
@@ -56,6 +60,9 @@ export async function POST(req: NextRequest) {
   const allowThumbnailReplacement =
     String(form.get("allowThumbnailReplacement") ?? "false") === "true";
   const file = form.get("image");
+  const expectedUrl = String(form.get("expectedUrl") ?? "").trim() || undefined;
+  const staleMessage = (actual: string | undefined) =>
+    `Pod pozycją ${position} jest teraz inne zdjęcie niż to, które widzisz (${actual ? "galeria oferty zmieniła się od wczytania" : "pozycja już nie istnieje"}). Wczytaj zdjęcia oferty ponownie i wybierz zdjęcie jeszcze raz.`;
 
   if (!/^\d+$/.test(offerId)) {
     return NextResponse.json<ApiErrorBody>(
@@ -128,6 +135,15 @@ export async function POST(req: NextRequest) {
           message: `Oferta ma ${info.images.length} zdjęć — pozycja ${position} nie istnieje.`,
         });
       }
+      if (expectedUrl && info.images[position - 1] !== expectedUrl) {
+        return NextResponse.json<ReplaceImageResponse>({
+          offerId,
+          status: "skipped",
+          position,
+          dryRun: true,
+          message: staleMessage(info.images[position - 1]),
+        });
+      }
       if (position === 1 && !allowThumbnailReplacement) {
         return NextResponse.json<ReplaceImageResponse>({
           offerId,
@@ -151,6 +167,19 @@ export async function POST(req: NextRequest) {
     // --- Zapis: wgranie pliku i PATCH w jednym przebiegu ---
     // Kolejność jest istotna: wgrany plik jest tymczasowy („usuniemy go, jeśli
     // nie użyjesz w ofercie"), więc PATCH musi nastąpić od razu po uploadzie.
+    // Pozycję sprawdzamy PRZED wgraniem — po co wgrywać plik do złej pozycji.
+    if (expectedUrl) {
+      const info = await getOfferImages(accountId, offerId);
+      if (info.images[position - 1] !== expectedUrl) {
+        return NextResponse.json<ReplaceImageResponse>({
+          offerId,
+          status: "skipped",
+          position,
+          dryRun: false,
+          message: staleMessage(info.images[position - 1]),
+        });
+      }
+    }
     const uploaded = await uploadOfferImageBinary({
       accountId,
       data: await file.arrayBuffer(),
@@ -163,6 +192,7 @@ export async function POST(req: NextRequest) {
       position,
       newUrl: uploaded.url,
       allowThumbnailReplacement,
+      expectedUrl,
     });
 
     return NextResponse.json<ReplaceImageResponse>({
@@ -173,6 +203,7 @@ export async function POST(req: NextRequest) {
       newUrl: out.newUrl,
       images: out.images,
       expiresAt: uploaded.expiresAt,
+      backupTimestamp: out.backupTimestamp,
       dryRun: false,
     });
   } catch (err) {
@@ -182,6 +213,7 @@ export async function POST(req: NextRequest) {
       "thumbnail_protected",
       "no_images",
       "bad_position",
+      "stale_position",
     ];
     if (err instanceof AllegroError) {
       const isGuard = guardCodes.includes(err.code);

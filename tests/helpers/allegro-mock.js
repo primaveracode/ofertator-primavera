@@ -29,6 +29,17 @@ const http = require("node:http");
  * @property {'SUCCESS'|'FAIL'|'PROCEEDING'} [taskStatus]  wynik zadania polecenia
  * @property {string} [taskMessage]
  * @property {boolean} [applyEnd]         czy END ma REALNIE zmienić status (domyślnie: taskStatus==='SUCCESS')
+ * @property {string[]} [patchScript]     zachowanie KOLEJNYCH PATCH-y (po wyczerpaniu: "sync"):
+ *   "sync"         — zapis od razu, 200,
+ *   "ignore"       — 200, ale pole `images` NIE zostaje zapisane,
+ *   "delayed"      — 202, zapis widoczny dopiero po `delayReads` odczytach (domyślnie 1),
+ *   "503-applied"  — zapis WYKONANY, a odpowiedź 503 (Allegro zapisało i straciło połączenie),
+ *   "503"          — 503 bez zapisu,
+ *   "drop-applied" — zapis wykonany, połączenie zerwane bez odpowiedzi,
+ *   "drop"         — połączenie zerwane, bez zapisu,
+ *   "422"          — odmowa walidacji, bez zapisu
+ * @property {number} [delayReads]
+ * @property {string[]} [deadUrls]        adresy, których Allegro NIE przyjmie w PATCH-u (422)
  */
 
 function offerPayload(spec) {
@@ -78,6 +89,9 @@ async function startAllegroMock(options) {
   }
   const command = options.command ?? {};
   const calls = [];
+  /** Adresy, których nie da się wgrać ponownie (`POST /sale/images`). */
+  const uploadFailUrls = new Set(options.uploadFailUrls ?? []);
+  let uploadCounter = 0;
   let rateLimitLeft = options.rateLimitFirstN ?? 0;
   let serverErrorLeft = options.serverErrorFirstN ?? 0;
   /** commandId → lista ID ofert w poleceniu */
@@ -148,6 +162,15 @@ async function startAllegroMock(options) {
     if (offerMatch && req.method === "GET") {
       const spec = offers.get(offerMatch[1]);
       if (!spec) return send(404, { errors: [{ userMessage: "Nie znaleziono oferty." }] });
+      // Zapis „asynchroniczny": staje się widoczny po zadanej liczbie odczytów.
+      if (spec.pendingImages) {
+        if (spec.pendingReadsLeft > 0) {
+          spec.pendingReadsLeft--;
+        } else {
+          spec.images = spec.pendingImages;
+          spec.pendingImages = undefined;
+        }
+      }
       if (spec.httpStatus && spec.httpStatus >= 400) {
         return send(spec.httpStatus, {
           errors: [{ userMessage: "Odczyt oferty odrzucony przez atrapę." }],
@@ -171,10 +194,62 @@ async function startAllegroMock(options) {
         }
         // Allegro przyjmuje `images` jako tablicę STRINGÓW (CLAUDE.md sekcja 4).
         if (Array.isArray(parsed.images)) {
-          spec.images = parsed.images.map((i) => (typeof i === "string" ? i : i?.url));
+          const next = parsed.images.map((i) => (typeof i === "string" ? i : i?.url));
+          spec.patchLog = [...(spec.patchLog ?? []), next];
+          const mode = (spec.patchScript ?? []).shift() ?? "sync";
+          const dead = next.filter((u) => (spec.deadUrls ?? []).includes(u));
+          if (dead.length > 0 || mode === "422") {
+            return send(422, {
+              errors: [{ userMessage: dead.length ? `Nieprawidłowe zdjęcie: ${dead[0]}` : "Walidacja odrzuciła zmianę." }],
+            });
+          }
+          if (mode === "503") {
+            return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          }
+          if (mode === "drop") {
+            req.socket.destroy();
+            return;
+          }
+          if (mode === "ignore") return send(200, offerPayload(spec));
+          if (mode === "delayed") {
+            spec.pendingImages = next;
+            spec.pendingReadsLeft = spec.delayReads ?? 1;
+            return send(202, {});
+          }
+          spec.images = next;
+          if (mode === "503-applied") {
+            return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          }
+          if (mode === "drop-applied") {
+            req.socket.destroy();
+            return;
+          }
         }
         if (parsed.description) spec.description = parsed.description;
         send(200, offerPayload(spec));
+      });
+      return;
+    }
+
+    // ---- POST /sale/images (wgranie zdjęcia spod adresu) ----
+    if (pathname === "/sale/images" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        let url = "";
+        try {
+          url = String(JSON.parse(body || "{}").url ?? "");
+        } catch {
+          /* puste ciało */
+        }
+        if (!url || uploadFailUrls.has(url)) {
+          return send(422, { errors: [{ userMessage: "Nie udało się pobrać zdjęcia spod adresu." }] });
+        }
+        uploadCounter++;
+        send(201, {
+          location: `https://a.allegroimg.com/original/reup/${uploadCounter}`,
+          expiresAt: "2026-12-31T00:00:00Z",
+        });
       });
       return;
     }
@@ -278,6 +353,23 @@ async function startAllegroMock(options) {
     offerStatus: (id) => offers.get(String(id))?.status,
     /** Aktualna GALERIA oferty (pole `images`). */
     offerImages: (id) => offers.get(String(id))?.images ?? [],
+    /** Wszystkie listy zdjęć wysłane PATCH-em do oferty (w kolejności). */
+    patchLog: (id) => offers.get(String(id))?.patchLog ?? [],
+    /** Podmienia galerię oferty „z zewnątrz" (np. sprzedawca dodał zdjęcie). */
+    setOfferImages: (id, images) => {
+      const spec = offers.get(String(id));
+      if (spec) spec.images = [...images];
+    },
+    /** Dokłada scenariusz kolejnych PATCH-y oferty. */
+    setPatchScript: (id, script) => {
+      const spec = offers.get(String(id));
+      if (spec) spec.patchScript = [...script];
+    },
+    /** Ustawia adresy, których Allegro nie przyjmie w PATCH-u. */
+    setDeadUrls: (id, urls) => {
+      const spec = offers.get(String(id));
+      if (spec) spec.deadUrls = [...urls];
+    },
     /** Aktualny OPIS oferty (pole `description`). */
     offerDescription: (id) => offers.get(String(id))?.description,
     countCalls: (methodAndPathFragment) =>

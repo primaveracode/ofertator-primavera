@@ -45,3 +45,6 @@ next-env.d.ts
 # wynik kompilacji testow logiki
 tests/out/
 tests/out-server/
+
+# Kopie z testów usuwania zdjęć na żywych ofertach (docs/INFOGRAPHIC_DELETION_AUDIT.md)
+test-backup/

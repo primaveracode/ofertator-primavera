@@ -85,7 +85,11 @@ export function toExportRows(
             ? "POMINIĘTE (miniatura)"
             : (labels[img.verdict] ?? img.verdict),
         categories: (img.categories ?? []).join(", "),
-        reason: img.error ?? img.reason,
+        // Werdykt usuniętego zdjęcia zostaje (przyda się do zbioru złotego),
+        // ale arkusz nie może sugerować, że zdjęcie nadal jest w ofercie.
+        reason: img.removedFromOffer
+          ? `[USUNIĘTE Z OFERTY] ${img.error ?? img.reason}`
+          : (img.error ?? img.reason),
         // Model zwraca 0–1; w arkuszu dajemy procenty, jak w nagłówku kolumny.
         // Bez oceny i w trybie infografik (brak liczbowej pewności) — 0.
         confidence:

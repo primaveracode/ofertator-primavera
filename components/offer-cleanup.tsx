@@ -85,6 +85,7 @@ import { cn } from "@/lib/utils";
 import type {
   AnalysisMode,
   AnalysisSettings,
+  AnalyzedImage,
   AnalyzeImagesResponse,
   DetectionCriteria,
   DetectionSensitivity,
@@ -97,6 +98,8 @@ import type {
   OfferListItem,
   RemoveImagesResponse,
   ReplaceImageResponse,
+  RestoreImagesItem,
+  RestoreImagesResult,
 } from "@/types";
 
 const PAGE_SIZE = 100;
@@ -237,6 +240,93 @@ function plImages(n: number): string {
   return "zdjęć";
 }
 
+/*
+ * Ile ofert w jednym żądaniu usuwania / przywracania. Serwer przyjmuje
+ * maksymalnie 10; mniejsza paczka to krótsze żądanie, a przy awarii sieci
+ * „stan nieznany" dotyczy najwyżej pięciu ofert, nie całego przebiegu.
+ */
+const REMOVAL_BATCH = 5;
+
+/** Zmiana galerii zrobiona w tej sesji — do „Przywróć zdjęcia sprzed zmian". */
+interface SessionChange {
+  accountId: string;
+  name: string;
+  /** Kopia sprzed PIERWSZEJ zmiany tej oferty w sesji. */
+  backupTimestamp: number;
+}
+
+function formatBackupDate(ts?: number): string {
+  if (!ts) return "—";
+  try {
+    return new Date(ts).toLocaleString("pl-PL", {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+  } catch {
+    return String(ts);
+  }
+}
+
+/**
+ * Układa galerię oferty w UI według listy POTWIERDZONEJ przez Allegro.
+ *
+ * 🔴 Numeracja MUSI iść za stanem w Allegro. Podmiana zdjęcia działa po
+ * numerze pozycji, więc stara numeracja po usunięciu zdjęcia #2 kazałaby
+ * „podmień #3" trafić w zdjęcie, które w Allegro jest już #2 (serwer i tak
+ * to teraz sprawdza — `expectedUrl` — ale UI nie powinien do tego prowadzić).
+ *
+ * Zdjęcia spoza listy zostają NA KOŃCU z flagą `removedFromOffer` — widać,
+ * co zniknęło, ale nie da się ich już zaznaczyć ani podmienić. Zdjęcia, których
+ * UI nie znał (dodane poza aplikacją, wgrane ponownie z kopii), dostają
+ * „bez oceny" — model ich nie widział.
+ */
+function rebuildOfferImages(
+  offer: OfferAnalysisResult,
+  target: string[],
+): OfferAnalysisResult {
+  const byUrl = new Map(offer.images.map((im) => [im.url, im]));
+  const inTarget = new Set(target);
+  const kept: AnalyzedImage[] = target.map((url, i) => {
+    const prev = byUrl.get(url);
+    const base: AnalyzedImage = prev ?? {
+      url,
+      position: i + 1,
+      isThumbnail: i === 0,
+      verdict: "CLEAN",
+      reason: "Zdjęcie spoza tej analizy — model go nie oceniał.",
+      confidence: 0,
+      notAnalyzed: true,
+    };
+    return {
+      ...base,
+      url,
+      position: i + 1,
+      isThumbnail: i === 0,
+      removedFromOffer: undefined,
+    };
+  });
+  const gone: AnalyzedImage[] = offer.images
+    .filter((im) => !inTarget.has(im.url))
+    .map((im) => ({ ...im, isThumbnail: false, removedFromOffer: true }));
+
+  const live = kept.filter((im) => !im.skipped && !im.notAnalyzed);
+  const violations = live.filter((im) => im.verdict === "VIOLATION");
+  return {
+    ...offer,
+    thumbnail: target[0] ?? offer.thumbnail,
+    imageCount: target.length,
+    images: [...kept, ...gone],
+    violationCount: violations.length,
+    uncertainCount: live.filter((im) => im.verdict === "UNCERTAIN").length,
+    failedCount: live.filter((im) => !hasVerdict(im.verdict)).length,
+    maxConfidence: violations.reduce((m, im) => Math.max(m, im.confidence), 0),
+  };
+}
+
+/** Odpowiedź, której nie da się przeczytać, albo 5xx = stan ofert NIEZNANY. */
+const UNKNOWN_STATE_NOTE =
+  "NIE WIADOMO, czy zmiana doszła do Allegro — wczytaj zdjęcia tej oferty ponownie („Wczytaj zdjęcia (bez analizy)”) przed ponowieniem.";
+
 export function OfferCleanup() {
   const { allegro, selectAccount } = useSettings();
   const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
@@ -275,6 +365,27 @@ export function OfferCleanup() {
     ImageRemovalResult[] | null
   >(null);
   const [lastRemovalWasDryRun, setLastRemovalWasDryRun] = React.useState(true);
+  const [removalProgress, setRemovalProgress] = React.useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const stopRemovalRef = React.useRef(false);
+  /**
+   * Oferty, których galerię zmieniliśmy W TEJ SESJI (usunięcie, podmiana),
+   * z kopią sprzed PIERWSZEJ zmiany. Tylko te oferty obejmuje „Przywróć" —
+   * wcześniej przycisk potrafił objąć wszystkie wczytane oferty i przywrócić
+   * im kopie sprzed tygodni.
+   */
+  const [sessionChanges, setSessionChanges] = React.useState<
+    Map<string, SessionChange>
+  >(new Map());
+  const [restorePreview, setRestorePreview] = React.useState<
+    RestoreImagesResult[] | null
+  >(null);
+  const [restoreResults, setRestoreResults] = React.useState<
+    RestoreImagesResult[] | null
+  >(null);
+  const [restoring, setRestoring] = React.useState(false);
 
   // Wczytanie zdjęć BEZ analizy (darmowe) — do podmiany nie trzeba oceny modelu.
   const [loadingImages, setLoadingImages] = React.useState(false);
@@ -753,7 +864,7 @@ export function OfferCleanup() {
       total:
         kind === "description"
           ? (offer.descriptionImages?.length ?? 0)
-          : offer.images.length,
+          : offer.images.filter((im) => !im.removedFromOffer).length,
     });
     setReplaceFile(null);
     setReplacePreview(null);
@@ -850,6 +961,9 @@ export function OfferCleanup() {
         form.set("index", String(target.position));
       } else {
         form.set("position", String(target.position));
+        // Serwer odmówi, gdy pod tą pozycją stoi dziś inne zdjęcie — np. po
+        // usunięciu wcześniejszego zdjęcia numeracja w Allegro się przesunęła.
+        form.set("expectedUrl", target.oldUrl);
         form.set(
           "allowThumbnailReplacement",
           confirmThumbReplace ? "true" : "false",
@@ -887,6 +1001,9 @@ export function OfferCleanup() {
         );
         toast.success(`Podmieniono zdjęcie nr ${target.position} w opisie.`);
       } else if (r.status === "ok" && r.newUrl) {
+        if (typeof r.backupTimestamp === "number") {
+          rememberChange(target.offerId, target.name, r.backupTimestamp);
+        }
         // Pokaż nowe zdjęcie od razu w siatce — bez tego trzeba by wczytywać ponownie.
         const newUrl = r.newUrl;
         setResults((prev) =>
@@ -975,16 +1092,39 @@ export function OfferCleanup() {
   const totalUncertainImages = results.reduce((s, r) => s + r.uncertainCount, 0);
   const totalUnratedImages = results.reduce((s, r) => s + r.failedCount, 0);
 
-  /** Czy w zaznaczeniu jest miniatura (pierwsze zdjęcie którejkolwiek oferty). */
-  const selectionTouchesThumbnail = React.useMemo(() => {
+  /**
+   * Oferty, w których zaznaczenie obejmuje miniaturę. Zgoda w dialogu idzie
+   * do serwera PER OFERTA — wyłącznie dla tych ofert, a nie zbiorczo.
+   */
+  const thumbnailOffers = React.useMemo(() => {
+    const out: { offerId: string; name: string }[] = [];
     for (const offer of results) {
       const sel = selectedImages.get(offer.offerId);
       if (!sel) continue;
-      const thumb = offer.images.find((i) => i.isThumbnail);
-      if (thumb && sel.has(thumb.url)) return true;
+      const thumb = offer.images.find((i) => i.isThumbnail && !i.removedFromOffer);
+      if (thumb && sel.has(thumb.url)) {
+        out.push({ offerId: offer.offerId, name: offer.name });
+      }
     }
-    return false;
+    return out;
   }, [results, selectedImages]);
+  const selectionTouchesThumbnail = thumbnailOffers.length > 0;
+
+  /** Oferty z infografikami poza zasięgiem analizy (karta produktu, opis). */
+  const offersWithUncheckedSources = results.filter(
+    (r) =>
+      !r.catalogOnly &&
+      ((r.catalogImages?.length ?? 0) > 0 ||
+        (r.descriptionImages?.length ?? 0) > 0),
+  ).length;
+
+  const restoreCandidates = React.useMemo(
+    () =>
+      Array.from(sessionChanges.entries())
+        .filter(([, v]) => v.accountId === activeId)
+        .map(([offerId, v]) => ({ offerId, ...v })),
+    [sessionChanges, activeId],
+  );
 
   const visibleResults = React.useMemo(() => {
     const filtered = results.filter((r) => {
@@ -1015,42 +1155,154 @@ export function OfferCleanup() {
     setConfirmRemove(true);
   };
 
+  /** Zapamiętuje zmianę galerii — tylko PIERWSZA kopia oferty w sesji się liczy. */
+  const rememberChange = (offerId: string, name: string, backupTimestamp: number) => {
+    if (!activeId) return;
+    const accountId = activeId;
+    setSessionChanges((prev) => {
+      if (prev.has(offerId)) return prev;
+      const next = new Map(prev);
+      next.set(offerId, { accountId, name, backupTimestamp });
+      return next;
+    });
+  };
+
+  /**
+   * Nanosi na widok wynik REALNEGO usunięcia (nie trybu próbnego).
+   * Zmieniamy widok wyłącznie tam, gdzie Allegro POTWIERDZIŁO stan odczytem.
+   */
+  const applyRemovalResults = (batch: ImageRemovalResult[]) => {
+    const confirmed = new Map<string, ImageRemovalResult>();
+    const dropFromSelection = new Map<string, Set<string>>();
+    for (const r of batch) {
+      if (r.status === "ok" && r.keptUrls) confirmed.set(r.offerId, r);
+      const drop = [...(r.removedUrls ?? []), ...(r.notFound ?? [])];
+      if (drop.length > 0) dropFromSelection.set(r.offerId, new Set(drop));
+      if (typeof r.backupTimestamp === "number") {
+        const name = results.find((o) => o.offerId === r.offerId)?.name ?? "";
+        rememberChange(r.offerId, name, r.backupTimestamp);
+      }
+    }
+    if (confirmed.size > 0) {
+      setResults((prev) =>
+        prev.map((offer) => {
+          const r = confirmed.get(offer.offerId);
+          return r?.keptUrls ? rebuildOfferImages(offer, r.keptUrls) : offer;
+        }),
+      );
+    }
+    if (dropFromSelection.size > 0) {
+      setSelectedImages((prev) => {
+        const next = new Map(prev);
+        for (const [offerId, drop] of dropFromSelection) {
+          const set = next.get(offerId);
+          if (!set) continue;
+          const updated = new Set([...set].filter((u) => !drop.has(u)));
+          if (updated.size === 0) next.delete(offerId);
+          else next.set(offerId, updated);
+        }
+        return next;
+      });
+    }
+  };
+
   const runRemoval = async () => {
     if (!activeId) return;
     setConfirmRemove(false);
     setRemoving(true);
     setRemovalResults(null);
+    stopRemovalRef.current = false;
 
+    const accountId = activeId;
+    const wasDryRun = dryRun;
+    setLastRemovalWasDryRun(wasDryRun);
+    const thumbIds = new Set(thumbnailOffers.map((o) => o.offerId));
     const targets = Array.from(selectedImages.entries()).map(
-      ([offerId, urls]) => ({ offerId, removeUrls: Array.from(urls) }),
+      ([offerId, urls]) => ({
+        offerId,
+        removeUrls: Array.from(urls),
+        // Zgoda na miniaturę tylko dla ofert, które dialog wymienił z nazwy.
+        allowThumbnailRemoval: confirmThumbnail && thumbIds.has(offerId),
+      }),
     );
 
+    /*
+     * Paczki po REMOVAL_BATCH ofert. Wcześniej WSZYSTKIE oferty szły jednym
+     * żądaniem: przy przekroczeniu limitu funkcji raport ginął w całości, choć
+     * w części ofert zdjęcia już zniknęły.
+     */
+    const all: ImageRemovalResult[] = [];
+    setRemovalProgress({ done: 0, total: targets.length });
     try {
-      const res = await fetch("/api/cleanup/remove", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          accountId: activeId,
-          targets,
-          dryRun,
-          allowThumbnailRemoval: confirmThumbnail,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data?.error || "Operacja nie powiodła się.");
-        return;
+      for (let i = 0; i < targets.length; i += REMOVAL_BATCH) {
+        const batch = targets.slice(i, i + REMOVAL_BATCH);
+        if (stopRemovalRef.current) {
+          all.push(
+            ...batch.map((t) => ({
+              offerId: t.offerId,
+              status: "skipped" as const,
+              removed: 0,
+              message: "Nie podjęto próby — przebieg przerwany.",
+            })),
+          );
+          continue;
+        }
+
+        let batchResults: ImageRemovalResult[];
+        try {
+          const res = await fetch("/api/cleanup/remove", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              accountId,
+              targets: batch,
+              dryRun: wasDryRun,
+              allowThumbnailRemoval: false,
+            }),
+          });
+          const data = (await res.json().catch(() => null)) as
+            | (RemoveImagesResponse & { error?: string })
+            | null;
+          if (res.ok && data && Array.isArray(data.results)) {
+            batchResults = data.results;
+          } else {
+            const unknown = !wasDryRun && (!data || res.status >= 500);
+            batchResults = batch.map((t) => ({
+              offerId: t.offerId,
+              status: "error" as const,
+              removed: 0,
+              message:
+                (data?.error ?? `Serwer odpowiedział błędem (HTTP ${res.status}).`) +
+                (unknown ? ` ${UNKNOWN_STATE_NOTE}` : ""),
+            }));
+          }
+        } catch {
+          batchResults = batch.map((t) => ({
+            offerId: t.offerId,
+            status: "error" as const,
+            removed: 0,
+            message: wasDryRun
+              ? "Błąd połączenia."
+              : `Brak odpowiedzi serwera. ${UNKNOWN_STATE_NOTE}`,
+          }));
+        }
+
+        all.push(...batchResults);
+        if (!wasDryRun) applyRemovalResults(batchResults);
+        setRemovalResults([...all]);
+        setRemovalProgress({
+          done: Math.min(i + REMOVAL_BATCH, targets.length),
+          total: targets.length,
+        });
       }
-      const r = data as RemoveImagesResponse;
-      setRemovalResults(r.results);
-      setLastRemovalWasDryRun(r.dryRun);
+      setRemovalResults([...all]);
 
-      const ok = r.results.filter((x) => x.status === "ok").length;
-      const pending = r.results.filter((x) => x.status === "pending").length;
-      const skipped = r.results.filter((x) => x.status === "skipped").length;
-      const errors = r.results.filter((x) => x.status === "error").length;
+      const ok = all.filter((x) => x.status === "ok").length;
+      const pending = all.filter((x) => x.status === "pending").length;
+      const skipped = all.filter((x) => x.status === "skipped").length;
+      const errors = all.filter((x) => x.status === "error").length;
 
-      if (r.dryRun) {
+      if (wasDryRun) {
         toast.success("Podgląd zmian gotowy — nic nie zostało wysłane do Allegro.");
       } else if (pending > 0) {
         // Niepotwierdzone NIGDY nie wchodzi do komunikatu o sukcesie — to
@@ -1064,17 +1316,16 @@ export function OfferCleanup() {
         );
       } else if (errors === 0 && skipped === 0) {
         toast.success(
-          `Usunięto zdjęcia w ${ok} ${plOffers(ok)} — potwierdzone odczytem z Allegro.`,
+          `Usunięto zdjęcia w ${ok} ${plOffersLoc(ok)} — potwierdzone odczytem z Allegro.`,
         );
       } else {
         toast.warning(
           `Zakończono: OK ${ok}, pominięte ${skipped}, błędy ${errors}.`,
         );
       }
-    } catch {
-      toast.error("Błąd połączenia. Spróbuj ponownie.");
     } finally {
       setRemoving(false);
+      setRemovalProgress(null);
     }
   };
 
@@ -1099,38 +1350,127 @@ export function OfferCleanup() {
     setConfirmRemove(true);
   };
 
-  const restorePrevious = async () => {
-    if (!activeId) return;
-    const offerIds = (removalResults ?? [])
-      .filter((r) => r.status === "ok")
-      .map((r) => r.offerId);
-    const ids = offerIds.length > 0 ? offerIds : results.map((r) => r.offerId);
-    if (ids.length === 0) {
-      toast.error("Brak ofert do przywrócenia.");
+  /** Wysyła przywracanie paczkami; `dry` = tylko podgląd. */
+  const callRestore = async (
+    items: RestoreImagesItem[],
+    dry: boolean,
+  ): Promise<RestoreImagesResult[]> => {
+    const out: RestoreImagesResult[] = [];
+    for (let i = 0; i < items.length; i += REMOVAL_BATCH) {
+      const batch = items.slice(i, i + REMOVAL_BATCH);
+      try {
+        const res = await fetch("/api/cleanup/backups", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ accountId: activeId, items: batch, dryRun: dry }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { results?: RestoreImagesResult[]; error?: string }
+          | null;
+        if (res.ok && data && Array.isArray(data.results)) {
+          out.push(...data.results);
+        } else {
+          const unknown = !dry && (!data || res.status >= 500);
+          out.push(
+            ...batch.map((it) => ({
+              offerId: it.offerId,
+              status: "error" as const,
+              backupTimestamp: it.backupTimestamp,
+              message:
+                (data?.error ?? `Serwer odpowiedział błędem (HTTP ${res.status}).`) +
+                (unknown ? ` ${UNKNOWN_STATE_NOTE}` : ""),
+            })),
+          );
+        }
+      } catch {
+        out.push(
+          ...batch.map((it) => ({
+            offerId: it.offerId,
+            status: "error" as const,
+            backupTimestamp: it.backupTimestamp,
+            message: dry
+              ? "Błąd połączenia."
+              : `Brak odpowiedzi serwera. ${UNKNOWN_STATE_NOTE}`,
+          })),
+        );
+      }
+    }
+    return out;
+  };
+
+  /** Krok 1 przywracania: PODGLĄD (nic nie jest zapisywane) + dialog. */
+  const requestRestore = async () => {
+    if (!activeId || restoreCandidates.length === 0) {
+      toast.error(
+        "Przywracanie obejmuje oferty zmienione w tej sesji — tu nie zmieniono jeszcze żadnej.",
+      );
       return;
     }
-    setRemoving(true);
+    setRestoring(true);
     try {
-      const res = await fetch("/api/cleanup/backups", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ accountId: activeId, offerIds: ids }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data?.error || "Nie udało się przywrócić zdjęć.");
-        return;
-      }
-      const r = data as { results: ImageRemovalResult[] };
-      setRemovalResults(r.results);
-      setLastRemovalWasDryRun(false);
-      const ok = r.results.filter((x) => x.status === "ok").length;
-      if (ok > 0) toast.success(`Przywrócono zdjęcia w ${ok} ${plOffers(ok)}.`);
-      else toast.warning("Nie znaleziono kopii do przywrócenia.");
-    } catch {
-      toast.error("Błąd połączenia przy przywracaniu.");
+      const preview = await callRestore(
+        restoreCandidates.map((c) => ({
+          offerId: c.offerId,
+          backupTimestamp: c.backupTimestamp,
+        })),
+        true,
+      );
+      setRestorePreview(preview);
     } finally {
-      setRemoving(false);
+      setRestoring(false);
+    }
+  };
+
+  /** Krok 2 przywracania: zapis — dopiero po potwierdzeniu w dialogu. */
+  const runRestore = async () => {
+    const items = (restorePreview ?? [])
+      .filter((r) => r.status === "dry-run")
+      .map((r) => ({ offerId: r.offerId, backupTimestamp: r.backupTimestamp }));
+    setRestorePreview(null);
+    if (items.length === 0) return;
+    setRestoring(true);
+    try {
+      const out = await callRestore(items, false);
+      setRestoreResults(out);
+
+      const done = out.filter((r) => r.status === "ok" && r.targetImages);
+      if (done.length > 0) {
+        const byId = new Map(done.map((r) => [r.offerId, r.targetImages!]));
+        setResults((prev) =>
+          prev.map((offer) => {
+            const target = byId.get(offer.offerId);
+            return target ? rebuildOfferImages(offer, target) : offer;
+          }),
+        );
+      }
+      // Oferta przywrócona albo już zgodna z kopią przestaje być kandydatem.
+      const finished = new Set(
+        out
+          .filter((r) => r.status === "ok" || (r.status === "skipped" && r.currentImages))
+          .map((r) => r.offerId),
+      );
+      if (finished.size > 0) {
+        setSessionChanges((prev) => {
+          const next = new Map(prev);
+          for (const id of finished) next.delete(id);
+          return next;
+        });
+      }
+
+      const ok = out.filter((r) => r.status === "ok").length;
+      const pending = out.filter((r) => r.status === "pending").length;
+      const errors = out.filter((r) => r.status === "error").length;
+      if (pending > 0 || errors > 0) {
+        toast.warning(
+          `Przywrócono: ${ok}. Niepotwierdzone: ${pending}, błędy: ${errors} — szczegóły w raporcie.`,
+        );
+      } else {
+        toast.success(
+          `Przywrócono zdjęcia w ${ok} ${plOffersLoc(ok)} — potwierdzone odczytem z Allegro.`,
+        );
+      }
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -1562,6 +1902,23 @@ export function OfferCleanup() {
                   z nich na liście poniżej.
                 </>
               )}
+              {/*
+                🔴 Analiza i usuwanie obejmują WYŁĄCZNIE galerię oferty.
+                Infografika z karty produktu albo z opisu wygląda na Allegro
+                tak samo, a „0 infografik" nie może sugerować, że jej nie ma.
+              */}
+              {offersWithUncheckedSources > 0 && (
+                <>
+                  {" "}
+                  <strong className="text-warning-ink">
+                    Poza zakresem: {offersWithUncheckedSources}{" "}
+                    {plOffers(offersWithUncheckedSources)}
+                  </strong>{" "}
+                  ma też zdjęcia z karty produktu albo w opisie — ta analiza
+                  ich nie sprawdza i ta zakładka ich nie usuwa (podgląd
+                  w „Szczegóły”).
+                </>
+              )}
               {totalUncertainImages > 0 && (
                 <>
                   {" "}
@@ -1814,6 +2171,27 @@ export function OfferCleanup() {
                       {isOpen && offer.images.length > 0 && (
                         <div className="grid grid-cols-2 gap-3 bg-muted/20 p-3 sm:grid-cols-3 lg:grid-cols-4">
                           {offer.images.map((img) => {
+                            if (img.removedFromOffer) {
+                              return (
+                                <div
+                                  key={img.url}
+                                  className="space-y-2 rounded-[12px] border border-dashed border-hairline/70 bg-surface-2/40 p-2.5"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={img.url}
+                                    alt="Zdjęcie usunięte z oferty"
+                                    className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain opacity-40 grayscale"
+                                    loading="lazy"
+                                  />
+                                  <Badge variant="outline">USUNIĘTE Z OFERTY</Badge>
+                                  <p className="text-[11px] leading-snug text-muted-foreground">
+                                    Allegro potwierdziło odczytem, że tego
+                                    zdjęcia nie ma już w galerii.
+                                  </p>
+                                </div>
+                              );
+                            }
                             const checked = Boolean(sel?.has(img.url));
                             return (
                               <div
@@ -1852,6 +2230,7 @@ export function OfferCleanup() {
                                   <span className="font-mono text-[11px] text-muted-foreground">
                                     #{img.position}
                                     {!img.skipped &&
+                                      !img.notAnalyzed &&
                                       img.analysisMode !== "infographic" &&
                                       ` · ${Math.round(img.confidence * 100)}%`}
                                   </span>
@@ -2040,8 +2419,26 @@ export function OfferCleanup() {
                 <span className="text-sm">
                   Zaznaczono <strong>{totalSelected}</strong>{" "}
                   {plImages(totalSelected)} w <strong>{offersWithSelection}</strong>{" "}
-                  {plOffers(offersWithSelection)}.
+                  {plOffersLoc(offersWithSelection)}.
+                  {removalProgress && (
+                    <span className="ml-2 text-muted-foreground">
+                      {lastRemovalWasDryRun ? "Podgląd" : "Usuwanie"}:{" "}
+                      {removalProgress.done} z {removalProgress.total}…
+                    </span>
+                  )}
                 </span>
+                {removalProgress && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      stopRemovalRef.current = true;
+                      toast.info("Zatrzymam po bieżącej paczce.");
+                    }}
+                  >
+                    Przerwij
+                  </Button>
+                )}
                 <div className="ml-auto flex flex-wrap gap-2">
                   <Button
                     variant="outline"
@@ -2054,11 +2451,20 @@ export function OfferCleanup() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => void restorePrevious()}
-                    disabled={removing}
+                    onClick={() => void requestRestore()}
+                    disabled={removing || restoring || restoreCandidates.length === 0}
+                    title={
+                      restoreCandidates.length === 0
+                        ? "Przywracanie obejmuje oferty, w których zmieniono zdjęcia w tej sesji."
+                        : undefined
+                    }
                   >
-                    <RotateCcw className="mr-1.5 h-4 w-4" />
-                    Przywróć poprzednie zdjęcia
+                    {restoring ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <RotateCcw className="mr-1.5 h-4 w-4" />
+                    )}
+                    Przywróć poprzednie zdjęcia ({restoreCandidates.length})
                   </Button>
                   <Button
                     variant={dryRun ? "default" : "destructive"}
@@ -2272,6 +2678,124 @@ export function OfferCleanup() {
         </DialogContent>
       </Dialog>
 
+      {/* Raport przywracania */}
+      {restoreResults && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Raport przywracania</CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm">
+            <ul className="max-h-72 space-y-1.5 overflow-y-auto rounded-md border p-2">
+              {restoreResults.map((r, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  {r.status === "ok" ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                  ) : r.status === "error" ? (
+                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                  )}
+                  <span className="min-w-0">
+                    <span className="font-mono text-xs">{r.offerId}</span>
+                    {r.status === "pending" && (
+                      <Badge variant="warning" className="ml-1.5">
+                        niepotwierdzone
+                      </Badge>
+                    )}
+                    {r.message && (
+                      <span className="ml-1.5 text-muted-foreground">{r.message}</span>
+                    )}
+                    {r.reuploaded && r.reuploaded.length > 0 && (
+                      <span className="mt-1 block break-all text-[11px] text-muted-foreground">
+                        Nowe adresy:{" "}
+                        {r.reuploaded.map((x) => `${x.from} → ${x.to}`).join("; ")}
+                      </span>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Dialog przywracania — pokazuje PODGLĄD, zapis dopiero po potwierdzeniu */}
+      <Dialog
+        open={restorePreview !== null}
+        onOpenChange={(o) => !o && setRestorePreview(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Przywrócić zdjęcia sprzed zmian?</DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  Podgląd dla ofert zmienionych w tej sesji na koncie{" "}
+                  <strong>{activeLabel}</strong>. Nic jeszcze nie zostało
+                  wysłane do Allegro.
+                </p>
+                <p className="text-muted-foreground">
+                  Po usunięciu zdjęcia wracają na swoje dawne pozycje, a reszta
+                  galerii zostaje. Po podmianie galeria wraca dokładnie do stanu
+                  z kopii. Przed zapisem zapisujemy kopię stanu obecnego.
+                </p>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-72 space-y-2 overflow-y-auto rounded-md border p-2 text-sm">
+            {(restorePreview ?? []).map((r) => (
+              <li key={r.offerId} className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-xs">{r.offerId}</span>
+                  {r.status === "dry-run" ? (
+                    <Badge variant="outline">do przywrócenia</Badge>
+                  ) : r.status === "skipped" ? (
+                    <Badge variant="outline">bez zmian</Badge>
+                  ) : (
+                    <Badge variant="destructive">błąd</Badge>
+                  )}
+                  {r.name && (
+                    <span className="truncate text-xs text-muted-foreground">
+                      {r.name}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Kopia z {formatBackupDate(r.backupTimestamp)}
+                  {r.currentImages && r.targetImages
+                    ? ` · teraz ${r.currentImages.length} → po przywróceniu ${r.targetImages.length} ${plImages(r.targetImages.length)}`
+                    : ""}
+                  {r.message ? ` · ${r.message}` : ""}
+                </p>
+                {(r.droppedUrls?.length ?? 0) > 0 && (
+                  <p className="text-xs font-medium text-destructive">
+                    Uwaga: z oferty zniknie {r.droppedUrls!.length}{" "}
+                    {plImages(r.droppedUrls!.length)} dodanych po kopii.
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+          <Separator />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRestorePreview(null)}>
+              Anuluj
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={
+                !(restorePreview ?? []).some((r) => r.status === "dry-run")
+              }
+              onClick={() => void runRestore()}
+            >
+              <RotateCcw className="mr-1.5 h-4 w-4" />
+              Przywróć w Allegro (
+              {(restorePreview ?? []).filter((r) => r.status === "dry-run").length})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Dialog potwierdzenia usuwania */}
       <Dialog open={confirmRemove} onOpenChange={(o) => !o && setConfirmRemove(false)}>
         <DialogContent>
@@ -2288,7 +2812,7 @@ export function OfferCleanup() {
                   </strong>{" "}
                   w{" "}
                   <strong>
-                    {offersWithSelection} {plOffers(offersWithSelection)}
+                    {offersWithSelection} {plOffersLoc(offersWithSelection)}
                   </strong>{" "}
                   na koncie <strong>{activeLabel}</strong>.
                 </p>
@@ -2299,9 +2823,11 @@ export function OfferCleanup() {
                   </p>
                 ) : (
                   <p className="font-medium text-destructive">
-                    Zdjęcia zostaną trwale usunięte z ofert. Przed zmianą zapisujemy
-                    kopię oryginalnej listy — można ją przywrócić przyciskiem
-                    „Przywróć poprzednie zdjęcia".
+                    Zdjęcia zostaną usunięte z ofert w Allegro. Przed zmianą
+                    zapisujemy kopię listy adresów zdjęć — przycisk „Przywróć
+                    poprzednie zdjęcia" wstawi je z powrotem na te same pozycje.
+                    Kopia to adres, nie plik: jeśli Allegro skasuje odpięty plik,
+                    aplikacja spróbuje wgrać go ponownie spod tego adresu.
                   </p>
                 )}
                 <p className="text-muted-foreground">
@@ -2315,9 +2841,18 @@ export function OfferCleanup() {
                       onCheckedChange={(v) => setConfirmThumbnail(v === true)}
                     />
                     <span>
-                      W zaznaczeniu jest <strong>pierwsze zdjęcie (miniatura)</strong>.
-                      Potwierdzam usunięcie miniatury. Bez zaznaczenia tej opcji te
-                      oferty zostaną pominięte.
+                      W zaznaczeniu jest <strong>pierwsze zdjęcie (miniatura)</strong>{" "}
+                      w {thumbnailOffers.length} {plOffersLoc(thumbnailOffers.length)}:{" "}
+                      <span className="font-mono text-xs">
+                        {thumbnailOffers
+                          .slice(0, 8)
+                          .map((o) => o.offerId)
+                          .join(", ")}
+                        {thumbnailOffers.length > 8 ? " …" : ""}
+                      </span>
+                      . Potwierdzam usunięcie miniatury w TYCH ofertach — miniaturą
+                      zostanie kolejne zdjęcie. Bez zaznaczenia te oferty zostaną
+                      pominięte.
                     </span>
                   </label>
                 )}
@@ -2590,7 +3125,8 @@ export function OfferCleanup() {
 
           {replaceResult && (
             <div className="space-y-1 rounded-md border p-2 text-xs">
-              <p className="flex items-center gap-1.5 font-medium">
+              {/* `div`, nie `p` — Badge renderuje `div`, a `div` w `p` psuje hydrację. */}
+              <div className="flex items-center gap-1.5 font-medium">
                 {replaceResult.status === "ok" ? (
                   <Badge variant="success">Podmieniono</Badge>
                 ) : replaceResult.status === "dry-run" ? (
@@ -2600,7 +3136,7 @@ export function OfferCleanup() {
                 ) : (
                   <Badge variant="destructive">Błąd</Badge>
                 )}
-              </p>
+              </div>
               {replaceResult.message && (
                 <p className="text-muted-foreground">{replaceResult.message}</p>
               )}

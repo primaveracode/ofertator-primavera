@@ -421,6 +421,12 @@ export interface AnalyzedImage {
   skipped?: boolean; // pominięte (np. miniatura przy skipFirstImage)
   notAnalyzed?: boolean; // wczytane bez modelu (podmiana zdjęć nie wymaga analizy)
   error?: string; // powód, dla którego nie ma oceny
+  /**
+   * Tylko w przeglądarce: zdjęcie USUNIĘTE z oferty w tej sesji — Allegro
+   * potwierdziło to odczytem po zapisie. Kafelek zostaje na ekranie (żeby
+   * było widać, co zniknęło), ale nie da się go już zaznaczyć.
+   */
+  removedFromOffer?: boolean;
 }
 
 /** Zdjęcia oferty rozdzielone na edytowalne i katalogowe. */
@@ -500,12 +506,19 @@ export interface AnalyzeImagesResponse {
 export interface ImageRemovalTarget {
   offerId: string;
   removeUrls: string[];
+  /**
+   * Zgoda na usunięcie miniatury W TEJ ofercie. Gdy pole jest ustawione, ma
+   * pierwszeństwo przed zbiorczym `allowThumbnailRemoval` — jeden ptaszek
+   * w dialogu nie może zatwierdzić miniatur w ofertach, których nie wymieniał.
+   */
+  allowThumbnailRemoval?: boolean;
 }
 
 export interface RemoveImagesRequest {
   accountId?: string;
   targets: ImageRemovalTarget[];
   dryRun: boolean;
+  /** Zgoda zbiorcza — tylko dla celów bez własnego pola (starsi klienci). */
   allowThumbnailRemoval: boolean;
 }
 
@@ -522,6 +535,12 @@ export interface ImageRemovalResult {
   keptUrls?: string[]; // payload, który poleci (dry-run) lub poleciał
   /** Zaznaczone zdjęcia, które PO zapisie nadal są w ofercie. */
   stillPresent?: string[];
+  /** Zaznaczone zdjęcia, których w ofercie już NIE BYŁO przed zapisem. */
+  notFound?: string[];
+  /** Adresy faktycznie usunięte (potwierdzone odczytem) — UI chowa je z zaznaczenia. */
+  removedUrls?: string[];
+  /** Znacznik kopii zapisanej przed zmianą — po nim „Przywróć" trafia w TĘ kopię. */
+  backupTimestamp?: number;
   message?: string;
 }
 
@@ -555,6 +574,8 @@ export interface ReplaceImageResponse {
   newUrl?: string;
   images?: string[]; // pełna lista, która poleci (dry-run) lub poleciała
   expiresAt?: string; // do kiedy wgrany plik żyje, jeśli nie zostanie użyty
+  /** Znacznik kopii zapisanej przed podmianą (do „Przywróć poprzednie zdjęcia"). */
+  backupTimestamp?: number;
   message?: string;
   dryRun: boolean;
 }
@@ -566,10 +587,55 @@ export interface ImageBackupEntry {
   name?: string;
   images: string[];
   timestamp: number;
+  /**
+   * Po jakiej operacji powstała kopia. Od tego zależy SPOSÓB przywrócenia:
+   *  - `remove` — do obecnej galerii WRACAJĄ usunięte zdjęcia, na swoje dawne
+   *    pozycje; zdjęcia dodane po kopii zostają,
+   *  - `replace`, `before-restore`, brak pola (stare kopie) — galeria wraca
+   *    DOKŁADNIE do listy z kopii.
+   */
+  reason?: "remove" | "replace" | "before-restore";
 }
 
 export interface ImageBackupsResponse {
   backups: ImageBackupEntry[];
+}
+
+/** Jedna oferta do przywrócenia; bez `backupTimestamp` = najnowsza kopia. */
+export interface RestoreImagesItem {
+  offerId: string;
+  backupTimestamp?: number;
+}
+
+export interface RestoreImagesRequest {
+  accountId?: string;
+  items: RestoreImagesItem[];
+  /** Domyślnie `true` — przywrócenie wymaga jawnego `dryRun: false`. */
+  dryRun?: boolean;
+}
+
+export interface RestoreImagesResult {
+  offerId: string;
+  status: "ok" | "pending" | "skipped" | "error" | "dry-run";
+  name?: string;
+  backupTimestamp?: number;
+  backupReason?: ImageBackupEntry["reason"];
+  /** Galeria teraz (odczyt z Allegro tuż przed przywróceniem). */
+  currentImages?: string[];
+  /** Galeria, która zostanie / została zapisana. */
+  targetImages?: string[];
+  /** Zdjęcia, które wrócą do oferty. */
+  restoredUrls?: string[];
+  /** Zdjęcia, które przywrócenie ZDEJMIE z oferty (dodane po kopii). */
+  droppedUrls?: string[];
+  /** Adres z kopii → nowy adres, gdy zdjęcie trzeba było wgrać ponownie. */
+  reuploaded?: { from: string; to: string }[];
+  message?: string;
+}
+
+export interface RestoreImagesResponse {
+  results: RestoreImagesResult[];
+  dryRun: boolean;
 }
 
 /** Wiersz eksportu CSV/XLSX (jedno zdjęcie = jeden wiersz). */

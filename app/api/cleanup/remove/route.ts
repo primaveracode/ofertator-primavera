@@ -24,7 +24,17 @@ export const maxDuration = 300;
  * żądanie BEZ raportu. Oferty, do których nie zdążymy, wracają z jawnym
  * „nie podjęto próby" — nigdy jako sukces.
  */
-const TIME_BUDGET_MS = 250_000;
+const TIME_BUDGET_MS = 200_000;
+
+/*
+ * Pułap ofert w JEDNYM żądaniu. Klient wysyła paczkami po 5; powyżej pułapu
+ * odmawiamy CAŁEGO żądania (zasada domu nr 5), zamiast po cichu ucinać listę.
+ * Dziesięć ofert to w najgorszym razie (limit czasu każdego wywołania, dwie
+ * próby zapisu) wciąż mniej niż `maxDuration` — wcześniej wszystkie oferty szły
+ * jednym żądaniem, a przekroczenie limitu funkcji gubiło CAŁY raport, także
+ * dla ofert, w których zdjęcia już zniknęły.
+ */
+const MAX_TARGETS_PER_REQUEST = 10;
 
 /**
  * POST /api/cleanup/remove
@@ -50,8 +60,13 @@ export async function POST(req: NextRequest) {
     .map((t) => ({
       offerId: String(t?.offerId ?? "").trim(),
       removeUrls: Array.isArray(t?.removeUrls)
-        ? t.removeUrls.map((u) => String(u)).filter(Boolean)
+        ? Array.from(new Set(t.removeUrls.map((u) => String(u)).filter(Boolean)))
         : [],
+      // Zgoda per oferta ma pierwszeństwo przed zbiorczą (starsi klienci).
+      allowThumbnailRemoval:
+        typeof t?.allowThumbnailRemoval === "boolean"
+          ? t.allowThumbnailRemoval
+          : body?.allowThumbnailRemoval === true,
     }))
     .filter((t) => /^\d+$/.test(t.offerId) && t.removeUrls.length > 0);
 
@@ -61,10 +76,27 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
+  if (new Set(targets.map((t) => t.offerId)).size !== targets.length) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: "Ta sama oferta występuje w żądaniu więcej niż raz.",
+        code: "duplicate_offer",
+      },
+      { status: 400 },
+    );
+  }
+  if (targets.length > MAX_TARGETS_PER_REQUEST) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Za dużo ofert w jednym żądaniu (${targets.length}, maksymalnie ${MAX_TARGETS_PER_REQUEST}). Nic nie zostało zmienione.`,
+        code: "too_many_offers",
+      },
+      { status: 400 },
+    );
+  }
 
   // Domyślnie dry-run: usuwamy tylko na wyraźne `dryRun: false`.
   const dryRun = body?.dryRun !== false;
-  const allowThumbnailRemoval = body?.allowThumbnailRemoval === true;
 
   try {
     let accountId = body.accountId;
@@ -109,6 +141,9 @@ export async function POST(req: NextRequest) {
           }
           const toRemove = new Set(target.removeUrls);
           const kept = info.images.filter((u) => !toRemove.has(u));
+          const notFound = target.removeUrls.filter(
+            (u) => !info.images.includes(u),
+          );
           const removesThumbnail =
             info.images.length > 0 && toRemove.has(info.images[0]);
 
@@ -122,7 +157,7 @@ export async function POST(req: NextRequest) {
             });
             continue;
           }
-          if (removesThumbnail && !allowThumbnailRemoval) {
+          if (removesThumbnail && !target.allowThumbnailRemoval) {
             results.push({
               offerId: target.offerId,
               status: "skipped",
@@ -137,7 +172,12 @@ export async function POST(req: NextRequest) {
             status: "dry-run",
             removed: info.images.length - kept.length,
             keptUrls: kept,
-            message: `PATCH /sale/product-offers/${target.offerId} → images: ${kept.length} URL-i do zachowania.`,
+            notFound: notFound.length > 0 ? notFound : undefined,
+            message:
+              `PATCH /sale/product-offers/${target.offerId} → images: ${kept.length} URL-i do zachowania.` +
+              (notFound.length > 0
+                ? ` ${notFound.length} z zaznaczonych zdjęć nie ma już w ofercie — zostaną pominięte.`
+                : ""),
           });
           continue;
         }
@@ -146,7 +186,7 @@ export async function POST(req: NextRequest) {
           accountId,
           offerId: target.offerId,
           removeUrls: target.removeUrls,
-          allowThumbnailRemoval,
+          allowThumbnailRemoval: target.allowThumbnailRemoval,
         });
 
         /*
@@ -167,6 +207,13 @@ export async function POST(req: NextRequest) {
                 "Allegro nie potwierdziło zmiany — sprawdź ofertę przed ponowieniem.");
         } else if (out.removed > 0) {
           status = "ok";
+          const parts = [
+            out.note,
+            out.notFound.length > 0
+              ? `${out.notFound.length} z zaznaczonych zdjęć nie było już w ofercie (usunięte wcześniej).`
+              : undefined,
+          ].filter(Boolean);
+          message = parts.length > 0 ? parts.join(" ") : undefined;
         } else {
           status = "skipped";
           message =
@@ -179,6 +226,9 @@ export async function POST(req: NextRequest) {
           removed: out.removed,
           keptUrls: out.keptUrls,
           stillPresent: out.stillPresent.length > 0 ? out.stillPresent : undefined,
+          notFound: out.notFound.length > 0 ? out.notFound : undefined,
+          removedUrls: out.removedUrls.length > 0 ? out.removedUrls : undefined,
+          backupTimestamp: out.backupTimestamp,
           message,
         });
       } catch (err) {

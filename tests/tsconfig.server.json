@@ -20,6 +20,9 @@
     "../lib/allegro.ts",
     "../lib/content-blocks-apply.ts",
     "../lib/image-analysis.ts",
-    "../app/api/cleanup/analyze/route.ts"
+    "../app/api/cleanup/analyze/route.ts",
+    "../app/api/cleanup/remove/route.ts",
+    "../app/api/cleanup/backups/route.ts",
+    "../app/api/cleanup/replace/route.ts"
   ]
 }

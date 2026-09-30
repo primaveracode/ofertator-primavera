@@ -16,10 +16,12 @@ import {
   readTasksTotalCount,
   type OfferTaskRecord,
 } from "@/lib/publication-outcome";
+import { getImageBackup, saveImageBackup } from "@/lib/image-backup-store";
 import {
-  getLatestImageBackup,
-  saveImageBackup,
-} from "@/lib/image-backup-store";
+  planImageRestore,
+  sameImageMultiset,
+  sameImageOrder,
+} from "@/lib/image-restore-plan";
 import {
   getLatestStockBackups,
   saveStockBackups,
@@ -49,6 +51,7 @@ import type {
   PublicationRequestAction,
   PublicationResult,
   ResolvedSetting,
+  RestoreImagesResult,
   StockBackupEntry,
 } from "@/types";
 
@@ -656,12 +659,20 @@ async function getValidTokenForAccount(account: AllegroAccount): Promise<string>
 /** Ile razy wolno ponowić żądanie do Allegro (429 oraz 5xx przy GET). */
 const MAX_ALLEGRO_RETRIES = 2;
 
-/** Zapytanie do API Allegro z tokenem konkretnego konta. */
+/**
+ * Zapytanie do API Allegro z tokenem konkretnego konta.
+ *
+ * `timeoutMs` (opcjonalne) — limit czasu JEDNEJ próby. Bez niego zawieszone
+ * połączenie trzyma funkcję do `maxDuration`, a wtedy Vercel ucina żądanie
+ * BEZ raportu — także po zmianach, które już poszły do Allegro. Każda próba
+ * (także ponowienie po 429) dostaje własny, świeży limit.
+ */
 async function allegroFetchByToken(
   token: string,
   pathOrUrl: string,
   init: RequestInit = {},
   retries = MAX_ALLEGRO_RETRIES,
+  timeoutMs?: number,
 ): Promise<Response> {
   const cfg = getAllegroConfig();
   const url = pathOrUrl.startsWith("http")
@@ -673,7 +684,9 @@ async function allegroFetchByToken(
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", ALLEGRO_MEDIA_TYPE);
   }
-  const res = await fetch(url, { ...init, headers });
+  const signal =
+    timeoutMs && !init.signal ? AbortSignal.timeout(timeoutMs) : init.signal;
+  const res = await fetch(url, { ...init, headers, signal });
 
   // ---- Limit zapytań Allegro (429) --------------------------------------
   // `Retry-After` ma pierwszeństwo; gdy Allegro go nie poda, czekamy
@@ -687,7 +700,7 @@ async function allegroFetchByToken(
         ? Math.min(retryAfter, 30)
         : Math.min(2 * Math.pow(2, attempt), 30);
     await delay(waitS * 1000);
-    return allegroFetchByToken(token, pathOrUrl, init, retries - 1);
+    return allegroFetchByToken(token, pathOrUrl, init, retries - 1, timeoutMs);
   }
 
   // ---- Chwilowa awaria serwera (5xx) ------------------------------------
@@ -702,7 +715,7 @@ async function allegroFetchByToken(
   if (res.status >= 500 && retries > 0 && method === "GET") {
     const attempt = MAX_ALLEGRO_RETRIES - retries;
     await delay(Math.min(1000 * Math.pow(2, attempt), 8000));
-    return allegroFetchByToken(token, pathOrUrl, init, retries - 1);
+    return allegroFetchByToken(token, pathOrUrl, init, retries - 1, timeoutMs);
   }
 
   return res;
@@ -1644,6 +1657,22 @@ export async function copyOffers(opts: {
 // ===================== ZDJĘCIA OFERT (analiza / czyszczenie) =====================
 
 /**
+ * Limit czasu jednej próby odczytu/zapisu zdjęć oferty. Odczyt oferty trwa
+ * zwykle poniżej sekundy; 25 s zostawia duży zapas, a jednocześnie gwarantuje,
+ * że zawieszone połączenie nie zje całego `maxDuration` trasy.
+ */
+const IMAGE_IO_TIMEOUT_MS = 25_000;
+
+/** Czytelny opis błędu sieci (fetch rzuca zamiast zwrócić odpowiedź). */
+function describeNetworkError(err: unknown): string {
+  const name = (err as { name?: string })?.name;
+  if (name === "TimeoutError" || name === "AbortError") {
+    return `brak odpowiedzi Allegro w ${IMAGE_IO_TIMEOUT_MS / 1000} s`;
+  }
+  return "błąd połączenia z Allegro";
+}
+
+/**
  * Pobiera zdjęcia oferty, ROZDZIELAJĄC dwa różne źródła:
  *  - `images` — zdjęcia OFERTY; edytowalne przez PATCH /sale/product-offers/{id},
  *  - `productSet[].product.images` — zdjęcia z KATALOGU produktów Allegro;
@@ -1662,19 +1691,32 @@ export async function getOfferImages(
   }
   const token = await getValidTokenForAccount(account);
 
-  const res = await allegroFetchByToken(
-    token,
-    `/sale/product-offers/${encodeURIComponent(offerId)}`,
-    { method: "GET" },
-  );
-  if (!res.ok) {
+  // Kształt oferty czytamy defensywnie niżej — tak jak wcześniej `res.json()`.
+  let offer: any;
+  try {
+    const res = await allegroFetchByToken(
+      token,
+      `/sale/product-offers/${encodeURIComponent(offerId)}`,
+      { method: "GET" },
+      undefined,
+      IMAGE_IO_TIMEOUT_MS,
+    );
+    if (!res.ok) {
+      throw new AllegroError(
+        `Nie udało się pobrać oferty ${offerId}: ${await safeError(res)}`,
+        res.status,
+        "get_offer_failed",
+      );
+    }
+    offer = await res.json();
+  } catch (err) {
+    if (err instanceof AllegroError) throw err;
     throw new AllegroError(
-      `Nie udało się pobrać oferty ${offerId}: ${await safeError(res)}`,
-      res.status,
-      "get_offer_failed",
+      `Nie udało się pobrać oferty ${offerId}: ${describeNetworkError(err)}.`,
+      504,
+      "get_offer_timeout",
     );
   }
-  const offer = await res.json();
 
   const toUrl = (img: unknown): string | null => {
     if (typeof img === "string") return img;
@@ -1738,7 +1780,13 @@ export interface UpdateOfferImagesResult {
   confirmed: boolean;
   /** Zaznaczone zdjęcia, które PO zapisie nadal są w ofercie. */
   stillPresent: string[];
-  /** Dlaczego brak potwierdzenia — trafia do raportu w UI. */
+  /** Zaznaczone zdjęcia, których w ofercie nie było już PRZED zapisem. */
+  notFound: string[];
+  /** Zaznaczone zdjęcia, których po zapisie w ofercie NIE MA (wg odczytu). */
+  removedUrls: string[];
+  /** Znacznik kopii zapisanej przed zmianą; brak = zapisu nie było. */
+  backupTimestamp?: number;
+  /** Uwaga do raportu: brak potwierdzenia albo potwierdzenie mimo błędu. */
   note?: string;
 }
 
@@ -1751,10 +1799,13 @@ export interface UpdateOfferImagesResult {
  * walidację od zapisu, który po prostu nie objął pola `images`.
  */
 export interface ImagesPatchOutcome {
+  /** Ostatni kod HTTP PATCH-a; 0 = brak odpowiedzi (limit czasu, zerwane połączenie). */
   patchStatus: number;
   confirmed: boolean;
   /** Zdjęcia oferty odczytane PO zapisie; `null` = odczyt się nie udał. */
   actualImages: string[] | null;
+  /** Przy potwierdzeniu: czy Allegro zachowało też KOLEJNOŚĆ. */
+  orderMatches?: boolean;
   note?: string;
 }
 
@@ -1768,13 +1819,6 @@ const VERIFY_IMAGES_RETRY_MS = 2500;
  */
 const MAX_PATCH_ATTEMPTS = 2;
 
-/** Porównanie list zdjęć jako WIELOZBIORÓW — kolejność nie jest tu badana. */
-function sameImageSet(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
-  const x = [...a].sort();
-  const y = [...b].sort();
-  return x.every((v, i) => v === y[i]);
-}
 
 /**
  * Usuwa wskazane zdjęcia z oferty przez PATCH /sale/product-offers/{id}.
@@ -1812,6 +1856,10 @@ export async function removeOfferImages(opts: {
   }
 
   const toRemove = new Set(opts.removeUrls);
+  // Zaznaczenie z UI bywa nieaktualne (np. drugie kliknięcie po udanym
+  // usunięciu). Takich adresów nie ma w ofercie — raportujemy je wprost,
+  // zamiast milczeć, że „część zaznaczenia" nic nie zrobiła.
+  const notFound = [...toRemove].filter((u) => !info.images.includes(u));
   const thumbnail = info.images[0];
   if (toRemove.has(thumbnail) && !opts.allowThumbnailRemoval) {
     throw new AllegroError(
@@ -1831,22 +1879,29 @@ export async function removeOfferImages(opts: {
   }
   const removed = info.images.length - keptUrls.length;
   if (removed === 0) {
+    // Nic do zapisu — i celowo BEZ kopii: kopia stanu „po usunięciu"
+    // przykryłaby tę sprzed usunięcia i „Przywróć" nie miałoby czego cofać.
     return {
       offerId: info.offerId,
       removed: 0,
       keptUrls,
       confirmed: true,
       stillPresent: [],
+      notFound,
+      removedUrls: [],
     };
   }
 
-  // Kopia PRZED modyfikacją — bez niej nie ma z czego przywracać.
+  // Kopia PRZED modyfikacją — bez niej nie ma z czego przywracać. Nieudany
+  // zapis kopii rzuca wyjątkiem i zatrzymuje usuwanie tej oferty.
+  const backupTimestamp = Date.now();
   await saveImageBackup({
     offerId: info.offerId,
     accountId: opts.accountId,
     name: info.name,
     images: info.images,
-    timestamp: Date.now(),
+    timestamp: backupTimestamp,
+    reason: "remove",
   });
 
   const outcome = await patchOfferImages(opts.accountId, opts.offerId, keptUrls);
@@ -1857,8 +1912,11 @@ export async function removeOfferImages(opts: {
    * raportu jako niepotwierdzona.
    */
   const after = outcome.actualImages;
+  const selectedPresent = [...toRemove].filter((u) => info.images.includes(u));
   const stillPresent =
-    after === null ? [] : opts.removeUrls.filter((u) => after.includes(u));
+    after === null ? [] : selectedPresent.filter((u) => after.includes(u));
+  const removedUrls =
+    after === null ? [] : selectedPresent.filter((u) => !after.includes(u));
   const actuallyRemoved =
     after === null ? 0 : Math.max(0, info.images.length - after.length);
 
@@ -1868,6 +1926,9 @@ export async function removeOfferImages(opts: {
     keptUrls,
     confirmed: outcome.confirmed,
     stillPresent,
+    notFound,
+    removedUrls,
+    backupTimestamp,
     note: outcome.note,
   };
 }
@@ -1905,62 +1966,134 @@ export async function patchOfferImages(
    * jest pustą operacją. Dzięki temu zdjęcie ma realną szansę zniknąć, zamiast
    * tylko trafić do raportu jako niepotwierdzone.
    */
+  /*
+   * BŁĄD 5xx ALBO BRAK ODPOWIEDZI (limit czasu, zerwane połączenie) nie
+   * rozstrzyga niczego: Allegro mogło zapis wykonać i dopiero potem stracić
+   * połączenie. Wcześniej taki przypadek szedł prosto do raportu jako „błąd",
+   * bez odczytu — zdjęcie mogło zniknąć, a raport mówił, że nie.
+   * Teraz o wyniku decyduje ODCZYT oferty; powtórka zapisu jest bezpieczna,
+   * bo wysyłamy listę docelową, nie różnicę.
+   *
+   * Odmowa 4xx (walidacja, brak uprawnień, 429 po wyczerpaniu ponowień)
+   * jest rozstrzygająca — Allegro zapisu nie przyjęło — i przerywa od razu.
+   */
   let patchStatus = 0;
   let actual: string[] | null = null;
   let confirmed = false;
+  let lastFailure: { status: number; detail: string } | null = null;
 
   for (let attempt = 1; attempt <= MAX_PATCH_ATTEMPTS; attempt++) {
-    const res = await allegroFetchByToken(
-      token,
-      `/sale/product-offers/${encodeURIComponent(offerId)}`,
-      { method: "PATCH", body: JSON.stringify({ images }) },
-    );
-
-    if (res.status !== 200 && res.status !== 202) {
-      const detail = await safeError(res);
-      throw new AllegroError(
-        `Allegro odrzuciło zmianę zdjęć oferty ${offerId}: ${detail}`,
-        res.status,
-        "patch_images_failed",
+    let res: Response | null = null;
+    try {
+      res = await allegroFetchByToken(
+        token,
+        `/sale/product-offers/${encodeURIComponent(offerId)}`,
+        { method: "PATCH", body: JSON.stringify({ images }) },
+        undefined,
+        IMAGE_IO_TIMEOUT_MS,
       );
+    } catch (err) {
+      lastFailure = { status: 0, detail: describeNetworkError(err) };
     }
-    patchStatus = res.status;
+
+    if (res) {
+      patchStatus = res.status;
+      if (res.status === 200 || res.status === 202) {
+        lastFailure = null;
+      } else if (res.status >= 500) {
+        lastFailure = { status: res.status, detail: await safeError(res) };
+      } else {
+        const detail = await safeError(res);
+        throw new AllegroError(
+          `Allegro odrzuciło zmianę zdjęć oferty ${offerId}: ${detail}`,
+          res.status,
+          "patch_images_failed",
+        );
+      }
+    }
 
     actual = await readOfferImageUrls(accountId, offerId);
-    confirmed = actual !== null && sameImageSet(actual, images);
+    confirmed = actual !== null && sameImageMultiset(actual, images);
     if (confirmed) break;
 
     // Nieudany ODCZYT rzadko naprawia się powtórzeniem, a kosztuje czas
     // (ta sama zasada co w `verifyEnded` w lib/dedup-apply.ts).
     if (actual === null) break;
 
-    await delay(VERIFY_IMAGES_RETRY_MS);
-    actual = await readOfferImageUrls(accountId, offerId);
-    confirmed = actual !== null && sameImageSet(actual, images);
-    if (confirmed) break;
+    if (!lastFailure) {
+      // Zapis przyjęty, ale jeszcze niewidoczny (HTTP 202 bywa asynchroniczny).
+      await delay(VERIFY_IMAGES_RETRY_MS);
+      actual = await readOfferImageUrls(accountId, offerId);
+      confirmed = actual !== null && sameImageMultiset(actual, images);
+      if (confirmed) break;
+      if (actual === null) break;
+    }
+  }
+
+  const failureText = lastFailure
+    ? lastFailure.status
+      ? `HTTP ${lastFailure.status}: ${lastFailure.detail}`
+      : lastFailure.detail
+    : "";
+
+  // Allegro zgłosiło błąd, a odczyt pokazuje, że zmiany NIE MA — to jest
+  // rozstrzygnięta odmowa, nie „niepotwierdzone".
+  if (!confirmed && lastFailure && actual !== null) {
+    console.error("[cleanup] PATCH images odrzucony (błąd + odczyt bez zmian)", {
+      offerId,
+      blad: failureText,
+      prob: MAX_PATCH_ATTEMPTS,
+    });
+    throw new AllegroError(
+      `Allegro nie zapisało zmiany zdjęć oferty ${offerId} (${failureText}). Odczyt oferty potwierdza, że zdjęcia są bez zmian.`,
+      lastFailure.status || 504,
+      "patch_images_failed",
+    );
+  }
+
+  const orderMatches =
+    confirmed && actual !== null ? sameImageOrder(actual, images) : undefined;
+
+  let note: string | undefined;
+  if (!confirmed) {
+    note =
+      actual === null
+        ? lastFailure
+          ? `Allegro zgłosiło problem (${failureText}), a odczytu oferty nie udało się wykonać — stan zdjęć jest NIEZNANY. Wczytaj ofertę ponownie przed ponowieniem.`
+          : "Nie udało się odczytać oferty po zapisie, więc zmiana jest niepotwierdzona."
+        : `Allegro przyjęło zmianę (HTTP ${patchStatus}), ale po dwóch próbach oferta ma ${actual.length} zdjęć zamiast ${images.length}.`;
+  } else if (lastFailure) {
+    note = `Allegro zgłosiło problem (${failureText}), ale odczyt oferty potwierdza zapis.`;
+  } else if (orderMatches === false) {
+    note =
+      "Zdjęcia zapisane, ale Allegro ustawiło je w innej kolejności niż wysłana.";
   }
 
   const outcome: ImagesPatchOutcome = {
     patchStatus,
     confirmed,
     actualImages: actual,
-    note: confirmed
-      ? undefined
-      : actual === null
-        ? "Nie udało się odczytać oferty po zapisie, więc zmiana jest niepotwierdzona."
-        : `Allegro przyjęło zmianę (HTTP ${patchStatus}), ale po dwóch próbach oferta ma ${actual.length} zdjęć zamiast ${images.length}.`,
+    orderMatches,
+    note,
   };
 
-  if (!confirmed) {
+  if (!confirmed || lastFailure || orderMatches === false) {
     // Log diagnostyczny — po nim widać w `vercel logs`, czy Allegro odpowiada
     // 202 (przetwarzanie asynchroniczne), czy 200 i mimo to nie zapisuje pola.
-    console.error("[cleanup] PATCH images bez potwierdzenia", {
-      offerId,
-      patchStatus,
-      prob: MAX_PATCH_ATTEMPTS,
-      wyslano: images.length,
-      poZapisie: actual === null ? "brak odczytu" : actual.length,
-    });
+    console.error(
+      confirmed
+        ? "[cleanup] PATCH images potwierdzony z zastrzeżeniem"
+        : "[cleanup] PATCH images bez potwierdzenia",
+      {
+        offerId,
+        patchStatus,
+        blad: failureText || undefined,
+        prob: MAX_PATCH_ATTEMPTS,
+        wyslano: images.length,
+        poZapisie: actual === null ? "brak odczytu" : actual.length,
+        kolejnosc: orderMatches,
+      },
+    );
   }
 
   return outcome;
@@ -2086,6 +2219,8 @@ export interface ReplaceImageOutcome {
   newUrl: string;
   /** Pełna nowa lista zdjęć oferty (to, co poszło w PATCH-u). */
   images: string[];
+  /** Znacznik kopii zapisanej przed podmianą. */
+  backupTimestamp: number;
 }
 
 /**
@@ -2103,6 +2238,8 @@ export async function replaceOfferImage(opts: {
   position: number;
   newUrl: string;
   allowThumbnailReplacement: boolean;
+  /** Adres, który MA stać pod `position`; inny = galeria zmieniła się od wczytania. */
+  expectedUrl?: string;
 }): Promise<ReplaceImageOutcome> {
   const info = await getOfferImages(opts.accountId, opts.offerId);
 
@@ -2139,17 +2276,26 @@ export async function replaceOfferImage(opts: {
   }
 
   const oldUrl = info.images[opts.position - 1];
+  if (opts.expectedUrl && oldUrl !== opts.expectedUrl) {
+    throw new AllegroError(
+      `Pod pozycją ${opts.position} jest teraz inne zdjęcie niż wskazane — galeria oferty zmieniła się od wczytania. Wczytaj zdjęcia ponownie.`,
+      409,
+      "stale_position",
+    );
+  }
   const images = info.images.map((url, i) =>
     i === opts.position - 1 ? opts.newUrl : url,
   );
 
   // Kopia PRZED modyfikacją — bez niej nie ma z czego cofnąć.
+  const backupTimestamp = Date.now();
   await saveImageBackup({
     offerId: info.offerId,
     accountId: opts.accountId,
     name: info.name,
     images: info.images,
-    timestamp: Date.now(),
+    timestamp: backupTimestamp,
+    reason: "replace",
   });
 
   const outcome = await patchOfferImages(opts.accountId, opts.offerId, images);
@@ -2166,31 +2312,167 @@ export async function replaceOfferImage(opts: {
     oldUrl,
     newUrl: opts.newUrl,
     images,
+    backupTimestamp,
   };
 }
 
-/** Przywraca zdjęcia oferty z zapisanej kopii. */
-export async function restoreOfferImages(
-  accountId: string,
-  offerId: string,
-): Promise<{ offerId: string; restored: number }> {
-  const backup = await getLatestImageBackup(offerId, accountId);
+/** „1 zdjęcie / 2 zdjęcia / 5 zdjęć" — do komunikatów przywracania. */
+function plPhotos(n: number): string {
+  if (n === 1) return "1 zdjęcie";
+  const d = n % 10;
+  const h = n % 100;
+  return `${n} ${d >= 2 && d <= 4 && !(h >= 12 && h <= 14) ? "zdjęcia" : "zdjęć"}`;
+}
+
+/**
+ * Przywraca zdjęcia oferty z zapisanej kopii (albo — przy `dryRun` — tylko
+ * pokazuje, co by się stało).
+ *
+ * Kolejność kroków:
+ *  1. kopia: wskazana znacznikiem czasu albo najnowsza przywracalna,
+ *  2. ŚWIEŻY odczyt galerii z Allegro,
+ *  3. plan (`lib/image-restore-plan.ts`): po usunięciu — usunięte zdjęcia
+ *     wracają na swoje pozycje, reszta galerii zostaje; po podmianie i dla
+ *     starych kopii — galeria wraca dokładnie do listy z kopii,
+ *  4. tryb próbny kończy się tutaj — nic nie jest zapisywane,
+ *  5. KOPIA STANU SPRZED PRZYWRÓCENIA (`before-restore`) — samo przywrócenie
+ *     też da się cofnąć; wcześniej nadpisywało galerię bez śladu,
+ *  6. PATCH z odczytem potwierdzającym (`patchOfferImages`),
+ *  7. gdy Allegro ODRZUCI adresy z kopii (4xx) — np. plik odpięty od oferty
+ *     wygasł po stronie Allegro — jedna próba ponownego wgrania brakujących
+ *     zdjęć z ich publicznych adresów i zapis z nowymi adresami na tych samych
+ *     pozycjach. ⚠️ Nie sprawdzone na żywym Allegro (atrapa w testach).
+ */
+export async function restoreOfferImagesFromBackup(opts: {
+  accountId: string;
+  offerId: string;
+  backupTimestamp?: number;
+  dryRun: boolean;
+}): Promise<RestoreImagesResult> {
+  const backup = await getImageBackup(
+    opts.offerId,
+    opts.accountId,
+    opts.backupTimestamp,
+  );
   if (!backup || backup.images.length === 0) {
     throw new AllegroError(
-      `Brak zapisanej kopii zdjęć dla oferty ${offerId}.`,
+      typeof opts.backupTimestamp === "number"
+        ? `Nie znaleziono wskazanej kopii zdjęć oferty ${opts.offerId} (mogła wypaść z magazynu).`
+        : `Brak zapisanej kopii zdjęć dla oferty ${opts.offerId}.`,
       404,
       "no_backup",
     );
   }
-  const outcome = await patchOfferImages(accountId, offerId, backup.images);
-  if (!outcome.confirmed) {
-    throw new AllegroError(
-      `Allegro przyjęło przywrócenie zdjęć oferty ${offerId} (HTTP ${outcome.patchStatus}), ale odczyt po zapisie tego nie potwierdził. Kopia NIE została utracona — sprawdź ofertę i ponów.`,
-      502,
-      "patch_unconfirmed",
-    );
+
+  const info = await getOfferImages(opts.accountId, opts.offerId);
+  const plan = planImageRestore(info.images, backup);
+  const base: RestoreImagesResult = {
+    offerId: info.offerId,
+    status: "dry-run",
+    name: info.name || backup.name,
+    backupTimestamp: backup.timestamp,
+    backupReason: backup.reason,
+    currentImages: info.images,
+    targetImages: plan.target,
+    restoredUrls: plan.restored,
+    droppedUrls: plan.dropped,
+  };
+
+  if (plan.noop) {
+    return {
+      ...base,
+      status: "skipped",
+      message: "Galeria jest już taka jak w kopii — nie ma czego przywracać.",
+    };
   }
-  return { offerId, restored: backup.images.length };
+  if (opts.dryRun) {
+    return {
+      ...base,
+      status: "dry-run",
+      message:
+        plan.mode === "reinsert"
+          ? `${plan.restored.length === 1 ? "Wróci" : "Wrócą"} ${plPhotos(plan.restored.length)} na dawne pozycje; pozostałe zdjęcia zostają.`
+          : `Galeria wróci dokładnie do stanu z kopii (${plPhotos(plan.target.length)}).`,
+    };
+  }
+
+  // Kopia stanu sprzed przywrócenia — bez niej przywrócenie byłoby nieodwracalne.
+  await saveImageBackup({
+    offerId: info.offerId,
+    accountId: opts.accountId,
+    name: info.name,
+    images: info.images,
+    timestamp: Date.now(),
+    reason: "before-restore",
+  });
+
+  let target = plan.target;
+  const reuploaded: { from: string; to: string }[] = [];
+  let outcome: ImagesPatchOutcome;
+  try {
+    outcome = await patchOfferImages(opts.accountId, opts.offerId, target);
+  } catch (err) {
+    const rejectedByAllegro =
+      err instanceof AllegroError &&
+      err.code === "patch_images_failed" &&
+      err.status >= 400 &&
+      err.status < 500 &&
+      err.status !== 429;
+    if (!rejectedByAllegro || plan.restored.length === 0) throw err;
+
+    // Allegro nie przyjęło starych adresów — wgrywamy te zdjęcia ponownie.
+    const cfg = getAllegroConfig();
+    const account = await getAccountById(opts.accountId, cfg.env);
+    if (!account) throw err;
+    const token = await getValidTokenForAccount(account);
+    const failed: string[] = [];
+    for (const url of plan.restored) {
+      const fresh = await uploadImageByToken(token, url);
+      if (fresh) reuploaded.push({ from: url, to: fresh });
+      else failed.push(url);
+    }
+    if (failed.length > 0) {
+      throw new AllegroError(
+        `${(err as AllegroError).message} Ponowne wgranie zdjęć z kopii też się nie udało (${failed.length} z ${plan.restored.length}) — pliku nie da się już pobrać spod adresu z kopii: ${failed.join(", ")}. Galeria bez zmian.`,
+        (err as AllegroError).status,
+        "restore_images_unavailable",
+      );
+    }
+    const swap = new Map(reuploaded.map((r) => [r.from, r.to]));
+    target = target.map((u) => swap.get(u) ?? u);
+    outcome = await patchOfferImages(opts.accountId, opts.offerId, target);
+  }
+
+  const result: RestoreImagesResult = {
+    ...base,
+    targetImages: target,
+    reuploaded: reuploaded.length > 0 ? reuploaded : undefined,
+  };
+  if (!outcome.confirmed) {
+    return {
+      ...result,
+      status: "pending",
+      message: `Allegro nie potwierdziło przywrócenia. ${outcome.note ?? ""} Kopia NIE została utracona — sprawdź ofertę i ponów.`.trim(),
+    };
+  }
+  const extra = [
+    reuploaded.length > 0
+      ? `Wgrano ponownie: ${plPhotos(reuploaded.length)} (nowy adres — stary Allegro odrzuciło).`
+      : "",
+    outcome.note ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return {
+    ...result,
+    status: "ok",
+    message:
+      `Przywrócono ${plPhotos(plan.restored.length)} — potwierdzone odczytem z Allegro.` +
+      (plan.dropped.length > 0
+        ? ` Zdjęto dodane po kopii: ${plPhotos(plan.dropped.length)}.`
+        : "") +
+      (extra ? ` ${extra}` : ""),
+  };
 }
 
 // ===================== WYŁĄCZANIE / WZNAWIANIE OFERT =====================

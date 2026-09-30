@@ -969,7 +969,8 @@ export function OfferCleanup() {
 
   const dirtyOffers = results.filter((r) => r.violationCount > 0).length;
   const notCheckedOffers = results.filter((r) => r.notChecked).length;
-  const checkedOffers = results.length - notCheckedOffers;
+  const excludedOffers = results.filter((r) => r.excluded).length;
+  const checkedOffers = results.length - notCheckedOffers - excludedOffers;
   const totalDirtyImages = results.reduce((s, r) => s + r.violationCount, 0);
   const totalUncertainImages = results.reduce((s, r) => s + r.uncertainCount, 0);
   const totalUnratedImages = results.reduce((s, r) => s + r.failedCount, 0);
@@ -992,7 +993,7 @@ export function OfferCleanup() {
        * Filtr „tylko naruszenia" chowałby je, a pusta lista wyglądałaby jak
        * „brak naruszeń" — awaria udawałaby wynik (zasada domu nr 1).
        */
-      if (r.notChecked || r.failedCount > 0) return true;
+      if (r.notChecked || r.failedCount > 0 || r.excluded) return true;
       if (filter === "violations") return r.violationCount > 0;
       if (filter === "uncertain") return r.uncertainCount > 0;
       return true;
@@ -1543,6 +1544,14 @@ export function OfferCleanup() {
                 z niepewnymi, więc „8 oznaczonych" znaczyło w praktyce
                 2 naruszenia i 6 zdjęć do obejrzenia.
               */}
+              {excludedOffers > 0 && (
+                <>
+                  {" "}
+                  Pominięto z zakazu (NIVEA):{" "}
+                  <strong>{excludedOffers}</strong> {plOffers(excludedOffers)} —
+                  model ich nie sprawdzał.
+                </>
+              )}
               {notCheckedOffers > 0 && (
                 <>
                   {" "}
@@ -1726,6 +1735,16 @@ export function OfferCleanup() {
                             <Badge variant="secondary" className="ml-2 font-normal">
                               zdjęcia z katalogu — brak edycji
                             </Badge>
+                          )}
+                          {offer.excluded && (
+                            <>
+                              <Badge variant="secondary" className="ml-2 font-normal">
+                                pominięta — zakaz analizy
+                              </Badge>
+                              <span className="ml-2 text-xs text-muted-foreground">
+                                {offer.excluded}
+                              </span>
+                            </>
                           )}
                           {offer.error && !offer.catalogOnly && (
                             <span className="ml-2 text-xs text-muted-foreground">

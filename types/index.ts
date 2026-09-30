@@ -467,6 +467,11 @@ export interface OfferAnalysisResult {
    */
   notChecked?: boolean;
   /**
+   * Oferta WYŁĄCZONA z analizy zakazem (`lib/analysis-exclusions.ts`, np. NIVEA).
+   * Wartość = powód dla człowieka. Model nie był wołany, zdjęć nie oceniono.
+   */
+  excluded?: string;
+  /**
    * Zdjęcia z karty produktu Allegro (`productSet[].product.images`). Allegro
    * pokazuje je w ofercie RAZEM ze zdjęciami sprzedawcy, ale nie da się ich
    * zmienić z poziomu oferty. Trzymamy je osobno, żeby UI mógł wyjaśnić,

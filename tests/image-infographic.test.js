@@ -261,6 +261,29 @@ check("obraz 512 px na Sonnet 5 = 361 tokenów (poniżej sufitu warstwy)", inf.i
   );
 }
 
+/* =========================================================================
+ * ZAKAZ ANALIZY: NIVEA (decyzja użytkownika 2026-09-30)
+ * ========================================================================= */
+{
+  const ex = require(path.join(OUT, "analysis-exclusions.js"));
+  const banned = (t) => ex.analysisExclusionFor(t) !== null;
+  check("NIVEA wielkimi literami", banned("NIVEA Q10 PRZECIWZMARSZCZKOWY Serum 30ml"), true);
+  check("Nivea zwykłą pisownią", banned("Krem Nivea Soft 200 ml"), true);
+  check("nivea małymi", banned("balsam nivea do ust"), true);
+  check("NIVEA MEN", banned("Nivea Men Sensitive pianka do golenia"), true);
+  check("sklejone NIVEAMEN", banned("NIVEAMEN żel 250ml"), true);
+  check("NIVEA z łącznikiem", banned("NIVEA-Cellular Luminous630 serum"), true);
+  check("NIVEA na końcu tytułu", banned("Serum przeciw przebarwieniom 30 ml NIVEA"), true);
+  check("inna marka — wolno", banned("L'Oreal Revitalife Filler serum 30 ml"), false);
+  check("francuskie „niveau” — nie jest NIVEA", banned("Crème haut niveau hydratation 50 ml"), false);
+  check("pusty tytuł — brak podstawy do zakazu", banned(""), false);
+  check("brak tytułu — brak podstawy do zakazu", banned(undefined), false);
+  const r = ex.analysisExclusionFor("NIVEA Luminous630");
+  check("zakaz podaje markę", r && r.brand, "NIVEA");
+  checkTrue("zakaz podaje powód dla człowieka", r && r.reason.includes("NIVEA"));
+  check("lista marek objętych zakazem", ex.EXCLUDED_BRANDS, ["NIVEA"]);
+}
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nimage-infographic: ${pass} testów przeszło`);
 if (failures.length) {

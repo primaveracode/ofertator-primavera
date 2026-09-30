@@ -54,9 +54,13 @@ export function toExportRows(
         name: offer.name,
         imageUrl: "",
         position: 0,
-        verdict: offer.catalogOnly ? "ZDJĘCIA Z KATALOGU" : "BRAK ZDJĘĆ",
+        verdict: offer.excluded
+          ? "POMINIĘTE (zakaz analizy)"
+          : offer.catalogOnly
+            ? "ZDJĘCIA Z KATALOGU"
+            : "BRAK ZDJĘĆ",
         categories: "",
-        reason: offer.error ?? "",
+        reason: offer.excluded ?? offer.error ?? "",
         confidence: 0,
       });
       continue;

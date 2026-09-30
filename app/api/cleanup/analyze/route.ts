@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError, getConnectionStatus, getOfferImages } from "@/lib/allegro";
+import { analysisExclusionFor } from "@/lib/analysis-exclusions";
 import { AnthropicError } from "@/lib/anthropic";
 import {
   analyzeOfferImages,
@@ -138,6 +139,32 @@ export async function POST(req: NextRequest) {
 
       try {
         const info = await getOfferImages(accountId, offerId);
+
+        /*
+         * 🔴 ZAKAZ ANALIZY (decyzja użytkownika, `lib/analysis-exclusions.ts`):
+         * oferta z „NIVEA" w tytule NIE trafia do modelu w żadnym trybie.
+         * Sprawdzane tutaj, na serwerze, przed jakimkolwiek wywołaniem
+         * Anthropic — ustawienia z przeglądarki nie mają jak tego ominąć.
+         * Oferta nie znika z raportu: wraca z `excluded` i powodem.
+         */
+        const exclusion = analysisExclusionFor(info.name);
+        if (exclusion) {
+          results.push({
+            offerId: info.offerId,
+            name: info.name,
+            status: info.status,
+            thumbnail: info.images[0] ?? info.catalogImages[0],
+            imageCount: info.images.length || info.catalogImages.length,
+            violationCount: 0,
+            uncertainCount: 0,
+            failedCount: 0,
+            maxConfidence: 0,
+            images: [],
+            catalogOnly: false,
+            excluded: exclusion.reason,
+          });
+          continue;
+        }
 
         // Zdjęcia z katalogu produktów są nieedytowalne — nie ma czego czyścić.
         if (info.usesCatalogImages) {

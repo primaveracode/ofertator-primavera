@@ -19,6 +19,7 @@
     "../lib/dedup-fetch.ts",
     "../lib/allegro.ts",
     "../lib/content-blocks-apply.ts",
-    "../lib/image-analysis.ts"
+    "../lib/image-analysis.ts",
+    "../app/api/cleanup/analyze/route.ts"
   ]
 }

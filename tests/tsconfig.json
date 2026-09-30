@@ -27,6 +27,7 @@
     "../lib/image-dimensions.ts",
     "../lib/image-ruleset.ts",
     "../lib/image-infographic.ts",
-    "../config/models.ts"
+    "../config/models.ts",
+    "../lib/analysis-exclusions.ts"
   ]
 }

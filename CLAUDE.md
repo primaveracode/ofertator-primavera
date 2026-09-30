@@ -73,9 +73,106 @@ polecenia w „Weryfikacja i pułapki środowiska”.
 - `ANALIZA-DUPLIKATY.md` — audyt Duplikatów z 16.09 (sekcja 13).
 - `PODSUMOWANIE-SESJI-2026-09-16_17.md` — tabela „co udowodnione, a co nie” po 16–17.09.
 - `docs/dedup/*`, `docs/blocks/*` — CONTEXT / DECISIONS / PROGRESS modułów (PROGRESS obu częściowo nieaktualne).
+- `design-md/` — ⛔ **ZAMROŻONY, NIE UŻYWAĆ** (patrz ramka niżej).
+
+> ⛔ **`design-md/` — decyzja użytkownika z 2026-09-30: NA RAZIE NIE UŻYWAĆ I NIE RUSZAĆ.**
+> Katalog (74 systemy projektowe z getdesign.md, `DESIGN.md` + `README.md` na markę, commit
+> `20e0fe5`) dodał użytkownik jako instrukcje do **przyszłych zmian wizualnych**. Do odwołania:
+> - **nie traktuj go jako wytycznych** do frontendu i nie stosuj żadnego z tych systemów,
+> - **nie modyfikuj, nie przenoś, nie usuwaj** plików, nie dopisuj katalogu do `.gitignore`,
+> - obowiązującym stylem pozostaje **„Atelier Noir”** (sekcja 10) i jego twarde zasady.
+> Użytkownik da znać, kiedy zaczną się zmiany wizualne. Wtedy **zapytaj**, który system (albo
+> które elementy) ma obowiązywać — katalog zawiera wiele wzajemnie sprzecznych stylów.
 
 **Nie ma w kodzie ani jednego TODO/FIXME/HACK** — projekt używa polskich znaczników
 (`ZNANY PROBLEM (Z-09)`, `ROZWIĄZANIE TYMCZASOWE`, „etap 3/4” w `lib/image-analysis.ts`).
+
+---
+
+## 📦 INWENTARZ — wszystko, co jest zaimplementowane (stan 2026-09-30)
+
+> Jedno miejsce z pełną listą funkcji. Szczegóły, uzasadnienia i historia incydentów są
+> w sekcjach 1–15 niżej. Stan ustalony przeglądem kodu z 24.09 (tylko odczyt).
+
+**Legenda statusu:** ✅ potwierdzone na realnych danych · 🟢 na produkcji wg dokumentacji,
+NIEsprawdzone na koncie · 🟡 tylko w gicie, wdrożenie niepotwierdzone · ⚙️ narzędzie deweloperskie
+(nie jest częścią aplikacji) · ⛔ znany błąd (lista w „START TUTAJ”).
+
+### Szkielet, infrastruktura, bezpieczeństwo
+| Element | Co jest | Status |
+|---|---|---|
+| Stack | Next.js 14.2.23 (App Router), React 18.3, TypeScript, Tailwind 3.4 + shadcn/ui (new-york), Radix, next-themes, sonner, lucide-react, `@upstash/redis`, `xlsx` (SheetJS z tarballa `cdn.sheetjs.com`). Anthropic wołany zwykłym `fetch` — **bez SDK**. | ✅ |
+| Hosting | Vercel (Vercel CLI z katalogu, brak remote gita). Alternatywa: `output: "standalone"` + `Dockerfile` (node:22-alpine) — nigdy nieużywana. | ✅ / ⚙️ |
+| Bramka hasła | `middleware.ts` + `lib/auth.ts`: ciasteczko `op_auth` (SHA-256 ze stałym prefiksem, httpOnly, SameSite=Lax, 30 dni), `/login`, `/api/login`, `/api/logout`, `/api/auth/status`. Puste `APP_PASSWORD` = aplikacja otwarta. Brak limitu prób (audyt p.1). | ✅ |
+| Magazyn | `lib/storage.ts`: Upstash Redis (prefiks `ofertator:`) albo pliki `.data/*.json`; na serverless bez Redisa zapis = błąd. `withLock`: Redis `SET NX PX` (TTL 15 s) / mutex lokalny. | ✅ |
+| Konta Allegro | OAuth2 Authorization Code z `state` i `prompt=confirm`, wiele kont, wybór aktywnego / zmiana nazwy / usuwanie (Ustawienia), nazwa z `GET /me`. Tokeny wyłącznie na serwerze (`lib/token-store.ts`), rotacja refresh tokenu pod blokadą per konto. | ✅ |
+| Klucz Anthropic | `ANTHROPIC_API_KEY` z env albo zapis w Ustawieniach (pierwszeństwo; Redis `ofertator:settings`), w UI tylko maska. | 🟢 |
+| Modele | `config/models.ts`: `STATIC_MODELS` (tytuły; domyślny `claude-sonnet-4-6`), `VISION_MODELS` (domyślny `claude-sonnet-5`), `DESCRIPTION_MODELS` (domyślny Haiku 4.5). Każda lista ma białą listę na serwerze; `/api/models` scala z `GET /v1/models` (cache 10 min). | ✅ |
+| Silnik poleceń Allegro | `runOfferCommand` / `waitForCommand` / `summarizeOutcome` + `lib/publication-outcome.ts` (8 stanów): wynik **per oferta** z `/tasks`, brak zadania = `pending`, paczki po 1000, budżet 90 s. `allegroFetchByToken`: 429 z backoffem, 5xx ponawiane tylko dla GET. Wspólny dla Wyłączania, Duplikatów i Kopiowania. | 🟢 |
+| UI „Atelier Noir” | Szyna 01–07 (`app-rail.tsx`; szuflada poniżej `lg`, Escape, link „Przejdź do treści”), ciemny motyw domyślny + pełnoprawny jasny, `ui/section.tsx`, pieczątki statusów, Ustawienia pod kołem zębatym w prawym górnym rogu, fonty Fraunces / Manrope / JetBrains Mono. | ✅ |
+| Wspólne narzędzia | `lib/parse-offer-ids.ts` (import ID z `.csv/.txt/.xlsx/.xls`, wklejanie kolumny z Excela, odrzucanie zapisu wykładniczego), `lib/concurrency.ts`, eksporty CSV (średnik + BOM) i XLSX w każdej zakładce z raportem. | ✅ |
+| Atrapa API do testów | `ALLEGRO_API_BASE_OVERRIDE` (tylko sandbox + adres lokalny), `tests/helpers/allegro-mock.js`, `tests/helpers/server-env.js`. | ⚙️ |
+
+### 01 · Optymalizacja tytułów
+- **AI** — `/api/optimize`: współbieżność 3, klient ponawia 429 do 6×, biała lista modeli, `systemPrompt` ≤ 12 000 znaków, edytowalny prompt SEO (localStorage, wersjonowany). ✅
+- **Tryb ręczny bez AI** — tabela z kopią starego tytułu, zero wywołań API. 🟢 (sprawdzone lokalnie)
+- **Import par „ID oferty + tytuł” z pliku** — nagłówek szukany w 5 pierwszych wierszach, ranking nazw kolumn, odmowa bez nagłówka, odrzucenie SKU/sygnatury i zapisu wykładniczego, wynik doklejany do pola, ostrzeżenie o duplikatach ID. 🟢
+- Tabela wyników z edycją, licznik znaków (cel 64–75, limit 75), eksport CSV, kopiowanie do schowka.
+- **Zapis w Allegro** — `/api/allegro/save`: PATCH `name`, klient paczkuje po 10, serwer maks. 25 (`too_many_items`), budżet 95 s, dopasowanie wyników po ID, polling operacji. ✅ (używane) · ⛔ brak dryRun i odczytu po zapisie.
+
+### 02 · Kopiowanie ofert
+- `copyOffers`: GET źródła → okrojenie (`COPY_STRIP_FIELDS`, `productSet` → `{product:{id}}`, `images` jako stringi) → ponowny upload zdjęć galerii i opisu na konto docelowe (współbieżność 4) → POST. 🟢 (naprawa 422 ✅ w wersji sprzed 27.08)
+- Ustawienia konta docelowego (cennik dostawy, zwroty, rękojmia, gwarancja): `resolveTargetSetting` w 4 szczeblach, stronicowane kolekcje, `SettingsCache` na paczkę, wybór ręczny w UI (`/api/allegro/copy-settings`, tylko odczyt). 🟢
+- Dobijanie aktywacji jednym `ACTIVATE`, `shipmentDate` tylko przyszła, tryb próbny podaje przyczyny szkicu. 🟢
+- `/api/allegro/copy`: dryRun domyślny, 20/żądanie (`too_many_offers`), budżet 265 s, odmowa dla tego samego konta. UI: paczki po 5, maks. 30 ofert na przebieg (nadwyżka zostaje w polu), Przerwij, Ponów nieudane. 🟢 · ⛔ „Ponów nieudane” nadpisuje pole ID.
+
+### 03 · Wyłączanie ofert
+- Wybór z listy ofert konta (`/api/allegro/offers`, filtry, paginacja), import z pliku, wklejanie.
+- Akcje przez `/api/allegro/publication` (dryRun domyślny, pułap 2000, walidacja i deduplikacja ID): **END**, **ACTIVATE**, **HARD_END** (kopia stanów best-effort 30 s → `FIXED 0` → END), **RESTORE_STOCK** (z kopii, grupowanie po ilości, bez zgadywania). 🟢 · ⛔ powtórny HARD_END nadpisuje kopię zerem.
+
+### 04 · Analiza zaśmieconych ofert (zarządzanie zdjęciami)
+- **Wczytanie galerii bez analizy** (`/api/cleanup/images`, koszt 0). ✅
+- Trzy źródła zdjęć w UI: galeria (edytowalna), karta produktu (tylko podgląd), zdjęcia w opisie.
+- **Usuwanie checkboxami** (`/api/cleanup/remove`): dryRun, min. 1 zdjęcie, miniatura z osobną zgodą, pomijanie ofert katalogowych, kopia listy URL-i, odczyt potwierdzający + druga idempotentna próba, status „niepotwierdzone”, budżet 250 s. 🟢
+- **Podmiana zdjęcia plikiem**: w galerii (`/api/cleanup/replace`, upload na `upload.allegro.pl` + PATCH z potwierdzeniem) ✅ w wersji sprzed 14.09; w opisie (`/api/descriptions/replace-image`) 🟢.
+- **Przywracanie poprzednich zdjęć** (`/api/cleanup/backups`). 🟢 · ⛔ bez dryRun i dialogu.
+- **Płatna analiza vision** (`/api/cleanup/analyze`): bramka kosztu powyżej 5 ofert, biała lista modeli, cache wyników pod `withLock`, prompt caching + telemetria tokenów, eksport raportu.
+  - na produkcji: definicja v2 (werdykty OK/PODEJRZANE/ZASMIECONE/BLAD) 🟢
+  - w gicie: **ruleset v3** (5 werdyktów, 12 kategorii, 9 przełączników, nowy klucz cache, `too_many_offers`) 🟡 — sekcja 15 · ⛔ nieprawdziwe teksty dialogu kosztu, eksport „ZGODNE” dla nieocenionych.
+- Model kosztu z rozdzielczości (`lib/image-cost.ts`, `lib/image-dimensions.ts`) — napisany i przetestowany, **niepodpięty do UI**. 🟡
+
+### 05 · Edycja opisów
+- **Tryb bez API**: znajdź-i-zamień (tekst albo regex), dodaj / zamień sekcję, szablon, **edytor wizualny „jak na Allegro”** (układy sekcji, sloty na własne zdjęcia oferty, znaczniki `{{nazwa}}` `{{naglowek}}` `{{kolor}}`). Podgląd ✅ (oferta `1818481194`).
+- **Tryb AI** (1 wywołanie na ofertę): dialog kosztu, biała lista modeli, model widzi wyłącznie ponumerowane elementy TEXT. 🟢
+- Normalizacja i walidacja podzbioru HTML Allegro, wierność round-trip dla nieruszanych elementów, odmowa przy nieznanym typie elementu.
+- **Ochrona wariantów**: nazwa oferty, nagłówki, słownik kolorów PL/EN, własne frazy i wzorce; bramka miękka + checkbox „Zapisz mimo utraty chronionej frazy” (per oferta), bramki twarde (format, obrazy). 🟢
+- **Zapis** (`/api/descriptions/apply`: dryRun, kopia opisu, PATCH wyłącznie `description`) — 🟢, nigdy nie wykonany na realnej ofercie · ⛔ brak odczytu po zapisie.
+- **Przywracanie opisów** (`/api/descriptions/restore`). 🟢 · ⛔ bez dryRun i dialogu, ucina do 50.
+- Podgląd wyniku „układ jak na Allegro” oraz różnice słowo po słowie.
+
+### 06 · Duplikaty ofert
+- **Skan**: wklejona lista / plik / „Wybierz z listy” / całe konto (do 100 stron ACTIVE); EAN z 4 źródeł w ofercie; dane handlowe (sprzedane / wizyty / obserwujący) z `GET /sale/offers?offer.id=` best-effort. Odczyt ✅ (w wersji sprzed danych handlowych).
+- **Wykrywanie w przeglądarce, zero AI** (`lib/dedup-detect.ts`): GTIN z cyfrą kontrolną, podobieństwo tytułów (próg 0,90), zestawy, rozrzut cen (1,8×), wiele EAN-ów, różnice wariantu → `DO_WERYFIKACJI`; tylko oferty ACTIVE/ACTIVATING; nic nie zaznaczone z góry; pieczątka „najwięcej sprzedanych w grupie” (tylko informacja); sortowanie; eksport.
+- **Wygaszanie** (`/api/dedup/end`): dryRun, 20 na przebieg, `reviewOffer` (status przed, format sprzedaży, zgodność EAN, lista wyjątków, zgoda na zestaw), zrzut oferty, END, `verifyEnded`, model 8 stanów. `/api/dedup/verify` (tylko odczyt), lista wyjątków, dziennik decyzji (500 wpisów), „Przywróć zakończone”. 🟢 — **nigdy nie wykonane na koncie**.
+
+### 07 · Dodatkowe akapity
+- **Biblioteka bloków** (IMAGE_TEXT / TEXT_ONLY / IMAGE_ONLY, pozycja TOP / BOTTOM, archiwizacja, sanityzacja HTML przy zapisie) i **upload zdjęcia bloku** z oryginałem w magazynie (≤ 700 kB). ✅
+- **Edytor bloku** z podglądem na żywo (ten sam `RichText` co w Edycji opisów). ✅
+- **Dodawanie** (`/api/blocks/apply`): dryRun, 10/żądanie, 250 s, `verifyOnlyChange`, kopia opisu, odczyt potwierdzający, idempotencja, ponowny upload wygasłego zdjęcia (`ensureBlockImage`). 🟢 — nigdy na realnej ofercie.
+- **Wycofywanie** (`/api/blocks/remove`): kaskada 4 ścieżek, `ORPHANED` / `MANUAL_REVIEW` bez ruszania opisu, blok-jedyna-sekcja nietykany; **sprzątanie galerii** (checkbox, tylko dokładny adres, nigdy miniatura, nigdy 0 zdjęć, najpierw opis). 🟢
+- Silnik wsadowy w przeglądarce (paczki po 10, pułap 500 na przebieg, dialog z wpisaniem liczby powyżej 25 ofert, Przerwij, retry 429/5xx), ewidencja zastosowań, „Wycofaj wszędzie”, raport z eksportem, retencja kopii 90 dni.
+- **Niezrobione**: „job aktualizujący” (D-12 — po edycji aktywnego bloku 409 `block_stale`), raporty jobów (martwy kod), twarda bramka liczby sekcji (D-14).
+
+### Skrypty i testy
+- ⚙️ `scripts/measure-vision-tokens.mjs` — pomiar wymiarów zdjęć i tokenów analizy (0 USD bez `--count-tokens`); **nieuruchomiony na koncie**.
+- ⚙️ `scripts/dedup-audit-recheck.mjs` — korekta starych wpisów „ok” w dzienniku Duplikatów; **nieuruchomiony**.
+- ⚙️ **8 plików testów, ~698 testów** (665 czystej logiki + 33 ścieżek zapisu na atrapie) — polecenia w „Weryfikacja i pułapki środowiska”.
+
+### Czego w projekcie NIE MA (świadomie albo jeszcze)
+Serwerowego limitu wydatków Anthropic · limitu prób logowania · nagłówków bezpieczeństwa (CSP itd.) ·
+CI i skryptu `npm test` · zdalnego repozytorium · trybu Batch API · cache analizy po treści zdjęcia ·
+zmniejszania zdjęć przed analizą (`sharp`) · trwałego usuwania ofert (Allegro na to nie pozwala) ·
+automatycznego wyboru, którą ofertę-duplikat zostawić (decyzja użytkownika: zawsze ręcznie).
 
 ---
 

@@ -383,11 +383,20 @@ export interface DetectionCriteria {
   prohibited: boolean; // PROHIBITED_CONTENT
 }
 
+/**
+ * Tryb analizy zdjęć — definicja i uzasadnienie w `lib/image-infographic.ts`.
+ *  - `infographic` — wyłącznie infografiki (produkt + nałożony tekst), tanio,
+ *  - `full` — pełny ruleset v3, 12 kategorii regulaminu.
+ */
+export type AnalysisMode = "infographic" | "full";
+
 export interface AnalysisSettings {
   sensitivity: DetectionSensitivity;
   criteria: DetectionCriteria;
   skipFirstImage: boolean; // pomiń pierwsze zdjęcie (miniatura)
   model?: string; // nadpisanie modelu (domyślnie z konfiguracji)
+  /** Brak pola = `full` — tak zachowywały się żądania sprzed trybu infografik. */
+  mode?: AnalysisMode;
 }
 
 /** Wynik analizy jednego zdjęcia w formie używanej przez UI. */
@@ -404,6 +413,11 @@ export interface AnalyzedImage {
   confidence: number;
   /** Skąd wziął się werdykt — do raportu kosztowego. */
   source?: VerdictSource;
+  /**
+   * Tryb, w jakim powstała ocena. W trybie `infographic` model nie podaje
+   * pewności liczbowej (odpowiada jedną literą), więc UI nie pokazuje procentu.
+   */
+  analysisMode?: AnalysisMode;
   skipped?: boolean; // pominięte (np. miniatura przy skipFirstImage)
   notAnalyzed?: boolean; // wczytane bez modelu (podmiana zdjęć nie wymaga analizy)
   error?: string; // powód, dla którego nie ma oceny
@@ -446,6 +460,12 @@ export interface OfferAnalysisResult {
   maxConfidence: number;
   images: AnalyzedImage[];
   catalogOnly: boolean; // oferta korzysta WYŁĄCZNIE ze zdjęć z katalogu
+  /**
+   * Oferty NIE SPRAWDZONO: błąd Allegro albo modelu, limit czasu żądania.
+   * 🔴 Taka oferta nie może wyglądać jak „0 naruszeń" — UI pokazuje ją przy
+   * każdym filtrze i liczy osobno. Brak pola = oferta sprawdzona.
+   */
+  notChecked?: boolean;
   /**
    * Zdjęcia z karty produktu Allegro (`productSet[].product.images`). Allegro
    * pokazuje je w ofercie RAZEM ze zdjęciami sprzedawcy, ale nie da się ich

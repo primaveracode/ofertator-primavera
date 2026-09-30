@@ -18,6 +18,7 @@
     "../lib/dedup-apply.ts",
     "../lib/dedup-fetch.ts",
     "../lib/allegro.ts",
-    "../lib/content-blocks-apply.ts"
+    "../lib/content-blocks-apply.ts",
+    "../lib/image-analysis.ts"
   ]
 }

@@ -75,9 +75,15 @@ import {
   exportRowsToXlsx,
   toExportRows,
 } from "@/lib/export-cleanup";
+import {
+  estimateInfographicUsdPer1k,
+  INFOGRAPHIC_DEFAULT_MODEL,
+  INFOGRAPHIC_IMAGE_PX,
+} from "@/lib/image-infographic";
 import { CATEGORY_DEFINITIONS } from "@/lib/image-ruleset";
 import { cn } from "@/lib/utils";
 import type {
+  AnalysisMode,
   AnalysisSettings,
   AnalyzeImagesResponse,
   DetectionCriteria,
@@ -151,8 +157,24 @@ const DEFAULT_SETTINGS: AnalysisSettings = {
     prohibited: true,
   },
   skipFirstImage: false,
-  model: DEFAULT_VISION_MODEL_ID,
+  /*
+   * Domyślnie TRYB INFOGRAFIK: płacimy wyłącznie za wyłapanie zdjęć produktu
+   * z nałożonym tekstem — za nie Allegro zdejmuje oferty. Pełny ruleset
+   * (12 kategorii) jest kilkanaście razy droższy i trzeba go wybrać świadomie.
+   */
+  mode: "infographic",
+  model: INFOGRAPHIC_DEFAULT_MODEL,
 };
+
+/** Domyślny model dla trybu — zmiana trybu przestawia model na jego domyślny. */
+function defaultModelFor(mode: AnalysisMode | undefined): string {
+  return mode === "infographic" ? INFOGRAPHIC_DEFAULT_MODEL : DEFAULT_VISION_MODEL_ID;
+}
+
+/** Kwota za 1000 zdjęć: grosze z dwoma miejscami, pełne dolary bez. */
+function formatPer1k(usd: number): string {
+  return usd < 10 ? usd.toFixed(2) : usd.toFixed(0);
+}
 
 type ResultFilter = "all" | "violations" | "uncertain";
 type SortMode = "flagged" | "confidence";
@@ -169,15 +191,30 @@ function hasVerdict(verdict: ImageVerdict): boolean {
  * go sprawdzić. Ton ostrzegawczy (nie czerwony) dla niepewnych, tak jak
  * „niepotwierdzone" w Duplikatach i w usuwaniu zdjęć.
  */
-function verdictBadge(verdict: ImageVerdict, skipped?: boolean) {
+function verdictBadge(
+  verdict: ImageVerdict,
+  skipped?: boolean,
+  mode?: AnalysisMode,
+) {
   if (skipped) return <Badge variant="secondary">POMINIĘTE</Badge>;
   if (verdict === "IMAGE_UNAVAILABLE")
     return <Badge variant="secondary">BRAK ZDJĘCIA</Badge>;
   if (verdict === "ANALYSIS_FAILED")
     return <Badge variant="secondary">BEZ OCENY</Badge>;
-  if (verdict === "VIOLATION") return <Badge variant="destructive">NARUSZENIE</Badge>;
+  // Tryb infografik sprawdza JEDNĄ rzecz — „ZGODNE" sugerowałoby zgodność
+  // z całym regulaminem, a zdjęcie bez infografiki może mieć np. logo sklepu.
+  if (verdict === "VIOLATION")
+    return (
+      <Badge variant="destructive">
+        {mode === "infographic" ? "INFOGRAFIKA" : "NARUSZENIE"}
+      </Badge>
+    );
   if (verdict === "UNCERTAIN") return <Badge variant="warning">NIEPEWNE</Badge>;
-  return <Badge variant="success">ZGODNE</Badge>;
+  return (
+    <Badge variant="success">
+      {mode === "infographic" ? "BEZ INFOGRAFIKI" : "ZGODNE"}
+    </Badge>
+  );
 }
 
 /**
@@ -217,6 +254,8 @@ export function OfferCleanup() {
   const [progress, setProgress] = React.useState({ done: 0, total: 0 });
   const [results, setResults] = React.useState<OfferAnalysisResult[]>([]);
   const [stats, setStats] = React.useState({ analyzed: 0, cached: 0, failed: 0 });
+  /** Tryb, w jakim powstały bieżące wyniki — ustawienia mogły się od tego czasu zmienić. */
+  const [runMode, setRunMode] = React.useState<AnalysisMode>("full");
   const abortRef = React.useRef<AbortController | null>(null);
 
   // Wyniki: rozwinięcia, selekcja zdjęć, filtry
@@ -282,13 +321,25 @@ export function OfferCleanup() {
   const selectedModel = React.useMemo(
     () =>
       VISION_MODELS.find(
-        (m) => m.id === (settings.model ?? DEFAULT_VISION_MODEL_ID),
+        (m) => m.id === (settings.model ?? defaultModelFor(settings.mode)),
       ) ?? VISION_MODELS[0],
-    [settings.model],
+    [settings.model, settings.mode],
   );
+  const isInfographicMode = settings.mode === "infographic";
+  /**
+   * Koszt 1000 zdjęć dla modelu w BIEŻĄCYM trybie. W trybie infografik liczony
+   * z rozdzielczości (512 px) i cennika — `lib/image-infographic.ts`; w pełnym
+   * rulesecie to stała `costPer1k` z `config/models.ts`.
+   */
+  const costPer1kFor = React.useCallback(
+    (m: (typeof VISION_MODELS)[number]) =>
+      isInfographicMode ? estimateInfographicUsdPer1k(m.id) : m.costPer1k,
+    [isInfographicMode],
+  );
+  const costPer1k = costPer1kFor(selectedModel);
   // Zgrubny szacunek: ~6 zdjęć na ofertę. Ma dać rząd wielkości przed startem,
   // nie fakturę — realny koszt zależy od liczby zdjęć i trafień w cache.
-  const estimatedCost = (validIds.length * 6 * selectedModel.costPer1k) / 1000;
+  const estimatedCost = (validIds.length * 6 * costPer1k) / 1000;
 
   /**
    * Od ilu ofert analiza wymaga świadomego potwierdzenia kosztu.
@@ -330,7 +381,7 @@ export function OfferCleanup() {
     return Math.min(parsed, costConfirm.length);
   }, [costConfirm, limitText]);
 
-  const confirmCost = (confirmCount * 6 * selectedModel.costPer1k) / 1000;
+  const confirmCost = (confirmCount * 6 * costPer1k) / 1000;
 
   const startConfirmedAnalysis = () => {
     if (!costConfirm) return;
@@ -511,6 +562,11 @@ export function OfferCleanup() {
     setExpanded(new Set());
     setProgress({ done: 0, total: ids.length });
     setStats({ analyzed: 0, cached: 0, failed: 0 });
+    const mode: AnalysisMode = settings.mode ?? "full";
+    setRunMode(mode);
+    // Tryb infografik ma pokazać wyłącznie oferty z infografikami — reszta
+    // jest dostępna jednym przełączeniem filtra.
+    if (mode === "infographic") setFilter("violations");
 
     let analyzedTotal = 0;
     let cachedTotal = 0;
@@ -912,6 +968,8 @@ export function OfferCleanup() {
   const offersWithSelection = selectedImages.size;
 
   const dirtyOffers = results.filter((r) => r.violationCount > 0).length;
+  const notCheckedOffers = results.filter((r) => r.notChecked).length;
+  const checkedOffers = results.length - notCheckedOffers;
   const totalDirtyImages = results.reduce((s, r) => s + r.violationCount, 0);
   const totalUncertainImages = results.reduce((s, r) => s + r.uncertainCount, 0);
   const totalUnratedImages = results.reduce((s, r) => s + r.failedCount, 0);
@@ -929,6 +987,12 @@ export function OfferCleanup() {
 
   const visibleResults = React.useMemo(() => {
     const filtered = results.filter((r) => {
+      /*
+       * 🔴 Oferty NIESPRAWDZONE i zdjęcia bez oceny widać przy KAŻDYM filtrze.
+       * Filtr „tylko naruszenia" chowałby je, a pusta lista wyglądałaby jak
+       * „brak naruszeń" — awaria udawałaby wynik (zasada domu nr 1).
+       */
+      if (r.notChecked || r.failedCount > 0) return true;
       if (filter === "violations") return r.violationCount > 0;
       if (filter === "uncertain") return r.uncertainCount > 0;
       return true;
@@ -1213,6 +1277,51 @@ export function OfferCleanup() {
             </p>
           )}
 
+          {/* Tryb analizy — decyduje o koszcie, więc jest widoczny od razu. */}
+          <div className="space-y-1.5">
+            <Label>Co wyszukać</Label>
+            <Select
+              value={settings.mode ?? "full"}
+              onValueChange={(v) =>
+                setSettings((s) => ({
+                  ...s,
+                  mode: v as AnalysisMode,
+                  model: defaultModelFor(v as AnalysisMode),
+                }))
+              }
+            >
+              <SelectTrigger className="sm:w-[420px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="infographic">
+                  Tylko infografiki (produkt + tekst) — najtaniej
+                </SelectItem>
+                <SelectItem value="full">
+                  Pełna zgodność z regulaminem (12 kategorii)
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {isInfographicMode ? (
+                <>
+                  Zgłasza wyłącznie zdjęcia produktu z <strong>nałożonym</strong>{" "}
+                  tekstem: plansze z cechami, hasła, ceny, plakietki. Napis na
+                  opakowaniu (etykieta, skład) nie jest zgłaszany. Model ogląda
+                  zdjęcia w {INFOGRAPHIC_IMAGE_PX} px, całą ofertę jednym
+                  wywołaniem — ~${formatPer1k(costPer1k)} za 1000 zdjęć.
+                </>
+              ) : (
+                <>
+                  Sprawdza 12 kategorii regulaminu (logo sklepu, dane kontaktowe,
+                  znaki wodne, reguły miniaturki…), jedno wywołanie na zdjęcie,
+                  w pełnej rozdzielczości — ~${formatPer1k(costPer1k)} za 1000
+                  zdjęć.
+                </>
+              )}
+            </p>
+          </div>
+
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -1245,7 +1354,7 @@ export function OfferCleanup() {
               <div className="space-y-1.5">
                 <Label>Model analizy</Label>
                 <Select
-                  value={settings.model ?? DEFAULT_VISION_MODEL_ID}
+                  value={settings.model ?? defaultModelFor(settings.mode)}
                   onValueChange={(v) => setSettings((s) => ({ ...s, model: v }))}
                 >
                   <SelectTrigger className="sm:w-[340px]">
@@ -1254,7 +1363,7 @@ export function OfferCleanup() {
                   <SelectContent>
                     {VISION_MODELS.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
-                        {m.label} · ~${m.costPer1k}/1000 zdjęć
+                        {m.label} · ~${formatPer1k(costPer1kFor(m))}/1000 zdjęć
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1273,6 +1382,14 @@ export function OfferCleanup() {
 
               <Separator />
 
+              {isInfographicMode ? (
+                <p className="text-xs text-muted-foreground">
+                  Czułość i kryteria dotyczą pełnej zgodności z regulaminem.
+                  Tryb infografik ma jedno kryterium, a zdjęcia, przy których
+                  model nie umie rozstrzygnąć, trafiają do „niepewnych" —
+                  nigdy nie są zaznaczane do usunięcia.
+                </p>
+              ) : (
               <div className="grid gap-4 sm:grid-cols-[220px_1fr]">
                 <div className="space-y-1.5">
                   <Label>Czułość wykrywania</Label>
@@ -1326,6 +1443,7 @@ export function OfferCleanup() {
                   </div>
                 </div>
               </div>
+              )}
               <label className="flex cursor-pointer items-center gap-2 text-sm">
                 <Checkbox
                   checked={settings.skipFirstImage}
@@ -1405,8 +1523,9 @@ export function OfferCleanup() {
           <CardHeader className="space-y-3">
             <CardTitle className="text-base">Wyniki analizy</CardTitle>
             <p className="text-sm text-muted-foreground">
-              Przeanalizowano <strong>{results.length}</strong>{" "}
-              {plOffers(results.length)}, naruszenia w{" "}
+              Przeanalizowano <strong>{checkedOffers}</strong>{" "}
+              {plOffers(checkedOffers)},{" "}
+              {runMode === "infographic" ? "infografiki" : "naruszenia"} w{" "}
               <strong className="text-destructive">{dirtyOffers}</strong>{" "}
               {plOffersLoc(dirtyOffers)} ({totalDirtyImages}{" "}
               {plImages(totalDirtyImages)} do usunięcia).
@@ -1416,6 +1535,16 @@ export function OfferCleanup() {
                 z niepewnymi, więc „8 oznaczonych" znaczyło w praktyce
                 2 naruszenia i 6 zdjęć do obejrzenia.
               */}
+              {notCheckedOffers > 0 && (
+                <>
+                  {" "}
+                  <strong className="text-destructive">
+                    Nie sprawdzono: {notCheckedOffers} {plOffers(notCheckedOffers)}
+                  </strong>{" "}
+                  — błąd pobrania albo analizy; przyczyna jest przy każdej
+                  z nich na liście poniżej.
+                </>
+              )}
               {totalUncertainImages > 0 && (
                 <>
                   {" "}
@@ -1471,7 +1600,11 @@ export function OfferCleanup() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Wszystkie oferty</SelectItem>
-                  <SelectItem value="violations">Tylko naruszenia</SelectItem>
+                  <SelectItem value="violations">
+                    {runMode === "infographic"
+                      ? "Tylko z infografikami"
+                      : "Tylko naruszenia"}
+                  </SelectItem>
                   <SelectItem value="uncertain">Tylko niepewne</SelectItem>
                 </SelectContent>
               </Select>
@@ -1687,11 +1820,12 @@ export function OfferCleanup() {
                                   {img.notAnalyzed ? (
                                     <Badge variant="outline">BEZ OCENY</Badge>
                                   ) : (
-                                    verdictBadge(img.verdict, img.skipped)
+                                    verdictBadge(img.verdict, img.skipped, img.analysisMode)
                                   )}
                                   <span className="font-mono text-[11px] text-muted-foreground">
                                     #{img.position}
                                     {!img.skipped &&
+                                      img.analysisMode !== "infographic" &&
                                       ` · ${Math.round(img.confidence * 100)}%`}
                                   </span>
                                 </div>
@@ -1992,8 +2126,20 @@ export function OfferCleanup() {
                   <strong>
                     {costConfirm?.length ?? 0} {plOffers(costConfirm?.length ?? 0)}
                   </strong>
-                  . Model dostaje <strong>jedno wywołanie na każde zdjęcie</strong>,
-                  więc rachunek rośnie z liczbą zdjęć, nie ofert.
+                  .{" "}
+                  {isInfographicMode ? (
+                    <>
+                      Tryb infografik: cała oferta idzie <strong>jednym
+                      wywołaniem</strong>, zdjęcia w {INFOGRAPHIC_IMAGE_PX} px.
+                      Rachunek i tak rośnie z liczbą zdjęć — model musi zobaczyć
+                      każde, żeby wiedzieć, że jest czyste.
+                    </>
+                  ) : (
+                    <>
+                      Model dostaje <strong>jedno wywołanie na każde zdjęcie</strong>,
+                      więc rachunek rośnie z liczbą zdjęć, nie ofert.
+                    </>
+                  )}
                 </p>
               </div>
             </DialogDescription>
@@ -2020,7 +2166,7 @@ export function OfferCleanup() {
                 </div>
               </div>
               <p className="mt-2 text-center text-xs text-muted-foreground">
-                Model: {selectedModel.label} (~${selectedModel.costPer1k}/1000 zdjęć)
+                Model: {selectedModel.label} (~${formatPer1k(costPer1k)}/1000 zdjęć)
               </p>
             </div>
 
@@ -2065,10 +2211,17 @@ export function OfferCleanup() {
             </div>
 
             <p className="text-xs text-muted-foreground">
-              Szacunek to <strong>górna granica</strong>: zdjęcia policzone
-              wcześniej przy tych samych ustawieniach idą z pamięci i są darmowe.
-              Zmiana modelu, czułości albo kryteriów unieważnia pamięć i każe
-              zapłacić od nowa.{" "}
+              {/*
+                🔴 Poprzednia wersja twierdziła, że szacunek to „górna granica"
+                i że zmiana czułości/kryteriów unieważnia pamięć. Oba zdania były
+                nieprawdziwe od rulesetu v3 (błąd 4 w docs/AUDIT.md).
+              */}
+              Szacunek zakłada <strong>~6 zdjęć na ofertę</strong> — oferta
+              z większą galerią kosztuje proporcjonalnie więcej, a zdjęcie,
+              którego odpowiedź trzeba poprawić, kosztuje drugi raz. Zdjęcia
+              ocenione wcześniej tym samym modelem i w tym samym trybie idą
+              z pamięci i są darmowe. Czułość i kryteria można zmieniać za
+              darmo; zmiana modelu albo trybu każe zapłacić od nowa.{" "}
               <strong className="text-foreground">
                 „Wczytaj zdjęcia (bez analizy)"
               </strong>{" "}

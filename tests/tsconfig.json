@@ -25,6 +25,7 @@
     "../lib/content-blocks-locate.ts",
     "../lib/image-cost.ts",
     "../lib/image-dimensions.ts",
-    "../lib/image-ruleset.ts"
+    "../lib/image-ruleset.ts",
+    "../lib/image-infographic.ts"
   ]
 }

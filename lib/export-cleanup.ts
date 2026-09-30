@@ -31,6 +31,16 @@ const VERDICT_LABEL: Record<string, string> = {
   IMAGE_UNAVAILABLE: "BEZ OCENY (brak zdjęcia)",
 };
 
+/**
+ * Tryb „tylko infografiki" sprawdza JEDNĄ rzecz. „ZGODNE" sugerowałoby zgodność
+ * z całym regulaminem, a zdjęcie bez infografiki może mieć np. logo sklepu.
+ */
+const INFOGRAPHIC_VERDICT_LABEL: Record<string, string> = {
+  ...VERDICT_LABEL,
+  CLEAN: "BRAK INFOGRAFIKI",
+  VIOLATION: "INFOGRAFIKA",
+};
+
 /** Spłaszcza wyniki analizy do wierszy eksportu. */
 export function toExportRows(
   results: OfferAnalysisResult[],
@@ -52,18 +62,32 @@ export function toExportRows(
       continue;
     }
     for (const img of offer.images) {
+      const labels =
+        img.analysisMode === "infographic" ? INFOGRAPHIC_VERDICT_LABEL : VERDICT_LABEL;
       rows.push({
         offerId: offer.offerId,
         name: offer.name,
         imageUrl: img.url,
         position: img.position,
-        verdict: img.skipped
-          ? "POMINIĘTE (miniatura)"
-          : (VERDICT_LABEL[img.verdict] ?? img.verdict),
+        /*
+         * 🔴 `notAnalyzed` PRZED werdyktem: zdjęcie wczytane „bez analizy" ma
+         * techniczny werdykt CLEAN, a eksport pisał przy nim „ZGODNE". Ten
+         * arkusz ma zasilić zbiór złoty — niesprawdzone zdjęcie oznaczone jako
+         * zgodne zatrułoby etykiety.
+         */
+        verdict: img.notAnalyzed
+          ? "NIE ANALIZOWANO"
+          : img.skipped
+            ? "POMINIĘTE (miniatura)"
+            : (labels[img.verdict] ?? img.verdict),
         categories: (img.categories ?? []).join(", "),
         reason: img.error ?? img.reason,
         // Model zwraca 0–1; w arkuszu dajemy procenty, jak w nagłówku kolumny.
-        confidence: Math.round(img.confidence * 100),
+        // Bez oceny i w trybie infografik (brak liczbowej pewności) — 0.
+        confidence:
+          img.notAnalyzed || img.analysisMode === "infographic"
+            ? 0
+            : Math.round(img.confidence * 100),
       });
     }
   }

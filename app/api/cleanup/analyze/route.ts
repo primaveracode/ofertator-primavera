@@ -85,6 +85,12 @@ export async function POST(req: NextRequest) {
       ...DEFAULT_ANALYSIS_SETTINGS.criteria,
       ...(body?.settings?.criteria ?? {}),
     },
+    // Tylko dwie znane wartości; brak pola lub literówka = pełny ruleset,
+    // czyli zachowanie sprzed wprowadzenia trybu infografik.
+    mode:
+      body?.settings?.mode === "infographic"
+        ? ("infographic" as const)
+        : ("full" as const),
   };
 
   try {
@@ -124,6 +130,7 @@ export async function POST(req: NextRequest) {
           maxConfidence: 0,
           images: [],
           catalogOnly: false,
+          notChecked: true,
           error: "Nie podjęto próby analizy (limit czasu żądania).",
         });
         continue;
@@ -232,6 +239,7 @@ export async function POST(req: NextRequest) {
           maxConfidence: 0,
           images: [],
           catalogOnly: false,
+          notChecked: true,
           error:
             err instanceof AllegroError || err instanceof AnthropicError
               ? err.message

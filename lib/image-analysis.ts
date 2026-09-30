@@ -31,6 +31,18 @@ import {
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { runWithConcurrency } from "@/lib/concurrency";
 import {
+  buildInfographicSystemPrompt,
+  buildInfographicUserInstruction,
+  infographicImageLabel,
+  infographicMaxTokens,
+  INFOGRAPHIC_DEFAULT_MODEL,
+  INFOGRAPHIC_IMAGE_PX,
+  INFOGRAPHIC_IMAGES_PER_CALL,
+  INFOGRAPHIC_RULESET_VERSION,
+  parseInfographicAnswer,
+  resizedAllegroImageUrl,
+} from "@/lib/image-infographic";
+import {
   applyDetectionFilter,
   buildSystemPrompt,
   buildUserInstruction,
@@ -43,7 +55,7 @@ import {
   type ViolationCategory,
 } from "@/lib/image-ruleset";
 import { readJson, withLock, writeJson } from "@/lib/storage";
-import type { AnalysisSettings, AnalyzedImage } from "@/types";
+import type { AnalysisMode, AnalysisSettings, AnalyzedImage } from "@/types";
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -58,9 +70,25 @@ export const DEFAULT_VISION_MODEL = DEFAULT_VISION_MODEL_ID;
  */
 function resolveVisionModel(settings: AnalysisSettings): string {
   const requested = settings.model?.trim();
-  return requested && isAllowedVisionModel(requested)
-    ? requested
+  if (requested && isAllowedVisionModel(requested)) return requested;
+  // Tryb infografik ma własny, tańszy model domyślny.
+  return settings.mode === "infographic"
+    ? INFOGRAPHIC_DEFAULT_MODEL
     : DEFAULT_VISION_MODEL;
+}
+
+/**
+ * Jawne wyłączenie myślenia tam, gdzie model domyślnie myśli.
+ *
+ * 🔴 Claude Sonnet 5 przy POMINIĘTYM `thinking` działa z adaptive thinking.
+ * Tokeny myślenia są płatne stawką wyjściową i liczą się do `max_tokens`, więc
+ * przy kontrakcie „jedna litera na zdjęcie" byłyby czystym kosztem i ryzykiem
+ * obcięcia odpowiedzi. Haiku 4.5 i Sonnet 4.x bez tego pola nie myślą.
+ * Używane w trybie infografik; pełny ruleset zostaje bez zmian do decyzji
+ * po pomiarze (docs/AUDIT.md, 2.6 p. 2).
+ */
+function thinkingOffFor(model: string): { type: "disabled" } | undefined {
+  return model === "claude-sonnet-5" ? { type: "disabled" } : undefined;
 }
 
 const MAX_RETRIES = 3;
@@ -145,6 +173,20 @@ function cacheKeyFor(
   const position = positionClassFor(isMainPhoto);
   return createHash("sha256")
     .update(`r${RULESET_VERSION}|${url}|${model}|${position}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * Klucz cache trybu infografik. Osobny prefiks („i" zamiast „r"), bo werdykt
+ * „brak infografiki" NIE znaczy „zgodne z pełnym regulaminem" — wyniki trybów
+ * nie mogą się wzajemnie podmieniać. Bez klasy pozycji: tryb nie ma reguł
+ * zależnych od miniaturki. Rozmiar zdjęcia w kluczu: werdykt z 512 px nie jest
+ * werdyktem z oryginału.
+ */
+function infographicCacheKey(url: string, model: string): string {
+  return createHash("sha256")
+    .update(`i${INFOGRAPHIC_RULESET_VERSION}|${url}|${model}|${INFOGRAPHIC_IMAGE_PX}`)
     .digest("hex")
     .slice(0, 32);
 }
@@ -263,7 +305,9 @@ interface BatchItem {
 class BatchFailure extends Error {
   constructor(
     message: string,
-    readonly kind: "failed" | "image_unavailable",
+    /** `refusal` odróżniamy od zwykłej awarii, bo w paczce wielu zdjęć trzeba
+     *  wtedy znaleźć JEDNO winne zdjęcie, zamiast oznaczać całą paczkę. */
+    readonly kind: "failed" | "image_unavailable" | "refusal",
   ) {
     super(message);
   }
@@ -299,12 +343,38 @@ async function classifyBatch(
   let lastContractError = "";
 
   for (let attempt = 0; attempt < CONTRACT_ATTEMPTS; attempt++) {
-    const text = await callModel(model, messages, apiKey, usage);
+    const text = await callModel(model, messages, apiKey, usage, {
+      /*
+       * PROMPT CACHING. Prompt systemowy jest IDENTYCZNY dla każdego wywołania
+       * w przebiegu — `buildSystemPrompt()` nie przyjmuje argumentów właśnie po
+       * to, żeby nie dało się do niego wstawić niczego zmiennego. Pierwsze
+       * żądanie zapisuje prefiks (1,25× stawki wejściowej), każde następne go
+       * czyta (0,1×). Wpis żyje 5 minut i odświeża się przy trafieniu.
+       * ⚠️ Gdy prompt nie osiągnie progu cache'owania danego modelu, Anthropic
+       * po prostu NIE cache'uje — bez błędu. Widać to w logu `zużycie tokenów`.
+       */
+      system: [
+        {
+          type: "text",
+          text: buildSystemPrompt(),
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+      /*
+       * Kontrakt to zwięzła tablica JSON — jeden obiekt na zdjęcie, uzasadnienie
+       * ograniczone do jednego zdania. Niski limit jest tu barierką: bez niego
+       * model potrafi napisać esej, za który płacimy stawką WYJŚCIOWĄ, pięć razy
+       * wyższą od wejściowej. Poprzednio było 2048 „na wszelki wypadek".
+       * ⚠️ Liczony od liczby WIADOMOŚCI (500 przy 1. próbie, 1000 przy
+       * ponowieniu), nie od liczby zdjęć.
+       */
+      maxTokens: 250 * messages.length + 250,
+    });
 
     if (looksLikeRefusal(text)) {
       throw new BatchFailure(
         "Model odmówił oceny (polityka treści). Wymaga ręcznej weryfikacji.",
-        "failed",
+        "refusal",
       );
     }
 
@@ -336,39 +406,27 @@ async function classifyBatch(
   );
 }
 
+interface CallOptions {
+  /** Pole `system` żądania — tekst albo tablica bloków (z `cache_control`). */
+  system: unknown;
+  maxTokens: number;
+  /** Pominięte = domyślne zachowanie modelu. */
+  thinking?: { type: "disabled" };
+}
+
 /** Jedno żądanie do Anthropic, z ponawianiem 429 / 5xx. Zwraca tekst odpowiedzi. */
 async function callModel(
   model: string,
   messages: Array<{ role: string; content: unknown }>,
   apiKey: string,
   usage: TokenUsage,
+  opts: CallOptions,
 ): Promise<string> {
   const payload = {
     model,
-    /*
-     * Kontrakt to zwięzła tablica JSON — jeden obiekt na zdjęcie, uzasadnienie
-     * ograniczone do jednego zdania. 250 tokenów na zdjęcie z zapasem starcza,
-     * a niski limit jest tu barierką: bez niego model potrafi napisać esej,
-     * za który płacimy stawką WYJŚCIOWĄ, pięć razy wyższą od wejściowej.
-     * Poprzednio było 2048 „na wszelki wypadek".
-     */
-    max_tokens: 250 * messages.length + 250,
-    /*
-     * PROMPT CACHING. Prompt systemowy jest IDENTYCZNY dla każdego wywołania
-     * w przebiegu — `buildSystemPrompt()` nie przyjmuje argumentów właśnie po
-     * to, żeby nie dało się do niego wstawić niczego zmiennego. Pierwsze
-     * żądanie zapisuje prefiks (1,25× stawki wejściowej), każde następne go
-     * czyta (0,1×). Wpis żyje 5 minut i odświeża się przy trafieniu.
-     * ⚠️ Gdy prompt nie osiągnie progu cache'owania danego modelu, Anthropic
-     * po prostu NIE cache'uje — bez błędu. Widać to w logu `zużycie tokenów`.
-     */
-    system: [
-      {
-        type: "text",
-        text: buildSystemPrompt(),
-        cache_control: { type: "ephemeral" },
-      },
-    ],
+    max_tokens: opts.maxTokens,
+    ...(opts.thinking ? { thinking: opts.thinking } : {}),
+    system: opts.system,
     messages,
   };
 
@@ -414,7 +472,7 @@ async function callModel(
       if (stopReason === "refusal") {
         throw new BatchFailure(
           "Model odmówił oceny (polityka treści). Wymaga ręcznej weryfikacji.",
-          "failed",
+          "refusal",
         );
       }
       if (stopReason === "max_tokens") {
@@ -463,6 +521,281 @@ async function callModel(
   }
 }
 
+// ---- Tryb „tylko infografiki" ----------------------------------------------
+
+/** Zdjęcie w paczce trybu infografik: adres oryginału i adres faktycznie wysłany. */
+interface InfographicItem {
+  url: string;
+  sendUrl: string;
+}
+
+type ChunkOutcome =
+  | { ok: true; assessment: PhotoAssessment }
+  | { ok: false; failure: BatchFailure };
+
+/**
+ * Ocenia paczkę zdjęć JEDNYM wywołaniem: przed każdym obrazem podpis
+ * „Zdjęcie N:", na końcu instrukcja z liczbą zdjęć. Odpowiedź waliduje
+ * `parseInfographicAnswer`; odpowiedź niezgodna z kontraktem jest ponawiana
+ * raz, z korektą — dokładnie jak w pełnym rulesecie.
+ */
+async function classifyInfographicBatch(
+  items: InfographicItem[],
+  model: string,
+  apiKey: string,
+  usage: TokenUsage,
+): Promise<PhotoAssessment[]> {
+  const content: unknown[] = [];
+  items.forEach((item, i) => {
+    content.push({ type: "text", text: infographicImageLabel(i) });
+    content.push({ type: "image", source: { type: "url", url: item.sendUrl } });
+  });
+  content.push({ type: "text", text: buildInfographicUserInstruction(items.length) });
+
+  const messages: Array<{ role: string; content: unknown }> = [
+    { role: "user", content },
+  ];
+  let lastContractError = "";
+
+  for (let attempt = 0; attempt < CONTRACT_ATTEMPTS; attempt++) {
+    const text = await callModel(model, messages, apiKey, usage, {
+      // Bez `cache_control`: prompt trybu (~500 tokenów) jest poniżej progu
+      // cache'owania każdego modelu z listy, a leci raz na ofertę, nie raz
+      // na zdjęcie — zapis do cache nie miałby czego oszczędzić.
+      system: buildInfographicSystemPrompt(),
+      maxTokens: infographicMaxTokens(items.length, attempt),
+      thinking: thinkingOffFor(model),
+    });
+
+    if (looksLikeRefusal(text)) {
+      throw new BatchFailure(
+        "Model odmówił oceny (polityka treści). Wymaga ręcznej weryfikacji.",
+        "refusal",
+      );
+    }
+
+    const parsed = parseInfographicAnswer(text, items.length);
+    if (parsed.ok) return parsed.assessments;
+
+    lastContractError = `${parsed.code}: ${parsed.message}`;
+    console.error("[image-analysis] infografiki: odpowiedź niezgodna z kontraktem", {
+      model,
+      attempt: attempt + 1,
+      code: parsed.code,
+      message: parsed.message,
+      textPreview: text.slice(0, 300),
+    });
+
+    if (attempt + 1 < CONTRACT_ATTEMPTS) {
+      messages.push({ role: "assistant", content: text });
+      messages.push({
+        role: "user",
+        content: `Twoja odpowiedź jest nieprawidłowa: ${parsed.message}\n${parsed.retryHint}\nOdpowiedz jeszcze raz, wyłącznie poprawnym obiektem JSON.`,
+      });
+    }
+  }
+
+  throw new BatchFailure(
+    `Model nie zwrócił odpowiedzi zgodnej z kontraktem (${lastContractError}).`,
+    "failed",
+  );
+}
+
+/**
+ * Ocenia paczkę z dwoma wyjściami awaryjnymi, oba OGRANICZONE:
+ *
+ *  1. Zdjęcia nie dało się pobrać, a wysłaliśmy mniejszy wariant → jedna
+ *     powtórka całej paczki z ORYGINAŁAMI. Chroni przed sytuacją, w której
+ *     serwer Allegro przestałby oddawać warianty `/s512/`: analiza działa
+ *     dalej, tylko drożej (i widać to w logu).
+ *  2. Paczka wielu zdjęć padła przez JEDNO zdjęcie (odmowa modelu albo
+ *     nieczytelny plik) → oceniamy zdjęcia pojedynczo, żeby winne dostało
+ *     „bez oceny", a pozostałe normalny werdykt. Bez tego jedno zdjęcie
+ *     produktu intymnego unieważniałoby ocenę całej galerii.
+ *
+ * Najgorszy przypadek dla paczki N zdjęć: 1 + 1 + N wywołań. Nigdy pętla.
+ */
+async function assessInfographicChunk(
+  items: InfographicItem[],
+  model: string,
+  apiKey: string,
+  usage: TokenUsage,
+): Promise<ChunkOutcome[]> {
+  try {
+    const assessments = await classifyInfographicBatch(items, model, apiKey, usage);
+    return assessments.map((assessment) => ({ ok: true, assessment }));
+  } catch (err) {
+    const failure =
+      err instanceof BatchFailure
+        ? err
+        : new BatchFailure(
+            err instanceof Error ? err.message : "Nieznany błąd analizy.",
+            "failed",
+          );
+
+    if (
+      failure.kind === "image_unavailable" &&
+      items.some((i) => i.sendUrl !== i.url)
+    ) {
+      console.warn("[image-analysis] infografiki: wariant 512 px niedostępny, ponawiam z oryginałami", {
+        count: items.length,
+        message: failure.message,
+      });
+      return assessInfographicChunk(
+        items.map((i) => ({ url: i.url, sendUrl: i.url })),
+        model,
+        apiKey,
+        usage,
+      );
+    }
+
+    if (
+      items.length > 1 &&
+      (failure.kind === "image_unavailable" || failure.kind === "refusal")
+    ) {
+      const out: ChunkOutcome[] = [];
+      for (const item of items) {
+        out.push(...(await assessInfographicChunk([item], model, apiKey, usage)));
+      }
+      return out;
+    }
+
+    return items.map(() => ({ ok: false, failure }));
+  }
+}
+
+/**
+ * Analiza oferty w trybie „tylko infografiki". Zwraca wynik w tym samym
+ * kształcie co pełny ruleset, więc trasa, UI, zaznaczanie i usuwanie działają
+ * bez zmian. Infografika = `VIOLATION` z kategorią `INFOGRAPHIC`.
+ */
+async function analyzeInfographicImages(
+  urls: string[],
+  settings: AnalysisSettings,
+): Promise<AnalyzeBatchResult> {
+  const apiKey = await resolveApiKey();
+  const model = resolveVisionModel(settings);
+  const cache = await readCache();
+  const freshEntries: CacheShape["entries"] = {};
+  const usage: TokenUsage = {
+    requests: 0,
+    cacheWriteTokens: 0,
+    cacheReadTokens: 0,
+    uncachedInputTokens: 0,
+    outputTokens: 0,
+  };
+  // Tryb ma jedną kategorię i nie podaje pewności liczbowej — filtr czułości
+  // i kryteriów pełnego rulesetu go nie dotyczy.
+  const noFilter = { sensitivity: "high" as const, enabledCategories: [] };
+
+  const results: AnalyzedImage[] = new Array(urls.length);
+  const pending: Array<InfographicItem & { index: number }> = [];
+  let fromCache = 0;
+  let analyzed = 0;
+  let failures = 0;
+
+  urls.forEach((url, index) => {
+    const position = index + 1;
+    const isThumbnail = position === 1;
+    if (isThumbnail && settings.skipFirstImage) {
+      results[index] = {
+        url,
+        position,
+        isThumbnail,
+        verdict: "CLEAN",
+        reason: "Pominięto (miniatura).",
+        confidence: 0,
+        skipped: true,
+        analysisMode: "infographic",
+      };
+      return;
+    }
+    const cached = cache.entries[infographicCacheKey(url, model)]?.c;
+    if (cached) {
+      fromCache++;
+      results[index] = toAnalyzedImage(url, position, isThumbnail, cached, noFilter, "cache", "infographic");
+      return;
+    }
+    pending.push({
+      index,
+      url,
+      sendUrl: resizedAllegroImageUrl(url, INFOGRAPHIC_IMAGE_PX) ?? url,
+    });
+  });
+
+  const chunks: Array<typeof pending> = [];
+  for (let i = 0; i < pending.length; i += INFOGRAPHIC_IMAGES_PER_CALL) {
+    chunks.push(pending.slice(i, i + INFOGRAPHIC_IMAGES_PER_CALL));
+  }
+
+  await runWithConcurrency(chunks, 2, async (chunk) => {
+    const outcomes = await assessInfographicChunk(chunk, model, apiKey, usage);
+    chunk.forEach((item, i) => {
+      const position = item.index + 1;
+      const isThumbnail = position === 1;
+      const outcome = outcomes[i];
+      if (outcome.ok) {
+        analyzed++;
+        const entry = {
+          c: {
+            verdict: outcome.assessment.verdict,
+            categories: outcome.assessment.categories,
+            confidence: outcome.assessment.confidence,
+            evidence: outcome.assessment.evidence,
+          },
+          t: Date.now(),
+        };
+        freshEntries[infographicCacheKey(item.url, model)] = entry;
+        results[item.index] = toAnalyzedImage(item.url, position, isThumbnail, entry.c, noFilter, "ai", "infographic");
+        return;
+      }
+      /*
+       * 🔴 AWARIA NIE JEST OCENĄ — ta sama zasada co w pełnym rulesecie.
+       * Zdjęcie bez oceny nie może zostać zaznaczone do usunięcia.
+       */
+      failures++;
+      const isImageProblem = outcome.failure.kind === "image_unavailable";
+      results[item.index] = {
+        url: item.url,
+        position,
+        isThumbnail,
+        verdict: isImageProblem ? "IMAGE_UNAVAILABLE" : "ANALYSIS_FAILED",
+        reason: isImageProblem
+          ? "Nie udało się pobrać ani odczytać zdjęcia."
+          : "Nie udało się ocenić zdjęcia.",
+        confidence: 0,
+        error: outcome.failure.message,
+        analysisMode: "infographic",
+      };
+    });
+  });
+
+  if (Object.keys(freshEntries).length > 0) {
+    try {
+      await mergeIntoCache(freshEntries);
+    } catch {
+      // Cache jest optymalizacją — brak zapisu nie może wywrócić analizy.
+    }
+  }
+
+  if (usage.requests > 0) {
+    console.log("[image-analysis] zużycie tokenów", {
+      mode: "infographic",
+      model,
+      ruleset: `i${INFOGRAPHIC_RULESET_VERSION}`,
+      imagePx: INFOGRAPHIC_IMAGE_PX,
+      images: pending.length,
+      requests: usage.requests,
+      cacheWriteTokens: usage.cacheWriteTokens,
+      cacheReadTokens: usage.cacheReadTokens,
+      uncachedInputTokens: usage.uncachedInputTokens,
+      outputTokens: usage.outputTokens,
+    });
+  }
+
+  return { images: results, fromCache, analyzed, failed: failures };
+}
+
 // ---- Analiza oferty ---------------------------------------------------------
 
 export interface AnalyzeBatchResult {
@@ -481,6 +814,9 @@ export async function analyzeOfferImages(
   urls: string[],
   settings: AnalysisSettings,
 ): Promise<AnalyzeBatchResult> {
+  if (settings.mode === "infographic") {
+    return analyzeInfographicImages(urls, settings);
+  }
   const apiKey = await resolveApiKey();
   const cache = await readCache();
   let fromCache = 0;
@@ -589,6 +925,7 @@ export async function analyzeOfferImages(
   // żądaniach = nie trafia (np. prompt poniżej progu modelu).
   if (usage.requests > 0) {
     console.log("[image-analysis] zużycie tokenów", {
+      mode: "full",
       model: resolveVisionModel(settings),
       ruleset: RULESET_VERSION,
       requests: usage.requests,
@@ -609,6 +946,7 @@ function toAnalyzedImage(
   cached: CachedVerdict,
   filter: { sensitivity: AnalysisSettings["sensitivity"]; enabledCategories: ViolationCategory[] },
   source: "cache" | "ai",
+  analysisMode: AnalysisMode = "full",
 ): AnalyzedImage {
   const filtered = applyDetectionFilter(
     {
@@ -630,6 +968,7 @@ function toAnalyzedImage(
     reason: filtered.evidence,
     confidence: filtered.confidence,
     source,
+    analysisMode,
   };
 }
 

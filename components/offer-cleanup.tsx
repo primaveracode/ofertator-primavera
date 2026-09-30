@@ -1378,6 +1378,14 @@ export function OfferCleanup() {
                   przy {validIds.length} {plOffers(validIds.length)} (zakładając ~6
                   zdjęć na ofertę; powtórki z cache są darmowe).
                 </p>
+                {isInfographicMode && selectedModel.id.startsWith("claude-haiku") && (
+                  <p className="text-xs text-warning-ink">
+                    Niezalecany w tym trybie: w teście na żywych zdjęciach Haiku
+                    zgłaszał jako infografikę napisy nadrukowane na pudełkach —
+                    9 z 25 czystych zdjęć. Sonnet 5 kosztuje ~2× więcej i mylił
+                    się raz na 16.
+                  </p>
+                )}
               </div>
 
               <Separator />

@@ -99,6 +99,10 @@ checkTrue(
   checkTrue("prompt bez 'undefined'", !a.includes("undefined"));
   checkTrue("prompt rozróżnia nadruk na opakowaniu", /opakowania/.test(a) && /etykieta/.test(a));
   checkTrue("prompt zna trzy litery", a.includes("C, I albo N"));
+  checkTrue("prompt: nadruk na pudełku obok produktu to C", a.includes("również gdy pudełko stoi obok produktu"));
+  checkTrue("prompt: grafika bez napisów to C", a.includes("grafika BEZ napisów"));
+  checkTrue("prompt: logo marki to C (wyjątek Allegro)", a.includes("samo logo albo sama nazwa marki"));
+  checkTrue("prompt pokazuje format obiektowy", a.includes('{"oceny":{"1":"C"'));
   checkTrue(
     "prompt krótki (poniżej progu cache'owania — nie ma czego cache'ować)",
     inf.infographicPromptTokensEstimate() < 1024,
@@ -106,8 +110,9 @@ checkTrue(
   );
 }
 check("podpis zdjęcia numerowany od 1", inf.infographicImageLabel(0), "Zdjęcie 1:");
-checkTrue("instrukcja podaje liczbę zdjęć", inf.buildInfographicUserInstruction(6).includes("dokładnie 6 liter"));
-checkTrue("instrukcja dla 1 zdjęcia — liczba pojedyncza", inf.buildInfographicUserInstruction(1).includes("dokładnie 1 literę"));
+checkTrue("instrukcja podaje zakres numerów", inf.buildInfographicUserInstruction(6).includes("klucze od 1 do 6"));
+checkTrue("instrukcja dla 1 zdjęcia — liczba pojedyncza", inf.buildInfographicUserInstruction(1).includes("1 zdjęcie"));
+check("limit odpowiedzi dla 6 zdjęć (v1 miało 240 i Sonnet 5 obciął odpowiedź)", inf.infographicMaxTokens(6), 360);
 checkTrue("limit tokenów rośnie z liczbą zdjęć", inf.infographicMaxTokens(8) > inf.infographicMaxTokens(1));
 check("ponowienie podwaja limit", inf.infographicMaxTokens(4, 1), inf.infographicMaxTokens(4) * 2);
 
@@ -163,6 +168,29 @@ check("ponowienie podwaja limit", inf.infographicMaxTokens(4, 1), inf.infographi
   check("infografika przechodzi przez applyDetectionFilter bez zmian", filtered.verdict, "VIOLATION");
 }
 
+/* ---------- Format v2: oceny pod numerami zdjęć ---------- */
+{
+  const r = inf.parseInfographicAnswer('{"oceny":{"1":"C","2":"I","3":"n"},"uzasadnienia":{"2":"lista cech obok flakonu"}}', 3);
+  check("v2: obiekt z numerami — ok", r.ok && r.assessments.map((a) => a.verdict), ["CLEAN", "VIOLATION", "UNCERTAIN"]);
+  check("v2: uzasadnienie przy właściwym zdjęciu", r.ok && r.assessments[1].evidence, "lista cech obok flakonu");
+}
+{
+  const r = inf.parseInfographicAnswer('{"oceny":{"3":"I","1":"C","2":"C"}}', 3);
+  check("v2: kolejność kluczy nie ma znaczenia — decyduje numer", r.ok && r.assessments.map((a) => a.verdict), ["CLEAN", "CLEAN", "VIOLATION"]);
+}
+{
+  // Prawdziwa odpowiedź Haiku 4.5 z testu 30.09: pierwszy blok z błędną
+  // liczbą ocen, zdanie samopoprawki i drugi, poprawny blok.
+  const text = '```json\n{"oceny":"CCCCCCCNC","uzasadnienia":{"9":"x"}}\n```\n\nCzekaj, przeliczam — mam 8 zdjęć, więc 8 liter.\n\n```json\n{"oceny":"CCCCCCCC","uzasadnienia":{}}\n```';
+  const r = inf.parseInfographicAnswer(text, 8);
+  check("samopoprawka modelu: bierzemy OSTATNI blok", r.ok, true);
+}
+{
+  const text = '```json\n{"oceny":"CI"}\n```\nPoprawka:\n```json\n{"oceny":"C"}\n```';
+  const r = inf.parseInfographicAnswer(text, 2);
+  check("ostatni blok też przechodzi pełną walidację (zła liczba → odrzucenie)", [r.ok, r.code], [false, "wrong_count"]);
+}
+
 /* =========================================================================
  * ODRZUCENIE — żadna z tych odpowiedzi nie może dać „brak infografiki"
  * ========================================================================= */
@@ -188,6 +216,12 @@ reject("uzasadnienie spoza zakresu", '{"oceny":"IC","uzasadnienia":{"3":"x"}}', 
 reject("uzasadnienie z nienumerycznym kluczem", '{"oceny":"IC","uzasadnienia":{"pierwsze":"x"}}', 2, "bad_index");
 reject("uzasadnienia jako tablica", '{"oceny":"IC","uzasadnienia":["x"]}', 2, "not_array");
 reject("obcięty JSON", '{"oceny":"CI', 2, "not_json");
+reject("v2: brakujący numer zdjęcia", '{"oceny":{"1":"C","2":"C"}}', 3, "wrong_count");
+reject("v2: numer spoza zakresu", '{"oceny":{"1":"C","3":"C"}}', 2, "bad_index");
+reject("v2: numer 0", '{"oceny":{"0":"C","1":"C"}}', 2, "bad_index");
+reject("v2: obca wartość", '{"oceny":{"1":"C","2":"X"}}', 2, "bad_verdict");
+reject("v2: wartość-słowo", '{"oceny":{"1":"CLEAN"}}', 1, "bad_verdict");
+reject("v2: za dużo ocen", '{"oceny":{"1":"C","2":"C","3":"C"}}', 2, "wrong_count");
 
 /* =========================================================================
  * KOSZT
@@ -208,8 +242,13 @@ check("obraz 512 px na Sonnet 5 = 361 tokenów (poniżej sufitu warstwy)", inf.i
       promptCached: true,
       outputTokens: 150,
     }).totalUsd * 1000;
-  checkTrue("Haiku w trybie infografik < $1/1000 zdjęć", haiku < 1, `wynik: ${haiku}`);
-  checkTrue("Sonnet 5 w trybie infografik < $1,5/1000 zdjęć", sonnet < 1.5, `wynik: ${sonnet}`);
+  // Zmierzone na żywym modelu 30.09 (25 zdjęć z Allegro, reguły v2):
+  // Sonnet 5 $1,11/1000, Haiku 4.5 $0,53/1000. Szacunek NIE MOŻE być niższy
+  // (użytkownik akceptuje kwotę w dialogu), ale nie powinien być wielokrotnie wyższy.
+  checkTrue("Sonnet 5: szacunek ≥ zmierzonego $1,11/1000", sonnet >= 1.11, `wynik: ${sonnet}`);
+  checkTrue("Sonnet 5: szacunek < $2/1000", sonnet < 2, `wynik: ${sonnet}`);
+  checkTrue("Haiku: szacunek ≥ zmierzonego $0,53/1000", haiku >= 0.53, `wynik: ${haiku}`);
+  checkTrue("Haiku: szacunek < $1/1000", haiku < 1, `wynik: ${haiku}`);
   checkTrue("Haiku tańszy od Sonnet 5", haiku < sonnet);
   checkTrue(
     "tryb infografik co najmniej 10× tańszy od pełnego rulesetu na Sonnet 5",

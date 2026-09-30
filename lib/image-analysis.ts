@@ -307,7 +307,7 @@ class BatchFailure extends Error {
     message: string,
     /** `refusal` odróżniamy od zwykłej awarii, bo w paczce wielu zdjęć trzeba
      *  wtedy znaleźć JEDNO winne zdjęcie, zamiast oznaczać całą paczkę. */
-    readonly kind: "failed" | "image_unavailable" | "refusal",
+    readonly kind: "failed" | "image_unavailable" | "refusal" | "truncated",
   ) {
     super(message);
   }
@@ -478,7 +478,7 @@ async function callModel(
       if (stopReason === "max_tokens") {
         throw new BatchFailure(
           "Odpowiedź modelu została obcięta (limit tokenów).",
-          "failed",
+          "truncated",
         );
       }
 
@@ -558,14 +558,33 @@ async function classifyInfographicBatch(
   let lastContractError = "";
 
   for (let attempt = 0; attempt < CONTRACT_ATTEMPTS; attempt++) {
-    const text = await callModel(model, messages, apiKey, usage, {
-      // Bez `cache_control`: prompt trybu (~500 tokenów) jest poniżej progu
-      // cache'owania każdego modelu z listy, a leci raz na ofertę, nie raz
-      // na zdjęcie — zapis do cache nie miałby czego oszczędzić.
-      system: buildInfographicSystemPrompt(),
-      maxTokens: infographicMaxTokens(items.length, attempt),
-      thinking: thinkingOffFor(model),
-    });
+    let text: string;
+    try {
+      text = await callModel(model, messages, apiKey, usage, {
+        // Bez `cache_control`: prompt trybu (~600 tokenów) jest poniżej progu
+        // cache'owania każdego modelu z listy, a leci raz na ofertę, nie raz
+        // na zdjęcie — zapis do cache nie miałby czego oszczędzić.
+        system: buildInfographicSystemPrompt(),
+        maxTokens: infographicMaxTokens(items.length, attempt),
+        thinking: thinkingOffFor(model),
+      });
+    } catch (err) {
+      /*
+       * Obcięta odpowiedź → jedna powtórka z PODWOJONYM limitem (to samo
+       * żądanie, bez korekty — odpowiedź nie była zła, tylko za długa).
+       * Na żywym teście Sonnet 5 obciął odpowiedź dla 6 zdjęć przy starym
+       * limicie; bez tego cała oferta szła jako „bez oceny".
+       */
+      if (
+        err instanceof BatchFailure &&
+        err.kind === "truncated" &&
+        attempt + 1 < CONTRACT_ATTEMPTS
+      ) {
+        lastContractError = err.message;
+        continue;
+      }
+      throw err;
+    }
 
     if (looksLikeRefusal(text)) {
       throw new BatchFailure(

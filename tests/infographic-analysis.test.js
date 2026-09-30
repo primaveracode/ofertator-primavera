@@ -123,10 +123,10 @@ async function main() {
     assert.deepStrictEqual(imageUrls(p), [1, 2, 3, 4, 5, 6].map(IMG512));
     const texts = p.messages[0].content.filter((c) => c.type === "text").map((c) => c.text);
     assert.strictEqual(texts[0], "Zdjęcie 1:");
-    assert.ok(texts[texts.length - 1].includes("dokładnie 6 liter"));
+    assert.ok(texts[texts.length - 1].includes("klucze od 1 do 6"));
     assert.strictEqual(typeof p.system, "string", "prompt trybu bez cache_control");
     assert.strictEqual(p.thinking, undefined, "Haiku bez pola thinking");
-    assert.strictEqual(p.max_tokens, 60 + 30 * 6);
+    assert.strictEqual(p.max_tokens, 120 + 40 * 6);
     assert.strictEqual(r.analyzed, 6);
     assert.deepStrictEqual(
       r.images.map((i) => i.verdict),
@@ -170,10 +170,27 @@ async function main() {
     assert.deepStrictEqual(calls[0].thinking, { type: "disabled" });
   });
 
-  await test("model spoza białej listy → domyślny model TRYBU (Haiku), nie Sonnet", async () => {
+  await test("model spoza białej listy → domyślny model TRYBU (Sonnet 5, bez myślenia)", async () => {
     responder = () => okText('{"oceny":"C"}');
     await analyzeOfferImages(imgs(1), SETTINGS({ model: "claude-opus-drogi" }));
-    assert.strictEqual(calls[0].model, HAIKU);
+    assert.strictEqual(calls[0].model, "claude-sonnet-5");
+    assert.deepStrictEqual(calls[0].thinking, { type: "disabled" });
+  });
+
+  await test("format v2 (oceny pod numerami) — wynik", async () => {
+    responder = () => okText('{"oceny":{"1":"C","2":"I"},"uzasadnienia":{"2":"pasek z hasłami"}}');
+    const r = await analyzeOfferImages(imgs(2), SETTINGS());
+    assert.deepStrictEqual(r.images.map((i) => i.verdict), ["CLEAN", "VIOLATION"]);
+    assert.strictEqual(r.images[1].reason, "pasek z hasłami");
+  });
+
+  await test("obcięta raz → powtórka z podwojonym limitem, bez korekty w rozmowie → wynik", async () => {
+    responder = (p, n) => (n === 1 ? okText('{"oceny":{"1":"C"', "max_tokens") : okText('{"oceny":{"1":"C","2":"I"}}'));
+    const r = await analyzeOfferImages(imgs(2), SETTINGS());
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(calls[1].max_tokens, calls[0].max_tokens * 2);
+    assert.strictEqual(calls[1].messages.length, 1, "obcięcie to nie błąd treści — bez korekty");
+    assert.deepStrictEqual(r.images.map((i) => i.verdict), ["CLEAN", "VIOLATION"]);
   });
 
   await test("zła liczba liter → jedna poprawka z korektą → wynik", async () => {
@@ -183,7 +200,7 @@ async function main() {
     console.error = error;
     assert.strictEqual(calls.length, 2);
     assert.strictEqual(calls[1].messages.length, 3, "odpowiedź modelu + korekta");
-    assert.strictEqual(calls[1].max_tokens, (60 + 30 * 3) * 2);
+    assert.strictEqual(calls[1].max_tokens, (120 + 40 * 3) * 2);
     assert.strictEqual(r.images[1].verdict, "VIOLATION");
   });
 
@@ -197,9 +214,10 @@ async function main() {
     assert.ok(r.images.every((i) => i.verdict === "ANALYSIS_FAILED"));
   });
 
-  await test("obcięta odpowiedź (max_tokens) → BEZ OCENY", async () => {
+  await test("obcięta dwa razy (max_tokens) → BEZ OCENY, dokładnie 2 wywołania", async () => {
     responder = () => okText('{"oceny":"C', "max_tokens");
     const r = await analyzeOfferImages(imgs(2), SETTINGS());
+    assert.strictEqual(calls.length, 2);
     assert.ok(r.images.every((i) => i.verdict === "ANALYSIS_FAILED"));
   });
 

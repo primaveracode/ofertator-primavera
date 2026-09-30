@@ -22,12 +22,16 @@
  *      oryginał). ~361 tokenów obrazu zamiast do 4784 na Sonnet 5.
  *   2. WSZYSTKIE ZDJĘCIA OFERTY W JEDNYM WYWOŁANIU (do 8) — prompt płacony
  *      raz na ofertę, nie raz na zdjęcie.
- *   3. TANI MODEL domyślnie (Haiku 4.5) — pytanie „czy na zdjęcie nałożono
- *      tekst" nie wymaga Sonneta.
- *   4. ODPOWIEDŹ = JEDNA LITERA NA ZDJĘCIE. Uzasadnienie tylko dla zgłoszonych.
+ *   3. BEZ MYŚLENIA MODELU (Sonnet 5 domyślnie myśli — tu jawnie wyłączone).
+ *   4. ODPOWIEDŹ = JEDNA LITERA NA ZDJĘCIE (pod numerem zdjęcia).
+ *      Uzasadnienie tylko dla zgłoszonych.
+ *
+ * Zmierzone na żywym modelu (30.09, 25 zdjęć z Allegro + 9 syntetycznych):
+ * Sonnet 5 w tym trybie ~$1,1/1000 zdjęć wobec ~$6/1000 pełnego rulesetu
+ * na tych samych zdjęciach. Szczegóły: docs/AUDIT.md sekcja 7.
  *
  * 🔴 Zasada domu nr 1 obowiązuje bez zmian: odpowiedź niezgodna z kontraktem
- * NIE staje się „czyste". Liczba liter musi się zgadzać co do sztuki.
+ * NIE staje się „czyste". Liczba ocen musi się zgadzać co do sztuki.
  */
 import {
   estimateImageCost,
@@ -46,15 +50,30 @@ export const DEFAULT_ANALYSIS_MODE: AnalysisMode = "infographic";
  * Wersja reguł TRYBU. Wchodzi do klucza cache — podbicie unieważnia stare
  * werdykty tego trybu (i tylko jego; pełny ruleset ma własną wersję).
  */
-export const INFOGRAPHIC_RULESET_VERSION = 1;
+export const INFOGRAPHIC_RULESET_VERSION = 2;
+
+/*
+ * HISTORIA:
+ *  1 — pierwsza wersja (30.09): ciąg liter „CICN". Test na żywym modelu:
+ *      Haiku 4.5 mylił liczbę liter w 4 z 5 paczek; oba modele zgłaszały
+ *      tekst NADRUKOWANY na pudełku i grafiki bez żadnego napisu (wstawka
+ *      z flakonem, ikony nut) jako infografikę.
+ *  2 — oceny jako obiekt z numerami zdjęć, jawna reguła „tekst poza
+ *      produktem i opakowaniem", wyjątki Allegro (logo marki, liczby
+ *      z jednostkami) po stronie „C".
+ */
 
 /**
- * Domyślny model trybu. Haiku 4.5 jest 2× tańszy od Sonnet 5 w stawce
- * wejściowej, a przy 512 px oba płacą podobną liczbę tokenów za obraz.
- * ⚠️ Do potwierdzenia na próbce z realnego konta — jeśli Haiku myli nadruk
- * na opakowaniu z nałożonym tekstem, Sonnet 5 kosztuje tu wciąż ~$1/1000 zdjęć.
+ * Domyślny model trybu: Sonnet 5.
+ *
+ * 🔴 NIE Haiku 4.5, choć jest o połowę tańszy (~$0,5/1000). Na żywym teście
+ * (30.09) Haiku zgłaszał jako infografikę 9 z 25 CZYSTYCH zdjęć — głównie
+ * napisy nadrukowane na pudełkach perfum („OLYMPEA", „Sweet Tooth") i logo
+ * marki. W perfumerii prawie każde zdjęcie ma napis na opakowaniu, więc taki
+ * model zaznaczałby do usunięcia dobre zdjęcia. Sonnet 5 na tym samym zbiorze:
+ * 1 błędne zgłoszenie z 16 czystych, 7/7 infografik wykrytych.
  */
-export const INFOGRAPHIC_DEFAULT_MODEL = "claude-haiku-4-5-20251001";
+export const INFOGRAPHIC_DEFAULT_MODEL = "claude-sonnet-5";
 
 /** Warianty rozmiaru, które serwer Allegro faktycznie oddaje (sprawdzone). */
 export const ALLEGRO_IMAGE_SIZES = [360, 512, 720, 1024, 1440] as const;
@@ -112,25 +131,28 @@ export function resizedAllegroImageUrl(url: string, px: number): string | null {
 export function buildInfographicSystemPrompt(): string {
   return `Sprawdzasz zdjęcia z galerii ofert Allegro. Szukasz WYŁĄCZNIE infografik.
 
-INFOGRAFIKA (litera I) — zdjęcie produktu, na które NAŁOŻONO tekst albo grafikę z tekstem, np.:
-- bloki tekstu, hasła lub wypunktowane cechy obok produktu albo na nim,
-- ikony, strzałki lub linie prowadzące z podpisami,
-- kolorowe panele, banery, ramki lub plakietki z napisami, także ceny, „-50%", „GRATIS",
+INFOGRAFIKA (litera I) = na zdjęcie NAŁOŻONO TEKST, który nie leży na produkcie ani na jego opakowaniu. Typowo:
+- napisy, hasła albo wypunktowane cechy obok produktu — na tle, na panelu, na pasku,
+- podpisy z liniami albo strzałkami wskazującymi części produktu,
+- banery i plakietki z napisami: „-30%", „PROMOCJA", „GRATIS", „BESTSELLER", ceny,
 - tabela albo lista parametrów wklejona w zdjęcie,
-- w DOWOLNYM języku.
+- pasek z informacją o wysyłce, oryginalności, fakturze,
+- w DOWOLNYM języku, także jedna linijka tekstu.
 
-NIE JEST infografiką (litera C):
-- tekst będący FIZYCZNĄ częścią produktu lub opakowania: etykieta, nazwa, skład, pojemność na butelce albo pudełku; taki napis leży w obrysie produktu i podlega jego perspektywie,
-- samo logo marki na produkcie,
-- zdjęcie bez nałożonego tekstu, na dowolnym tle, także aranżacyjne albo z modelem.
+TO NIE JEST infografika (litera C):
+- tekst NADRUKOWANY na produkcie albo opakowaniu: etykieta, nazwa, skład, pojemność, także ikony z podpisami wydrukowane na pudełku — również gdy pudełko stoi obok produktu; taki napis leży na powierzchni opakowania i podąża za jego kształtem i perspektywą,
+- samo logo albo sama nazwa marki producenta, nawet nałożone na zdjęcie albo na baner, jeśli nie ma innych napisów (np. baner z nazwą marki i modelką → C),
+- same liczby z jednostkami przy produkcie, np. wymiary „12 cm", „100 ml",
+- grafika BEZ napisów: ikony, kółka, ramki, wstawki, tło, kolaż zdjęć, modelka z produktem,
+- tekst na ekranie urządzenia pokazanego na zdjęciu.
 
 Nie oceniasz jakości, tła, kadru ani niczego innego.
-Nie da się rozstrzygnąć, czy tekst jest nałożony, czy nadrukowany na opakowaniu? Litera N (niepewne). Nie zgaduj I — zdjęcie oznaczone I trafia na listę do usunięcia z oferty.
+JAK ROZSTRZYGAĆ: znajdź każdy napis na zdjęciu i sprawdź, czy leży NA produkcie albo opakowaniu. Jakikolwiek napis poza nimi (poza wyjątkami wyżej) → I. Cały tekst na produkcie lub opakowaniu albo brak tekstu → C. Nie da się ustalić → N. Nie zgaduj I — zdjęcie oznaczone I trafia na listę do usunięcia z oferty.
 
 FORMAT ODPOWIEDZI — wyłącznie ten JSON, bez komentarzy i bez bloku kodu:
-{"oceny":"CICN","uzasadnienia":{"2":"lista cech z ikonami obok butelki"}}
-- "oceny": dokładnie jedna litera na każde zdjęcie, w kolejności: C, I albo N.
-- "uzasadnienia": tylko dla zdjęć oznaczonych I albo N; klucz to numer zdjęcia (od 1), wartość to kilka słów po polsku, co widać. Dla C nic nie wpisuj.`;
+{"oceny":{"1":"C","2":"I","3":"C"},"uzasadnienia":{"2":"lista cech obok flakonu"}}
+- "oceny": każdy numer zdjęcia od 1 do ostatniego dokładnie raz, wartość C, I albo N.
+- "uzasadnienia": tylko dla I i N, najwyżej 8 słów po polsku: jaki napis i gdzie. Dla C nic nie wpisuj.`;
 }
 
 /** Podpis wstawiany przed każdym obrazem — numer, do którego odwołują się uzasadnienia. */
@@ -140,7 +162,7 @@ export function infographicImageLabel(index: number): string {
 
 /** Wiadomość użytkownika po obrazach — liczba zdjęć, bo jej zgodność sprawdzamy. */
 export function buildInfographicUserInstruction(count: number): string {
-  return `Oceniasz ${count} ${count === 1 ? "zdjęcie" : "zdjęć"} (Zdjęcie 1 … Zdjęcie ${count}). Pole "oceny" musi mieć dokładnie ${count} ${count === 1 ? "literę" : "liter"}.`;
+  return `Oceniasz ${count} ${count === 1 ? "zdjęcie" : "zdjęć"} (Zdjęcie 1 … Zdjęcie ${count}). Pole "oceny" musi mieć klucze od 1 do ${count}, każdy dokładnie raz.`;
 }
 
 /**
@@ -149,19 +171,30 @@ export function buildInfographicUserInstruction(count: number): string {
  * za faktycznie wygenerowane tokeny. Przy ponowieniu kontraktu podwajamy.
  */
 export function infographicMaxTokens(count: number, attempt = 0): number {
-  const base = 60 + 30 * Math.max(1, count);
+  // v1 miało 60 + 30/zdjęcie i Sonnet 5 obciął odpowiedź dla 6 zdjęć (240).
+  const base = 120 + 40 * Math.max(1, count);
   return attempt > 0 ? base * 2 : base;
 }
 
 // ---- Walidacja odpowiedzi ---------------------------------------------------
 
-/** Wyłuskuje obiekt JSON z odpowiedzi odpornie na bloki kodu i prozę. */
+/**
+ * Wyłuskuje obiekt JSON z odpowiedzi odpornie na bloki kodu i prozę.
+ *
+ * ⚠️ Gdy odpowiedź ma KILKA bloków kodu, bierzemy OSTATNI. Na żywym modelu
+ * zdarzyło się: blok z błędną liczbą ocen, zdanie „Czekaj, przeliczam…"
+ * i drugi blok, poprawny. Ostatni blok to ostateczna odpowiedź modelu —
+ * i tak przechodzi pełną walidację niżej, więc nie ma tu zgadywania.
+ */
 function extractJsonObject(text: string): unknown | null {
+  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1].trim());
   const cleaned = text
     .replace(/^\s*```(?:json)?/i, "")
     .replace(/```\s*$/i, "")
     .trim();
-  const candidates = [cleaned];
+  const candidates: string[] = [];
+  if (fenced.length > 1) candidates.push(fenced[fenced.length - 1]);
+  candidates.push(cleaned);
   const first = cleaned.indexOf("{");
   const last = cleaned.lastIndexOf("}");
   if (first >= 0 && last > first) candidates.push(cleaned.slice(first, last + 1));
@@ -173,6 +206,51 @@ function extractJsonObject(text: string): unknown | null {
     }
   }
   return null;
+}
+
+/**
+ * Oceny z odpowiedzi jako ciąg liter w kolejności zdjęć albo komunikat błędu.
+ *
+ * Format docelowy (v2) to obiekt `{"1":"C","2":"I"}` — numer przy każdej
+ * ocenie, bo ciąg liter Haiku 4.5 mylił w liczeniu. Ciąg liter („CIC")
+ * nadal przyjmujemy, gdy ma DOKŁADNIE właściwą długość: kolejność jest wtedy
+ * jednoznaczna, a odrzucenie poprawnej odpowiedzi kosztowałoby drugie wywołanie.
+ */
+function lettersFrom(
+  raw: unknown,
+  count: number,
+): { ok: true; letters: string } | { ok: false; code: "bad_verdict" | "wrong_count" | "bad_index"; message: string; retryHint: string } {
+  const hint = `Pole "oceny" to obiekt z kluczami od 1 do ${count} i wartościami C, I albo N.`;
+  if (typeof raw === "string") {
+    const letters = raw.replace(/[\s,;|]/g, "").toUpperCase();
+    if (!/^[CIN]*$/.test(letters)) {
+      return { ok: false, code: "bad_verdict", message: `Niedozwolone znaki w polu "oceny": „${raw}".`, retryHint: hint };
+    }
+    if (letters.length !== count) {
+      return { ok: false, code: "wrong_count", message: `Oczekiwano ${count} ocen, otrzymano ${letters.length}.`, retryHint: hint };
+    }
+    return { ok: true, letters };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, code: "bad_verdict", message: "Brak pola \"oceny\".", retryHint: hint };
+  }
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length !== count) {
+    return { ok: false, code: "wrong_count", message: `Oczekiwano ${count} ocen, otrzymano ${entries.length}.`, retryHint: hint };
+  }
+  const out: string[] = new Array(count);
+  for (const [key, value] of entries) {
+    const n = Number(key);
+    if (!Number.isInteger(n) || n < 1 || n > count || out[n - 1] !== undefined) {
+      return { ok: false, code: "bad_index", message: `Nieprawidłowy lub powtórzony numer zdjęcia: „${key}".`, retryHint: hint };
+    }
+    const letter = typeof value === "string" ? value.trim().toUpperCase() : "";
+    if (!/^[CIN]$/.test(letter)) {
+      return { ok: false, code: "bad_verdict", message: `Niedozwolona ocena zdjęcia ${key}: „${String(value)}".`, retryHint: hint };
+    }
+    out[n - 1] = letter;
+  }
+  return { ok: true, letters: out.join("") };
 }
 
 const DEFAULT_EVIDENCE: Record<"I" | "N", string> = {
@@ -204,37 +282,14 @@ export function parseInfographicAnswer(text: string, count: number): ParseResult
       ok: false,
       code: "not_array",
       message: "Oczekiwano obiektu JSON z polem \"oceny\".",
-      retryHint: 'Odpowiedz obiektem {"oceny":"…","uzasadnienia":{…}}.',
+      retryHint: 'Odpowiedz obiektem {"oceny":{"1":"C",…},"uzasadnienia":{…}}.',
     };
   }
   const row = data as Record<string, unknown>;
 
-  if (typeof row.oceny !== "string") {
-    return {
-      ok: false,
-      code: "bad_verdict",
-      message: "Brak pola \"oceny\" z literami.",
-      retryHint: `Pole "oceny" to napis z dokładnie ${count} literami C, I albo N.`,
-    };
-  }
-  // Odstępy i przecinki między literami tolerujemy — nie zmieniają kolejności.
-  const letters = row.oceny.replace(/[\s,;|]/g, "").toUpperCase();
-  if (!/^[CIN]*$/.test(letters)) {
-    return {
-      ok: false,
-      code: "bad_verdict",
-      message: `Niedozwolone znaki w polu "oceny": „${row.oceny}".`,
-      retryHint: "Używaj wyłącznie liter C, I i N.",
-    };
-  }
-  if (letters.length !== count) {
-    return {
-      ok: false,
-      code: "wrong_count",
-      message: `Oczekiwano ${count} ocen, otrzymano ${letters.length}.`,
-      retryHint: `Pole "oceny" musi mieć dokładnie ${count} liter — po jednej na każde zdjęcie.`,
-    };
-  }
+  const parsedLetters = lettersFrom(row.oceny, count);
+  if (!parsedLetters.ok) return parsedLetters;
+  const letters = parsedLetters.letters;
 
   const evidence = new Map<number, string>();
   const rawEvidence = row.uzasadnienia;

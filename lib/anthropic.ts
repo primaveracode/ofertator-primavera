@@ -3,6 +3,7 @@
  * Klucz API nigdy nie trafia do przeglądarki.
  */
 import {
+  acceptsTemperature,
   isAllowedTitleModel,
   STATIC_MODELS,
   type ModelOption,
@@ -71,7 +72,8 @@ export async function optimizeTitle({
   const payload = {
     model,
     max_tokens: 256,
-    temperature: 0.4,
+    // Tylko tam, gdzie model to przyjmuje — patrz `acceptsTemperature`.
+    ...(acceptsTemperature(model) ? { temperature: 0.4 } : {}),
     system: systemPrompt,
     messages: [
       {

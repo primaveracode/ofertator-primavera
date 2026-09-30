@@ -22,6 +22,7 @@
  * Klucz API czytamy z konfiguracji (`resolveApiKey`) — nigdy z kodu.
  */
 import {
+  acceptsTemperature,
   DEFAULT_DESCRIPTION_MODEL_ID,
   isAllowedDescriptionModel,
 } from "@/config/models";
@@ -254,7 +255,8 @@ Zwróć wyłącznie obiekt JSON w ustalonym formacie.`;
   const payload = {
     model,
     max_tokens: MAX_TOKENS,
-    temperature: 0.2,
+    // Sonnet 5 i Opus 4.8 z listy odrzucają niedomyślne `temperature` (400).
+    ...(acceptsTemperature(model) ? { temperature: 0.2 } : {}),
     system: buildSystemPrompt(input.protectedPhrases),
     messages: [{ role: "user", content: userMessage }],
   };

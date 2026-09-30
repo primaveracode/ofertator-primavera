@@ -744,6 +744,23 @@ check(
   [{ id: "18467972677", title: "Dużo spacji i nowa linia" }],
 );
 
+// ---------- Parametr temperature a model (config/models.ts) ----------
+{
+  const models = require(path.join(__dirname, "out", "config", "models.js"));
+  const ok = (id) => models.acceptsTemperature(id);
+  check("T: Haiku 4.5 (z datą) przyjmuje temperature", ok("claude-haiku-4-5-20251001"), true);
+  check("T: Sonnet 4.6 przyjmuje temperature", ok("claude-sonnet-4-6"), true);
+  check("T: Sonnet 5 NIE przyjmuje (400)", ok("claude-sonnet-5"), false);
+  check("T: Opus 4.8 NIE przyjmuje (400)", ok("claude-opus-4-8"), false);
+  check("T: Fable 5 NIE przyjmuje (400)", ok("claude-fable-5"), false);
+  check("T: nieznany nowy model — bez temperature (bezpiecznie)", ok("claude-sonnet-6"), false);
+  check(
+    "T: każdy model opisów z listy albo przyjmuje, albo jest poza białą listą",
+    models.DESCRIPTION_MODELS.map((m) => [m.id, ok(m.id)]),
+    [["claude-haiku-4-5-20251001", true], ["claude-sonnet-5", false], ["claude-opus-4-8", false]],
+  );
+}
+
 // ---------- Podsumowanie ----------
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

@@ -248,3 +248,17 @@ Przy zdjęciu głównym usunięcie wymaga osobnego potwierdzenia w UI; zawsze de
 |---|---|---|---|---|
 | 14 | wysoki (warunkowo) | konfiguracja produkcji | klucz bez workspace'u daje 400 na każdym wywołaniu Anthropic — jeśli produkcja ma taki klucz, żadna funkcja AI tam nie działa | do sprawdzenia |
 | 15 | niski | `lib/image-infographic.ts` | ikony z podpisami nadrukowane na pudełku obok produktu zgłaszane jako infografika (1/16) | znane, do zbioru złotego |
+
+---
+
+## 8. Stan na koniec sesji 2026-09-30
+
+- **Na produkcji** (`dpl_GsViRcd65qhALmoQMLKKehbBzHa9` = `46f3ae1`): tryb „tylko infografiki”
+  (domyślny), poprawka `temperature`, błędy 4/5/6/7 z tabeli, ruleset v3 z 21.09 oraz
+  **bezwzględny zakaz analizy ofert NIVEA** (decyzja użytkownika; `lib/analysis-exclusions.ts`,
+  sprawdzany w trasie `analyze` przed wywołaniem modelu, oba tryby; CLAUDE.md sekcja 17).
+- **Niesprawdzone na produkcji:** czy produkcyjny klucz Anthropic jest przypisany do workspace'u
+  (punkt 14) i pierwszy przebieg na koncie sklepu.
+- **Niezrobione:** Etap 1 (pełny przegląd funkcji; błędy 1–3 najpierw), Etap 3 (propozycje
+  oszczędności poza analizą zdjęć), `docs/COST_OPTIMIZATION.md`.
+- Testy: 842 w 11 plikach, zielone; `tsc`, lint, build zielone.

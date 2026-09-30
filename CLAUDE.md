@@ -1,8 +1,85 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-09-28** (przegląd onboardingowy po zmianie konta — blok „START TUTAJ”, sekcja 15, korekty faktów).
-Ostatnia zmiana KODU: **2026-09-30** — tryb „tylko infografiki” w analizie zdjęć + poprawka `temperature` (sekcja 16, commity `b72c458`, `470e7e4`).
+Ostatnia aktualizacja: **2026-09-30** (sesja: audyt kosztów API, tryb „tylko infografiki”, zakaz NIVEA, dwa wdrożenia — blok „SESJA 2026-09-30” niżej).
+Ostatnia zmiana KODU: **2026-09-30** — zakaz analizy NIVEA (`46f3ae1`, sekcja 17); wcześniej tego dnia tryb infografik (sekcja 16) i poprawka `temperature`. **Wszystko WDROŻONE** (`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`).
+
+---
+
+## 🟢 SESJA 2026-09-30 — CO SIĘ WYDARZYŁO (przeczytaj NAJPIERW, aktualniejsze niż wszystko niżej)
+
+**Zlecenie użytkownika:** audyt aplikacji + obniżenie kosztów API Anthropic, pracując etapami.
+Wklejony szablon zlecenia opisywał INNĄ aplikację (wycena wywozu odpadów: VAT, m³, cennik) —
+w Ofertatorze nic takiego nie ma; mapowanie punktów zlecenia na projekt: `docs/AUDIT.md` sekcja 4.
+Użytkownik zawęził cel: **płacić wyłącznie za wyłapywanie infografik** (zdjęcie produktu + tekst
+obok — „tego Allegro nienawidzi i usuwa oferty"). Napis NADRUKOWANY na opakowaniu to NIE infografika.
+
+**Produkcja = git (stan na koniec sesji):**
+| | |
+|---|---|
+| Produkcja (alias `ofertator-primavera.vercel.app`) | **`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`** = commit `46f3ae1` (kod) — potwierdzone logami builda z chmury + `vercel inspect` aliasu, `/` 307, `/login` 200 |
+| Poprzednie wdrożenia (do wycofania) | `dpl_8vzSRpbKoTpmHp4upBQRh2LNuboM` (30.09, tryb infografik v2) · `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09, stary `5caa474` = nowy `74e038f`) |
+| Git po sesji | commit dokumentacji nad `46f3ae1` (tylko CLAUDE.md i pamięć) — kod identyczny z produkcją |
+| Wraz z wdrożeniem 30.09 weszło | ruleset v3 z 21.09 (sekcja 15; **nigdy wcześniej nie był na produkcji** — cache pełnej analizy v2 przestał trafiać), tryb infografik, poprawka `temperature`, `notChecked`, zakaz NIVEA |
+
+**Commity sesji** (nowe skróty, już po przepisaniu historii):
+`b72c458` tryb infografik v1 + `notChecked` + błędy 4/5 · `470e7e4` `temperature` · `040d14b` docs (AUDIT.md) ·
+`ec16e34` tryb infografik v2 po teście na żywym modelu · `2cee994` docs z pomiarem · `46f3ae1` zakaz NIVEA.
+
+**Co działa na produkcji (nowe):**
+1. **Tryb „tylko infografiki” — DOMYŚLNY** w zakładce 04 (sekcja 16). Sonnet 5 bez myślenia, zdjęcia
+   512 px (wariant `/s512/` serwera Allegro), cała oferta jednym wywołaniem, odpowiedź = litera pod
+   numerem zdjęcia. **Zmierzone: $1,11/1000 zdjęć** wobec $6,04 pełnego rulesetu na tych samych
+   zdjęciach (~5,4× taniej). Trafność na małym zbiorze: infografiki 7/7, czyste 15/16.
+2. 🔴 **Bezwzględny zakaz analizy NIVEA** (sekcja 17, zasada domu nr 11) — oferta z „NIVEA" w tytule
+   nie trafia do modelu w ŻADNYM trybie; serwer sprawdza tytuł przed wywołaniem Anthropic.
+3. `temperature` tylko dla modeli, które je przyjmują — Opisy AI na Sonnet 5/Opus 4.8 i Tytuły na
+   Opus 4.8/Fable 5 dawały wcześniej 400 (wg dokumentacji; nie odtworzone realnym wywołaniem).
+4. Oferty z błędem analizy mają `notChecked`, są widoczne przy każdym filtrze i liczone osobno;
+   dialog kosztu mówi prawdę; eksport nie pisze „ZGODNE" przy zdjęciach bez analizy.
+
+**Czego NIE sprawdzono na produkcji** (hasła do produkcji agent nie wpisuje):
+- czy produkcyjny `ANTHROPIC_API_KEY` (zmienna Vercel sprzed 106 dni albo klucz z Ustawień) jest
+  przypisany do workspace'u — pierwszy klucz testowy użytkownika nie był i KAŻDE wywołanie dawało
+  400 „…must include the anthropic-workspace-id header". Objaw na produkcji: wszystkie oferty
+  „Nie sprawdzono" z tym komunikatem → użytkownik podmienia klucz w Ustawieniach (koło zębate);
+- pierwszy realny przebieg trybu infografik i zakazu NIVEA na koncie sklepu (prośba do użytkownika:
+  kilka ofert, w tym jedna NIVEA).
+
+**Środowisko lokalne po sesji:**
+- `.env.local` ma teraz **testowy `ANTHROPIC_API_KEY` użytkownika** (klucz z workspace'u, działa).
+  `UPSTASH_*` nadal PUSTE → lokalnie odcięte od produkcji. Użytkownik może klucz usunąć.
+  ⛔ Nie wypisuj go, nie kopiuj, nie commituj. Test na żywym modelu kosztował łącznie ~$0,20.
+- 🔴 **Brak `.vercelignore`** — nie wiadomo, czy Vercel CLI wysłałby `.env.local` do źródeł wdrożenia.
+  Dlatego oba wdrożenia 30.09 szły tak: `mv .env.local <scratchpad>` → `vercel deploy --prod --yes`
+  → przywrócenie w `trap … EXIT`. Wszystkie zmienne potrzebne produkcji SĄ w Vercel env
+  (`vercel env ls production`: ALLEGRO_*, UPSTASH_*, ANTHROPIC_API_KEY, APP_PASSWORD), więc
+  brak `.env.local` przy wdrożeniu niczego nie zmienia. Rób tak dalej albo dodaj `.vercelignore`
+  (UWAGA: jego obecność wyłącza ignorowanie z `.gitignore` — trzeba wpisać node_modules, .next, .data, .env* itd.).
+- `vercel deploy` w trybie auto **przechodzi** (30.09) — stara notatka „klasyfikator blokuje deploy" jest nieaktualna.
+
+**Testy: 11 plików, 842 testy, wszystkie zielone** (`tsc`, lint, build też) — polecenia w
+„Weryfikacja i pułapki środowiska". Nowe w tej sesji: `image-infographic` (115), `infographic-analysis`
+(18, atrapa Anthropic), `analyze-exclusion` (4, PRAWDZIWA trasa `/api/cleanup/analyze` na atrapie
+Allegro z podsłuchem Anthropic).
+
+**Pliki nowe w sesji:** `lib/image-infographic.ts` (tryb infografik, czysty), `lib/analysis-exclusions.ts`
+(zakaz NIVEA, czysty), `docs/AUDIT.md` (Etap 0: architektura i wszystkie wywołania Anthropic;
+tabela 15 błędów ze statusami; sekcja 7 = pomiar na żywym modelu), 3 pliki testów.
+
+**Etapy zlecenia — gdzie jesteśmy:**
+- Etap 0 (rozpoznanie) ✅ `docs/AUDIT.md` 1–4.
+- Etap 2 (koszt analizy zdjęć) ✅ w zakresie, który wybrał użytkownik (tryb infografik, zmierzony).
+- **Etap 1 (pełny przegląd funkcji i naprawa błędów) — NIE zrobiony.** Otwarte błędy: `docs/AUDIT.md`
+  sekcja 6 (+14, 15) i lista „Błędy” niżej — najważniejsze 1–3 (przywracanie bez dry-runu,
+  powtórny HARD_END zeruje kopię stanów, zapis opisu bez odczytu potwierdzającego).
+- Etap 3 (inne oszczędności: cache promptu tytułów, Batch API, monitoring kosztów) — tylko
+  propozycje w `docs/AUDIT.md`, nic nie wdrożone; `docs/COST_OPTIMIZATION.md` nie powstał.
+- Użytkownik powiedział wprost: **miesięczne kwoty oszczędności go nie interesują** — nie pytaj o wolumeny.
+
+**Możliwe następne kroki (do decyzji użytkownika):** Etap 1 (błędy 1–3 najpierw); ewentualnie
+`.vercelignore`; zbiór złoty z prawdziwych infografik z konta sklepu (przypadek „ikony nadrukowane
+na pudełku" nadal zgłaszany — 1/16); decyzja o `thinking` w pełnym rulesecie (błąd 8).
 
 ---
 
@@ -11,19 +88,19 @@ Ostatnia zmiana KODU: **2026-09-30** — tryb „tylko infografiki” w analizie
 > Ten blok powstał z pełnego przeglądu repo (tylko odczyt, 10 czytelników + niezależna
 > weryfikacja 139 rozbieżności notatki↔kod: 112 potwierdzonych, 27 częściowo, 0 obalonych).
 > Tam, gdzie reszta pliku przeczy temu blokowi — **ten blok jest aktualniejszy**.
+> ⚠️ Od 30.09 blok „SESJA 2026-09-30” wyżej jest aktualniejszy od tego — stan gita i produkcji
+> poniżej poprawiony, reszta zostaje jako kontekst.
 
 **Stan gita i produkcji**
-- Git: `main`, drzewo czyste, **brak remote'a** (jedyna kopia historii jest na dysku).
-  Ostatni commit z kodem: `60a0d01` (21.09). Kod aplikacji zmienia z nich `bca2638`.
-- Produkcja wg dokumentacji: `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` = commit `5caa474` (17.09).
-- ⚠️ **Git najpewniej WYPRZEDZA produkcję** o analizę zdjęć v3 (sekcja 15). Żaden dokument nie
-  odnotowuje wdrożenia commitów z 21.09. **Niepotwierdzone** — sprawdź `vercel inspect` na aliasie
-  produkcyjnym, zanim cokolwiek założysz.
-- Lokalny `.next` (build z 21.09 14:19) zawiera już kod v3 — to build lokalny, nie dowód wdrożenia.
+- Git: `main`, **brak remote'a** (jedyna kopia historii jest na dysku).
+- ✅ **30.09: produkcja = git.** `dpl_GsViRcd65qhALmoQMLKKehbBzHa9` = `46f3ae1`. Rozjazd z 17–21.09
+  (ruleset v3 niewdrożony) jest ZAMKNIĘTY — potwierdzone `vercel inspect` przed wdrożeniem
+  (alias wskazywał wtedy `dpl_BQmwq…` z 17.09) i logami builda po nim.
 
 **Środowisko na TEJ maszynie (sprawdzone 24.09, tylko nazwy zmiennych)**
-- `.env.local`: ustawione wyłącznie `APP_PASSWORD`, `ALLEGRO_REDIRECT_URI`, `ALLEGRO_ENV=sandbox`.
-  **Puste**: `UPSTASH_*`, `ALLEGRO_CLIENT_ID/SECRET`, `ANTHROPIC_API_KEY`. `.data/settings.json` = `{}`.
+- `.env.local`: ustawione `APP_PASSWORD`, `ALLEGRO_REDIRECT_URI`, `ALLEGRO_ENV=sandbox` oraz **od 30.09
+  testowy `ANTHROPIC_API_KEY` użytkownika**. **Puste**: `UPSTASH_*`, `ALLEGRO_CLIENT_ID/SECRET`.
+  `.data/settings.json` = `{}`.
   → Lokalny serwer jest **odcięty od produkcji** (magazyn `.data/`, Allegro nieskonfigurowane).
   Starsze ostrzeżenia „`.env.local` wskazuje na produkcyjny Redis” **nie opisują tej maszyny**
   (poprawione niżej). Zasada izolacji nadal obowiązuje, gdyby ktoś wypełnił `.env.local`.
@@ -40,13 +117,13 @@ Ostatnia zmiana KODU: **2026-09-30** — tryb „tylko infografiki” w analizie
   `37a6f0c`→`84b0af6`, `587432a`→`b987cf3`, `6a9e54b`→`74132a8`, `e01c8b2`→`399c5e3`,
   `7502537`→`2bd9b42`. Pełne mapowanie: `paste <(git rev-list --reverse kopia-przed-zmiana-autora) <(git rev-list --reverse main)`.
   ⚠️ Vercel pokazuje przy wdrożeniach STARE skróty (wdrożenia szły z katalogu przed przepisaniem).
-- Vercel CLI jest w PATH (`%APPDATA%\npm\vercel`), choć hook sesji twierdzi inaczej; jego plik
-  logowania pochodzi z 17.09 — **może być zalogowane na poprzednie konto**. Sprawdź `vercel whoami`.
+- Vercel CLI jest w PATH (`%APPDATA%\npm\vercel`; w Bashu dopisz `export PATH="$PATH:$APPDATA/npm"`),
+  choć hook sesji twierdzi inaczej. **30.09: `vercel whoami` = `oskarpiwowar-9951`** (właściwe konto).
 
-**Testy: 10 plików, 824 testy** — uruchomione 2026-09-30 na HEAD, wszystkie zielone (`tsc`, lint i build też) —
+**Testy: 11 plików, 842 testy** — uruchomione 2026-09-30 na HEAD, wszystkie zielone (`tsc`, lint i build też) —
 polecenia w „Weryfikacja i pułapki środowiska”.
 
-**🔴 Błędy znalezione w przeglądzie 24.09 (NIEnaprawione, zweryfikowane w kodzie)**
+**🔴 Błędy znalezione w przeglądzie 24.09 (status przy każdym punkcie; pełna tabela: `docs/AUDIT.md` sekcja 6)**
 1. **Przywracanie bez trybu próbnego i bez dialogu** — `POST /api/descriptions/restore`
    („Przywróć poprzednie opisy”) i `POST /api/cleanup/backups` („Przywróć poprzednie zdjęcia”)
    zapisują do Allegro od razu. Po samym podglądzie / dry-runie działają na zaznaczonych
@@ -79,12 +156,12 @@ polecenia w „Weryfikacja i pułapki środowiska”.
    wyłącza je jawnie; pełny ruleset czeka na decyzję po pomiarze (`docs/AUDIT.md` 2.6).
    Tytuły na Fable 5: thinking zawsze włączony przy `max_tokens` 256 — prawdopodobnie ucina.
 
-**Kolejność pracy zaproponowana 24.09**
-1. Ustalić stan produkcji i dostępy (tylko odczyt): `vercel whoami`, `vercel inspect`, tożsamość gita, ew. prywatny remote.
-2. Uruchomić wszystkie 8 plików testów na HEAD.
-3. Naprawić błędy 1–3 (bezpieczeństwo danych) PRZED realnymi przebiegami na koncie.
-4. Poprawić błędy 4–5, potem decyzja: wdrożyć v3 (za zgodą) albo najpierw etap 2 (zbiór złoty).
-5. Realne przebiegi z kolejki „Stan i następne kroki” (usuwanie zdjęć → 1 duplikat → blok TEXT_ONLY).
+**Kolejność pracy zaproponowana 24.09** (stan 30.09 w nawiasach)
+1. Ustalić stan produkcji i dostępy (✅ 30.09).
+2. Uruchomić wszystkie pliki testów na HEAD (✅ 30.09, 842 zielone).
+3. Naprawić błędy 1–3 (bezpieczeństwo danych) PRZED realnymi przebiegami na koncie (⏳ NIE zrobione).
+4. Poprawić błędy 4–5 (✅), decyzja o v3 (✅ wdrożone 30.09 razem z trybem infografik).
+5. Realne przebiegi z kolejki „Stan i następne kroki” (usuwanie zdjęć → 1 duplikat → blok TEXT_ONLY) (⏳).
 
 **Mapa dokumentacji** (CLAUDE.md nie jest jedynym źródłem):
 - `ANALIZA-ZASMIECONE.md` — audyt analizy zdjęć (Z-01…Z-21, decyzje P-x, etapy 0–5).
@@ -157,8 +234,9 @@ NIEsprawdzone na koncie · 🟡 tylko w gicie, wdrożenie niepotwierdzone · ⚙
 - **Przywracanie poprzednich zdjęć** (`/api/cleanup/backups`). 🟢 · ⛔ bez dryRun i dialogu.
 - **Płatna analiza vision** (`/api/cleanup/analyze`): bramka kosztu powyżej 5 ofert, biała lista modeli, cache wyników pod `withLock`, prompt caching + telemetria tokenów, eksport raportu.
   - na produkcji: definicja v2 (werdykty OK/PODEJRZANE/ZASMIECONE/BLAD) 🟢
-  - w gicie: **ruleset v3** (5 werdyktów, 12 kategorii, 9 przełączników, nowy klucz cache, `too_many_offers`) 🟡 — sekcja 15 · ⛔ nieprawdziwe teksty dialogu kosztu, eksport „ZGODNE” dla nieocenionych.
-- **Tryb „tylko infografiki” (DOMYŚLNY w UI od 30.09)** — `lib/image-infographic.ts`: zdjęcia 512 px (wariant `/s512/` serwera Allegro), cała oferta jednym wywołaniem (do 8 zdjęć), Sonnet 5 bez myślenia, odpowiedź jedna litera na zdjęcie; **zmierzone $1,11/1000 zdjęć** wobec ~$6/1000 pełnego rulesetu. Sekcja 16. 🟡 (sprawdzone na żywym modelu na 34 zdjęciach; NIE wdrożone)
+  - **ruleset v3** (5 werdyktów, 12 kategorii, 9 przełączników, nowy klucz cache, `too_many_offers`) — na produkcji od 30.09 🟢 — sekcja 15 (teksty dialogu i eksport naprawione).
+- **Tryb „tylko infografiki” (DOMYŚLNY w UI od 30.09)** — `lib/image-infographic.ts`: zdjęcia 512 px (wariant `/s512/` serwera Allegro), cała oferta jednym wywołaniem (do 8 zdjęć), Sonnet 5 bez myślenia, odpowiedź jedna litera na zdjęcie; **zmierzone $1,11/1000 zdjęć** wobec ~$6/1000 pełnego rulesetu. Sekcja 16. 🟢 na produkcji od 30.09 (sprawdzone na żywym modelu na 34 zdjęciach; na koncie sklepu jeszcze nie).
+- ⛔ **Zakaz analizy ofert NIVEA** (`lib/analysis-exclusions.ts`, sprawdzany w trasie `analyze`) — oba tryby, zero wywołań modelu, oferta w raporcie jako „pominięta”. Sekcja 17. 🟢
 - Model kosztu z rozdzielczości (`lib/image-cost.ts`, `lib/image-dimensions.ts`) — używany przez szacunek trybu infografik w UI; pełny ruleset nadal na stałej `costPer1k`. 🟡
 
 ### 05 · Edycja opisów
@@ -263,6 +341,10 @@ Sekcje w nawiasach to miejsca, gdzie opisany jest incydent.
    i pułapki środowiska".
 10. 🚀 **Wdrożenie tylko za wyraźną, każdorazową zgodą użytkownika**, potwierdzane LOGAMI
     BUILDA z chmury — nie metodą „401 = trasa istnieje" (ta metoda kłamie, patrz niżej).
+11. ⛔ **Zakaz analizy NIVEA jest stały** (decyzja użytkownika 30.09, sekcja 17). Oferta z „NIVEA"
+    w tytule nie może trafić do modelu vision w żadnym trybie. Nie usuwaj i nie osłabiaj
+    `lib/analysis-exclusions.ts` ani sprawdzenia w `app/api/cleanup/analyze/route.ts` bez wyraźnej
+    prośby użytkownika; nowa ścieżka analizy zdjęć MUSI przejść przez to samo sprawdzenie.
 
 ## 💰 KOSZTY API — czytaj przed każdą zmianą w analizie zdjęć
 
@@ -1285,7 +1367,7 @@ npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js
 > (3) czy przy HARD_END licznik „Potwierdzone" się zgadza (statusy zadań poleceń ILOŚCIOWYCH
 > nie są potwierdzone w dokumentacji — `normalizeTaskStatus` myli się w stronę bezpieczną).
 
-### 15. 🟡 „Analiza zaśmieconych ofert” — ruleset v3 i model kosztu (2026-09-21, W GICIE, wdrożenie NIEPOTWIERDZONE)
+### 15. 🟢 „Analiza zaśmieconych ofert” — ruleset v3 i model kosztu (2026-09-21; NA PRODUKCJI od 30.09)
 
 **Źródło prawdy: `ANALIZA-ZASMIECONE.md`** — mapa przepływu, znaleziska Z-01…Z-21, kolizje K-1…K-6,
 decyzje użytkownika P-0, P-3, P-6, K-3 (§0.4), tabela etapów (§4). Przeczytaj go, zanim tkniesz ten moduł.
@@ -1342,7 +1424,7 @@ P-9: **nic nie jest wdrażane bez osobnej, wyraźnej zgody** — i w repo nie ma
 
 **Testy**: 3 nowe pliki — `image-cost` 72, `image-dimensions` 19, `image-ruleset` 120 (liczone statycznie).
 
-### 16. 🟡 „Analiza zaśmieconych ofert” — tryb „tylko infografiki” (2026-09-30, W GICIE, NIE wdrożone)
+### 16. 🟢 „Analiza zaśmieconych ofert” — tryb „tylko infografiki” (2026-09-30, NA PRODUKCJI)
 
 **Zlecenie użytkownika:** „żeby zamiast wypluwania wszystkich zdjęć wypluwał tylko infografiki
 oraz zdjęcia z tekstem, żeby realne pieniądze szły tylko na wypluwanie zbędnych zdjęć” —
@@ -1401,12 +1483,42 @@ wywołań, awarie), dev server w izolacji (puste Upstash, sandbox, atrapa konta 
 dialog przy 6 ofertach → 0 żądań przed potwierdzeniem, ciało z `mode: "infographic"`,
 przełączanie trybów, konsola i serwer bez błędów. `tsc`, lint, build zielone.
 
-> ⏳ **NASTĘPNY KROK:** wdrożenie — tylko za osobną zgodą. Git wyprzedza produkcję o `b72c458`,
-> `470e7e4`, `ec16e34` (plus `bca2638` z 21.09, którego wdrożenie nadal niepotwierdzone — wraz
-> z nim cache pełnego rulesetu v2 przestanie trafiać). Po wdrożeniu: pierwszy przebieg na kilku
-> ofertach sklepu i odczyt `[image-analysis] zużycie tokenów` (pole `mode: "infographic"`).
+> ✅ **WDROŻONE 30.09** (`dpl_8vzSRpbKoTpmHp4upBQRh2LNuboM`, potem `dpl_GsViRcd65qhALmoQMLKKehbBzHa9`
+> z zakazem NIVEA). ⏳ **NASTĘPNY KROK:** pierwszy przebieg na kilku ofertach sklepu i odczyt
+> `vercel logs … --json` → `[image-analysis] zużycie tokenów` (pole `mode: "infographic"`).
 > ⚠️ Pierwszy klucz od użytkownika nie był przypisany do workspace'u (400 „anthropic-workspace-id”)
 > — jeśli produkcja ma taki klucz, KAŻDE wywołanie Anthropic tam pada. Nie sprawdzone.
+>
+> **Jak powtórzyć test na żywym modelu:** skrypt z sesji leżał w scratchpadzie (nie w repo) — schemat:
+> klucz z `.env.local`, cwd = katalog tymczasowy z pustym `.data/`, `require` skompilowanego
+> `tests/out-server/lib/image-analysis.js`, `analyzeOfferImages(urls, {mode:"infographic", model})`,
+> zużycie z przechwyconego `console.log("[image-analysis] zużycie tokenów")`. Publiczne zdjęcia:
+> listing Allegro otwiera się we wbudowanej przeglądarce (curl dostaje 403 — nie obchodzić); linki
+> w listingu to reklamowe `events/clicks` — NIE klikać (nalicza sprzedawcy opłatę), otwierać
+> `allegro.pl/oferta/{id}` wprost; `a.allegroimg.com` ma `access-control-allow-origin: *`, więc
+> infografiki syntetyczne da się składać na canvasie. Galerie na popularnych listingach są dziś
+> CZYSTE — prawdziwych infografik trzeba szukać na koncie sklepu.
+
+### 17. ⛔ Zakaz analizy ofert NIVEA (2026-09-30, NA PRODUKCJI, `46f3ae1`)
+
+**Decyzja użytkownika:** „absolutny zakaz sprawdzania produktów NIVEA — w przypadku oferty, która
+ma w tytule NIVEA, ofertator nawet nie zaczyna sprawdzać infografik". Stała zasada (zasada domu nr 11).
+
+- `lib/analysis-exclusions.ts` (czysty): `analysisExclusionFor(title)` — `/nivea(?!u)/i` łapie NIVEA,
+  Nivea Men, NIVEAMEN, NIVEA-Q10, NIVEA na końcu tytułu; NIE łapie francuskiego „niveau”.
+  Pusty tytuł nie jest podstawą zakazu. `EXCLUDED_BRANDS` = `["NIVEA"]` (lista rozszerzalna).
+- `app/api/cleanup/analyze/route.ts`: sprawdzenie ZARAZ po `getOfferImages` (tytuł znamy dopiero
+  z Allegro — ten GET jest darmowy) i PRZED jakimkolwiek wywołaniem Anthropic, w OBU trybach.
+  Serwer, nie UI — ustawienia z przeglądarki nie mają jak tego obejść.
+- Wynik: `OfferAnalysisResult.excluded` = powód; `images: []`, liczniki 0, `imageCount` widoczny.
+  UI: pieczątka „pominięta — zakaz analizy” + powód, widoczna przy KAŻDYM filtrze, osobny licznik
+  „Pominięto z zakazu (NIVEA): N ofert — model ich nie sprawdzał”; eksport „POMINIĘTE (zakaz analizy)”.
+- Testy: 14 w `image-infographic.test.js` (dopasowanie tytułów) + `tests/analyze-exclusion.test.js`
+  (4 scenariusze na PRAWDZIWEJ trasie: dla NIVEA 0 wywołań Anthropic w obu trybach; w mieszanej
+  paczce do modelu idą wyłącznie zdjęcia ofert bez NIVEA; żadna oferta nie znika z raportu).
+- ⚠️ Zakaz dotyczy analizy zdjęć (zakładka 04). Pozostałe zakładki (tytuły, opisy AI, usuwanie,
+  podmiana zdjęć) NIE są nim objęte — użytkownik prosił wyłącznie o sprawdzanie infografik.
+  Zakaz działa po TYTULE — oferta NIVEA bez „NIVEA" w tytule nie zostanie rozpoznana.
 
 ---
 
@@ -1522,23 +1634,27 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 - `vercel` w PowerShellu **wypisuje szum na stderr i zwraca exit 255, mimo udanego wdrożenia** — weryfikuj po `readyState: READY` / `Aliased`, nie po exit code.
 - Logi produkcyjne: `vercel logs https://ofertator-primavera.vercel.app --json` (krótkie okno czasowe — sprawdzaj ZARAZ po zdarzeniu).
 - Preview chronione Vercel Deployment Protection (agent go nie otworzy).
-- Sekrety w Vercel env vars, NIE w repo (`.env.local` w `.gitignore`; lokalnie `ANTHROPIC_API_KEY` jest PUSTY).
+- Sekrety w Vercel env vars, NIE w repo (`.env.local` w `.gitignore`; od 30.09 lokalnie jest w nim testowy klucz Anthropic użytkownika).
+- 🔴 **Brak `.vercelignore`** → na czas wdrożenia przenoś `.env.local` poza katalog i przywracaj w `trap … EXIT`
+  (tak szły oba wdrożenia 30.09; szczegóły w bloku „SESJA 2026-09-30”). W Bashu: `export PATH="$PATH:$APPDATA/npm"`.
 - Git: gałąź `main`; commity kończ `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>`.
 - **NIE wdrażaj na produkcję bez wyraźnej zgody użytkownika.**
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **824 testy w DZIESIĘCIU plikach** (bez frameworka, czysty Node; uruchomione 2026-09-30):
-  773 czystej logiki (144 + 186 + 131 + 72 + 19 + 120 + 101) + 51 serwerowych na atrapach (24 + 9 + 18).
+- **842 testy w JEDENASTU plikach** (bez frameworka, czysty Node; uruchomione 2026-09-30):
+  787 czystej logiki (144 + 186 + 131 + 72 + 19 + 120 + 115) + 55 serwerowych na atrapach (24 + 9 + 18 + 4).
   Brak skryptu `npm test` — dwie kompilacje. Czysta logika (WSZYSTKIE siedem plików):
   ```bash
   npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js
   ```
   Warstwa serwerowa (atrapa API Allegro + atrapa API Anthropic):
   ```bash
-  npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js
+  npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js
   ```
-  - `image-infographic` (**101**) i `infographic-analysis` (**18**, podmieniony `fetch` — zero sieci) — tryb „tylko infografiki” (sekcja 16). Drugi to JEDYNY test, który sprawdza kształt żądania do Anthropic.
+  - `image-infographic` (**115**: tryb infografik + zakaz NIVEA) i `infographic-analysis` (**18**, podmieniony `fetch` — zero sieci) — sekcje 16–17. Drugi sprawdza kształt żądania do Anthropic.
+  - `analyze-exclusion` (**4**) — JEDYNY test wołający PRAWDZIWĄ trasę `POST /api/cleanup/analyze` (skompilowaną w `tests/out-server/app/…`) na atrapie Allegro, z podsłuchem Anthropic; pilnuje zakazu NIVEA.
+  - `description-logic` ma od 30.09 **144** testy (+7: `acceptsTemperature`).
   - `image-cost` (**72**), `image-dimensions` (**19**), `image-ruleset` (**120**) — model kosztu, wymiary z nagłówka pliku, ruleset v3 i parser kontraktu (sekcja 15).
   - ⚠️ `lib/publication-outcome.ts` NIE jest na liście `files:` (kompiluje się pośrednio przez `types/index.ts`) i nie ma własnych testów tablicy decyzyjnej — sprawdza ją tylko `dedup-end`.
   - `description-logic.test.js` (**137**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela oraz **import par „ID oferty + tytuł" z pliku** (rozpoznawanie nagłówków). Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`, `lib/parse-offer-titles.ts`.
@@ -1606,10 +1722,10 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 | Warstwa | Stan na 2026-09-28 (przegląd onboardingowy) |
 |---|---|
-| **Drzewo robocze** | czyste (poza tą aktualizacją dokumentacji) |
-| **Git (`main`)** | ostatni commit z KODEM: `60a0d01` (21.09, skrypt pomiaru); zmianę działania aplikacji wnosi `bca2638` (21.09, ruleset v3 — sekcja 15); przed nimi `0a43b40`, `93189e7` (moduły niepodpięte / podpięte w 1b); dalej `5caa474` — sprzątanie galerii przy wycofywaniu bloku (sekcja 14); `37a6f0c`…`5d34bfb` + `183a5f8` — audyt Duplikatów i dane handlowe (sekcja 13) |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | wdrożenie `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09.2026) = commit `5caa474` — sprzątanie galerii przy wycofywaniu bloku, `target: production`; alias sprawdzony `vercel inspect` 17.09 — wskazywał właśnie to wdrożenie. **Po 17.09 nieweryfikowane.** |
-| **Różnica prod ↔ git** | ⚠️ **NAJPEWNIEJ JEST** — git ma `bca2638` (ruleset v3 analizy zdjęć), a nigdzie nie odnotowano jego wdrożenia. Potwierdź `vercel inspect` przed założeniem czegokolwiek. |
+| **Drzewo robocze** | 30.09: czyste po commicie dokumentacji |
+| **Git (`main`)** | 30.09: ostatni commit z KODEM `46f3ae1` (zakaz NIVEA); przed nim `ec16e34` (tryb infografik v2), `470e7e4` (`temperature`), `b72c458` (tryb infografik v1). Skróty sprzed 30.09 w tym pliku są STARE — mapowanie w „START TUTAJ” |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | **`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`** (30.09) = `46f3ae1`; potwierdzone logami builda z chmury (`Compiled successfully`, `/api/cleanup/analyze` w `Route (app)`, `Build Completed`, `Deployment completed`), `vercel inspect` aliasu = ten sam `dpl_`, `/` 307, `/login` 200 |
+| **Różnica prod ↔ git** | **brak** (po 30.09 różnią się wyłącznie dokumentacją) |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):
 > `✓ Compiled successfully`, w wypisie `Route (app)` wszystkie pięć tras `/api/blocks/*`,

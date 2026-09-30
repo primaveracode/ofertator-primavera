@@ -6,7 +6,7 @@ Ostatnia zmiana KODU: **2026-09-30** — zakaz analizy NIVEA (`46f3ae1`, sekcja 
 
 ---
 
-## 🟠 SESJA 2026-09-30 (popołudnie) — usuwanie i przywracanie zdjęć (NIEWDROŻONE, NIESCOMMITOWANE na koniec sesji)
+## 🟢 SESJA 2026-09-30 (popołudnie) — usuwanie i przywracanie zdjęć (WDROŻONE: `fb94cab` = `dpl_CDHrvTgV7p8agieSe5oBc7uYbGez`)
 
 **Zlecenie:** sprawdzić, czy „Analiza zaśmieconych ofert” realnie usuwa infografiki z Allegro.
 Raport: **`docs/INFOGRAPHIC_DELETION_AUDIT.md`** (wniosek: usuwa warunkowo, fałszywego sukcesu nie ma).
@@ -22,6 +22,11 @@ Test na żywej ofercie **pominięty na prośbę użytkownika** („upewnij się,
   + przenumerowanie galerii w UI;
 - testy: **13 plików, 908** (+`cleanup-remove` 36 na prawdziwych trasach, +`image-restore-plan` 30).
 Błąd nr 1 z listy niżej jest przez to naprawiony **dla zdjęć**; dla opisów (`/api/descriptions/restore`) nadal otwarty.
+**Produkcja** (alias `ofertator-primavera.vercel.app`) = `dpl_CDHrvTgV7p8agieSe5oBc7uYbGez` = commit `fb94cab`
+(potwierdzone logami builda z chmury: `Compiled successfully`, 5 tras `/api/cleanup/*`, `Build Completed`,
+`Deployment completed`; `vercel inspect` aliasu = ten sam `dpl_`; `/` 307, `/login` 200). Poprzednie do wycofania:
+`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`. ⚠️ Pierwszy realny przebieg usuwania/przywracania na koncie sklepu NIE zrobiony —
+patrz sekcja 9.4 raportu (logi: `[cleanup] PATCH images`).
 
 ## 🟢 SESJA 2026-09-30 — CO SIĘ WYDARZYŁO (przeczytaj NAJPIERW, aktualniejsze niż wszystko niżej)
 
@@ -34,7 +39,7 @@ obok — „tego Allegro nienawidzi i usuwa oferty"). Napis NADRUKOWANY na opako
 **Produkcja = git (stan na koniec sesji):**
 | | |
 |---|---|
-| Produkcja (alias `ofertator-primavera.vercel.app`) | **`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`** = commit `46f3ae1` (kod) — potwierdzone logami builda z chmury + `vercel inspect` aliasu, `/` 307, `/login` 200 |
+| Produkcja (alias `ofertator-primavera.vercel.app`) | ⚠️ od popołudnia 30.09: **`dpl_CDHrvTgV7p8agieSe5oBc7uYbGez`** = `fb94cab` (blok wyżej). Wcześniej: **`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`** = commit `46f3ae1` (kod) — potwierdzone logami builda z chmury + `vercel inspect` aliasu, `/` 307, `/login` 200 |
 | Poprzednie wdrożenia (do wycofania) | `dpl_8vzSRpbKoTpmHp4upBQRh2LNuboM` (30.09, tryb infografik v2) · `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09, stary `5caa474` = nowy `74e038f`) |
 | Git po sesji | commit dokumentacji nad `46f3ae1` (tylko CLAUDE.md i pamięć) — kod identyczny z produkcją |
 | Wraz z wdrożeniem 30.09 weszło | ruleset v3 z 21.09 (sekcja 15; **nigdy wcześniej nie był na produkcji** — cache pełnej analizy v2 przestał trafiać), tryb infografik, poprawka `temperature`, `notChecked`, zakaz NIVEA |

@@ -27,8 +27,19 @@ Ostatnia zmiana KODU: **2026-09-21** — analiza zdjęć „ruleset v3”, etapy
   → Lokalny serwer jest **odcięty od produkcji** (magazyn `.data/`, Allegro nieskonfigurowane).
   Starsze ostrzeżenia „`.env.local` wskazuje na produkcyjny Redis” **nie opisują tej maszyny**
   (poprawione niżej). Zasada izolacji nadal obowiązuje, gdyby ktoś wypełnił `.env.local`.
-- Wszystkie 58 commitów mają autora z bieżącej konfiguracji gita, innego niż obecne konto
-  użytkownika — przed pierwszym commitem zapytaj, pod jaką tożsamością commitować.
+- **Tożsamość gita (od 2026-09-30): `Oskar Piwowar <oskar.piwowar@tagomago.pl>`** — ustawiona
+  w `.git/config` repo; to użytkownik jest autorem projektu. Wcześniejsze commity miały innego
+  autora z konfiguracji poprzedniego konta; na prośbę użytkownika **cała historia (61 commitów)
+  została przepisana** (`git filter-branch`), drzewo plików identyczne.
+- 🔴 **Przepisanie zmieniło WSZYSTKIE skróty commitów.** Skróty w tym pliku, w `docs/`,
+  `ANALIZA-*.md` i `PODSUMOWANIE-*.md` są STARE. Nadal działają (`git show 5caa474`), bo stara
+  historia jest zachowana na gałęzi **`kopia-przed-zmiana-autora`** — nie usuwaj jej bez zgody
+  użytkownika. Najważniejsze odpowiedniki (stary → nowy na `main`):
+  `5caa474`→`74e038f` (**= produkcja 17.09**), `bca2638`→`626b584`, `60a0d01`→`cc1885b`,
+  `0a43b40`→`2cdfbb4`, `93189e7`→`c3666d6`, `183a5f8`→`401e7fb`, `5d34bfb`→`5720482`,
+  `37a6f0c`→`84b0af6`, `587432a`→`b987cf3`, `6a9e54b`→`74132a8`, `e01c8b2`→`399c5e3`,
+  `7502537`→`2bd9b42`. Pełne mapowanie: `paste <(git rev-list --reverse kopia-przed-zmiana-autora) <(git rev-list --reverse main)`.
+  ⚠️ Vercel pokazuje przy wdrożeniach STARE skróty (wdrożenia szły z katalogu przed przepisaniem).
 - Vercel CLI jest w PATH (`%APPDATA%\npm\vercel`), choć hook sesji twierdzi inaczej; jego plik
   logowania pochodzi z 17.09 — **może być zalogowane na poprzednie konto**. Sprawdź `vercel whoami`.
 

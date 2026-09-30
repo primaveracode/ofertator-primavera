@@ -2,7 +2,7 @@
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-09-28** (przegląd onboardingowy po zmianie konta — blok „START TUTAJ”, sekcja 15, korekty faktów).
-Ostatnia zmiana KODU: **2026-09-21** — analiza zdjęć „ruleset v3”, etapy 0/1a/1b (sekcja 15, commity `0a43b40`…`60a0d01`).
+Ostatnia zmiana KODU: **2026-09-30** — tryb „tylko infografiki” w analizie zdjęć + poprawka `temperature` (sekcja 16, commity `b72c458`, `470e7e4`).
 
 ---
 
@@ -43,7 +43,7 @@ Ostatnia zmiana KODU: **2026-09-21** — analiza zdjęć „ruleset v3”, etapy
 - Vercel CLI jest w PATH (`%APPDATA%\npm\vercel`), choć hook sesji twierdzi inaczej; jego plik
   logowania pochodzi z 17.09 — **może być zalogowane na poprzednie konto**. Sprawdź `vercel whoami`.
 
-**Testy: 8 plików, ~698 testów** (policzone statycznie 24.09, jeszcze nieuruchomione na HEAD) —
+**Testy: 10 plików, 798 testów** — uruchomione 2026-09-30 na HEAD, wszystkie zielone (`tsc`, lint i build też) —
 polecenia w „Weryfikacja i pułapki środowiska”.
 
 **🔴 Błędy znalezione w przeglądzie 24.09 (NIEnaprawione, zweryfikowane w kodzie)**
@@ -58,10 +58,10 @@ polecenia w „Weryfikacja i pułapki środowiska”.
 3. **Edycja opisów: sukces po samym HTTP 200/202** — `patchOfferDescription`
    (`lib/offer-description.ts:256`) bez odczytu potwierdzającego; dotyczy zapisu, przywracania
    i podmiany zdjęcia w opisie. Łamie zasadę domu nr 1.
-4. **Dialog kosztu analizy mówi nieprawdę** (`components/offer-cleanup.tsx` ~2067): „zmiana
+4. ✅ **NAPRAWIONE 30.09 (`b72c458`)** — dialog kosztu mówił nieprawdę (`components/offer-cleanup.tsx` ~2067): „zmiana
    czułości/kryteriów unieważnia pamięć” (od v3 nie), „szacunek to górna granica” (stałe 6 zdjęć
    na ofertę, `costPer1k` Sonnet 5 = 9 vs wyliczone ~12 USD/1000, ponowienia kontraktu).
-5. **Eksport analizy oznacza nieocenione zdjęcia jako „ZGODNE”** (`lib/export-cleanup.ts` ~60 —
+5. ✅ **NAPRAWIONE 30.09 (`b72c458`)** — eksport oznaczał nieocenione zdjęcia jako „ZGODNE” (`lib/export-cleanup.ts` ~60 —
    ignoruje `notAnalyzed`). Właśnie ten eksport ma zasilić zbiór złoty (etap 2).
 6. Drobniejsze: „Ponów tylko nieudane” w Kopiowaniu nadpisuje pole ID (kasuje nadwyżkę >30);
    kopiowanie raportuje `ACTIVE`, gdy odpowiedź nie ma `publication.status`; `/api/allegro/save`
@@ -70,6 +70,14 @@ polecenia w „Weryfikacja i pułapki środowiska”.
    `scripts/dedup-audit-recheck.mjs` nie ładuje `.env.local` (fałszywe „nic do korygowania”);
    testy `dedup-end` 1D/1E nie sprawdzają `VERIFICATION_PENDING`, choć tak się nazywają;
    `lib/publication-outcome.ts` NIE jest na liście `tests/tsconfig.json` i nie ma własnych testów.
+
+7. ✅ **NAPRAWIONE 30.09 (`470e7e4`)** — `temperature` wysyłane do modeli, które je odrzucają
+   (400): Opisy AI na Sonnet 5 / Opus 4.8, Tytuły na Opus 4.8 / Fable 5. Biała lista
+   `acceptsTemperature` w `config/models.ts`. Nie odtworzone realnym wywołaniem.
+8. **OTWARTE**: pełny ruleset analizy zdjęć na Sonnet 5 nie ustawia `thinking` → działa
+   z adaptive thinking przy `max_tokens` 500 (koszt + ryzyko obcięcia). Tryb infografik
+   wyłącza je jawnie; pełny ruleset czeka na decyzję po pomiarze (`docs/AUDIT.md` 2.6).
+   Tytuły na Fable 5: thinking zawsze włączony przy `max_tokens` 256 — prawdopodobnie ucina.
 
 **Kolejność pracy zaproponowana 24.09**
 1. Ustalić stan produkcji i dostępy (tylko odczyt): `vercel whoami`, `vercel inspect`, tożsamość gita, ew. prywatny remote.
@@ -150,7 +158,8 @@ NIEsprawdzone na koncie · 🟡 tylko w gicie, wdrożenie niepotwierdzone · ⚙
 - **Płatna analiza vision** (`/api/cleanup/analyze`): bramka kosztu powyżej 5 ofert, biała lista modeli, cache wyników pod `withLock`, prompt caching + telemetria tokenów, eksport raportu.
   - na produkcji: definicja v2 (werdykty OK/PODEJRZANE/ZASMIECONE/BLAD) 🟢
   - w gicie: **ruleset v3** (5 werdyktów, 12 kategorii, 9 przełączników, nowy klucz cache, `too_many_offers`) 🟡 — sekcja 15 · ⛔ nieprawdziwe teksty dialogu kosztu, eksport „ZGODNE” dla nieocenionych.
-- Model kosztu z rozdzielczości (`lib/image-cost.ts`, `lib/image-dimensions.ts`) — napisany i przetestowany, **niepodpięty do UI**. 🟡
+- **Tryb „tylko infografiki” (DOMYŚLNY w UI od 30.09)** — `lib/image-infographic.ts`: zdjęcia 512 px (wariant `/s512/` serwera Allegro), cała oferta jednym wywołaniem (do 8 zdjęć), Haiku 4.5, odpowiedź jedna litera na zdjęcie; ~$0,68/1000 zdjęć (szacunek) zamiast $6–11. Sekcja 16. 🟡 (atrapa + 93 testy; realne zdjęcia NIE)
+- Model kosztu z rozdzielczości (`lib/image-cost.ts`, `lib/image-dimensions.ts`) — używany przez szacunek trybu infografik w UI; pełny ruleset nadal na stałej `costPer1k`. 🟡
 
 ### 05 · Edycja opisów
 - **Tryb bez API**: znajdź-i-zamień (tekst albo regex), dodaj / zamień sekcję, szablon, **edytor wizualny „jak na Allegro”** (układy sekcji, sloty na własne zdjęcia oferty, znaczniki `{{nazwa}}` `{{naglowek}}` `{{kolor}}`). Podgląd ✅ (oferta `1818481194`).
@@ -177,7 +186,7 @@ NIEsprawdzone na koncie · 🟡 tylko w gicie, wdrożenie niepotwierdzone · ⚙
 ### Skrypty i testy
 - ⚙️ `scripts/measure-vision-tokens.mjs` — pomiar wymiarów zdjęć i tokenów analizy (0 USD bez `--count-tokens`); **nieuruchomiony na koncie**.
 - ⚙️ `scripts/dedup-audit-recheck.mjs` — korekta starych wpisów „ok” w dzienniku Duplikatów; **nieuruchomiony**.
-- ⚙️ **8 plików testów, ~698 testów** (665 czystej logiki + 33 ścieżek zapisu na atrapie) — polecenia w „Weryfikacja i pułapki środowiska”.
+- ⚙️ **10 plików testów, 798 testów** (749 czystej logiki + 49 ścieżek serwerowych na atrapach) — polecenia w „Weryfikacja i pułapki środowiska”.
 
 ### Czego w projekcie NIE MA (świadomie albo jeszcze)
 Serwerowego limitu wydatków Anthropic · limitu prób logowania · nagłówków bezpieczeństwa (CSP itd.) ·
@@ -243,7 +252,7 @@ Sekcje w nawiasach to miejsca, gdzie opisany jest incydent.
    kasowało 1900 z 2000 ID (audyt 12.08 p. 5), a pierwsza wersja podmiany zdjęcia czyściła
    zaznaczenie całej oferty (sekcja 5). Licznik pokazuj EFEKTYWNY, ale pole zostaw nietknięte.
 7. ⚙️ **Czysta logika → testy.** Nowy moduł bez sieci i bez AI dopisz do `tests/tsconfig.json`
-   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **~698 w 8 plikach** i są
+   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **798 w 10 plikach** i są
    najtańszym sposobem sprawdzenia rdzenia bez konta i bez klucza API.
 8. 🎨 **Nowa zakładka** = wpis w `components/main-tabs.tsx` (cyfra porządkowa + ikona
    `lucide-react`) + `SectionHeader` z `components/ui/section.tsx`. Trzymaj się rytmu
@@ -1333,6 +1342,55 @@ P-9: **nic nie jest wdrażane bez osobnej, wyraźnej zgody** — i w repo nie ma
 
 **Testy**: 3 nowe pliki — `image-cost` 72, `image-dimensions` 19, `image-ruleset` 120 (liczone statycznie).
 
+### 16. 🟡 „Analiza zaśmieconych ofert” — tryb „tylko infografiki” (2026-09-30, W GICIE, NIE wdrożone)
+
+**Zlecenie użytkownika:** „żeby zamiast wypluwania wszystkich zdjęć wypluwał tylko infografiki
+oraz zdjęcia z tekstem, żeby realne pieniądze szły tylko na wypluwanie zbędnych zdjęć” —
+„typowe infografiki typu zdjęcie produktu PLUS tekst obok. Tego Allegro nienawidzi i usuwa oferty.”
+Napis na opakowaniu (etykieta, skład) NIE jest infografiką — potwierdzone z użytkownikiem.
+
+> ⚠️ Płaci się za OBEJRZENIE zdjęcia, nie za zgłoszenie — model musi zobaczyć każde. Samo
+> „zgłaszanie tylko śmieci” oszczędzałoby kilka procent. Oszczędność bierze się z czterech rzeczy:
+
+| Dźwignia | Szczegół |
+|---|---|
+| **512 px zamiast oryginału** | serwer Allegro oddaje warianty przez zmianę segmentu adresu: `/original/` → `/s512/` (sprawdzone 30.09 na żywych zdjęciach: 360/512/720/1024/1440 działają, `s1440` przy oryginale 1280 zwraca 1280 — bez powiększania). 361 tokenów obrazu zamiast do 4784 na Sonnet 5. **Bez nowej zależności** (`sharp` zbędny) |
+| **Cała oferta jednym wywołaniem** | do `INFOGRAPHIC_IMAGES_PER_CALL = 8` zdjęć, każde z podpisem „Zdjęcie N:”; prompt (~600 tok.) raz na ofertę |
+| **Haiku 4.5 domyślnie** | Sonnet 5 do wyboru (~2× drożej, nadal ~$1,4/1000); na Sonnet 5 `thinking: {type:"disabled"}` jawnie |
+| **Odpowiedź = litera na zdjęcie** | `{"oceny":"CICN","uzasadnienia":{"2":"…"}}`; C = brak infografiki, I = infografika (→ `VIOLATION` + `INFOGRAPHIC`), N = niepewne (→ `UNCERTAIN`) |
+
+Szacunek (celowo zawyżony, `estimateInfographicUsdPer1k`): **~$0,68/1000 zdjęć na Haiku**,
+~$1,36 na Sonnet 5 — wobec ~$6–11 pełnego rulesetu na Sonnet 5. **Niezmierzone na realnym koncie.**
+
+**Zabezpieczenia (wszystkie z testem):** zła liczba liter / obca litera / numer uzasadnienia spoza
+zakresu unieważnia CAŁĄ odpowiedź (przesunięcie dałoby zdjęciom cudze werdykty) → jedna płatna
+poprawka → `ANALYSIS_FAILED`; wariant 512 px niedostępny → jedna powtórka paczki z oryginałami;
+odmowa modelu albo martwe zdjęcie w paczce → ocena pojedynczo (najgorszy przypadek 1 + 1 + N
+wywołań), winne dostaje „bez oceny”, reszta normalny werdykt; osobny klucz cache
+`i{wersja}|url|model|512` (werdykt trybu nie podmienia werdyktu pełnego rulesetu); wynik trzyma
+ORYGINALNY adres zdjęcia — usuwanie działa na nim, nie na wariancie.
+
+**UI:** selektor „Co wyszukać” widoczny bez otwierania ustawień (domyślnie infografiki); zmiana trybu
+przestawia model na domyślny trybu; czułość i kryteria ukryte w tym trybie; pieczątki
+„INFOGRAFIKA / BEZ INFOGRAFIKI” (nie „ZGODNE” — tryb sprawdza jedną rzecz); bez procentu pewności;
+po przebiegu filtr „Tylko z infografikami”. Brak pola `mode` w żądaniu = pełny ruleset (zgodność wstecz).
+
+**Znalezione i naprawione przy okazji (te same miejsca):** `notChecked` w `OfferAnalysisResult` —
+oferty z błędem Allegro/modelu były liczone jako „przeanalizowane, 0 naruszeń” i chowane przez
+filtr (w przeglądarce: 6 błędów → „Przeanalizowano 6 ofert, infografiki w 0”); dialog kosztu
+(błąd 4); eksport „ZGODNE” dla zdjęć bez analizy (błąd 5).
+
+**Jak sprawdzono:** 77 testów logiki + 16 serwerowych z atrapą Anthropic (kształt żądania, liczba
+wywołań, awarie), dev server w izolacji (puste Upstash, sandbox, atrapa konta — pliki usunięte):
+dialog przy 6 ofertach → 0 żądań przed potwierdzeniem, ciało z `mode: "infographic"` i Haiku,
+przełączanie trybów, konsola i serwer bez błędów. `tsc`, lint, build zielone.
+
+> ⏳ **NASTĘPNY KROK:** użytkownik wpisze klucz API w Ustawieniach. Wtedy ~20 zdjęć z realnych ofert
+> (w tym perfumy z bogatą etykietą i znane infografiki) w obu trybach: zgodność werdyktów, realne
+> `usage` z logu `[image-analysis] zużycie tokenów` (pole `mode`), Haiku vs Sonnet 5. Koszt: centy.
+> Dopiero potem wdrożenie — za osobną zgodą. Git wyprzedza produkcję o `b72c458` i `470e7e4`
+> (plus `bca2638` z 21.09, którego wdrożenie nadal niepotwierdzone).
+
 ---
 
 ## 🔍 Audyt całej aplikacji — 2026-08-12
@@ -1453,16 +1511,17 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
-- **~698 testów w OŚMIU plikach** (bez frameworka, czysty Node; policzone statycznie 24.09):
-  665 czystej logiki (137 + 186 + 131 + 72 + 19 + 120) + 33 ścieżek zapisu na atrapie (24 + 9).
-  Brak skryptu `npm test` — dwie kompilacje. Czysta logika (WSZYSTKIE sześć plików):
+- **798 testów w DZIESIĘCIU plikach** (bez frameworka, czysty Node; uruchomione 2026-09-30):
+  749 czystej logiki (144 + 186 + 131 + 72 + 19 + 120 + 77) + 49 serwerowych na atrapach (24 + 9 + 16).
+  Brak skryptu `npm test` — dwie kompilacje. Czysta logika (WSZYSTKIE siedem plików):
   ```bash
-  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js
+  npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js
   ```
-  Ścieżki zapisu (atrapa API Allegro):
+  Warstwa serwerowa (atrapa API Allegro + atrapa API Anthropic):
   ```bash
-  npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js
+  npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js
   ```
+  - `image-infographic` (**77**) i `infographic-analysis` (**16**, podmieniony `fetch` — zero sieci) — tryb „tylko infografiki” (sekcja 16). Drugi to JEDYNY test, który sprawdza kształt żądania do Anthropic.
   - `image-cost` (**72**), `image-dimensions` (**19**), `image-ruleset` (**120**) — model kosztu, wymiary z nagłówka pliku, ruleset v3 i parser kontraktu (sekcja 15).
   - ⚠️ `lib/publication-outcome.ts` NIE jest na liście `files:` (kompiluje się pośrednio przez `types/index.ts`) i nie ma własnych testów tablicy decyzyjnej — sprawdza ją tylko `dedup-end`.
   - `description-logic.test.js` (**137**): normalizacja i walidacja podzbioru HTML Allegro, maskowanie ochrony wariantów, szablon układu (**gwarancja „zdjęcia bez zmian — ta sama lista i kolejność"**), diff, wklejanie ID z Excela oraz **import par „ID oferty + tytuł" z pliku** (rozpoznawanie nagłówków). Uruchamiaj po zmianie w `lib/allegro-description-html.ts`, `lib/description-*.ts`, `lib/parse-offer-ids.ts`, `lib/parse-offer-titles.ts`.
@@ -1708,7 +1767,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 
 **Uwagi:**
 - ⚠️ **Git i produkcja NAJPEWNIEJ się rozjechały** — ostatnie potwierdzone zrównanie: `5caa474` = `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09); po nim `bca2638` (21.09) bez zapisu o wdrożeniu. Repozytorium **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI — dlatego te dwa stany trzeba sprawdzać osobno i potrafią się rozjechać w obie strony.
-- `README.md` zaktualizowane **2026-09-28**: siedem zakładek, pełna lista tras i plików (w tym `scripts/`, `tests/helpers/`, moduły `image-*`), liczby testów (~698 w 8 plikach). ⚠️ Przy KAŻDEJ nowej zakładce trzeba poprawić README w pięciu miejscach: liczba zakładek, tabela zakładek, zdanie „Pozostałe N zakładek", spis plików i sekcja Testy — łatwo o tym zapomnieć, bo CLAUDE.md aktualizuje się osobno.
+- `README.md` zaktualizowane **2026-09-28**: siedem zakładek, pełna lista tras i plików (w tym `scripts/`, `tests/helpers/`, moduły `image-*`), liczby testów (798 w 10 plikach, stan 30.09). ⚠️ Przy KAŻDEJ nowej zakładce trzeba poprawić README w pięciu miejscach: liczba zakładek, tabela zakładek, zdanie „Pozostałe N zakładek", spis plików i sekcja Testy — łatwo o tym zapomnieć, bo CLAUDE.md aktualizuje się osobno.
 - `.env.development.local` (podgląd UI z wyłączonym hasłem) był używany wielokrotnie i **jest usunięty** — jeśli go zobaczysz, ktoś zapomniał posprzątać.
 
 ---

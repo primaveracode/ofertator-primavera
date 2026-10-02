@@ -48,3 +48,7 @@ tests/out-server/
 
 # Kopie z testów usuwania zdjęć na żywych ofertach (docs/INFOGRAPHIC_DELETION_AUDIT.md)
 test-backup/
+
+# Pomiary wydajności (scripts/perf) — obrazy testowe i wyniki są generowane lokalnie
+scripts/perf/img/
+scripts/perf/results/

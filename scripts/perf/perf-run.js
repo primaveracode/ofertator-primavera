@@ -187,6 +187,25 @@ async function measureDedup(browser, size) {
       return Math.round(performance.now() - t0);
     });
     showMore = { ms, groupsAfter: await page.locator("text=/^EAN \\d+/").count(), longestTaskMs: (await readLt(page)).longestTaskMs };
+
+    // Rozwinięcie do 500 grup i kliknięcie checkboxa — koszt zaznaczania rośnie
+    // z liczbą widocznych kart, jeśli każda renderuje się przy każdej zmianie.
+    for (let i = 0; i < 8 && (await more.count()); i++) {
+      await more.click();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+    }
+    await resetLt(page);
+    const toggle500 = await page.evaluate(async () => {
+      const boxes = document.querySelectorAll('button[role="checkbox"][aria-label^="Zaznacz ofertę"]');
+      const cb = boxes[boxes.length - 1];
+      const t0 = performance.now();
+      cb.click();
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      return Math.round(performance.now() - t0);
+    });
+    showMore.expandedGroups = await page.locator("text=/^EAN \\d+/").count();
+    showMore.toggleWhenExpandedMs = toggle500;
+    showMore.toggleWhenExpandedLongestTaskMs = (await readLt(page)).longestTaskMs;
   }
 
   // --- Wyjście i powrót 5× (wyniki znikają przy odmontowaniu — pamięć powinna wrócić)

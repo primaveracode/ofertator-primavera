@@ -534,13 +534,17 @@ export function OfferDuplicates() {
 
   // --- Zaznaczanie ----------------------------------------------------------
 
-  const toggleOffer = (offerId: string) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (n.has(offerId)) n.delete(offerId);
-      else n.add(offerId);
-      return n;
-    });
+  // Stabilna referencja — warunek pominięcia renderu kart (`GroupCard`, React.memo).
+  const toggleOffer = React.useCallback(
+    (offerId: string) =>
+      setSelected((s) => {
+        const n = new Set(s);
+        if (n.has(offerId)) n.delete(offerId);
+        else n.add(offerId);
+        return n;
+      }),
+    [],
+  );
 
   const clearSelection = () => setSelected(new Set());
 
@@ -1759,8 +1763,25 @@ function Stat({
   );
 }
 
+/**
+ * Karta renderuje się ponownie TYLKO wtedy, gdy zmieniła się jej grupa albo
+ * zaznaczenie KTÓREJŚ Z JEJ ofert. Wcześniej kliknięcie jednego checkboxa
+ * renderowało wszystkie widoczne karty — przy 500 kartach 207 ms
+ * (docs/PERFORMANCE_AUDIT.md, W5). Wymaga stabilnego `onToggle`.
+ */
+function sameGroupCardProps(
+  prev: React.ComponentProps<typeof GroupCardInner>,
+  next: React.ComponentProps<typeof GroupCardInner>,
+): boolean {
+  if (prev.group !== next.group || prev.onToggle !== next.onToggle) return false;
+  if (prev.selected === next.selected) return true;
+  return prev.group.offers.every(
+    (o) => prev.selected.has(o.offerId) === next.selected.has(o.offerId),
+  );
+}
+
 /** Jedna grupa ofert o tym samym EAN. */
-function GroupCard({
+function GroupCardInner({
   group,
   selected,
   onToggle,
@@ -1921,3 +1942,5 @@ function GroupCard({
     </Card>
   );
 }
+
+const GroupCard = React.memo(GroupCardInner, sameGroupCardProps);

@@ -189,3 +189,50 @@ Każda optymalizacja musi dawać **identyczny** raport.
    i podam realny limit płynnej pracy)
 2. Jaki czas skanu całego konta jest dla Ciebie akceptowalny? (dziś na atrapie: 50 s / 5000 ofert;
    na Allegro będzie dłużej przez opóźnienia API)
+
+---
+
+## 6. Wdrożone zmiany (2026-10-02) i wyniki
+
+Decyzje użytkownika: **A** — tak, **B** — paginacja, **C** — „fajnie by było” (zrobione).
+Na produkcji od `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (commit `88cc65c`).
+
+| Commit | Zmiana | Zmierzony efekt |
+|---|---|---|
+| `ea1dc1a` | test regresji + narzędzia pomiarowe | — |
+| `9ca966a` | **A:** `cache: "no-store"` dla Allegro i Anthropic | lista ofert świeża (przed: 95 ofert z pamięci przy 287 w atrapie) |
+| `85f6a26` | W2: słownik zestawów kompilowany raz | raport 5000: 1280 → 757 ms (Node) |
+| `18dd68f` | W1/W8: pamięć sygnałów i par tytułów | skan 5000, suma CPU raportu: 9,2 → 0,9 s; 10 000: 38 → 2,2 s; zmiana progu 5000: 729 → 19 ms |
+| `7723d51` | W4: miniatury `s80`, leniwe | obrazy przy 5000: 1 478 MB → 0,06 MB (widoczne) |
+| `a24626f` | **B / W3:** paginacja 50 grup | 5000: DOM 96 tys. → 7 tys., najdłuższy task 750 → ~115 ms, TBT 9,0 → ~0,46 s |
+| `a4227b3` | W5: `React.memo` kart | klik przy 500 grupach: 207 → 14 ms |
+| `f17fd52` | dane testowe bez fałszywego „opakowania”, migawka z `bedda76` | regresja: identyczne wyniki |
+| `128d5b6` | **C / W7:** stan sesji (`lib/session-state.ts`) | skan trwa w tle, wynik po powrocie; sterta stała między cyklami (brak wycieku) |
+| `3633cd3` | zakładki 02–07 na żądanie | First Load JS 236 → 163 kB; CPU 4×: pierwsze przełączenie 212–440 → 145–200 ms |
+| `88cc65c` | poprawki narzędzia pomiarowego | — |
+
+**Stan na HEAD, zwykły procesor** (atrapa Allegro 40 ms; najdłuższy long task podczas skanu):
+100 ofert ~65 ms · 1 000 ~170–210 ms · 5 000 ~100 ms · 10 000 ~96 ms (2 z 3 przebiegów; 1 odstający 497 ms) ·
+20 000 147 ms. Sterta po wynikach: 5 000 ≈ 61 MB, 20 000 ≈ 214 MB (W6 — opisy w stanie).
+
+### ⚠️ Zastrzeżenia do liczb
+
+- **Narzędzie pomiarowe zawyżało wyniki** do commita `88cc65c`: jego pętla `requestAnimationFrame`
+  wymuszała przeliczenie stylów w każdej klatce (600 w 10 s zamiast 17). Dotyczyło to w podobnym
+  stopniu pomiarów „przed” i „po” z sekcji 2 i z commitów, więc kierunek i rząd wielkości zmian są
+  wiarygodne, ale wartości bezwzględne z sekcji 2 są nieco zawyżone.
+- **Pomiar końcowy obu wersji (bedda76 vs HEAD) poprawionym narzędziem NIE został wykonany** —
+  użytkownik zlecił wdrożenie w trakcie. Do zrobienia: `scripts/perf/README.md`.
+- **Wolniejszy komputer (CPU 4×), 5 000 ofert:** najdłuższy task nadal ~1,2 s na porcję skanu
+  (skrypty 17,5 s, style 8,3 s łącznie). Zwykły procesor jest płynny, słabszy — nie.
+
+### Propozycje na później (nie wdrożone)
+
+1. **Raport duplikatów w Web Workerze** — przebudowa raportu i ewentualnie sortowanie poza głównym
+   wątkiem; to jest największa reszta pracy na słabszym komputerze. Zmiana architektury → decyzja.
+2. **Stabilne obiekty grup między przebudowami** — dziś każda porcja tworzy nowe obiekty grup, więc
+   `React.memo` kart nie pomija renderu w trakcie skanu. Szacunek: mniej JS na porcję.
+3. **W6:** sygnały zestawu liczone na serwerze, opis nie leci do przeglądarki (−24 MB przy 5000,
+   sterta ~2–3× mniejsza). Zmiana architektury → decyzja.
+4. Zakładka 04: rozwinięte galerie pobierają oryginały (25 zdjęć = 14 MB); warianty `sNNN` ≥ 180 px
+   bywają oryginałem (zmierzone 7/27), więc bez prostej poprawki.

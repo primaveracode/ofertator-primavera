@@ -6,6 +6,26 @@ Ostatnia zmiana KODU: **2026-09-30** — zakaz analizy NIVEA (`46f3ae1`, sekcja 
 
 ---
 
+## 🟢 SESJA 2026-10-02 — wydajność Duplikatów (WDROŻONE: `88cc65c` = `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp`)
+
+**Raport: `docs/PERFORMANCE_AUDIT.md`** (stan wyjściowy, diagnoza W1–W8, sekcja 6 = wdrożone zmiany i liczby).
+Narzędzia: `scripts/perf/` (Playwright z lokalnym Chrome, atrapa Allegro, README z przepisem izolacji).
+Decyzje użytkownika: A (cache) tak, B paginacja, C zachowanie wyników po zmianie zakładki — zrobione.
+- 🔴 **Next.js 14 zapamiętywał `fetch` w trasach GET** (Data Cache, rok, klucz z tokenem) → lista ofert
+  do „Skanuj całe konto”/„Wybierz z listy” bywała nieaktualna. Teraz `cache: "no-store"` domyślnie
+  w `allegroFetch`/`allegroFetchByToken`, `/me`, liście modeli Anthropic. Nowe `fetch` GET — pamiętaj o tym.
+- Duplikaty: słownik zestawów kompilowany raz, pamięć sygnałów per oferta i par tytułów (`lib/dedup-detect.ts`),
+  miniatury `s80` (`lib/allegro-thumbnail.ts`, zmierzone: s80 mały 27/27, s180 bywa oryginałem),
+  paginacja 50 grup, `React.memo` kart, stan sesji `lib/session-state.ts` (skan trwa w tle).
+- Zakładki 02–07 przez `next/dynamic` (First Load 236 → 163 kB).
+- **Test regresji wyników** `tests/dedup-regression.test.js` + migawka z kodu `bedda76` (worktree) — każda
+  zmiana w `lib/dedup-*.ts` MUSI go przejść. Generator danych: `tests/helpers/dedup-perf-data.js`.
+- Testy: **15 plików** (nowe: `allegro-thumbnail` 14, `dedup-regression` 16 przypadków).
+- ⏳ Nie zrobione: pomiar końcowy bedda76 vs HEAD poprawionym narzędziem (narzędzie do `88cc65c` zawyżało
+  przez pętlę rAF); na CPU 4× porcja skanu 5000 nadal ~1,2 s (propozycja: Web Worker — decyzja użytkownika).
+- Pułapki tej maszyny: heredoc w Bashu zjada `\` → skrypty z wyrażeniami pisz narzędziem Write;
+  zadania w tle giną po 10 min (atrapę uruchamiaj w tym samym poleceniu co pomiar).
+
 ## 🟢 SESJA 2026-09-30 (popołudnie) — usuwanie i przywracanie zdjęć (WDROŻONE: `fb94cab` = `dpl_CDHrvTgV7p8agieSe5oBc7uYbGez`)
 
 **Zlecenie:** sprawdzić, czy „Analiza zaśmieconych ofert” realnie usuwa infografiki z Allegro.

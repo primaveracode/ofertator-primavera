@@ -1,8 +1,83 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-09-30** (sesja: audyt kosztów API, tryb „tylko infografiki”, zakaz NIVEA, dwa wdrożenia — blok „SESJA 2026-09-30” niżej).
-Ostatnia zmiana KODU: **2026-09-30** — zakaz analizy NIVEA (`46f3ae1`, sekcja 17); wcześniej tego dnia tryb infografik (sekcja 16) i poprawka `temperature`. **Wszystko WDROŻONE** (`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`).
+Ostatnia aktualizacja: **2026-10-02** (sesje 30.09–02.10: koszty API i tryb infografik, zakaz NIVEA,
+usuwanie/przywracanie zdjęć, wydajność Duplikatów + błąd cache Next.js).
+Ostatnia zmiana KODU: **2026-10-02** — `88cc65c`. **Wszystko WDROŻONE** (`dpl_2ygumMZAmdjvweg58qNTM4y6gjdp`).
+
+---
+
+## 🚩 STAN NA 2026-10-02 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
+
+### Produkcja i git
+| | |
+|---|---|
+| Produkcja (alias `ofertator-primavera.vercel.app`) | **`dpl_2ygumMZAmdjvweg58qNTM4y6gjdp`** = commit **`88cc65c`** (02.10). Potwierdzone logami builda z chmury (`Compiled successfully`, `Build Completed`, `Deployment completed`), `vercel inspect` aliasu = ten sam `dpl_`, `/` 307, `/login` 200 |
+| Do wycofania (od najnowszego) | `dpl_CDHrvTgV7p8agieSe5oBc7uYbGez` (30.09 popołudnie, `fb94cab`) · `dpl_GsViRcd65qhALmoQMLKKehbBzHa9` (30.09, `46f3ae1`) |
+| Git | `main`, brak remote'a. HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo czyste |
+| Gałąź `kopia-przed-zmiana-autora` | stara historia sprzed przepisania autora (30.09) — nie usuwać bez zgody |
+
+### Co zrobiono w sesjach 30.09–02.10 (szczegóły w blokach niżej i w raportach)
+| Sesja | Co | Raport |
+|---|---|---|
+| 30.09 | tryb „tylko infografiki” (domyślny, $1,11/1000 zdjęć), zakaz NIVEA, `temperature`, `notChecked` | `docs/AUDIT.md`, sekcje 16–17 |
+| 30.09 pop. | usuwanie/przywracanie zdjęć: podgląd i dialog przywracania, kopie per oferta, 5xx rozstrzyga odczyt, `expectedUrl` przy podmianie | `docs/INFOGRAPHIC_DELETION_AUDIT.md` |
+| 02.10 | wydajność Duplikatów (5000 ofert: najdłuższy task 1,7 s → ~0,1 s, obrazy 1,48 GB → 0,06 MB), paginacja, stan sesji, zakładki na żądanie, **błąd cache Next.js** | `docs/PERFORMANCE_AUDIT.md` |
+
+### 🔴 Otwarte — w kolejności (do decyzji użytkownika)
+1. **Pierwsze realne przebiegi na koncie sklepu** (nic z 30.09–02.10 nie było robione na prawdziwym Allegro):
+   skan Duplikatów dużego konta (czy miniatury `s80` się pokazują, czy lista płynna), analiza infografik
+   na kilku ofertach (w tym jedna NIVEA), usunięcie i przywrócenie zdjęcia na jednej ofercie.
+   Logi: `vercel logs https://ofertator-primavera.vercel.app --json` → `[cleanup] PATCH images`,
+   `[image-analysis] zużycie tokenów`.
+2. **Czy produkcyjny `ANTHROPIC_API_KEY` jest przypisany do workspace'u** — objaw braku: wszystkie
+   oferty „Nie sprawdzono” z komunikatem `anthropic-workspace-id`. Nie sprawdzone.
+3. **Duplikaty na słabszym komputerze:** przy CPU 4× wolniejszym porcja skanu 5000 ofert blokuje ~1,2 s.
+   Propozycje (`docs/PERFORMANCE_AUDIT.md` §6): Web Worker dla raportu, stabilne obiekty grup,
+   sygnały zestawu na serwerze (W6). Zmiany architektury → decyzja.
+4. **Pomiar końcowy `bedda76` vs HEAD poprawionym narzędziem** — nie zrobiony (narzędzie do `88cc65c`
+   zawyżało przez własną pętlę rAF). Przepis: `scripts/perf/README.md`.
+5. Błędy z przeglądu 24.09 nadal otwarte: **2** (powtórny HARD_END zeruje kopię stanów), **3** (zapis
+   opisu bez odczytu potwierdzającego), **1 dla opisów** (`/api/descriptions/restore` bez podglądu),
+   8 (`thinking` w pełnym rulesecie) — lista „Błędy znalezione w przeglądzie 24.09” niżej.
+6. Etap 3 kosztów (cache promptu tytułów, Batch API, monitoring) — tylko propozycje w `docs/AUDIT.md`.
+
+### Testy — 15 plików, 922 testy + test regresji (wszystkie zielone 02.10; `tsc`, lint, build też)
+```bash
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/dedup-regression.test.js
+```
+Czysta logika 831 (144 + 186 + 131 + 72 + 19 + 120 + 115 + 30 + 14), serwerowe 91 (24 + 9 + 18 + 4 + 36),
+`dedup-regression`: 16 przypadków × 6 sortowań. 🔴 **Każda zmiana w `lib/dedup-*.ts` musi przejść
+`dedup-regression`** — migawka (`tests/fixtures/dedup-regression.json`) pochodzi z kodu SPRZED optymalizacji
+(`bedda76`, przez `git worktree`). Świadoma zmiana wyników = decyzja użytkownika, potem `--update`.
+
+### Zasady, które doszły w tych sesjach
+- 🔴 **Każdy `fetch` GET po stronie serwera: `cache: "no-store"`.** Next.js 14 zapamiętuje `fetch` w trasach
+  GET (Data Cache, `revalidate` = rok, klucz z tokenem) — `dynamic = "force-dynamic"` tego NIE wyłącza.
+  Klienci Allegro (`allegroFetch`, `allegroFetchByToken`) mają to domyślnie od `9ca966a`.
+- Miniatury z Allegro: wariant **`s80`** (`lib/allegro-thumbnail.ts`). Zmierzone: `s80` mały w 27/27
+  zdjęć, `s128`–`s360` czasem zwracają cały oryginał (do 500 kB). Warianty ≥ 360 (`resizedAllegroImageUrl`)
+  są OK do analizy modelem, nie do miniatur.
+- Stan zakładki, który ma przetrwać przełączenie: `useSessionState`/`useSessionRef` (`lib/session-state.ts`).
+  Zakładki są odmontowywane (`main-tabs.tsx`) i ładowane na żądanie (`next/dynamic`, poza 01).
+- Pomiary wydajności: `scripts/perf/` (Playwright z lokalnym Chrome, `PLAYWRIGHT_CORE` spoza projektu,
+  atrapa Allegro `perf-mock.js` na porcie 4479, generator `tests/helpers/dedup-perf-data.js`).
+  Izolacja: tymczasowy `.env.production.local` + atrapa konta w `.data/` — **usuwać po pomiarach**.
+  Zawsze build produkcyjny, ≥ 2 powtórzenia (rozrzut między przebiegami bywa 5×).
+
+### Środowisko tej maszyny (stan na koniec 02.10)
+- `.env.local`: testowy `ANTHROPIC_API_KEY` użytkownika (⛔ nie wypisywać, nie commitować), `UPSTASH_*` PUSTE
+  → lokalnie odcięte od produkcji. `.data/` = tylko `settings.json`. Brak `.env.production.local`,
+  `.env.development.local`, atrapy konta, worktree'ów — posprzątane.
+- Wdrożenie: `export PATH="$PATH:$APPDATA/npm"`; `mv .env.local <scratchpad>` → `vercel deploy --prod --yes`
+  → przywrócenie w `trap … EXIT` (brak `.vercelignore`). Potwierdzenie: `vercel inspect <url> --logs`
+  + `vercel inspect ofertator-primavera.vercel.app`. **Tylko za każdorazową zgodą użytkownika.**
+- Pułapki: heredoc w Bashu zjada pojedyncze backslashe i potrafi wstawić bajt NUL zamiast `\u0000` →
+  skrypty z wyrażeniami regularnymi pisz narzędziem Write; zadania w tle giną po 10 min (procesy
+  pomocnicze uruchamiaj w tym samym poleceniu); `cmd //c mklink` nie działa — junction przez PowerShell
+  `New-Item -ItemType Junction`.
+- Commity w tych sesjach kończone `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ---
 
@@ -48,7 +123,7 @@ Błąd nr 1 z listy niżej jest przez to naprawiony **dla zdjęć**; dla opisów
 `dpl_GsViRcd65qhALmoQMLKKehbBzHa9`. ⚠️ Pierwszy realny przebieg usuwania/przywracania na koncie sklepu NIE zrobiony —
 patrz sekcja 9.4 raportu (logi: `[cleanup] PATCH images`).
 
-## 🟢 SESJA 2026-09-30 — CO SIĘ WYDARZYŁO (przeczytaj NAJPIERW, aktualniejsze niż wszystko niżej)
+## 🟢 SESJA 2026-09-30 — CO SIĘ WYDARZYŁO (historia; aktualny stan: blok „STAN NA 2026-10-02” wyżej)
 
 **Zlecenie użytkownika:** audyt aplikacji + obniżenie kosztów API Anthropic, pracując etapami.
 Wklejony szablon zlecenia opisywał INNĄ aplikację (wycena wywozu odpadów: VAT, m³, cennik) —
@@ -166,7 +241,7 @@ na pudełku" nadal zgłaszany — 1/16); decyzja o `thinking` w pełnym ruleseci
 polecenia w „Weryfikacja i pułapki środowiska”.
 
 **🔴 Błędy znalezione w przeglądzie 24.09 (status przy każdym punkcie; pełna tabela: `docs/AUDIT.md` sekcja 6)**
-1. **Przywracanie bez trybu próbnego i bez dialogu** (✅ 30.09 naprawione dla ZDJĘĆ — w repo, niewdrożone; opisy nadal otwarte) — `POST /api/descriptions/restore`
+1. **Przywracanie bez trybu próbnego i bez dialogu** (✅ naprawione dla ZDJĘĆ, na produkcji od 30.09 `fb94cab`; ⛔ opisy nadal otwarte) — `POST /api/descriptions/restore`
    („Przywróć poprzednie opisy”) i `POST /api/cleanup/backups` („Przywróć poprzednie zdjęcia”)
    zapisują do Allegro od razu. Po samym podglądzie / dry-runie działają na zaznaczonych
    (opisy) albo WSZYSTKICH wczytanych (zdjęcia) ofertach, z najnowszej kopii (może mieć tygodnie).
@@ -273,7 +348,7 @@ NIEsprawdzone na koncie · 🟡 tylko w gicie, wdrożenie niepotwierdzone · ⚙
 - Trzy źródła zdjęć w UI: galeria (edytowalna), karta produktu (tylko podgląd), zdjęcia w opisie.
 - **Usuwanie checkboxami** (`/api/cleanup/remove`): dryRun, min. 1 zdjęcie, miniatura z osobną zgodą, pomijanie ofert katalogowych, kopia listy URL-i, odczyt potwierdzający + druga idempotentna próba, status „niepotwierdzone”, budżet 250 s. 🟢
 - **Podmiana zdjęcia plikiem**: w galerii (`/api/cleanup/replace`, upload na `upload.allegro.pl` + PATCH z potwierdzeniem) ✅ w wersji sprzed 14.09; w opisie (`/api/descriptions/replace-image`) 🟢.
-- **Przywracanie poprzednich zdjęć** (`/api/cleanup/backups`). 🟢 · ⛔ bez dryRun i dialogu.
+- **Przywracanie poprzednich zdjęć** (`/api/cleanup/backups`): od 30.09 tryb próbny domyślny + dialog z podglądem, tylko oferty zmienione w sesji, zdjęcia wracają na dawne pozycje, kopia `before-restore`, kopie per oferta. 🟢 (nie na koncie sklepu)
 - **Płatna analiza vision** (`/api/cleanup/analyze`): bramka kosztu powyżej 5 ofert, biała lista modeli, cache wyników pod `withLock`, prompt caching + telemetria tokenów, eksport raportu.
   - na produkcji: definicja v2 (werdykty OK/PODEJRZANE/ZASMIECONE/BLAD) 🟢
   - **ruleset v3** (5 werdyktów, 12 kategorii, 9 przełączników, nowy klucz cache, `too_many_offers`) — na produkcji od 30.09 🟢 — sekcja 15 (teksty dialogu i eksport naprawione).
@@ -294,6 +369,7 @@ NIEsprawdzone na koncie · 🟡 tylko w gicie, wdrożenie niepotwierdzone · ⚙
 - **Skan**: wklejona lista / plik / „Wybierz z listy” / całe konto (do 100 stron ACTIVE); EAN z 4 źródeł w ofercie; dane handlowe (sprzedane / wizyty / obserwujący) z `GET /sale/offers?offer.id=` best-effort. Odczyt ✅ (w wersji sprzed danych handlowych).
 - **Wykrywanie w przeglądarce, zero AI** (`lib/dedup-detect.ts`): GTIN z cyfrą kontrolną, podobieństwo tytułów (próg 0,90), zestawy, rozrzut cen (1,8×), wiele EAN-ów, różnice wariantu → `DO_WERYFIKACJI`; tylko oferty ACTIVE/ACTIVATING; nic nie zaznaczone z góry; pieczątka „najwięcej sprzedanych w grupie” (tylko informacja); sortowanie; eksport.
 - **Wygaszanie** (`/api/dedup/end`): dryRun, 20 na przebieg, `reviewOffer` (status przed, format sprzedaży, zgodność EAN, lista wyjątków, zgoda na zestaw), zrzut oferty, END, `verifyEnded`, model 8 stanów. `/api/dedup/verify` (tylko odczyt), lista wyjątków, dziennik decyzji (500 wpisów), „Przywróć zakończone”. 🟢 — **nigdy nie wykonane na koncie**.
+- **Wydajność (02.10, `docs/PERFORMANCE_AUDIT.md`)**: słownik zestawów kompilowany raz; pamięć sygnałów zestawu per oferta (`WeakMap`) i porównań par tytułów (raport nie liczy wszystkiego od zera po każdej porcji 200 ofert); miniatury `s80` + `loading="lazy"` (powrót do oryginału przy błędzie); **paginacja 50 grup** („Pokaż kolejne 50”); `React.memo` kart; wyniki, ustawienia, zaznaczenie i trwające zamykanie w **stanie sesji** (`lib/session-state.ts`) — skan trwa w tle po zmianie zakładki, przeładowanie strony czyści. Wyniki identyczne (`tests/dedup-regression.test.js`). 🟢 (nie na koncie sklepu)
 
 ### 07 · Dodatkowe akapity
 - **Biblioteka bloków** (IMAGE_TEXT / TEXT_ONLY / IMAGE_ONLY, pozycja TOP / BOTTOM, archiwizacja, sanityzacja HTML przy zapisie) i **upload zdjęcia bloku** z oryginałem w magazynie (≤ 700 kB). ✅
@@ -306,7 +382,8 @@ NIEsprawdzone na koncie · 🟡 tylko w gicie, wdrożenie niepotwierdzone · ⚙
 ### Skrypty i testy
 - ⚙️ `scripts/measure-vision-tokens.mjs` — pomiar wymiarów zdjęć i tokenów analizy (0 USD bez `--count-tokens`); **nieuruchomiony na koncie**.
 - ⚙️ `scripts/dedup-audit-recheck.mjs` — korekta starych wpisów „ok” w dzienniku Duplikatów; **nieuruchomiony**.
-- ⚙️ **10 plików testów, 824 testy** (773 czystej logiki + 51 ścieżek serwerowych na atrapach) — polecenia w „Weryfikacja i pułapki środowiska”.
+- ⚙️ **15 plików testów, 922 testy + test regresji Duplikatów** (831 czystej logiki + 91 serwerowych na atrapach) — polecenia w bloku „STAN NA 2026-10-02”.
+- ⚙️ `scripts/perf/` — pomiary wydajności (Playwright + CDP, atrapa Allegro); README z przepisem izolacji.
 
 ### Czego w projekcie NIE MA (świadomie albo jeszcze)
 Serwerowego limitu wydatków Anthropic · limitu prób logowania · nagłówków bezpieczeństwa (CSP itd.) ·
@@ -372,7 +449,7 @@ Sekcje w nawiasach to miejsca, gdzie opisany jest incydent.
    kasowało 1900 z 2000 ID (audyt 12.08 p. 5), a pierwsza wersja podmiany zdjęcia czyściła
    zaznaczenie całej oferty (sekcja 5). Licznik pokazuj EFEKTYWNY, ale pole zostaw nietknięte.
 7. ⚙️ **Czysta logika → testy.** Nowy moduł bez sieci i bez AI dopisz do `tests/tsconfig.json`
-   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **824 w 10 plikach** i są
+   (jawna lista `files:`) i pokryj testami w `tests/*.test.js`. Dziś jest ich **922 w 15 plikach** i są
    najtańszym sposobem sprawdzenia rdzenia bez konta i bez klucza API.
 8. 🎨 **Nowa zakładka** = wpis w `components/main-tabs.tsx` (cyfra porządkowa + ikona
    `lucide-react`) + `SectionHeader` z `components/ui/section.tsx`. Trzymaj się rytmu
@@ -1684,6 +1761,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 
 ## Weryfikacja i pułapki środowiska
 - Zawsze przed wdrożeniem: `npx tsc --noEmit` **i** `npm run build`.
+- ⚠️ Liczby niżej są z 30.09 — **aktualne (922 w 15 plikach) i pełne polecenia: blok „STAN NA 2026-10-02”** na górze pliku.
 - **842 testy w JEDENASTU plikach** (bez frameworka, czysty Node; uruchomione 2026-09-30):
   787 czystej logiki (144 + 186 + 131 + 72 + 19 + 120 + 115) + 55 serwerowych na atrapach (24 + 9 + 18 + 4).
   Brak skryptu `npm test` — dwie kompilacje. Czysta logika (WSZYSTKIE siedem plików):
@@ -1766,7 +1844,7 @@ sandbox — zero kontaktu z produkcją; oba pliki po testach usunięte):
 |---|---|
 | **Drzewo robocze** | 30.09: czyste po commicie dokumentacji |
 | **Git (`main`)** | 30.09: ostatni commit z KODEM `46f3ae1` (zakaz NIVEA); przed nim `ec16e34` (tryb infografik v2), `470e7e4` (`temperature`), `b72c458` (tryb infografik v1). Skróty sprzed 30.09 w tym pliku są STARE — mapowanie w „START TUTAJ” |
-| **Produkcja** (`ofertator-primavera.vercel.app`) | **`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`** (30.09) = `46f3ae1`; potwierdzone logami builda z chmury (`Compiled successfully`, `/api/cleanup/analyze` w `Route (app)`, `Build Completed`, `Deployment completed`), `vercel inspect` aliasu = ten sam `dpl_`, `/` 307, `/login` 200 |
+| **Produkcja** (`ofertator-primavera.vercel.app`) | ⚠️ NIEAKTUALNE — od 02.10 `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` = `88cc65c` (blok na górze). Wcześniej: **`dpl_GsViRcd65qhALmoQMLKKehbBzHa9`** (30.09) = `46f3ae1`; potwierdzone logami builda z chmury (`Compiled successfully`, `/api/cleanup/analyze` w `Route (app)`, `Build Completed`, `Deployment completed`), `vercel inspect` aliasu = ten sam `dpl_`, `/` 307, `/login` 200 |
 | **Różnica prod ↔ git** | **brak** (po 30.09 różnią się wyłącznie dokumentacją) |
 
 > Weryfikacja tego wdrożenia (logami builda z chmury, nie odpowiedzią HTTP):

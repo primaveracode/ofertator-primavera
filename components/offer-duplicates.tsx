@@ -94,6 +94,14 @@ import type {
 const FETCH_BATCH = 200;
 /** Limit bezpieczeństwa wygaszeń na jedno uruchomienie (serwer wymusza to samo). */
 const MAX_PER_RUN = 20;
+
+/**
+ * Ile grup renderujemy naraz. Wszystkie grupy w DOM to przy 5000 ofert 96 tys.
+ * węzłów i 1042 karty z `backdrop-filter` — przeliczanie stylów 8,7 s w trakcie
+ * skanu (docs/PERFORMANCE_AUDIT.md, W3). Liczniki, sortowanie i zaznaczenie
+ * dotyczą WSZYSTKICH grup; stronicowane jest wyłącznie wyświetlanie.
+ */
+const GROUPS_PAGE = 50;
 const PICKER_PAGE = 100;
 
 /**
@@ -297,6 +305,7 @@ export function OfferDuplicates() {
   // Sortowanie jest oddzielone od wykrywania: zmiana kolejności nie przelicza
   // raportu, więc przestawianie listy jest natychmiastowe nawet przy setkach grup.
   const [sortOrder, setSortOrder] = React.useState<DuplicateSortOrder>("cleanFirst");
+  const [visibleGroups, setVisibleGroups] = React.useState(GROUPS_PAGE);
   const sortedGroups = React.useMemo(
     () => sortDuplicateGroups(report.groups, sortOrder),
     [report.groups, sortOrder],
@@ -443,6 +452,7 @@ export function OfferDuplicates() {
     setOffers([]);
     setFetchErrors([]);
     setSelected(new Set());
+    setVisibleGroups(GROUPS_PAGE);
     setApplyResult(null);
     setProgress({ done: 0, total: ids.length });
 
@@ -1219,7 +1229,11 @@ export function OfferDuplicates() {
             </Label>
             <Select
               value={sortOrder}
-              onValueChange={(v) => setSortOrder(v as DuplicateSortOrder)}
+              onValueChange={(v) => {
+                setSortOrder(v as DuplicateSortOrder);
+                // Nowa kolejność = czytanie od góry; inaczej widać by było losowy wycinek.
+                setVisibleGroups(GROUPS_PAGE);
+              }}
             >
               <SelectTrigger id="dup-sort" className="w-60">
                 <SelectValue />
@@ -1236,8 +1250,8 @@ export function OfferDuplicates() {
         </div>
       )}
 
-      {/* ---------------- Grupy ---------------- */}
-      {sortedGroups.map((group) => (
+      {/* ---------------- Grupy (stronicowane) ---------------- */}
+      {sortedGroups.slice(0, visibleGroups).map((group) => (
         <GroupCard
           key={group.key}
           group={group}
@@ -1245,6 +1259,19 @@ export function OfferDuplicates() {
           onToggle={toggleOffer}
         />
       ))}
+      {sortedGroups.length > visibleGroups && (
+        <div className="flex flex-wrap items-center justify-center gap-3 py-2 text-sm">
+          <span className="text-muted-foreground">
+            Pokazano {visibleGroups} z {sortedGroups.length} grup.
+          </span>
+          <Button
+            variant="outline"
+            onClick={() => setVisibleGroups((n) => n + GROUPS_PAGE)}
+          >
+            Pokaż kolejne {Math.min(GROUPS_PAGE, sortedGroups.length - visibleGroups)}
+          </Button>
+        </div>
+      )}
 
       {/* ---------------- Pasek akcji ---------------- */}
       {selectedOffers.length > 0 && (

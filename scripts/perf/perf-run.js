@@ -174,6 +174,21 @@ async function measureDedup(browser, size) {
   }
   const toggleLt = groups > 0 ? await readLt(page) : null;
 
+  // --- „Pokaż kolejne" (paginacja grup), jeśli jest
+  let showMore = null;
+  const more = page.getByRole("button", { name: /Pokaż kolejne/ });
+  if (await more.count()) {
+    await resetLt(page);
+    const ms = await page.evaluate(async () => {
+      const btn = [...document.querySelectorAll("button")].find((b) => b.textContent.includes("Pokaż kolejne"));
+      const t0 = performance.now();
+      btn.click();
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      return Math.round(performance.now() - t0);
+    });
+    showMore = { ms, groupsAfter: await page.locator("text=/^EAN \\d+/").count(), longestTaskMs: (await readLt(page)).longestTaskMs };
+  }
+
   // --- Wyjście i powrót 5× (wyniki znikają przy odmontowaniu — pamięć powinna wrócić)
   for (let i = 0; i < 5; i++) {
     await rail(page, "Optymalizacja tytułów").click();
@@ -204,6 +219,7 @@ async function measureDedup(browser, size) {
     scannedOffers: mockStats.productOffer,
     toggleCheckboxMs: toggleMs,
     toggleLongestTaskMs: toggleLt?.longestTaskMs ?? null,
+    showMore,
   };
 }
 
@@ -260,7 +276,7 @@ async function measureOthers(browser) {
     process.stdout.write(`Duplikaty ${size}… `);
     const r = await measureDedup(browser, size);
     result.dedup.push(r);
-    console.log(JSON.stringify({ scanMs: r.scanMs, longest: r.scan.longestTaskMs, tbt: r.scan.tbtMs, heap: r.heapMB, dom: r.dom, groups: r.groups, img: r.network.imgReq, imgMB: (r.network.imgBytes / 1048576).toFixed(1), toggle: r.toggleCheckboxMs }));
+    console.log(JSON.stringify({ scanMs: r.scanMs, longest: r.scan.longestTaskMs, tbt: r.scan.tbtMs, heap: r.heapMB, dom: r.dom, groups: r.groups, img: r.network.imgReq, imgMB: (r.network.imgBytes / 1048576).toFixed(1), toggle: r.toggleCheckboxMs, showMore: r.showMore }));
   }
   if (withOthers) {
     process.stdout.write("Pozostałe sekcje… ");

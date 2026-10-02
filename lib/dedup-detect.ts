@@ -157,15 +157,18 @@ export function findEansInText(text: string | null | undefined): string[] {
 const COMBINING_MARK_FROM = 0x0300;
 const COMBINING_MARK_TO = 0x036f;
 
+/**
+ * Wyrażenie budowane Z KODÓW (patrz wyżej — znaki zakresu są niewidoczne).
+ * Zastąpiło pętlę doklejającą znak po znaku: przy opisie ~5,6 kB to była jedna
+ * z najdroższych operacji raportu (docs/PERFORMANCE_AUDIT.md, W2).
+ */
+const COMBINING_MARKS_RE = new RegExp(
+  `[${String.fromCharCode(COMBINING_MARK_FROM)}-${String.fromCharCode(COMBINING_MARK_TO)}]+`,
+  "g",
+);
+
 function stripCombiningMarks(value: string): string {
-  let out = "";
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < COMBINING_MARK_FROM || code > COMBINING_MARK_TO) {
-      out += value[i];
-    }
-  }
-  return out;
+  return value.replace(COMBINING_MARKS_RE, "");
 }
 
 /**
@@ -509,6 +512,63 @@ function safeRegex(source: string): RegExp | null {
   }
 }
 
+/**
+ * Słownik zestawów SKOMPILOWANY raz na konfigurację.
+ *
+ * Wcześniej `detectSetSignals` dla KAŻDEJ oferty i każdego wpisu od nowa zwijało
+ * frazę i budowało `RegExp` — 33 kompilacje na ofertę, 88 % czasu raportu
+ * (zmierzone: 1,12 z 1,28 s przy 5000 ofert, docs/PERFORMANCE_AUDIT.md W2).
+ * Kolejność wpisów i pomijanie błędnych zostają bez zmian (`null` = wpis pominięty),
+ * więc sygnały i ich kolejność są identyczne.
+ *
+ * Pamięć po OBIEKCIE konfiguracji (szybka ścieżka) i po TREŚCI (UI tworzy nowy
+ * obiekt przy każdej zmianie suwaka, choć słownik się nie zmienił). Wyrażenia nie
+ * mają flagi `g`, więc `exec` nie ma stanu i jedno wyrażenie można dzielić.
+ */
+interface CompiledSetDictionary {
+  setWords: Array<RegExp | null>;
+  quantityPatterns: Array<RegExp | null>;
+  bonusWords: Array<RegExp | null>;
+}
+
+const compiledByObject = new WeakMap<SetDetectionConfig, CompiledSetDictionary>();
+const compiledByContent = new Map<string, CompiledSetDictionary>();
+const COMPILED_BY_CONTENT_LIMIT = 32;
+
+function compileSetDictionary(config: SetDetectionConfig): CompiledSetDictionary {
+  const cached = compiledByObject.get(config);
+  if (cached) return cached;
+  const key = JSON.stringify([config.setWords, config.quantityPatterns, config.bonusWords]);
+  let compiled = compiledByContent.get(key);
+  if (!compiled) {
+    compiled = {
+      setWords: config.setWords.map(wholeWordRegex),
+      quantityPatterns: config.quantityPatterns.map(safeRegex),
+      bonusWords: config.bonusWords.map(wholeWordRegex),
+    };
+    if (compiledByContent.size >= COMPILED_BY_CONTENT_LIMIT) {
+      const oldest = compiledByContent.keys().next().value;
+      if (oldest !== undefined) compiledByContent.delete(oldest);
+    }
+    compiledByContent.set(key, compiled);
+  }
+  compiledByObject.set(config, compiled);
+  return compiled;
+}
+
+/**
+ * Obie postacie zwiniętego tekstu z JEDNEGO przebiegu.
+ *
+ * `foldTextWithPlus` różni się od `foldText` wyłącznie zachowaniem „+": wszystko
+ * inne jest już sprowadzone do `[a-z0-9+ ]`, więc ponowne zwinięcie ciągów spoza
+ * `[a-z0-9]` do spacji daje dokładnie `foldText`. Opis (~5,6 kB) był dotąd zwijany
+ * dwa razy — sprawdzone testem regresji (tests/dedup-regression.test.js).
+ */
+function foldBoth(value: string | null | undefined): { text: string; plusText: string } {
+  const plusText = foldTextWithPlus(value);
+  return { text: plusText.replace(/[^a-z0-9]+/g, " ").trim(), plusText };
+}
+
 const SOURCE_LABEL: Record<"title" | "description" | "data", string> = {
   title: "TYTULE",
   description: "OPISIE",
@@ -528,34 +588,25 @@ export function detectSetSignals(
   config: SetDetectionConfig = DEFAULT_DEDUP_CONFIG.set,
 ): SetSignal[] {
   const signals: SetSignal[] = [];
+  const dictionary = compileSetDictionary(config);
   const haystacks: Array<{
     source: "title" | "description";
     text: string;
     plusText: string;
-  }> = [
-    {
-      source: "title",
-      text: foldText(offer.name),
-      plusText: foldTextWithPlus(offer.name),
-    },
-  ];
+  }> = [{ source: "title", ...foldBoth(offer.name) }];
   if (config.scanDescription && offer.descriptionText) {
-    haystacks.push({
-      source: "description",
-      text: foldText(offer.descriptionText),
-      plusText: foldTextWithPlus(offer.descriptionText),
-    });
+    haystacks.push({ source: "description", ...foldBoth(offer.descriptionText) });
   }
 
   for (const { source, text, plusText } of haystacks) {
     if (!text) continue;
     const padded = ` ${text} `;
 
-    for (const word of config.setWords) {
+    for (const re of dictionary.setWords) {
       // Pokazujemy słowo ZNALEZIONE w ofercie, nie wpis ze słownika: „komplecie"
       // niesie więcej informacji niż „komplec*" i nie zmusza użytkownika do
       // domyślania się, dlaczego wpis pasował.
-      const match = wholeWordRegex(word)?.exec(padded);
+      const match = re?.exec(padded);
       if (match) {
         signals.push({
           kind: "word",
@@ -565,8 +616,7 @@ export function detectSetSignals(
       }
     }
 
-    for (const pattern of config.quantityPatterns) {
-      const re = safeRegex(pattern);
+    for (const re of dictionary.quantityPatterns) {
       const match = re?.exec(text);
       if (match) {
         signals.push({
@@ -577,8 +627,8 @@ export function detectSetSignals(
       }
     }
 
-    for (const word of config.bonusWords) {
-      const match = wholeWordRegex(word)?.exec(padded);
+    for (const re of dictionary.bonusWords) {
+      const match = re?.exec(padded);
       if (match) {
         signals.push({
           kind: "bonus",

@@ -4,7 +4,7 @@ fs.mkdirSync(require("path").join(__dirname, "img"), { recursive: true });
 (async () => {
   const b = await chromium.launch({ executablePath: process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: true });
   const p = await b.newPage();
-  for (const px of [1600, 128, 256, 360, 512]) {
+  for (const px of [1600, 80, 128, 256, 360, 512]) {
     const data = await p.evaluate((px) => {
       const c = document.createElement("canvas"); c.width = c.height = px;
       const g = c.getContext("2d");

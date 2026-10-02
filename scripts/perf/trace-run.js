@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const size = Number(process.argv[2] || 1000);
 const ACCOUNTS = path.join(__dirname, "..", "..", ".data", "allegro-accounts.json");
-const IMG = Object.fromEntries([1600, 128, 256, 360, 512].map((px) => [px, fs.readFileSync(path.join(__dirname, "img", `${px}.jpg`))]));
+const IMG = Object.fromEntries([1600, 80, 128, 256, 360, 512].map((px) => [px, fs.readFileSync(path.join(__dirname, "img", `${px}.jpg`))]));
 (async () => {
   fs.writeFileSync(ACCOUNTS, JSON.stringify({ accounts: [{ id: "atrapa", label: "ATRAPA", env: "sandbox", accessToken: `t-${Date.now()}`, refreshToken: "x", expiresAt: 99999999999999 }], activeId: "atrapa" }));
   await fetch(`http://127.0.0.1:4479/__size?n=${size}`);

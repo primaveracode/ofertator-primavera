@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
+import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
 import {
   Card,
   CardContent,
@@ -1783,10 +1784,25 @@ function GroupCard({
                 aria-label={`Zaznacz ofertę ${o.offerId}`}
               />
               {o.thumbnail && (
+                // Miniatura z wariantu `s80` serwera Allegro zamiast oryginału
+                // (przy 5000 ofert: 1,48 GB → kilkanaście MB, docs/PERFORMANCE_AUDIT.md W4).
+                // Leniwe ładowanie: pobierają się tylko karty bliskie ekranu.
+                // Gdyby wariant nie zadziałał, jednorazowo wracamy do oryginału.
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={o.thumbnail}
+                  src={allegroThumbnailUrl(o.thumbnail) ?? o.thumbnail}
                   alt=""
+                  width={64}
+                  height={64}
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (o.thumbnail && img.dataset.fallback !== "1") {
+                      img.dataset.fallback = "1";
+                      img.src = o.thumbnail;
+                    }
+                  }}
                   className="h-16 w-16 shrink-0 rounded object-cover"
                 />
               )}

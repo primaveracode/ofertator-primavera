@@ -29,6 +29,7 @@
     "../lib/image-infographic.ts",
     "../config/models.ts",
     "../lib/analysis-exclusions.ts",
-    "../lib/image-restore-plan.ts"
+    "../lib/image-restore-plan.ts",
+    "../lib/allegro-thumbnail.ts"
   ]
 }

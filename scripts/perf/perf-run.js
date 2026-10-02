@@ -20,7 +20,7 @@ const APP = "http://localhost:3000";
 const MOCK = "http://127.0.0.1:4479";
 const CHROME = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const IMG = Object.fromEntries(
-  [1600, 128, 256, 360, 512].map((px) => [px, fs.readFileSync(path.join(__dirname, "img", `${px}.jpg`))]),
+  [1600, 80, 128, 256, 360, 512].map((px) => [px, fs.readFileSync(path.join(__dirname, "img", `${px}.jpg`))]),
 );
 
 const label = process.argv[2] || "run";
@@ -141,8 +141,18 @@ async function measureDedup(browser, size) {
   const scanLt = await readLt(page);
   const groups = await page.locator("text=/^EAN \\d+/").count();
   // Wszystkie miniatury załadowane (z limitem 120 s).
+  // Czekamy na obrazy W WIDOKU — leniwe poza ekranem świadomie się nie ładują.
   await page
-    .waitForFunction(() => [...document.images].every((i) => i.complete), null, { timeout: 120000, polling: 250 })
+    .waitForFunction(
+      () =>
+        [...document.images].every((i) => {
+          const r = i.getBoundingClientRect();
+          const visible = r.bottom > 0 && r.top < innerHeight && r.width > 0;
+          return !visible || i.complete;
+        }),
+      null,
+      { timeout: 120000, polling: 250 },
+    )
     .catch(() => {});
   const imagesMs = Date.now() - t;
   const afterLt = await readLt(page);

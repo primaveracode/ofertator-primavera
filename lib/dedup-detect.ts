@@ -660,6 +660,92 @@ export function detectSetSignals(
   return signals;
 }
 
+/**
+ * Sygnały zestawu ZAPAMIĘTANE przy ofercie.
+ *
+ * Interfejs buduje raport od nowa po każdej porcji 200 ofert i po każdej zmianie
+ * ustawień — dla 5000 ofert 25 przebudów, każda licząca sygnały WSZYSTKICH ofert od
+ * początku (zmierzone 16,7 s CPU w trakcie skanu, docs/PERFORMANCE_AUDIT.md W1).
+ * Sygnały zależą wyłącznie od oferty i słownika, a nie od progu podobieństwa ani
+ * ceny, więc wystarczy policzyć je raz na parę (oferta, słownik).
+ *
+ * Klucz to OBIEKT oferty (`WeakMap` — wpis znika razem z ofertą, bez wycieku)
+ * i skompilowany słownik (ten sam obiekt dla tej samej treści konfiguracji).
+ * Zwracamy KOPIĘ tablicy: `buildDedupReport` dopisuje do niej sygnał ceny
+ * odstającej, który zależy od grupy, a nie od oferty.
+ *
+ * ⚠️ Założenie: obiekt oferty nie jest modyfikowany po pobraniu (tak działa UI —
+ * porcje dokładają NOWE obiekty, a filtrowanie tworzy nową tablicę tych samych).
+ */
+interface CachedSignals {
+  dictionary: CompiledSetDictionary;
+  scanDescription: boolean;
+  descriptionEanSignalCount: number;
+  signals: SetSignal[];
+}
+const signalsByOffer = new WeakMap<DedupOfferInput, CachedSignals>();
+
+function setSignalsFor(offer: DedupOfferInput, config: SetDetectionConfig): SetSignal[] {
+  const dictionary = compileSetDictionary(config);
+  const hit = signalsByOffer.get(offer);
+  if (
+    hit &&
+    hit.dictionary === dictionary &&
+    hit.scanDescription === config.scanDescription &&
+    hit.descriptionEanSignalCount === config.descriptionEanSignalCount
+  ) {
+    return [...hit.signals];
+  }
+  const signals = detectSetSignals(offer, config);
+  signalsByOffer.set(offer, {
+    dictionary,
+    scanDescription: config.scanDescription,
+    descriptionEanSignalCount: config.descriptionEanSignalCount,
+    signals,
+  });
+  return [...signals];
+}
+
+/**
+ * Wyniki porównań PAR TYTUŁÓW zapamiętane po samych tytułach.
+ *
+ * `titleSimilarity` i `findVariantDifferences` są czystymi funkcjami dwóch napisów,
+ * a przy przebudowie raportu (kolejna porcja skanu, zmiana progu) te same pary
+ * liczono od nowa — przy 10 000 ofert ~180 ms na każdą przebudowę.
+ * Pamięć jest ograniczona: po przekroczeniu limitu czyścimy ją w całości
+ * (prościej niż LRU, a przy kolejnej przebudowie i tak zapełnia się od nowa).
+ */
+const PAIR_CACHE_LIMIT = 100_000;
+const similarityByPair = new Map<string, number>();
+const variantsByPair = new Map<string, VariantDifference[]>();
+
+function pairKey(a: string, b: string): string {
+  return `${a}\u0000${b}`;
+}
+
+function cachedTitleSimilarity(a: string, b: string): number {
+  const key = pairKey(a, b);
+  let value = similarityByPair.get(key);
+  if (value === undefined) {
+    if (similarityByPair.size >= PAIR_CACHE_LIMIT) similarityByPair.clear();
+    value = titleSimilarity(a, b);
+    similarityByPair.set(key, value);
+  }
+  return value;
+}
+
+/** Zwraca tablicę TYLKO DO ODCZYTU (wspólną dla wszystkich wywołań tej pary). */
+function cachedVariantDifferences(a: string, b: string): readonly VariantDifference[] {
+  const key = pairKey(a, b);
+  let value = variantsByPair.get(key);
+  if (value === undefined) {
+    if (variantsByPair.size >= PAIR_CACHE_LIMIT) variantsByPair.clear();
+    value = findVariantDifferences(a, b);
+    variantsByPair.set(key, value);
+  }
+  return value;
+}
+
 // ===================== SORTOWANIE GRUP =====================
 
 /**
@@ -876,13 +962,13 @@ export function buildDedupReport(
       let best = 0;
       candidates.forEach((other, j) => {
         if (i === j) return;
-        best = Math.max(best, titleSimilarity(c.input.name, other.input.name));
+        best = Math.max(best, cachedTitleSimilarity(c.input.name, other.input.name));
       });
       return best;
     });
 
     const offersOut: DuplicateOffer[] = candidates.map((c, i) => {
-      const signals = detectSetSignals(c.input, config.set);
+      const signals = setSignalsFor(c.input, config.set);
       const price = toNumberOrUndefined(c.input.price);
 
       // Cena odstająca to sygnał POMOCNICZY: podnosi status grupy do
@@ -934,7 +1020,7 @@ export function buildDedupReport(
     const seenVariantTokens = new Set<string>();
     for (let i = 0; i < candidates.length; i++) {
       for (let j = i + 1; j < candidates.length; j++) {
-        for (const diff of findVariantDifferences(
+        for (const diff of cachedVariantDifferences(
           candidates[i].input.name,
           candidates[j].input.name,
         )) {

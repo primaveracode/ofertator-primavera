@@ -12,13 +12,20 @@ const IMG = Object.fromEntries([1600, 80, 128, 256, 360, 512].map((px) => [px, f
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.route("https://a.allegroimg.com/**", (r) => { const m = r.request().url().match(/\/(original|s(\d+))\//); r.fulfill({ status: 200, body: IMG[m && m[2] ? +m[2] : 1600] ?? IMG[1600], headers: { "content-type": "image/jpeg" } }); });
   const page = await ctx.newPage();
+  if (process.argv.includes("--cpu4")) {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  }
   await page.goto("http://localhost:3000", { waitUntil: "networkidle" });
   await page.locator('nav[aria-label="Narzędzia"] button', { hasText: "Duplikaty ofert" }).click();
   await page.getByRole("button", { name: /Skanuj całe konto/ }).waitFor();
   await browser.startTracing(page, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "v8"] });
   await page.getByRole("button", { name: /Skanuj całe konto/ }).click();
-  await page.getByRole("button", { name: "Przerwij" }).waitFor();
-  await page.getByRole("button", { name: "Przerwij" }).waitFor({ state: "detached", timeout: 900000 });
+  // Czekamy na koniec skanu BEZ Playwrightowego getByRole: jego domyślne
+  // sprawdzanie w każdej klatce liczy drzewo dostępności (getComputedStyle),
+  // co wymusza przeliczenie stylów strony ~60×/s i zawyża pomiar.
+  await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Przerwij"), null, { polling: 100, timeout: 30000 });
+  await page.waitForFunction(() => ![...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Przerwij"), null, { polling: 500, timeout: 900000 });
   await page.waitForFunction(() => [...document.images].every((i) => i.complete), null, { timeout: 120000, polling: 500 }).catch(() => {});
   const buf = await browser.stopTracing();
   await browser.close();
@@ -39,5 +46,40 @@ const IMG = Object.fromEntries([1600, 80, 128, 256, 360, 512].map((px) => [px, f
     sum[label] = (sum[label] || 0) + e.dur / 1000;
   }
   for (const k of Object.keys(sum)) sum[k] = Math.round(sum[k]);
+  // Najdłuższe pojedyncze zadania głównego wątku i co w nich było.
+  const tasks = events.filter((e) => e.ph === "X" && e.name === "RunTask" && `${e.pid}:${e.tid}` === main && e.dur > 100000);
+  const top = tasks.sort((a, b) => b.dur - a.dur).slice(0, 5).map((t) => {
+    const inside = {};
+    for (const e of events) {
+      if (e.ph !== "X" || `${e.pid}:${e.tid}` !== main || e.ts < t.ts || e.ts + e.dur > t.ts + t.dur || e === t) continue;
+      const label = NAMES[e.name];
+      if (label) inside[label] = (inside[label] || 0) + Math.round(e.dur / 1000);
+    }
+    return { ms: Math.round(t.dur / 1000), inside };
+  });
+  console.log(JSON.stringify({ longTasksOver100ms: tasks.length, top }));
+  if (process.argv.includes("--detail")) {
+    // Przeliczenia stylów: ile elementów naraz.
+    const ult = events.filter((e) => e.name === "UpdateLayoutTree" && e.ph === "X" && `${e.pid}:${e.tid}` === main);
+    const buckets = {};
+    for (const e of ult) {
+      const n = e.args?.elementCount ?? -1;
+      const k = n < 0 ? "?" : n < 100 ? "<100" : n < 1000 ? "100-999" : n < 5000 ? "1000-4999" : ">=5000";
+      buckets[k] = buckets[k] || { count: 0, ms: 0 };
+      buckets[k].count++;
+      buckets[k].ms += Math.round(e.dur / 1000);
+    }
+    console.log("UpdateLayoutTree wg liczby elementów:", JSON.stringify(buckets));
+    // Wnętrze najdłuższego zadania: wszystkie nazwy zdarzeń X (sumy).
+    const t = tasks[0];
+    if (t) {
+      const names = {};
+      for (const e of events) {
+        if (e.ph !== "X" || `${e.pid}:${e.tid}` !== main || e.ts < t.ts || e.ts + e.dur > t.ts + t.dur || e === t) continue;
+        names[e.name] = (names[e.name] || 0) + Math.round(e.dur / 1000);
+      }
+      console.log("najdłuższe zadanie", Math.round(t.dur / 1000), "ms:", JSON.stringify(Object.entries(names).sort((a, b) => b[1] - a[1]).slice(0, 15)));
+    }
+  }
   console.log(JSON.stringify({ size, mainThread: sum, imageDecodeAllThreads: { ms: Math.round(allDecode.ms), events: allDecode.n } }));
 })().catch((e) => { console.error(e); process.exit(1); });

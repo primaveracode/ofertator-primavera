@@ -35,13 +35,18 @@ const INIT = () => {
     }).observe({ type: "longtask", buffered: true });
   } catch {}
   window.__gaps = { max: 0, last: 0, on: false };
-  const loop = (t) => {
-    const g = window.__gaps;
-    if (g.on && g.last) g.max = Math.max(g.max, t - g.last);
-    g.last = t;
+  // ⚠️ Pętla rAF jest WYŁĄCZONA domyślnie: sama wymusza przeliczenie stylów
+  // w każdej klatce (zmierzone: 600 w 10 s na bezczynnej stronie zamiast 17)
+  // i zawyżała pomiar przy dużej stronie. Przerwy pokazują long tasks.
+  if (window.__measureFrameGaps) {
+    const loop = (t) => {
+      const g = window.__gaps;
+      if (g.on && g.last) g.max = Math.max(g.max, t - g.last);
+      g.last = t;
+      requestAnimationFrame(loop);
+    };
     requestAnimationFrame(loop);
-  };
-  requestAnimationFrame(loop);
+  }
 };
 
 async function newPage(browser, counters) {
@@ -56,6 +61,7 @@ async function newPage(browser, counters) {
     route.fulfill({ status: 200, body, headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=31536000" } });
   });
   const page = await context.newPage();
+  if (process.env.PERF_FRAME_GAPS === "1") await page.addInitScript(() => { window.__measureFrameGaps = true; });
   await page.addInitScript(INIT);
   page.on("requestfinished", async (req) => {
     if (!req.url().startsWith(APP + "/api/")) return;
@@ -69,6 +75,21 @@ async function newPage(browser, counters) {
   await cdp.send("Performance.enable");
   return { context, page, cdp };
 }
+
+/** Liczniki pracy renderera z CDP (narastające od startu strony). */
+async function rendererCounters(cdp) {
+  const { metrics } = await cdp.send("Performance.getMetrics");
+  const get = (n) => metrics.find((m) => m.name === n)?.value ?? 0;
+  return {
+    recalcStyleCount: get("RecalcStyleCount"),
+    recalcStyleMs: get("RecalcStyleDuration") * 1000,
+    layoutCount: get("LayoutCount"),
+    layoutMs: get("LayoutDuration") * 1000,
+    scriptMs: get("ScriptDuration") * 1000,
+    taskMs: get("TaskDuration") * 1000,
+  };
+}
+const diffCounters = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, Math.round(b[k] - a[k])]));
 
 async function heapMB(cdp) {
   await cdp.send("HeapProfiler.collectGarbage");
@@ -117,6 +138,10 @@ async function measureDedup(browser, size) {
   const sz = await (await fetch(`${MOCK}/__size?n=${size}`)).json();
   const counters = { imgReq: 0, imgBytes: 0, imgVariants: {}, apiReq: 0, apiBytes: 0 };
   const { context, page, cdp } = await newPage(browser, counters);
+  // --cpu4: wolniejszy komputer (CPU 4×); sieć bez ograniczeń, żeby skan nie trwał wieki.
+  if (process.argv.includes("--cpu4")) {
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  }
   await page.goto(APP, { waitUntil: "networkidle" });
   const heapStart = await heapMB(cdp);
 
@@ -132,13 +157,18 @@ async function measureDedup(browser, size) {
   counters.imgVariants = {};
   await resetLt(page);
   t = Date.now();
+  const countersBeforeScan = await rendererCounters(cdp);
   await page.getByRole("button", { name: /Skanuj całe konto/ }).click();
-  await page.getByRole("button", { name: "Przerwij" }).waitFor({ timeout: 30000 });
-  await page.getByRole("button", { name: "Przerwij" }).waitFor({ state: "detached", timeout: 900000 });
+  // Czekamy na koniec skanu BEZ Playwrightowego getByRole: jego domyślne
+  // sprawdzanie w każdej klatce liczy drzewo dostępności (getComputedStyle),
+  // co wymusza przeliczenie stylów strony ~60×/s i zawyża pomiar.
+  await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Przerwij"), null, { polling: 100, timeout: 30000 });
+  await page.waitForFunction(() => ![...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Przerwij"), null, { polling: 500, timeout: 900000 });
   // Raport jest gotowy, gdy React skończy render po ostatniej porcji.
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
   const scanMs = Date.now() - t;
   const scanLt = await readLt(page);
+  const rendererDuringScan = diffCounters(countersBeforeScan, await rendererCounters(cdp));
   const groups = await page.locator("text=/^EAN \\d+/").count();
   // Wszystkie miniatury załadowane (z limitem 120 s).
   // Czekamy na obrazy W WIDOKU — leniwe poza ekranem świadomie się nie ładują.
@@ -209,13 +239,17 @@ async function measureDedup(browser, size) {
   }
 
   // --- Wyjście i powrót 5× (wyniki znikają przy odmontowaniu — pamięć powinna wrócić)
+  // Sterta po KAŻDYM cyklu: stały poziom = stan sesji trzymany celowo, wzrost
+  // z cyklu na cykl = wyciek.
+  const heapPerCycle = [];
   for (let i = 0; i < 5; i++) {
     await rail(page, "Optymalizacja tytułów").click();
     await page.waitForTimeout(150);
     await rail(page, "Duplikaty ofert").click();
     await page.getByRole("button", { name: /Skanuj całe konto/ }).waitFor();
+    heapPerCycle.push(await heapMB(cdp));
   }
-  const heapAfterCycles = await heapMB(cdp);
+  const heapAfterCycles = heapPerCycle[heapPerCycle.length - 1];
   const domAfterCycles = await domStats(page);
   const mockStats = await (await fetch(`${MOCK}/__stats`)).json();
   await context.close();
@@ -229,9 +263,10 @@ async function measureDedup(browser, size) {
     scanMs,
     imagesLoadedMs: imagesMs,
     scan: scanLt,
+    rendererDuringScan,
     untilImages: afterLt,
     dom,
-    heapMB: { start: heapStart, afterResults: heapAfter, after5Cycles: heapAfterCycles },
+    heapMB: { start: heapStart, afterResults: heapAfter, after5Cycles: heapAfterCycles, perCycle: heapPerCycle },
     domAfterCycles,
     network: net,
     mockAllegroCalls: mockStats,
@@ -301,7 +336,7 @@ async function measureOthers(browser) {
     process.stdout.write(`Duplikaty ${size}… `);
     const r = await measureDedup(browser, size);
     result.dedup.push(r);
-    console.log(JSON.stringify({ scanMs: r.scanMs, longest: r.scan.longestTaskMs, tbt: r.scan.tbtMs, heap: r.heapMB, dom: r.dom, groups: r.groups, img: r.network.imgReq, imgMB: (r.network.imgBytes / 1048576).toFixed(1), toggle: r.toggleCheckboxMs, showMore: r.showMore }));
+    console.log(JSON.stringify({ scanMs: r.scanMs, longest: r.scan.longestTaskMs, tbt: r.scan.tbtMs, heap: r.heapMB, dom: r.dom, groups: r.groups, img: r.network.imgReq, imgMB: (r.network.imgBytes / 1048576).toFixed(1), toggle: r.toggleCheckboxMs, renderer: r.rendererDuringScan }));
   }
   if (withOthers) {
     process.stdout.write("Pozostałe sekcje… ");

@@ -12,6 +12,9 @@
  *  - 5 % grup to warianty na wspólnym EAN (inna pojemność/kolor), 4 % to zestawy,
  *  - 3 % ofert bez EAN, 1 % z błędnym EAN, 5 % zakończonych,
  *  - opis 3–5 sekcji (~3–6 kB tekstu) + zdjęcia, galeria 6 zdjęć.
+ *    Słownik opisów NIE zawiera słów sygnałów zestawu (np. „opakowanie" pasuje do
+ *    wzorca wielopaku) — inaczej każda grupa byłaby „do weryfikacji" i test regresji
+ *    nie ćwiczyłby ścieżki czystego duplikatu.
  */
 function mulberry32(seed) {
   return function () {
@@ -28,7 +31,7 @@ const TYPES = ["woda perfumowana", "woda toaletowa", "krem do twarzy", "serum", 
 const VOLUMES = [15, 30, 50, 75, 100, 125, 200];
 const COLORS = ["red", "pink", "nude", "czerwony", "różowy", "beżowy", "black", "gold"];
 const SEO = ["oryginał", "nowość", "folia", "dla kobiet", "dla mężczyzn", "prezent", "bestseller", "trwały", "intensywny"];
-const WORDS = "zapach nuty głowy serca bazy kompozycja trwałość skóra nawilżenie formuła składniki aktywne witamina olejek ekstrakt delikatny codzienny stosowanie aplikacja efekt cera wrażliwa przebadany dermatologicznie produkt opakowanie flakon atomizer elegancki klasyczny kwiatowy drzewny orientalny świeży cytrusowy piżmo wanilia bergamotka jaśmin róża paczula".split(" ");
+const WORDS = "zapach nuty głowy serca bazy kompozycja trwałość skóra nawilżenie formuła składniki aktywne witamina olejek ekstrakt delikatny codzienny stosowanie aplikacja efekt cera wrażliwa przebadany dermatologicznie produkt flakon atomizer elegancki klasyczny kwiatowy drzewny orientalny świeży cytrusowy piżmo wanilia bergamotka jaśmin róża paczula".split(" ");
 
 function ean13(r) {
   let d = "590";

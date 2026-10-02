@@ -13,13 +13,16 @@ import {
 
 import { AppRail, type RailTab } from "@/components/app-rail";
 import { AppHeader } from "@/components/app-header";
+import dynamic from "next/dynamic";
+
 import { TitleOptimizer } from "@/components/title-optimizer";
-import { OfferCopy } from "@/components/offer-copy";
-import { OfferDisable } from "@/components/offer-disable";
-import { OfferCleanup } from "@/components/offer-cleanup";
-import { OfferDescriptionEdit } from "@/components/offer-description-edit";
-import { OfferDuplicates } from "@/components/offer-duplicates";
-import { OfferBlocks } from "@/components/offer-blocks";
+
+const OfferCopy = dynamic(() => import("@/components/offer-copy").then((m) => m.OfferCopy));
+const OfferDisable = dynamic(() => import("@/components/offer-disable").then((m) => m.OfferDisable));
+const OfferCleanup = dynamic(() => import("@/components/offer-cleanup").then((m) => m.OfferCleanup));
+const OfferDescriptionEdit = dynamic(() => import("@/components/offer-description-edit").then((m) => m.OfferDescriptionEdit));
+const OfferDuplicates = dynamic(() => import("@/components/offer-duplicates").then((m) => m.OfferDuplicates));
+const OfferBlocks = dynamic(() => import("@/components/offer-blocks").then((m) => m.OfferBlocks));
 
 type Tab =
   | "optimize"

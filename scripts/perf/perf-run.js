@@ -247,6 +247,12 @@ async function measureOthers(browser) {
   await fetch(`${MOCK}/__size?n=100`);
   const counters = { imgReq: 0, imgBytes: 0, imgVariants: {}, apiReq: 0, apiBytes: 0 };
   const { context, page, cdp } = await newPage(browser, counters);
+  // --throttle: wolniejszy komputer (CPU 4×) i łącze 10 Mb/s, opóźnienie 40 ms.
+  if (process.argv.includes("--throttle")) {
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    await cdp.send("Network.enable");
+    await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 40, downloadThroughput: 1250000, uploadThroughput: 625000 });
+  }
   const t0 = Date.now();
   await page.goto(APP, { waitUntil: "networkidle" });
   const loadMs = Date.now() - t0;

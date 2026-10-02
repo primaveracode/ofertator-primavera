@@ -153,6 +153,9 @@ export async function listModels(): Promise<ModelOption[]> {
 
   try {
     const res = await fetch(`${ANTHROPIC_MODELS_URL}?limit=100`, {
+      // Bez tego Next.js zapamiętałby listę modeli w Data Cache na rok
+      // (trasa GET /api/models). Własny cache w pamięci procesu (10 min) zostaje.
+      cache: "no-store",
       headers: {
         "x-api-key": apiKey,
         "anthropic-version": ANTHROPIC_VERSION,

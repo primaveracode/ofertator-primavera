@@ -256,6 +256,7 @@ async function fetchAccountName(
 ): Promise<string | null> {
   try {
     const res = await fetch(`${apiBase}/me`, {
+      cache: "no-store", // patrz komentarz przy `allegroFetchByToken`
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: ALLEGRO_MEDIA_TYPE,
@@ -422,7 +423,17 @@ async function allegroFetch(
     headers.set("Content-Type", ALLEGRO_MEDIA_TYPE);
   }
 
-  const res = await fetch(url, { ...init, headers, redirect: "manual" });
+  // 🔴 `no-store` jako wartość domyślna: Next.js 14 zapamiętuje `fetch` wykonany
+  // w trasach GET w swoim Data Cache (wpis z `revalidate` = rok, klucz z tokenem).
+  // Zmierzone 2026-10-02: lista ofert do „Skanuj całe konto" przychodziła z pamięci
+  // poprzedniego przebiegu, a Allegro nie dostawało zapytania (docs/PERFORMANCE_AUDIT.md §4).
+  // Dane z Allegro zawsze muszą być świeże; wywołujący może jawnie podać inne `cache`.
+  const res = await fetch(url, {
+    cache: "no-store",
+    ...init,
+    headers,
+    redirect: "manual",
+  });
 
   // Token mógł zostać unieważniony — spróbuj odświeżyć raz i powtórzyć.
   if (res.status === 401 && attemptRefresh) {
@@ -686,7 +697,12 @@ async function allegroFetchByToken(
   }
   const signal =
     timeoutMs && !init.signal ? AbortSignal.timeout(timeoutMs) : init.signal;
-  const res = await fetch(url, { ...init, headers, signal });
+  // 🔴 `no-store` jako wartość domyślna: Next.js 14 zapamiętuje `fetch` wykonany
+  // w trasach GET w swoim Data Cache (wpis z `revalidate` = rok, klucz z tokenem).
+  // Zmierzone 2026-10-02: lista ofert do „Skanuj całe konto" przychodziła z pamięci
+  // poprzedniego przebiegu, a Allegro nie dostawało zapytania (docs/PERFORMANCE_AUDIT.md §4).
+  // Dane z Allegro zawsze muszą być świeże; wywołujący może jawnie podać inne `cache`.
+  const res = await fetch(url, { cache: "no-store", ...init, headers, signal });
 
   // ---- Limit zapytań Allegro (429) --------------------------------------
   // `Retry-After` ma pierwszeństwo; gdy Allegro go nie poda, czekamy

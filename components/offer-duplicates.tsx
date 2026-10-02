@@ -26,6 +26,7 @@ import {
 
 import { useSettings } from "@/components/settings-provider";
 import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
+import { useSessionRef, useSessionState } from "@/lib/session-state";
 import {
   Card,
   CardContent,
@@ -224,39 +225,53 @@ export function OfferDuplicates() {
   const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
   const activeId = allegro?.activeId ?? null;
 
-  const [text, setText] = React.useState("");
-  const [scanning, setScanning] = React.useState(false);
-  const [progress, setProgress] = React.useState({ done: 0, total: 0 });
-  const [offers, setOffers] = React.useState<DedupOfferInput[]>([]);
-  const [fetchErrors, setFetchErrors] = React.useState<PublicationErrorItem[]>([]);
-  const [selected, setSelected] = React.useState<Set<string>>(new Set());
-  const abortRef = React.useRef<AbortController | null>(null);
+  /*
+   * Wyniki, ustawienia i trwające operacje żyją w stanie SESJI (lib/session-state.ts),
+   * osobno dla każdego konta: przełączenie zakładki odmontowuje komponent, a skan
+   * dużego konta trwa minuty. Skan rozpoczęty przed wyjściem kończy się w tle,
+   * a po powrocie widać postęp albo gotowy raport. Okna dialogowe są lokalne.
+   */
+  const sk = (name: string) => `dedup:${activeId ?? "brak-konta"}:${name}`;
+  const [text, setText] = useSessionState(sk("text"), "");
+  const [scanning, setScanning] = useSessionState(sk("scanning"), false);
+  const [progress, setProgress] = useSessionState(sk("progress"), () => ({ done: 0, total: 0 }));
+  const [offers, setOffers] = useSessionState<DedupOfferInput[]>(sk("offers"), () => []);
+  const [fetchErrors, setFetchErrors] = useSessionState<PublicationErrorItem[]>(sk("fetchErrors"), () => []);
+  const [selected, setSelected] = useSessionState<Set<string>>(sk("selected"), () => new Set());
+  const abortRef = useSessionRef<AbortController | null>(sk("abort"), null);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   // Ustawienia wykrywania — zmiana przelicza raport BEZ ponownego pobierania
   // danych z Allegro (logika jest czysta i działa w przeglądarce).
   const [settingsOpen, setSettingsOpen] = React.useState(false);
-  const [threshold, setThreshold] = React.useState(
+  const [threshold, setThreshold] = useSessionState(
+    sk("threshold"),
     DEFAULT_DEDUP_CONFIG.titleSimilarityThreshold,
   );
-  const [priceRatio, setPriceRatio] = React.useState(
+  const [priceRatio, setPriceRatio] = useSessionState(
+    sk("priceRatio"),
     DEFAULT_DEDUP_CONFIG.priceOutlierRatio,
   );
-  const [scanDescription, setScanDescription] = React.useState(true);
-  const [extraSetWords, setExtraSetWords] = React.useState("");
+  const [scanDescription, setScanDescription] = useSessionState(sk("scanDescription"), true);
+  const [extraSetWords, setExtraSetWords] = useSessionState(sk("extraSetWords"), "");
 
   // Wygaszanie
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [allowSetRemoval, setAllowSetRemoval] = React.useState(false);
-  const [applying, setApplying] = React.useState(false);
-  const [applyResult, setApplyResult] = React.useState<DedupEndResponse | null>(null);
-  const [restoring, setRestoring] = React.useState(false);
-  const [rechecking, setRechecking] = React.useState(false);
+  // Wynik zamykania MUSI przetrwać wyjście z zakładki — to on mówi, które oferty
+  // Allegro potwierdziło jako zakończone, a które czekają na weryfikację.
+  const [applying, setApplying] = useSessionState(sk("applying"), false);
+  const [applyResult, setApplyResult] = useSessionState<DedupEndResponse | null>(sk("applyResult"), null);
+  const [restoring, setRestoring] = useSessionState(sk("restoring"), false);
+  const [rechecking, setRechecking] = useSessionState(sk("rechecking"), false);
   /**
    * Ostrzeżenie o zbyt dużym udziale zaznaczenia w koncie. Trzymane osobno od
    * błędów, bo NIE jest odmową — to prośba o świadome potwierdzenie.
    */
-  const [largeShareWarning, setLargeShareWarning] = React.useState<string | null>(null);
+  const [largeShareWarning, setLargeShareWarning] = useSessionState<string | null>(
+    sk("largeShareWarning"),
+    null,
+  );
 
   // Lista wyjątków i dziennik
   const [allowlistOpen, setAllowlistOpen] = React.useState(false);
@@ -304,8 +319,8 @@ export function OfferDuplicates() {
 
   // Sortowanie jest oddzielone od wykrywania: zmiana kolejności nie przelicza
   // raportu, więc przestawianie listy jest natychmiastowe nawet przy setkach grup.
-  const [sortOrder, setSortOrder] = React.useState<DuplicateSortOrder>("cleanFirst");
-  const [visibleGroups, setVisibleGroups] = React.useState(GROUPS_PAGE);
+  const [sortOrder, setSortOrder] = useSessionState<DuplicateSortOrder>(sk("sortOrder"), "cleanFirst");
+  const [visibleGroups, setVisibleGroups] = useSessionState(sk("visibleGroups"), GROUPS_PAGE);
   const sortedGroups = React.useMemo(
     () => sortDuplicateGroups(report.groups, sortOrder),
     [report.groups, sortOrder],
@@ -543,7 +558,8 @@ export function OfferDuplicates() {
         else n.add(offerId);
         return n;
       }),
-    [],
+    // `setSelected` jest stały dla danego konta (zmienia się tylko przy jego zmianie).
+    [setSelected],
   );
 
   const clearSelection = () => setSelected(new Set());

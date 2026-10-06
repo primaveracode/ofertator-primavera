@@ -8,7 +8,9 @@
 
 Spis treści: 1. Zasady Allegro · 2. Konta i API w ofertatorze · 3. Co da się wykorzystać ·
 4. Oferta wzorcowa 18982111806 · 5. Usuwanie tła — opcje · 6. Proponowany pipeline i koszty ·
-7. Ryzyka i pułapki · 8. Decyzje · 9. Plan Etapu 1 · **10. Etap 1 — wykonanie i wyniki**
+7. Ryzyka i pułapki · 8. Decyzje · 9. Plan Etapu 1 · **10. Etap 1 — wykonanie i wyniki** ·
+**11. ETAP 2 — plan wykonawczy** · 12. Etapy 3–5 — skrót · 13. Pułapki i narzędzia ·
+14. Mapa kodu etapu 1. Oryginalne zlecenie: `docs/THUMBNAIL_FIX_ZLECENIE.md`.
 
 ---
 
@@ -409,3 +411,239 @@ Eksportu CSV/XLSX nie klikano (pobieranie pliku); kolumny pilnuje test `reportRo
 - Czasu skanu 50 tys. ofert — zależy od łącza (≈ 50 tys. miniatur po 2–8 kB + galerie podejrzanych).
 - Kolejności `images` oferty 18982111806 w API. Zrzut z panelu sprzedawcy (06.10) pokazuje usta
   jako miniaturę — publiczna strona pokazuje kolejność z karty produktu i nie nadaje się do oceny.
+
+---
+
+## 11. ETAP 2 — plan wykonawczy (dla sesji, która dostanie „Rób etap 2”)
+
+> Przeczytaj najpierw: `docs/THUMBNAIL_FIX_ZLECENIE.md` (oryginalne zlecenie, sekcja „Etap 2”),
+> sekcję 8 (decyzje P-1…P-8) i sekcję 14 (mapa kodu etapu 1). Etap 2 = **propozycje poprawek
+> z podglądem**. NIC nie jest wgrywane ani zapisywane w Allegro — publikacja to etap 4.
+> Po etapie 2 pokaż użytkownikowi wyniki (zasada zlecenia: „po każdym etapie pokaż mi wyniki”).
+
+### 11.0 Zanim zaczniesz
+1. **Zapytaj, czy użytkownik zrobił już skan konta w zakładce 08** (etap 1 jest na produkcji od
+   06.10). Jeśli tak — poproś o eksport CSV/XLSX raportu albo liczby w kategoriach: oferty
+   „do obróbki” z prawdziwego konta to najlepszy materiał do porównania silników (11.3).
+   Jeśli nie — pracuj na zdjęciach publicznych (zestaw z `tests/fixtures/thumbnails` +
+   oryginały spod `url` z manifestu) i powiedz o tym wprost.
+2. Zadaj pytania z 11.8 jako krótką listę A/B z rekomendacją (użytkownik odpowiada jednym słowem).
+   Nie blokuj się na nich — rób najpierw części, których nie dotyczą.
+
+### 11.1 Ścieżka A — `ZLA_KOLEJNOSC` (bez obróbki)
+- Werdykt z etapu 1 daje `candidateIndex` (indeks od 0 w galerii WŁASNYCH zdjęć oferty).
+- Plan: kandydat na 1. miejsce, **pozostałe zdjęcia w niezmienionej kolejności względnej**
+  (np. [usta, konturówka, 5 kredek, szara, modelka, róż] → [konturówka, usta, 5 kredek, …]).
+- Czysta funkcja, np. `planReorder(images, candidateIndex)` w nowym `lib/thumbnail-fix-plan.ts`
+  + testy (kandydat 0 = brak zmian; duplikaty adresów; indeks spoza zakresu = błąd).
+- W etapie 2 tylko podgląd planu: „obecna kolejność → nowa kolejność”.
+
+### 11.2 Ścieżka B — `DO_OBROBKI` (wymiana tła)
+Cel ze zlecenia: produkt piksel w piksel jak w oryginale, wszystko poza produktem `#FFFFFF`.
+**Zakaz modeli generatywnych** (inpainting, img2img, „AI enhance”).
+
+**Źródło pikseli:** NIE `s80` (to tylko do heurystyk). Oryginał (`/original/`, typowo 1000×1000)
+albo wariant `/s1440/` (`resizedAllegroImageUrl` w `lib/image-infographic.ts` zna 360/512/720/1024/1440).
+`a.allegroimg.com` ma `Access-Control-Allow-Origin: *` — piksele czyta się w przeglądarce
+(canvas/OffscreenCanvas). Na serwerze NIE ma biblioteki graficznej (`sharp` nie istnieje w projekcie)
+— obróbka idzie w **Web Workerze** (zlecenie: „nigdy w głównym wątku”).
+
+**Silniki do porównania (decyzja P-6 = C):**
+| Silnik | Gdzie | Koszt | Uwagi |
+|---|---|---|---|
+| **0. Bez modelu — wypełnienie tła od krawędzi** | czysty moduł TS, worker | 0 | dla tła jednolitego (`near_white`, `uniform_color`, `dark` z etapu 1). Kolor tła = mediana pasa (już liczona w `analyzeBackground`). Flood fill od krawędzi z tolerancją; pas przejścia (odległość koloru między dwoma progami) → kanał alfa, żeby krawędź była gładka. Piksele produktu nietknięte z definicji. Słabość: produkt w kolorze tła przy krawędzi, cienie |
+| **1. BiRefNet (lite) w przeglądarce** | worker, onnxruntime-web albo transformers.js | 0 | licencja **MIT** (kod i wagi). Model ~94 MB (fp16, 512 px) – ~224 MB (1024 px), pobierany raz z Hugging Face do cache przeglądarki. NOWA zależność npm — sprawdzić wpływ na build (ładować dynamicznie tylko w workerze), sprawdzić aktualne nazwy paczek i modeli przed kodem (`onnx-community/BiRefNet_lite-ONNX`) |
+| **2. Photoroom Remove Background API** | trasa serwerowa | $0,02/zdjęcie (plan Basic) | 10 darmowych wywołań produkcyjnych; piaskownica 1000/mies. **ze znakiem wodnym** (wystarczy do porównania jakości). Klucz wpisuje użytkownik SAM do `.env.local`/Vercel env (nigdy nie prosić w czacie). Endpoint i parametry **sprawdzić w dokumentacji Photoroom przed kodem**. Serwer pobiera oryginał z allegroimg i wysyła do Photoroom |
+| odrzucone | — | — | remove.bg (od 01.12.2026 przenosi się do Leonardo.Ai), `@imgly/background-removal` (AGPL), RMBG-1.4/2.0 (licencje niekomercyjne), rembg (Python — brak środowiska) |
+
+**Porównanie (P-6 C):** ≥ 20 zdjęć: przypadki `do obróbki` (z konta albo publiczne: `dior-3` 242,
+`essence-4` 247), syntetyczne trudne (biały produkt na białym, szkło/przezroczystość, odbicie,
+włosy/futro, cień, napis poza produktem, napis NA produkcie). Mierzyć: odsetek przejść QC,
+halo na krawędzi, różnica pikseli produktu, czas na zdjęcie, koszt. Pokazać użytkownikowi
+zestawienie przed/po (strona porównawcza — np. artefakt albo widok w aplikacji) i
+**zarekomendować** silnik; wybór należy do użytkownika. Spodziewane: silnik 0 dla teł jednolitych,
+1 dla reszty, 2 tylko jeśli 1 wyraźnie przegra.
+
+**Kompozycja (czysty moduł, np. `lib/thumbnail-compose.ts`, testy na tablicach RGBA):**
+- wejście: piksele oryginału + maska alfa 0–255; bbox produktu z maski (alfa > progu);
+- **płótno kwadratowe**, produkt wyśrodkowany, **dłuższy bok produktu = 85% boku płótna** (P-5 A —
+  dopisać `ofertator.composition.targetFillLongerSide = 0.85` w `config/allegro-image-rules.json`,
+  status „decyzja użytkownika 06.10”);
+- propozycja (do potwierdzenia, 11.8): bok płótna = ceil(dłuższy bok bbox / 0,85), czyli produkt
+  w skali **1:1** — piksele produktu dosłownie te same. Gdy płótno < 400 px (minimum Allegro) albo
+  > 2560 px (Allegro i tak zmniejszy) → wymaga skalowania proporcjonalnego (inaczej flaga);
+- kompozycja: alfa 255 → piksel oryginału bez zmian; alfa 0 → (255,255,255); pomiędzy →
+  mieszanie z bielą TYLKO w wąskim paśmie antyaliasingu; PNG z przezroczystością = nałożenie na biel;
+- nakładki (napisy/logo) dozwolone do usunięcia TYLKO poza maską; jeśli zachodzą na produkt →
+  „wymaga zdjęcia”. Flaga z etapu 1: `decision.candidateHasOverlay`.
+
+**Kontrola jakości (czysty moduł, np. `lib/thumbnail-qc.ts`) — każdy warunek musi przejść,
+inaczej „do ręcznej weryfikacji”:**
+1. różnica pikseli produktu (rdzeń maski, alfa 255) vs oryginał po tym samym skalowaniu < progu
+   (przy skali 1:1 powinna być 0);
+2. tło poza maską dokładnie 255 — sprawdzenie m.in. przez `analyzeBackground` z etapu 1
+   (wynik musi być `white`) + kontrola halo: piksele pasa antyaliasingu, których kolor jest bliski
+   staremu tłu i ciemniejszy od bieli;
+3. maska nie odcina produktu: porównanie bbox maski z bbox „pikseli innych niż tło” oryginału;
+   odrzucenie maski rozdrobnionej (składowe spójne: największa ≥ ~95% powierzchni, mało składowych
+   — resztki napisu poza produktem dają dodatkowe składowe);
+4. wymiary wg zasad (`checkImageSize` z `lib/thumbnail-heuristics.ts`: ≥ 400 px, ≤ 26 Mpx);
+5. przypadki trudne → `confidence` obniżone, do ręcznej oceny: produkt biały lub bardzo jasny,
+   przezroczysty (szkło, folia), włosy/futro, odbicia.
+Progi QC: w `config/allegro-image-rules.json` → `ofertator.qualityControl.*` (dziś `null`) —
+skalibrować na zestawie i pokazać użytkownikowi przed zatwierdzeniem.
+
+**Zasady stałe dla B:** P-3 A — przy przyszłym uploadzie NIE wysyłać `isAiCoCreated` (brak = bez
+oznaczenia „AI”). P-4 A — nowa miniatura wchodzi na 1. miejsce, **oryginał zostaje w galerii**
+(nic nie usuwamy). Limit Allegro: 16 zdjęć łącznie ze zdjęciami z karty produktu — galeria pełna
+→ pytanie 11.8-1.
+
+### 11.3 Ścieżka C — `BRAK_PACKSHOTU` (katalog Allegro)
+1. Oferta powiązana z produktem: trasa `galleries` JUŻ zwraca `productId` i `catalogImages`
+   (z `productSet`) — najpierw użyj ich, bez dodatkowych zapytań.
+2. Brak powiązania → `GET /sale/products?phrase={EAN}&mode=GTIN&language=pl-PL` (EAN też zwraca
+   `galleries`); dokładnie jeden produkt → `GET /sale/products/{id}?language=pl-PL` → zdjęcia.
+   Kilka produktów pod jednym EAN (Allegro to dopuszcza) → NIE zgadywać, „wymaga decyzji”.
+   Nowa trasa tylko-odczyt (np. `/api/thumbnails/catalog`), klient Allegro: `allegroFetchForAccount`.
+   `/sale/products` ma dodatkowy limit na użytkownika (429) → niska współbieżność. Przy 403
+   (scope) — raportuj, nie wywracaj skanu.
+3. Zdjęcia katalogu: heurystyki pikseli (worker) + klasyfikacja tym samym kontraktem
+   (`/api/thumbnails/classify` czyta zdjęcia OFERTY — dla katalogu potrzebny wariant trasy albo
+   parametr; cache zadziała po pHash + tytule).
+4. Packshot na białym w katalogu → kandydat = **istniejący adres allegroimg** (zdjęcie z bazy
+   Allegro można wstawić do `images` oferty bez uploadu; zachowuje swoje oznaczenie AI).
+   Packshot z innym tłem → ścieżka B. Brak packshotu → **„wymaga zdjęcia”** — lista do ręcznej
+   poprawy z eksportem. **Nigdy nie generować ani nie wycinać produktu ze zdjęcia efektu (usta, swatch).**
+
+### 11.4 Interfejs (zakładka 08 — rozbudowa, nie nowa zakładka)
+- przy karcie oferty: „Przygotuj poprawkę” → podgląd **obecna miniatura → proponowana**
+  (A: zdjęcie z galerii; B: obrobione; C: z katalogu), wyniki QC, użyty silnik, koszt;
+- akcja zbiorcza na filtrze („zła kolejność” / „do obróbki” / „brak packshotu”), z postępem,
+  „Przerwij”, w workerze; dialog kosztu, jeśli silnik płatny (Photoroom) — zasada domu nr 4;
+- nowe kategorie raportu: „gotowe do akceptacji”, „do ręcznej weryfikacji” (QC), „wymaga zdjęcia”;
+  eksport CSV/XLSX z nimi;
+- wyniki obróbki w pamięci sesji (`useSessionRef`, jak skan) — zapis/wgranie to etap 4;
+- wzorzec wydajności: dane w referencji + dławione odświeżanie (`scheduleRender`), karty `React.memo`,
+  stronicowanie 50 — tak jak w `components/thumbnail-fix.tsx`.
+
+### 11.5 Cache przetwarzania
+Zlecenie: „to samo zdjęcie … przetwarzamy raz”. Klasyfikacja ma cache po pHash + tytule
+(etap 1). Dla obróbki klucz = **SHA-256 bajtów oryginału** + silnik + wersja parametrów (nie pHash —
+wynik musi pochodzić z tego samego pliku). Wyniki (PNG/JPEG) są duże: w sesji przeglądarki
+wystarczy mapa hash → wynik; trwały cache (Upstash ≤ ~700 kB na klucz, jak oryginały bloków)
+ma sens głównie dla płatnego Photoroom — decyzja 11.8.
+
+### 11.6 Testy etapu 2 (wymagane przez zlecenie)
+- czyste moduły (plan kolejności, flood fill, kompozycja, QC) do `tests/tsconfig.json` (jawna
+  lista `files:`!) + nowy plik testów; syntetyczne obrazy w pamięci jak w `tests/thumbnail-logic.test.js`;
+- zestaw ≥ 20 zdjęć do obróbki, w tym trudne — rozbudować `scripts/thumbnails/build-fixtures.js`
+  (Chrome dekoduje; `playwright-core` instalować poza repo, np. `npm i --prefix <katalog tymczasowy>
+  playwright-core@1`, i podać `PLAYWRIGHT_CORE=<…>/node_modules/playwright-core`);
+  do obróbki wariant `s512` albo `s720` (rozsądny rozmiar fixture'ów);
+- trasa katalogu i ewentualny Photoroom — testy na atrapie (`tests/helpers/allegro-mock.js` —
+  dopisać `GET /sale/products…`; Photoroom podmienionym `fetch`, jak Anthropic w
+  `tests/thumbnail-routes.test.js`).
+
+### 11.7 Weryfikacja w przeglądarce
+`node scripts/thumbnails/ui-mock.js` + izolacja opisana w nagłówku skryptu (`.env.development.local`
+z PUSTYM Upstash, `ALLEGRO_API_BASE_OVERRIDE`, dwa konta-atrapy w `.data/`). Oferty atrapy
+`18919135263` (Dior) i `18900000001` (essence) to gotowe przypadki ścieżki B, `18900000002` — C,
+`18982111806` i `18358155577` — A. Po teście posprzątaj (lista w skrypcie) i zatrzymaj serwer
+dev PRZED `npm run build`.
+
+### 11.8 Pytania do użytkownika w etapie 2 (lista A/B, rekomendacja pierwsza)
+1. **Pełna galeria** (16 zdjęć z kartą produktu), a P-4 każe dodać nowe: **A** w tym przypadku nowa
+   wersja zastępuje swój oryginał (ten jeden wyjątek od P-4) · B oferta do ręcznej decyzji.
+2. **Format wyniku:** **A** JPEG jakości ~95 (mniejszy; biel w płaskich obszarach zostaje 255 —
+   sprawdzić w QC) · B PNG (bezstratny, większy). Allegro przyjmuje jpeg/png/webp.
+3. **Mały produkt** (płótno wyszłoby < 400 px): **A** powiększyć proporcjonalnie i oznaczyć „niska
+   pewność” · B „wymaga zdjęcia”.
+4. **Photoroom w porównaniu:** **A** użytkownik zakłada konto i wpisuje klucz piaskownicy
+   (darmowy, ze znakiem wodnym) — porównujemy 3 silniki · B porównujemy tylko 0 i 1.
+5. **BiRefNet:** pierwsze użycie pobiera ~100–220 MB do przeglądarki — **A** akceptowalne · B tylko
+   silnik 0 + Photoroom.
+6. **Trwały cache obrobionych zdjęć:** **A** tylko w sesji przeglądarki (etap 2) · B w magazynie.
+Progi QC — pokazać po kalibracji, nie zgadywać (zlecenie: „zapytaj, zamiast zgadywać”).
+
+### 11.9 Wynik etapu 2 do pokazania użytkownikowi
+Liczby ofert na ścieżkach A/B/C, przykłady przed/po (w tym trudne), tabela porównania silników
+(QC, halo, czas, koszt), rekomendacja silnika, lista „wymaga zdjęcia”. Potem wdrożenie (za zgodą,
+„wdrażaj” = dokończ, testy, build, commit, wdrożenie) i etap 3.
+
+---
+
+## 12. Etapy 3–5 — skrót (pełny tekst: `docs/THUMBNAIL_FIX_ZLECENIE.md`)
+
+**Etap 3 — zdjęcia dodawane ręcznie.** Miejsca uploadu w aplikacji (ustalone w etapie 0):
+`components/offer-cleanup.tsx` → `handleReplaceFile` (podmiana w galerii → `/api/cleanup/replace`
+i w opisie → `/api/descriptions/replace-image`; dziś walidacja typu i wymiarów ≥ 500 px przez
+`new Image()`, bez canvasu) oraz `components/block-editor.tsx` (zdjęcie bloku ≤ 700 kB → `/api/blocks/image`).
+Pipeline: heurystyka tła na pliku → przy tle przezroczystym/ciemnym/kolorowym/szarym propozycja
+wersji na białym z podglądem przed/po; użytkownik wybiera wersję do zapisu.
+
+**Etap 4 — publikacja.** Kolejka akceptacji (zatwierdź / odrzuć / zatwierdź zaznaczone; tryb
+automatyczny w konfiguracji `ofertator.publishing.autoPublish`, domyślnie `false`). Kopia przed
+każdą zmianą: `lib/image-backup-store.ts` (klucz `image-backup.{konto}.{oferta}`; typ `reason`
+w `types/index.ts` ma dziś `"remove" | "replace" | "before-restore"` — dopisać np. `"thumbnail"`).
+Przy P-4 A nic nie jest usuwane, więc kopia adresów wystarcza do „cofnij” (tryb `exact`
+w `lib/image-restore-plan.ts` przywraca dokładną kolejność). Publikacja: B → upload
+`uploadOfferImageBinary` (`upload.allegro.pl`; plik wygasa, jeśli nie trafi do oferty → upload
+i PATCH w jednym przebiegu), potem PATCH `images`.
+🔴 `patchOfferImages` potwierdza ZBIÓR adresów, nie kolejność (`lib/allegro.ts` ~2032/2070) —
+dla zmiany kolejności potrzebny **nowy eksport** z potwierdzeniem kolejności i ponownym odczytem
+(funkcja jest na liście chronionych — tylko dodawać). Dowód „zmieniono wyłącznie zdjęcia”:
+pełny GET oferty przed i po, porównanie wszystkich pól poza `images` (pola zmieniane przez Allegro
+samo — ustalić na pierwszym odczycie). `dryRun !== false` na trasie, odczyt potwierdzający,
+status „niepotwierdzone” zamiast „ok”, 429/wygasłe tokeny/oferty zakończone, raport per oferta,
+pułap ofert na żądanie z odmową całego żądania. Zakaz NIVEA dalej obowiązuje.
+
+**Etap 5 — test na 18982111806.** Kopia → pełny przepływ → pokazać wynik, QC i dokładny plan →
+**czekać na „OK”** → publikacja → weryfikacja przez API → test „cofnij” (chyba że użytkownik każe
+zostawić). Uwaga: użytkownik zwykle pomija testy na żywych ofertach — tu zlecenie wymaga testu,
+więc zapytać w chwili, gdy etap 4 będzie gotowy.
+
+---
+
+## 13. Pułapki i narzędzia (z sesji 06.10)
+
+- **Heredoc w Bashu na tej maszynie się sypie** (ucina, „unexpected EOF”, zjada `\`) → skrypty
+  i dłuższe teksty pisz narzędziem Write, podmiany — Edit albo krótki python z pliku.
+- **WebFetch streszcza strony Allegro błędnie** (odwrócił regułę białego tła) → zasady czytaj
+  w całości we wbudowanej przeglądarce (`get_page_text` / `javascript_tool`). `allegro.pl/regulamin/
+  zalacznik/2` ładuje się pusty — źródłem jest strona pomocy o miniaturkach.
+- **Publiczna strona oferty** (`allegro.pl/oferta/…`, JSON-LD) pokazuje kolejność zdjęć KARTY
+  PRODUKTU, nie `images` oferty — do kolejności tylko API.
+- Linki z listingu Allegro to płatne kliknięcia reklamowe — nie klikać; oferty otwierać wprost.
+- Wariant `s80` ma w praktyce dłuższy bok **128 px**. Do obróbki — oryginał albo `s1440`/`s1024`.
+- Serwer dev: pierwsze wejście kompiluje ~10 s; klik z JS przed hydracją nie działa — używać
+  `find` + `computer left_click` po `ref`. `.env.development.local` ma pierwszeństwo przed `.env.local`.
+- Cache ocen + równoległość = wyścig (płaci się 2×) → fale `planClassifyWaves`. To samo dotyczy
+  przyszłego cache obróbki.
+- Koszty żywego modelu w tej sesji: pomiar $0,07 + test UI ~$0,03. Klucz testowy jest w `.env.local`
+  (nie wypisywać, nie commitować).
+- Wdrożenie: `export PATH="$PATH:$APPDATA/npm"`; `mv .env.local <scratchpad>` → `vercel deploy
+  --prod --yes` → przywrócenie w `trap … EXIT`; potwierdzenie `vercel inspect <url> --logs`
+  (`Compiled successfully`, trasy, `Build Completed`, `Deployment completed`) + `vercel inspect
+  ofertator-primavera.vercel.app` (ten sam `dpl_`), `/` 307, `/login` 200. Tylko za zgodą.
+- Narzędzia w repo: `scripts/thumbnails/build-fixtures.js` (zestaw testowy), `scripts/thumbnails/
+  ui-mock.js` (atrapa z prawdziwymi zdjęciami do testu UI), `scripts/thumbnails/measure-models.js`
+  (pomiar modeli — płatny, za zgodą).
+
+---
+
+## 14. Mapa kodu etapu 1 (punkty zaczepienia dla etapu 2)
+
+| Co | Gdzie | Szczegóły |
+|---|---|---|
+| zasady + progi | `config/allegro-image-rules.json`; `lib/thumbnail-config.ts` (`HEURISTICS_CONFIG`, `ANALYSIS_VARIANT = "s80"`, `CLASSIFY_IMAGE_PX = 512`, `CLASSIFY_DEFAULT_MODEL`, `ALLEGRO_IMAGE_RULES`, `RULES_VERIFIED_AT`) | sekcje `composition` i `qualityControl` czekają na etap 2 |
+| klasa tła | `lib/thumbnail-heuristics.ts` → `analyzeBackground(img, cfg)` zwraca `bgClass` (`white`/`near_white`/`transparent`/`dark`/`uniform_color`/`mixed`), `medianRgb`, `backgroundLevel`, `whiteShareOfBackground`; `checkImageSize`, `BACKGROUND_LABEL` | `RgbaImage = {data, width, height}` z `lib/image-phash.ts` |
+| hash | `lib/image-phash.ts` → `perceptualHash`, `hammingDistance`, `grayscaleGrid` | przezroczystość nakładana na biel |
+| kontrakt modelu | `lib/thumbnail-contract.ts` → kody „P W 0 1 0 9” (TYP TŁO NAKŁADKA PRODUKT WIELE PEWNOŚĆ), `parseClassifyAnswer`, `parseImageCode`, `encodeImageClass`, `classifyCacheSource`, `IMAGE_TYPE_LABEL`; `CLASSIFY_CONTRACT_VERSION = 1` | zmiana promptu = podbić wersję (nowy klucz cache) |
+| werdykt | `lib/thumbnail-verdict.ts` → `decideOffer(images, {erotica})` → `OfferDecision {state, candidateIndex, reasons, lowConfidence, candidateHasOverlay}`; `sieveThumbnail`, `thumbnailProblems`, `isEroticaCategoryPath`, `STATE_LABEL` | o bieli decydują piksele, nie model |
+| raport | `lib/thumbnail-report.ts` → `ScanOffer`, `ScanImage`, `ScanGallery`, `offerBucket`, `needsGallery`, `needsClassification`, `planClassifyWaves`, `estimateClassifyCostUsd`, `reportRow`, `REPORT_HEADERS`, `BUCKET_ORDER/LABEL` | dopisać kategorie etapu 2 |
+| worker | `lib/thumbnail-worker.ts` — protokół `jobs`/`cancel` → `result {bg, whiteShare, phash}`; współbieżność 12 | etap 2: nowy typ zadania („process”) albo osobny worker |
+| serwer | `lib/thumbnail-scan.ts` (`readOfferForThumbnails` → images, catalogImages, usesCatalogImages, categoryId, productId, ean; `categoryPath`, `isEroticaCategory` z cache `allegro-category.{id}`); `lib/thumbnail-classify.ts` (`classifyGallery`, cache `thumb-cls.{sha}` TTL 180 dni, `usageCostUsd`) | `callModel`, `BatchFailure` z `lib/image-analysis.ts` |
+| trasy | `GET /api/thumbnails/list` (accountId wymagane, ACTIVE, 1000/str., `excluded` dla NIVEA) · `POST /api/thumbnails/galleries` (≤ 20 ofert, budżet 50 s) · `POST /api/thumbnails/classify` (≤ 5 ofert, model z białej listy `VISION_MODELS`, NIVEA na serwerze, budżet 250 s) | typy w `types/index.ts` (sekcja „Poprawa miniatur”) |
+| UI | `components/thumbnail-fix.tsx` (`ThumbnailFix`; stan w `useSessionState`/`useSessionRef` z kluczem `thumbnails:*`; `OfferCard`, `Thumb`, dialog kosztu); wpis w `components/main-tabs.tsx` (`next/dynamic`, ikona `ImageUp`, ordinal „08”); strona logowania `app/login/page.tsx` (lista `TOOLS`) | eksport `lib/export-thumbnails.ts` |
+| magazyn | `lib/storage.ts` → `readJsonMany(keys)` (Redis MGET), `writeJsonMany(entries, ttlSeconds)` (pipeline) | dopisane addytywnie 06.10 |
+| testy | `tests/thumbnail-logic.test.js` (296), `tests/thumbnail-routes.test.js` (25); zestaw `tests/fixtures/thumbnails/` (59 zdjęć, `manifest.json` z `expected` i `url` oryginału); atrapa `tests/helpers/allegro-mock.js` (`categories`, `primaryImage`, `productSet`) | polecenia w README → „Testy” |

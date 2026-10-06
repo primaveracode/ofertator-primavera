@@ -10,10 +10,22 @@ Do wycofania: `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`, ta sama funkcja bez
 
 ## 🚩 STAN NA 2026-10-06 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
 
+> ### ▶ Jeśli użytkownik pisze „Rób etap 2” (albo kolejny etap „Poprawy miniatur”)
+> Przeczytaj w tej kolejności, w całości:
+> 1. `docs/THUMBNAIL_FIX_ZLECENIE.md` — ORYGINALNE zlecenie (etapy 0–5, zasady wymiany tła,
+>    kontrola jakości, koszty) — rozmowa, w której padło, została wyczyszczona;
+> 2. `docs/THUMBNAIL_FIX.md` → **sekcja 11 (plan wykonawczy etapu 2, krok po kroku)**,
+>    sekcja 8 (decyzje P-1…P-8 — mają pierwszeństwo przed zleceniem), 13 (pułapki), 14 (mapa kodu);
+> 3. blok poniżej (stan, ustalenia, testy).
+> Zacznij od 11.0: zapytaj, czy użytkownik zrobił już skan konta w zakładce 08 (i poproś o eksport),
+> potem pytania 11.8 jako lista A/B z rekomendacją. Etap 2 = propozycje poprawek z podglądem —
+> NIC nie trafia do Allegro (publikacja to etap 4). Po etapie pokaż wyniki; wdrożenie tylko za zgodą
+> („wdrażaj” = dokończ, testy, build, commit, wdrożenie wg 13).
+
 **Zlecenie:** funkcja „Poprawa miniatur” (zakładka **08**) — znaleźć na wszystkich kontach (~50 tys.
 ofert) oferty, których pierwsze zdjęcie łamie zasady Allegro, i poprawić je etapami 0–5. Każda
 zmiana na żywej ofercie wyłącznie po akceptacji użytkownika. **Pełna dokumentacja: `docs/THUMBNAIL_FIX.md`**
-(zasady Allegro ze źródłami, decyzje P-1…P-8, pomiary, sekcja 10 = wyniki etapu 1).
+(zasady Allegro ze źródłami, decyzje P-1…P-8, pomiary, sekcja 10 = wyniki etapu 1, 11 = plan etapu 2).
 
 | Etap | Stan |
 |---|---|
@@ -51,10 +63,27 @@ Polecenia: README → „Testy” (zaktualizowane).
 
 **Następne kroki:** (1) użytkownik skanuje jedno konto w zakładce 08 i ocenia raport (logi:
 `vercel logs https://ofertator-primavera.vercel.app --json` → `[thumbnails] zużycie tokenów`;
-przy odmowie kategorii — Erotyka „nieznana”) → (2) etap 2 (ścieżki A/B/C, porównanie silników tła).
-**Środowisko po sesji:** `.env.development.local`, atrapy kont i cache w `.data/` USUNIĘTE;
-`playwright-core` leży w scratchpadzie sesji (poza repo) — przy ponownej budowie zestawu
-testowego zainstaluj go od nowa (`scripts/perf/README.md`).
+przy odmowie kategorii — Erotyka „nieznana”) → (2) etap 2 wg `docs/THUMBNAIL_FIX.md` §11
+(ścieżki A/B/C, porównanie silników tła: bez modelu / BiRefNet MIT w przeglądarce / Photoroom).
+
+**Etap 2 w pigułce (szczegóły §11):** A = kandydat z etapu 1 na 1. miejsce, reszta bez zmian
+kolejności (czysta funkcja). B = wymiana tła w Web Workerze na oryginale albo `/s1440/` (nie `s80`),
+płótno kwadratowe, produkt 85% dłuższego boku, najlepiej w skali 1:1 (piksele produktu bez zmian),
+tło dokładnie 255, antyaliasing tylko w wąskim paśmie, nakładki usuwalne tylko poza maską, QC
+(różnica pikseli produktu, biel tła + halo, integralność/rozdrobnienie maski, wymiary, przypadki
+trudne → ręcznie). C = zdjęcia karty produktu (`productId`/`catalogImages` z trasy `galleries`,
+potem `GET /sale/products?phrase=EAN&mode=GTIN`), nigdy generowanie; brak packshotu → „wymaga
+zdjęcia”. Zakaz modeli generatywnych. P-3: nie wysyłać `isAiCoCreated`. P-4: oryginał zostaje
+w galerii (limit 16 zdjęć z kartą produktu → pytanie 11.8-1). Wyniki w pamięci sesji, bez zapisu.
+
+**Narzędzia w repo (06.10):** `scripts/thumbnails/build-fixtures.js` (zestaw testowy; `playwright-core`
+instalować poza repo: `npm i --prefix <katalog tymczasowy> playwright-core@1`, potem
+`PLAYWRIGHT_CORE=<…>/node_modules/playwright-core`), `scripts/thumbnails/ui-mock.js` (atrapa Allegro
+z prawdziwymi zdjęciami + przepis izolacji w nagłówku), `scripts/thumbnails/measure-models.js`
+(pomiar Haiku vs Sonnet — PŁATNY, za zgodą).
+**Środowisko po sesji:** `.env.development.local`, atrapy kont i cache w `.data/` USUNIĘTE
+(`.data/` = tylko `settings.json`); `.env.local` z testowym kluczem Anthropic na miejscu. Drzewo
+czyste po commicie dokumentacji.
 
 ---
 

@@ -360,6 +360,8 @@ scripts/
   measure-vision-tokens.mjs ← pomiar wymiarów zdjęć i tokenów analizy (uruchamiany ręcznie)
   dedup-audit-recheck.mjs   ← korekta starych wpisów dziennika Duplikatów (NIEuruchomiony)
   thumbnails/build-fixtures.js ← budowa zestawu testowego zdjęć (lokalny Chrome)
+  thumbnails/ui-mock.js     ← atrapa Allegro z prawdziwymi zdjęciami do testu zakładki 08
+  thumbnails/measure-models.js ← pomiar modeli klasyfikacji (płatny, za zgodą)
   perf/                     ← pomiary wydajności (Playwright, atrapa Allegro)
 
 tests/
@@ -387,7 +389,8 @@ ANALIZA-ZASMIECONE.md       ← audyt analizy zdjęć (ruleset v3, plan etapów)
 ANALIZA-DUPLIKATY.md        ← audyt Duplikatów ofert z 16.09
 docs/dedup/                 ← kontekst, decyzje i postęp funkcji „Duplikaty ofert"
 docs/blocks/                ← kontekst, decyzje i postęp funkcji „Dodatkowe akapity"
-docs/THUMBNAIL_FIX.md       ← „Poprawa miniatur”: zasady Allegro, pipeline, pomiary, etapy
+docs/THUMBNAIL_FIX.md       ← „Poprawa miniatur”: zasady Allegro, pipeline, pomiary, plan etapów
+docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (etapy 0–5)
 ```
 
 ## Testy

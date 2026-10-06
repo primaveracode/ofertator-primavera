@@ -61,6 +61,42 @@ export async function writeJson(key: string, value: unknown): Promise<void> {
   );
 }
 
+/**
+ * Odczyt wielu kluczy naraz (Redis: jedno MGET). Wynik w kolejności `keys`,
+ * `null` dla brakujących. Dla cache rozproszonego po wielu małych kluczach —
+ * zamiast jednego dużego dokumentu czytanego i nadpisywanego w całości.
+ */
+export async function readJsonMany<T>(keys: string[]): Promise<Array<T | null>> {
+  if (keys.length === 0) return [];
+  if (hasRedis) {
+    const values = await getRedis().mget<Array<T | null>>(...keys.map((k) => REDIS_PREFIX + k));
+    return keys.map((_, i) => values?.[i] ?? null);
+  }
+  return Promise.all(keys.map((k) => readJson<T>(k)));
+}
+
+/**
+ * Zapis wielu kluczy naraz (Redis: jeden pipeline), opcjonalnie z czasem
+ * życia w sekundach — cache nie rośnie wtedy w nieskończoność.
+ * W trybie plikowym czas życia jest ignorowany (to tryb lokalny).
+ */
+export async function writeJsonMany(
+  entries: Array<{ key: string; value: unknown }>,
+  ttlSeconds?: number,
+): Promise<void> {
+  if (entries.length === 0) return;
+  if (hasRedis) {
+    const pipe = getRedis().pipeline();
+    for (const { key, value } of entries) {
+      if (ttlSeconds && ttlSeconds > 0) pipe.set(REDIS_PREFIX + key, value, { ex: ttlSeconds });
+      else pipe.set(REDIS_PREFIX + key, value);
+    }
+    await pipe.exec();
+    return;
+  }
+  for (const { key, value } of entries) await writeJson(key, value);
+}
+
 export async function deleteKey(key: string): Promise<void> {
   if (hasRedis) {
     await getRedis().del(REDIS_PREFIX + key);

@@ -1,0 +1,363 @@
+/**
+ * „Poprawa miniatur" — testy PRAWDZIWYCH tras na atrapie API Allegro
+ * i z podsłuchem Anthropic (zero sieci, zero kosztów):
+ *   GET  /api/thumbnails/list
+ *   POST /api/thumbnails/galleries
+ *   POST /api/thumbnails/classify   (płatna w produkcji)
+ *
+ * Pilnuje: zakazu NIVEA (0 wywołań modelu), białej listy modeli, odmowy
+ * całego żądania ponad limit, cache po pHash + tytule (kopie ofert na innych
+ * kontach nie kosztują), kontraktu odpowiedzi (awaria ≠ wynik), rozpoznania
+ * Erotyki po drzewie kategorii i tego, że Allegro jest tylko CZYTANE.
+ *
+ * Uruchomienie:
+ *   npx tsc -p tests/tsconfig.server.json && node tests/thumbnail-routes.test.js
+ */
+const assert = require("node:assert");
+const path = require("node:path");
+const { startAllegroMock } = require("./helpers/allegro-mock");
+const { loadServerModules, useMock, resetStore, OUT_DIR } = require("./helpers/server-env");
+
+let passed = 0;
+const failures = [];
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+  } catch (err) {
+    failures.push(name);
+    console.error(`NIE PRZESZEDŁ: ${name}\n   ${err && err.message ? err.message : err}`);
+  }
+}
+
+const IMG = (n) => `https://a.allegroimg.com/original/aa${n}/plik-${n}`;
+const S512 = (n) => `https://a.allegroimg.com/s512/aa${n}/plik-${n}`;
+const HAIKU = "claude-haiku-4-5-20251001";
+const SONNET5 = "claude-sonnet-5";
+
+const CATEGORIES = {
+  "1": { name: "Uroda", parent: null },
+  "11": { name: "Makijaż", parent: "1" },
+  "111": { name: "Usta", parent: "11" },
+  "2": { name: "Zdrowie", parent: null },
+  "22": { name: "Erotyka", parent: "2" },
+  "222": { name: "Gadżety erotyczne", parent: "22" },
+};
+
+const OFFERS = [
+  { id: "18982111806", name: "ESSENCE Poutline Soft Glide Lip Pencil 04 Cocoa", categoryId: "111", images: [IMG(1), IMG(2), IMG(3), IMG(4)], ean: "4059729585226", productId: "afc0a7c0-d7de-4b9c-b0c6-ad1716804df9", productImages: [IMG(90)] },
+  { id: "22222222222", name: "Nivea Men Sensitive pianka do golenia", categoryId: "111", images: [IMG(5)] },
+  { id: "33333333333", name: "Gadżet testowy masażer", categoryId: "222", images: [IMG(6), IMG(7)] },
+  { id: "44444444444", name: "Kopia: ESSENCE Poutline Soft Glide Lip Pencil 04 Cocoa", categoryId: "111", images: [IMG(11), IMG(12)] },
+  { id: "55555555555", name: "Oferta na zdjęciach katalogu", categoryId: "111", images: [], productImages: [IMG(91)] },
+  { id: "66666666666", name: "Pomadka testowa 3 zdjęcia", categoryId: "111", images: [IMG(21), IMG(22), IMG(23)] },
+];
+
+async function main() {
+  const boot = await startAllegroMock({ offers: [] });
+  const env = loadServerModules({ apiOrigin: boot.origin });
+  await boot.close();
+  process.env.ANTHROPIC_API_KEY = "test-key-atrapa";
+
+  // ---- Podsłuch Anthropic ----
+  let calls = [];
+  /** Odpowiedź modelu: (payload, liczbaZdjęć) → { text?, status?, error?, stop? } */
+  let reply = (_p, n) => ({ text: JSON.stringify({ zdjecia: Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), i === 0 ? "S S 0 0 0 9" : "P W 0 1 0 9"])) }) });
+  const realFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    if (String(url).startsWith("https://api.anthropic.com/")) {
+      const payload = JSON.parse(init.body);
+      calls.push(payload);
+      const n = payload.messages[0].content.filter((c) => c.type === "image").length;
+      const r = reply(payload, n, calls.length);
+      if (r.status && r.status >= 400) {
+        return new Response(JSON.stringify({ error: { message: r.error ?? "błąd" } }), { status: r.status, headers: { "content-type": "application/json" } });
+      }
+      return new Response(
+        JSON.stringify({ content: [{ type: "text", text: r.text }], stop_reason: r.stop ?? "end_turn", usage: { input_tokens: 1000, output_tokens: 50 } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return realFetch(url, init);
+  };
+
+  const log = console.log;
+  const warn = console.warn;
+  const errLog = console.error;
+  console.log = () => {};
+  console.warn = () => {};
+  const { NextRequest } = require("next/server");
+  const listRoute = require(path.join(OUT_DIR, "app", "api", "thumbnails", "list", "route.js"));
+  const galleriesRoute = require(path.join(OUT_DIR, "app", "api", "thumbnails", "galleries", "route.js"));
+  const classifyRoute = require(path.join(OUT_DIR, "app", "api", "thumbnails", "classify", "route.js"));
+
+  const mock = await startAllegroMock({ offers: OFFERS, categories: CATEGORIES });
+  useMock(mock.origin);
+
+  const post = async (route, url, body) => {
+    const res = await route.POST(new NextRequest(`http://localhost${url}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+    return { status: res.status, body: await res.json() };
+  };
+  const classify = (offers, model = HAIKU) =>
+    post(classifyRoute, "/api/thumbnails/classify", { accountId: env.accountId, model, offers });
+  const writes = () => mock.calls.filter((c) => c.method !== "GET").length;
+
+  // ================= LISTA =================
+  await test("lista: aktywne oferty z miniaturą i kategorią", async () => {
+    const res = await listRoute.GET(new NextRequest(`http://localhost/api/thumbnails/list?accountId=${env.accountId}&limit=1000`));
+    const body = await res.json();
+    assert.strictEqual(res.status, 200);
+    const essence = body.offers.find((o) => o.id === "18982111806");
+    assert.strictEqual(essence.thumbnail, IMG(1));
+    assert.strictEqual(essence.categoryId, "111");
+    assert.ok(!essence.excluded);
+  });
+  await test("lista: NIVEA oznaczona jako wykluczona", async () => {
+    const res = await listRoute.GET(new NextRequest(`http://localhost/api/thumbnails/list?accountId=${env.accountId}`));
+    const body = await res.json();
+    assert.ok(body.offers.find((o) => o.id === "22222222222").excluded.includes("NIVEA"));
+  });
+  await test("lista: bez konta → 400 (activeId nie jest domyślnym kontem skanu)", async () => {
+    const res = await listRoute.GET(new NextRequest("http://localhost/api/thumbnails/list"));
+    assert.strictEqual(res.status, 400);
+  });
+
+  // ================= GALERIE =================
+  await test("galerie: zdjęcia w kolejności oferty + katalog + EAN + produkt", async () => {
+    const { status, body } = await post(galleriesRoute, "/api/thumbnails/galleries", { accountId: env.accountId, offerIds: ["18982111806"] });
+    assert.strictEqual(status, 200);
+    const r = body.results[0];
+    assert.deepStrictEqual(r.images, [IMG(1), IMG(2), IMG(3), IMG(4)]);
+    assert.deepStrictEqual(r.catalogImages, [IMG(90)]);
+    assert.strictEqual(r.ean, "4059729585226");
+    assert.strictEqual(r.productId, "afc0a7c0-d7de-4b9c-b0c6-ad1716804df9");
+    assert.strictEqual(r.erotica, false);
+  });
+  await test("galerie: Erotyka rozpoznana po drzewie kategorii", async () => {
+    const { body } = await post(galleriesRoute, "/api/thumbnails/galleries", { accountId: env.accountId, offerIds: ["33333333333"] });
+    assert.strictEqual(body.results[0].erotica, true);
+  });
+  await test("galerie: ścieżka kategorii w cache — drugi odczyt bez zapytań o kategorie", async () => {
+    const before = mock.calls.filter((c) => c.path.startsWith("/sale/categories/")).length;
+    await post(galleriesRoute, "/api/thumbnails/galleries", { accountId: env.accountId, offerIds: ["33333333333", "18982111806"] });
+    const after = mock.calls.filter((c) => c.path.startsWith("/sale/categories/")).length;
+    assert.strictEqual(after, before);
+  });
+  await test("galerie: NIVEA → wykluczona, bez zdjęć", async () => {
+    const { body } = await post(galleriesRoute, "/api/thumbnails/galleries", { accountId: env.accountId, offerIds: ["22222222222"] });
+    assert.ok(body.results[0].excluded);
+    assert.strictEqual(body.results[0].images, undefined);
+  });
+  await test("galerie: oferta na zdjęciach katalogu → usesCatalogImages", async () => {
+    const { body } = await post(galleriesRoute, "/api/thumbnails/galleries", { accountId: env.accountId, offerIds: ["55555555555"] });
+    assert.strictEqual(body.results[0].usesCatalogImages, true);
+  });
+  await test("galerie: nieistniejąca oferta → błąd tej oferty, reszta działa", async () => {
+    const { body } = await post(galleriesRoute, "/api/thumbnails/galleries", { accountId: env.accountId, offerIds: ["99999999999", "66666666666"] });
+    assert.strictEqual(body.results[0].ok, false);
+    assert.ok(body.results[0].error);
+    assert.strictEqual(body.results[1].ok, true);
+  });
+  await test("galerie: 21 ofert → odmowa całego żądania", async () => {
+    const ids = Array.from({ length: 21 }, (_, i) => String(10000000000 + i));
+    const { status, body } = await post(galleriesRoute, "/api/thumbnails/galleries", { accountId: env.accountId, offerIds: ids });
+    assert.strictEqual(status, 400);
+    assert.strictEqual(body.code, "too_many_offers");
+  });
+
+  // ================= KLASYFIKACJA =================
+  await test("klasyfikacja: model spoza białej listy → 400, zero wywołań", async () => {
+    calls = [];
+    const { status, body } = await classify([{ offerId: "18982111806" }], "claude-opus-5");
+    assert.strictEqual(status, 400);
+    assert.strictEqual(body.code, "model_not_allowed");
+    assert.strictEqual(calls.length, 0);
+  });
+  await test("klasyfikacja: 6 ofert → odmowa całego żądania", async () => {
+    calls = [];
+    const offers = Array.from({ length: 6 }, (_, i) => ({ offerId: String(20000000000 + i) }));
+    const { status, body } = await classify(offers);
+    assert.strictEqual(status, 400);
+    assert.strictEqual(body.code, "too_many_offers");
+    assert.strictEqual(calls.length, 0);
+  });
+  await test("klasyfikacja: NIVEA → 0 wywołań modelu, oferta w raporcie jako wykluczona", async () => {
+    calls = [];
+    const { body } = await classify([{ offerId: "22222222222" }]);
+    assert.strictEqual(calls.length, 0);
+    assert.ok(body.results[0].excluded.includes("NIVEA"));
+  });
+  await test("klasyfikacja: cała galeria jednym wywołaniem, warianty 512 px, tytuł w wiadomości", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const { status, body } = await classify([{ offerId: "18982111806" }]);
+    assert.strictEqual(status, 200);
+    assert.strictEqual(calls.length, 1);
+    const content = calls[0].messages[0].content;
+    assert.deepStrictEqual(content.filter((c) => c.type === "image").map((c) => c.source.url), [S512(1), S512(2), S512(3), S512(4)]);
+    assert.ok(content[content.length - 1].text.includes("ESSENCE Poutline"));
+    assert.strictEqual(calls[0].model, HAIKU);
+    assert.strictEqual(calls[0].thinking, undefined, "Haiku nie dostaje pola thinking");
+    const r = body.results[0];
+    assert.deepStrictEqual(r.images.map((i) => i.code), ["S S 0 0 0 9", "P W 0 1 0 9", "P W 0 1 0 9", "P W 0 1 0 9"]);
+    assert.ok(body.costUsd > 0);
+    assert.strictEqual(writes(), 0, "Allegro tylko czytane");
+  });
+  await test("klasyfikacja: powtórka tej samej oferty → 0 wywołań (cache)", async () => {
+    calls = [];
+    const { body } = await classify([{ offerId: "18982111806" }]);
+    assert.strictEqual(calls.length, 0);
+    assert.ok(body.results[0].images.every((i) => i.source === "cache"));
+    assert.strictEqual(body.costUsd, 0);
+  });
+  await test("klasyfikacja: Sonnet 5 dostaje thinking: disabled", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    await classify([{ offerId: "66666666666" }], SONNET5);
+    assert.deepStrictEqual(calls[0].thinking, { type: "disabled" });
+  });
+
+  await test("klasyfikacja: ta sama treść (pHash) i tytuł na innej ofercie → cache, mimo innych adresów", async () => {
+    resetStore(env.dataDir);
+    // Oferta 18982111806 i 44444444444 mają różne tytuły — sprawdzamy na dwóch
+    // kopiach tej samej oferty: zmieniamy tytuł kopii na identyczny.
+    const copy = OFFERS.find((o) => o.id === "44444444444");
+    const original = OFFERS.find((o) => o.id === "18982111806");
+    const mock2 = await startAllegroMock({
+      offers: [original, { ...copy, name: original.name }],
+      categories: CATEGORIES,
+    });
+    useMock(mock2.origin);
+    try {
+      calls = [];
+      await classify([{ offerId: "18982111806", hashes: { [IMG(1)]: "aaaaaaaaaaaaaaaa", [IMG(2)]: "bbbbbbbbbbbbbbbb", [IMG(3)]: "cccccccccccccccc", [IMG(4)]: "dddddddddddddddd" } }]);
+      assert.strictEqual(calls.length, 1);
+      calls = [];
+      const { body } = await classify([{ offerId: "44444444444", hashes: { [IMG(11)]: "aaaaaaaaaaaaaaaa", [IMG(12)]: "bbbbbbbbbbbbbbbb" } }]);
+      assert.strictEqual(calls.length, 0, "kopia na innym adresie trafia w cache po pHash");
+      assert.deepStrictEqual(body.results[0].images.map((i) => i.source), ["cache", "cache"]);
+    } finally {
+      await mock2.close();
+      useMock(mock.origin);
+    }
+  });
+  await test("klasyfikacja: ten sam pHash, INNY tytuł → nowe wywołanie (warianty 03/04)", async () => {
+    calls = [];
+    await classify([{ offerId: "44444444444", hashes: { [IMG(11)]: "aaaaaaaaaaaaaaaa", [IMG(12)]: "bbbbbbbbbbbbbbbb" } }]);
+    assert.strictEqual(calls.length, 1);
+  });
+
+  await test("klasyfikacja: odpowiedź niezgodna z kontraktem → jedna poprawka → wynik", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const saved = reply;
+    reply = (_p, n, k) =>
+      k === 1
+        ? { text: '{"zdjecia":{"1":"P W 0 1 0 9"}}' } // za mało ocen
+        : { text: JSON.stringify({ zdjecia: Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), "P W 0 1 0 8"])) }) };
+    console.error = () => {};
+    try {
+      const { body } = await classify([{ offerId: "66666666666" }]);
+      assert.strictEqual(calls.length, 2);
+      assert.ok(body.results[0].images.every((i) => i.code === "P W 0 1 0 8"));
+      assert.ok(calls[1].messages.length === 3, "druga próba z korektą");
+    } finally {
+      reply = saved;
+      console.error = errLog;
+    }
+  });
+  await test("klasyfikacja: dwa razy zły kontrakt → zdjęcia BEZ OCENY (nie „packshot”)", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const saved = reply;
+    reply = () => ({ text: "Na zdjęciach widać pomadki." });
+    console.error = () => {};
+    try {
+      const { body } = await classify([{ offerId: "66666666666" }]);
+      assert.strictEqual(calls.length, 2);
+      assert.ok(body.results[0].images.every((i) => i.code === null && i.source === "failed"));
+      assert.ok(body.results[0].images[0].error);
+    } finally {
+      reply = saved;
+      console.error = errLog;
+    }
+  });
+  await test("klasyfikacja: odmowa modelu w paczce → ocena pojedynczo, winne zdjęcie bez oceny", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const saved = reply;
+    reply = (p, n) => {
+      const urls = p.messages[0].content.filter((c) => c.type === "image").map((c) => c.source.url);
+      if (urls.includes(S512(22))) return { text: "", stop: "refusal" };
+      return { text: JSON.stringify({ zdjecia: Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), "P W 0 1 0 9"])) }) };
+    };
+    try {
+      const { body } = await classify([{ offerId: "66666666666" }]);
+      assert.strictEqual(calls.length, 4, "1 paczka + 3 pojedynczo");
+      assert.deepStrictEqual(body.results[0].images.map((i) => i.code), ["P W 0 1 0 9", null, "P W 0 1 0 9"]);
+    } finally {
+      reply = saved;
+    }
+  });
+  await test("klasyfikacja: wariant 512 px niedostępny → powtórka z oryginałami", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const saved = reply;
+    reply = (p, n) => {
+      const urls = p.messages[0].content.filter((c) => c.type === "image").map((c) => c.source.url);
+      if (urls.some((u) => u.includes("/s512/"))) return { status: 400, error: "Could not fetch image from URL" };
+      return { text: JSON.stringify({ zdjecia: Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), "P W 0 1 0 9"])) }) };
+    };
+    console.warn = () => {};
+    try {
+      const { body } = await classify([{ offerId: "66666666666" }]);
+      assert.strictEqual(calls.length, 2);
+      assert.ok(calls[1].messages[0].content.filter((c) => c.type === "image").every((c) => c.source.url.includes("/original/")));
+      assert.ok(body.results[0].images.every((i) => i.code === "P W 0 1 0 9"));
+    } finally {
+      reply = saved;
+    }
+  });
+  await test("klasyfikacja: oferta bez własnych zdjęć → błąd oferty, zero wywołań", async () => {
+    calls = [];
+    const { body } = await classify([{ offerId: "55555555555" }]);
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(body.results[0].ok, false);
+    assert.ok(body.results[0].error.includes("karty produktu"));
+  });
+  await test("klasyfikacja: brak klucza API → 400, zero wywołań", async () => {
+    const savedKey = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "";
+    calls = [];
+    try {
+      const { status, body } = await classify([{ offerId: "66666666666" }]);
+      assert.strictEqual(status, 400);
+      assert.strictEqual(body.code, "missing_api_key");
+      assert.strictEqual(calls.length, 0);
+    } finally {
+      process.env.ANTHROPIC_API_KEY = savedKey;
+    }
+  });
+  await test("całość: żadna trasa nie zapisuje w Allegro", async () => {
+    assert.strictEqual(writes(), 0);
+  });
+
+  await mock.close();
+  console.log = log;
+  console.warn = warn;
+  global.fetch = realFetch;
+  console.log(`\nthumbnail-routes: ${passed} testów przeszło`);
+  if (failures.length) {
+    console.error(`${failures.length} NIEUDANYCH: ${failures.join("; ")}`);
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

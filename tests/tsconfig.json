@@ -7,6 +7,7 @@
     "moduleResolution": "node",
     "strict": true,
     "esModuleInterop": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": false,
     "baseUrl": "..",
@@ -30,6 +31,12 @@
     "../config/models.ts",
     "../lib/analysis-exclusions.ts",
     "../lib/image-restore-plan.ts",
-    "../lib/allegro-thumbnail.ts"
+    "../lib/allegro-thumbnail.ts",
+    "../lib/image-phash.ts",
+    "../lib/thumbnail-config.ts",
+    "../lib/thumbnail-heuristics.ts",
+    "../lib/thumbnail-contract.ts",
+    "../lib/thumbnail-verdict.ts",
+    "../lib/thumbnail-report.ts"
   ]
 }

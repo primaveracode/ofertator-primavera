@@ -213,6 +213,7 @@ export interface OfferListItem {
   visitsCount?: number; // stats.visitsCount
   externalId?: string; // external.id — własna sygnatura sprzedawcy (NIE jest to EAN)
   thumbnail?: string; // primaryImage.url — miniatura do wizualnego porównania duplikatów
+  categoryId?: string; // category.id — „Poprawa miniatur" (Erotyka ma ostrzejsze zasady)
 }
 
 export interface ListOffersResponse {
@@ -1452,4 +1453,82 @@ export interface BlockOperationResponse {
   jobId?: string;
   /** Ostrzeżenia dotyczące CAŁEJ paczki (np. ponowny upload zdjęcia bloku). */
   warnings: string[];
+}
+
+// ---- Poprawa miniatur (zakładka 08) -----------------------------------------
+// Etap 1: wyłącznie ODCZYT z Allegro + płatna klasyfikacja galerii modelem.
+
+/** Oferta z listy konta — z miniaturą do darmowego sita pikseli. */
+export interface ThumbnailListItem {
+  id: string;
+  name: string;
+  thumbnail?: string;
+  categoryId?: string;
+  /** Powód wykluczenia (zakaz NIVEA) — takiej oferty nie sprawdzamy wcale. */
+  excluded?: string;
+}
+
+export interface ThumbnailListResponse {
+  offers: ThumbnailListItem[];
+  count: number;
+  totalCount: number;
+}
+
+/** Galeria jednej oferty (POST /api/thumbnails/galleries). */
+export interface ThumbnailGalleryItem {
+  offerId: string;
+  ok: boolean;
+  error?: string;
+  /** Zabrakło czasu żądania — oferty nie odczytano (NIE znaczy „brak problemu"). */
+  notAttempted?: boolean;
+  excluded?: string;
+  title?: string;
+  status?: string;
+  images?: string[];
+  catalogImages?: string[];
+  usesCatalogImages?: boolean;
+  categoryId?: string | null;
+  /** Kategoria Erotyka (ostrzejsze zasady); `null` = nie udało się ustalić. */
+  erotica?: boolean | null;
+  productId?: string | null;
+  ean?: string | null;
+}
+
+export interface ThumbnailGalleriesResponse {
+  results: ThumbnailGalleryItem[];
+}
+
+export interface ThumbnailClassifyRequest {
+  accountId: string;
+  model: string;
+  offers: Array<{ offerId: string; hashes?: Record<string, string> }>;
+}
+
+/** Ocena zdjęcia w formie kodu kontraktu (np. "P W 0 1 0 9") — patrz lib/thumbnail-contract.ts. */
+export interface ThumbnailClassifiedImageDto {
+  url: string;
+  code: string | null;
+  source: "model" | "cache" | "failed";
+  error?: string;
+}
+
+export interface ThumbnailClassifyItem {
+  offerId: string;
+  ok: boolean;
+  error?: string;
+  notAttempted?: boolean;
+  excluded?: string;
+  title?: string;
+  images?: ThumbnailClassifiedImageDto[];
+  costUsd?: number;
+}
+
+export interface ThumbnailClassifyResponse {
+  results: ThumbnailClassifyItem[];
+  model: string;
+  /** Faktyczny koszt żądania w USD (z `usage` Anthropic). */
+  costUsd: number;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
 }

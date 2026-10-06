@@ -1,13 +1,60 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-02** (sesje 30.09–02.10: koszty API i tryb infografik, zakaz NIVEA,
-usuwanie/przywracanie zdjęć, wydajność Duplikatów + błąd cache Next.js).
-Ostatnia zmiana KODU: **2026-10-02** — `88cc65c`. **Wszystko WDROŻONE** (`dpl_2ygumMZAmdjvweg58qNTM4y6gjdp`).
+Ostatnia aktualizacja: **2026-10-06** (zakładka 08 „Poprawa miniatur”, etap 1 — wykrywanie).
+Ostatnia zmiana KODU: **2026-10-06** — NIEZACOMMITOWANA i **NIEWDROŻONA** (produkcja = `88cc65c`,
+`dpl_2ygumMZAmdjvweg58qNTM4y6gjdp`).
 
 ---
 
-## 🚩 STAN NA 2026-10-02 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
+## 🚩 STAN NA 2026-10-06 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
+
+**Zlecenie:** funkcja „Poprawa miniatur” (zakładka **08**) — znaleźć na wszystkich kontach (~50 tys.
+ofert) oferty, których pierwsze zdjęcie łamie zasady Allegro, i poprawić je etapami 0–5. Każda
+zmiana na żywej ofercie wyłącznie po akceptacji użytkownika. **Pełna dokumentacja: `docs/THUMBNAIL_FIX.md`**
+(zasady Allegro ze źródłami, decyzje P-1…P-8, pomiary, sekcja 10 = wyniki etapu 1).
+
+| Etap | Stan |
+|---|---|
+| 0 — zasady i rozpoznanie | ✅ `docs/THUMBNAIL_FIX.md` 1–9, zasady w `config/allegro-image-rules.json` (dane, nie kod) |
+| 1 — wykrywanie (tylko odczyt) | ✅ zrobione i sprawdzone lokalnie (atrapa z prawdziwymi zdjęciami + żywy model); **NIEWDROŻONE, NIEZACOMMITOWANE** |
+| 2 — ścieżki naprawy (A kolejność, B tło, C katalog) | ⏳ nie zaczęte. P-5: wypełnienie 85%; P-6: porównać silnik w przeglądarce (bez modelu dla jednolitego tła + BiRefNet MIT) z Photoroom ($0,02) na ≥20 zdjęciach |
+| 3–5 — zdjęcia ręczne, publikacja z kolejką akceptacji, test na 18982111806 | ⏳ |
+
+**Decyzje użytkownika (06.10):** P-1 A (zakładka tylko-odczyt na produkcję za zgodą), P-2 A
+(NIVEA pomijane CAŁKOWICIE, także bez heurystyk), P-3 A (bez oznaczenia „AI” przy białym tle
+z maski), P-4 A (nowa miniatura na 1. miejsce, oryginał zostaje w galerii), P-5 A (85%), P-6 C,
+P-7 A (Erotyka z ostrzejszymi regułami: jedno ujęcie, bez ludzi i rąk). P-8: ~50 tys. ofert —
+ręczne sprawdzanie odpada.
+
+**Najważniejsze ustalenia (nie gubić):**
+- Zasada Allegro: tło miniaturki **RGB 255** — reguła ogólna; Uroda NIE ma wyjątku (jasnoszare
+  tylko w części mody/turystyki). Allegro NIE określa wypełnienia kadru. Min. 400 px dłuższego boku.
+- O bieli rozstrzygają PIKSELE (model nie odróżni 247 od 255). Wariant `s80` = 128 px; heurystyka
+  patrzy tylko na piksele tła w pasie 4% (biel ≥ 250 ze względu na JPEG) — skalibrowane na 59
+  zdjęciach w `tests/fixtures/thumbnails` (budowa: `scripts/thumbnails/build-fixtures.js`).
+- Model: **Haiku 4.5 domyślny** (pomiar 06.10: te same werdykty co Sonnet 5 12/12, $0,52/1000 zdjęć).
+- Cache ocen: osobny klucz na zdjęcie `thumb-cls.{sha}` (pHash + TYTUŁ + model + wersja, TTL 180 dni,
+  `readJsonMany`/`writeJsonMany` w `lib/storage.ts`). 🔴 Kopie ofert muszą iść w KOLEJNEJ fali
+  (`planClassifyWaves`) — równolegle omijały cache i płaciły 2× (znalezione w teście UI).
+- 🔴 Etap 4 (zmiana kolejności): `patchOfferImages` potwierdza ZBIÓR adresów, nie kolejność →
+  potrzebny NOWY eksport z potwierdzeniem kolejności (funkcja chroniona — tylko dodawać).
+- Oferta wzorcowa 18982111806: na publicznej stronie pierwsza jest konturówka; kolejność w API
+  nieznana. Na atrapie (usta na 1.) → ZŁA KOLEJNOŚĆ, kandydat zdjęcie 2.
+
+**Testy (06.10, wszystkie zielone; `tsc`, lint, build też):** czysta logika **1127** (doszło
+`thumbnail-logic` 296), serwerowe **116** (doszło `thumbnail-routes` 25) + regresja Duplikatów.
+Polecenia: README → „Testy” (zaktualizowane).
+
+**Następne kroki:** (1) zgoda na commit + wdrożenie etapu 1 → (2) użytkownik skanuje jedno konto
+w zakładce 08 i ocenia raport (logi: `[thumbnails] zużycie tokenów`) → (3) etap 2.
+**Środowisko po sesji:** `.env.development.local`, atrapy kont i cache w `.data/` USUNIĘTE;
+`playwright-core` leży w scratchpadzie sesji (poza repo) — przy ponownej budowie zestawu
+testowego zainstaluj go od nowa (`scripts/perf/README.md`).
+
+---
+
+## 🚩 STAN NA 2026-10-02 (historia; aktualny stan — blok wyżej)
 
 ### Produkcja i git
 | | |

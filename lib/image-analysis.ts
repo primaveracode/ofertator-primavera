@@ -242,7 +242,7 @@ async function mergeIntoCache(freshEntries: CacheShape["entries"]): Promise<void
  * polskie słowo „polityka" w uzasadnieniu modelu i zamieniała poprawny werdykt
  * w błąd odmowy. Igły muszą być na tyle długie, żeby nie łapać zwykłej treści.
  */
-function looksLikeRefusal(text: string): boolean {
+export function looksLikeRefusal(text: string): boolean {
   const t = text.toLowerCase();
   return [
     "nie mogę ocenić",
@@ -267,7 +267,7 @@ function looksLikeRefusal(text: string): boolean {
  * błędu. Od etapu 3, gdy zdjęcia pobieramy sami, rozróżnienie będzie pewne
  * i te dopasowania po tekście znikną.
  */
-function looksLikeImageProblem(message: string): boolean {
+export function looksLikeImageProblem(message: string): boolean {
   const t = message.toLowerCase();
   return [
     "could not fetch",
@@ -288,7 +288,7 @@ function looksLikeImageProblem(message: string): boolean {
  * że prompt caching faktycznie działa. Bez tego oszczędność jest niewidoczna
  * i nie da się jej odróżnić od jej braku.
  */
-interface TokenUsage {
+export interface TokenUsage {
   requests: number;
   cacheWriteTokens: number;
   cacheReadTokens: number;
@@ -302,7 +302,7 @@ interface BatchItem {
 }
 
 /** Awaria, która dotyczy całej paczki — bez oceny dla żadnego zdjęcia. */
-class BatchFailure extends Error {
+export class BatchFailure extends Error {
   constructor(
     message: string,
     /** `refusal` odróżniamy od zwykłej awarii, bo w paczce wielu zdjęć trzeba
@@ -415,7 +415,7 @@ interface CallOptions {
 }
 
 /** Jedno żądanie do Anthropic, z ponawianiem 429 / 5xx. Zwraca tekst odpowiedzi. */
-async function callModel(
+export async function callModel(
   model: string,
   messages: Array<{ role: string; content: unknown }>,
   apiKey: string,

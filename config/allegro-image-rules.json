@@ -1,0 +1,246 @@
+{
+  "$comment": "Zasady Allegro dla zdjęć ofert (miniaturki). Źródło prawdy dla funkcji „Poprawa miniatur” — NIE wpisuj tych wartości na sztywno w kodzie. Sekcja `allegro` = przepisane zasady Allegro (cytaty w docs/THUMBNAIL_FIX.md). Sekcja `ofertator` = progi i ustawienia NASZEGO narzędzia, których Allegro nie określa (status przy każdej wartości). Po zmianie zasad u Allegro: popraw `allegro`, `verifiedAt` i źródła.",
+  "verifiedAt": "2026-10-06",
+  "sources": [
+    {
+      "id": "help-thumbnails",
+      "title": "Czym są miniaturki i jak je stosować zgodnie z naszymi zasadami (Pomoc Allegro)",
+      "url": "https://help.allegro.com/pl/sell/a/czym-sa-miniaturki-i-jak-je-stosowac-zgodnie-z-naszymi-zasadami-D7aze0AkDh7",
+      "readAt": "2026-10-06",
+      "note": "Strona bez daty aktualizacji. Treść przeczytana w całości w przeglądarce."
+    },
+    {
+      "id": "help-erotica",
+      "title": "Zasady prezentacji, opisu i wystawiania produktów w kategorii Erotyka (Pomoc Allegro)",
+      "url": "https://help.allegro.com/pl/selling-rules-in-erotica-category",
+      "readAt": "2026-10-06",
+      "note": "Obowiązują od 14.04.2025, razem z zasadami ogólnymi."
+    },
+    {
+      "id": "help-ai-labels",
+      "title": "Labeling AI-generated or modified photos — frequently asked questions (Pomoc Allegro)",
+      "url": "https://help.allegro.com/en/sell/a/labeling-ai-generated-or-modified-photos-frequently-asked-questions-E7DG3Ze8qhR",
+      "readAt": "2026-10-06"
+    },
+    {
+      "id": "dev-ai-labels",
+      "title": "Oznaczanie zdjęć „AI” (AI Act) – wdrożyliśmy obsługę pola images w aiCoCreatedContent oraz zmiany w POST /sale/images (developer.allegro.pl, 29.07.2026)",
+      "url": "https://developer.allegro.pl/news/oznaczanie-zdjec-ai-ai-act-wdrozylismy-obsluge-pola-images-w-aicocreatedcontent-oraz-zmiany-w-post-sale-images-m0DRDBALPC0",
+      "readAt": "2026-10-06"
+    },
+    {
+      "id": "dev-product-offer",
+      "title": "Wystawianie oferty produktu (developer.allegro.pl, poradnik)",
+      "url": "https://developer.allegro.pl/tutorials/jak-jednym-requestem-wystawic-oferte-powiazana-z-produktem-D7Kj9gw4xFA",
+      "readAt": "2026-10-06",
+      "note": "Limit zdjęć w ofercie, katalog produktów GET /sale/products?mode=GTIN, zdjęcia z katalogu w ofercie."
+    }
+  ],
+  "allegro": {
+    "thumbnail": {
+      "definition": "Miniaturką jest zawsze zdjęcie ustawione jako pierwsze (images[0]).",
+      "background": {
+        "requiredRgb": [
+          255,
+          255,
+          255
+        ],
+        "rule": "Tło wyłącznie białe RGB 255.255.255 — reguła ogólna, dotyczy wszystkich kategorii poza wyjątkami niżej. Odcienie bieli są niedopuszczalne.",
+        "whiteAndTransparentProductsExempt": false,
+        "lightGrayAllowed": {
+          "minHsvValue": 0.8,
+          "rule": "Jednolite jasnoszare tło (HSV V ≥ 0,8) dopuszczalne tylko w tych kategoriach:",
+          "categories": [
+            "Moda – Odzież, obuwie, dodatki",
+            "Moda – Biżuteria i zegarki",
+            "Moda – Galanteria i dodatki",
+            "Moda – Plecaki",
+            "Dziecko – Odzież",
+            "Dziecko – Obuwie",
+            "Sport i turystyka – Turystyka – Bagaż",
+            "Sport i turystyka – Turystyka – Odzież",
+            "Sport i turystyka – Turystyka – Obuwie",
+            "Sport i turystyka – Turystyka – Plecaki"
+          ]
+        },
+        "otherBackgroundExceptions": {
+          "note": "Pełna lista w źródle `help-thumbnails` (meble w kompletach, podłogi, tapety, rośliny, zwierzęta, sztuka, motoryzacja, nieruchomości, usługi, produkty cyfrowe, przedmioty używane na koncie zwykłym, licytacje w Moda i Uroda – Odzież, Obuwie, Dodatki). Kategoria Uroda (kosmetyki, perfumy, makijaż) NIE ma wyjątku od białego tła.",
+          "beautyHasException": false
+        }
+      },
+      "forbidden": [
+        "teksty, napisy i piktogramy dodane na zdjęcie (także w tle)",
+        "ikony i grafiki, np. strzałki wskazujące elementy produktu",
+        "logotypy w tle — ani produktu, ani sklepu (wyjątek: logo widoczne na samym produkcie lub jego opakowaniu)",
+        "logo lub nazwa sklepu na zdjęciu albo na opakowaniu",
+        "znak wodny",
+        "ramki i inne ozdobniki",
+        "informacje o promocjach, wysyłce, rabatach",
+        "powtórzone niemal identyczne ujęcia, sugerujące większą liczbę sztuk"
+      ],
+      "allowed": [
+        "oryginalne opakowanie producenta razem z produktem",
+        "modele i modelki RAZEM z produktem (poza kategorią Erotyka)",
+        "kilka ujęć tego samego produktu (przód, tył, wnętrze), jeśli nie myli co do liczby sztuk (poza kategorią Erotyka)",
+        "przedmiot pomocniczy pokazujący, co się kupuje",
+        "zestaw: wszystkie przedmioty zestawu, bez tekstów",
+        "gratis wysyłany z zamówieniem",
+        "graficzne określenie istotnej cechy (kolor, smak, zapach), gdy zdjęcie jej nie oddaje"
+      ],
+      "fillRatioRequired": null,
+      "fillRatioNote": "Allegro NIE określa wypełnienia kadru ani proporcji miniaturki. Wartość docelowa jest ustawieniem ofertatora (sekcja `ofertator.composition`).",
+      "consequences": [
+        "sankcje z Regulaminu Allegro",
+        "ostrzeżenie za miniaturkę blokuje status Super Sprzedawcy w danym miesiącu",
+        "sortowanie po trafności uwzględnia reguły dotyczące miniatur"
+      ]
+    },
+    "erotica": {
+      "appliesTo": "Kategoria Erotyka (gadżety, lubrykanty, prezerwatywy, bielizna erotyczna, feromony itd.). Prezerwatywy i lubrykanty mogą być też w Higiena intymna — wtedy obowiązują zasady ogólne.",
+      "thumbnail": [
+        "tylko sam produkt, w całości, na białym tle",
+        "tylko JEDNO ujęcie",
+        "neutralna pozycja — nie w użyciu ani w kontekście użycia",
+        "opakowanie tylko, gdy nie pokazuje produktu w użyciu, części intymnych ani treści erotycznych",
+        "zakaz ludzi i części ciała, W TYM RĄK (wyjątki: produkt sam imituje część ciała; bielizna i odzież erotyczna bez póz erotycznych)",
+        "zakaz treści nawiązujących do osób poniżej 18 lat",
+        "zakaz dodatkowych elementów: tekstów, grafik, ramek, logotypów (wyjątek: graficzne określenie koloru, smaku, zapachu)"
+      ]
+    },
+    "image": {
+      "longerSideMinPx": 400,
+      "maxMegapixels": 26,
+      "maxDisplayedPx": 2560,
+      "imagesPerOfferMin": 1,
+      "imagesPerOfferMax": 16,
+      "imagesPerOfferMaxNote": "Limit 16 obejmuje zdjęcia z karty produktu (komunikat błędu w poradniku `dev-product-offer`).",
+      "uploadContentTypes": [
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "uploadHost": "upload.allegro.pl (dedykowana domena POST /sale/images)"
+    },
+    "aiLabeling": {
+      "law": "AI Act (rozporządzenie UE 2024/1689), obowiązek od 02.08.2026",
+      "scope": "Dotyczy obrazów wygenerowanych lub istotnie zmodyfikowanych przez AI, które mogą wyglądać na autentyczne (deepfake). Allegro podaje przykłady: zdjęcie wygenerowane od zera, zdjęcie prawdziwego produktu z tłem wygenerowanym przez AI, wirtualni modele.",
+      "apiParameter": "POST /sale/images?isAiCoCreated=true|false (każdy Content-Type)",
+      "apiDefault": "brak parametru = zdjęcie bez oznaczenia „AI”",
+      "immutable": "Oznaczenie ustala się wyłącznie przy pierwszym uploadzie pliku; później nie da się go zmienić. Zdjęcie już istniejące w bazie Allegro (np. z katalogu) zachowuje pierwotne oznaczenie.",
+      "decision": "Seller ocenia sam. Czy białe tło z maski segmentacji wymaga oznaczenia — DO DECYZJI UŻYTKOWNIKA (docs/THUMBNAIL_FIX.md, pytanie P-3)."
+    },
+    "catalog": {
+      "searchByGtin": "GET /sale/products?phrase={EAN}&mode=GTIN&language=pl-PL",
+      "details": "GET /sale/products/{productId}?language=pl-PL",
+      "rateLimit": "Dodatkowy limit zapytań na użytkownika (leaky bucket, przy przekroczeniu 429). Liczba niepodana w dokumentacji.",
+      "imagesReusableInOffer": true,
+      "facesHidden": "Allegro ukrywa w Katalogu zdjęcia, na których rozpozna twarz."
+    }
+  },
+  "ofertator": {
+    "$comment": "Wartości z `status: \"propozycja\"` NIE są zatwierdzone — kalibracja na zbiorze testowym w Etapie 1, decyzja użytkownika.",
+    "heuristics": {
+      "analysisVariant": {
+        "value": "s80",
+        "status": "zmierzone 2026-10-06",
+        "note": "Wariant serwera Allegro `s80` ma w praktyce dłuższy bok 128 px i 2–8 kB — 43/43 prawdziwych zdjęć. Ten sam wariant dla miniatury i galerii (hash percepcyjny musi pochodzić zawsze z tego samego wariantu)."
+      },
+      "edgeBandPercent": {
+        "value": 4,
+        "status": "propozycja",
+        "note": "Szerokość pasa przy krawędziach (% krótszego boku)."
+      },
+      "backgroundMinChannel": {
+        "value": 225,
+        "status": "skalibrowane na 59 zdjęciach",
+        "note": "Piksel pasa jasny (min(R,G,B) ≥ wartości) i neutralny = kandydat na tło. Piksele produktu w pasie (produkt dotyka krawędzi) nie psują wtedy pomiaru."
+      },
+      "backgroundMaxSaturation": {
+        "value": 10,
+        "status": "skalibrowane na 59 zdjęciach",
+        "note": "max(R,G,B) − min(R,G,B) ≤ wartości = odcień neutralny (biel, szarość), nie kolor."
+      },
+      "backgroundDominantShare": {
+        "value": 0.85,
+        "status": "skalibrowane na 59 zdjęciach",
+        "note": "Tło musi zajmować ≥ tej części pasa, żeby dało się je ocenić. Niżej: modelka na białym tle (64%), kolaż (71%) → decyduje model."
+      },
+      "whiteMinChannel": {
+        "value": 250,
+        "status": "skalibrowane na 59 zdjęciach",
+        "note": "Allegro wymaga 255, ale w wariancie 128 px kompresja JPEG zamienia biel na 250–254. Prawdziwa biel: 92–100% pikseli tła ≥ 250; złamana biel i jasnoszare (242–247): 0%."
+      },
+      "whiteShareOfBackground": {
+        "value": 0.85,
+        "status": "skalibrowane na 59 zdjęciach",
+        "note": "Udział pikseli tła ≥ whiteMinChannel potrzebny do uznania tła za białe."
+      },
+      "analysisSizePx": {
+        "value": 128,
+        "status": "zmierzone",
+        "note": "Zadanie mówiło o ~256 px; wariant s80 serwera Allegro daje 128 px i wystarcza (sprawdzone na 43 prawdziwych zdjęciach), a jest kilkukrotnie lżejszy niż s360 — przy 50 tys. ofert to różnica setek MB."
+      }
+    },
+    "classification": {
+      "model": {
+        "value": "claude-haiku-4-5-20251001",
+        "status": "propozycja",
+        "note": "„Najtańszy model” z zadania. Przed wyborem pomiar trafności Haiku 4.5 vs Sonnet 5 na zbiorze testowym — w trybie infografik Haiku dawał fałszywe alarmy (CLAUDE.md sekcja 16)."
+      },
+      "imageSizePx": {
+        "value": 512,
+        "status": "propozycja",
+        "note": "Wariant /s512/ Allegro (361 tokenów obrazu). 256 px = 100 tokenów, ale napisy nakładane mogą być nieczytelne."
+      },
+      "maxImagesPerCall": {
+        "value": 16,
+        "status": "propozycja",
+        "note": "Cała galeria jednym wywołaniem (limit Allegro to 16 zdjęć)."
+      }
+    },
+    "composition": {
+      "targetFillLongerSide": {
+        "value": null,
+        "status": "DO DECYZJI",
+        "note": "Allegro nie podaje wartości. Propozycja: 0,85 dłuższego boku produktu względem boku płótna."
+      },
+      "canvas": {
+        "value": "kwadrat",
+        "status": "z zadania użytkownika"
+      },
+      "outputSizePx": {
+        "value": null,
+        "status": "DO DECYZJI",
+        "note": "Propozycja: 1000–2000 px, bez powiększania produktu ponad 1:1."
+      },
+      "backgroundHex": {
+        "value": "#FFFFFF",
+        "status": "zasada Allegro"
+      },
+      "edgeFeatherPx": {
+        "value": null,
+        "status": "kalibracja w Etapie 2"
+      }
+    },
+    "qualityControl": {
+      "maxProductPixelDiff": {
+        "value": null,
+        "status": "kalibracja w Etapie 2"
+      },
+      "maxHaloPixels": {
+        "value": null,
+        "status": "kalibracja w Etapie 2"
+      },
+      "maxMaskComponents": {
+        "value": null,
+        "status": "kalibracja w Etapie 2"
+      }
+    },
+    "publishing": {
+      "autoPublish": {
+        "value": false,
+        "status": "z zadania użytkownika — domyślnie wyłączone"
+      }
+    }
+  }
+}

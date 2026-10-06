@@ -63,6 +63,11 @@ function offerPayload(spec) {
     // inaczej test „zdjęcie bloku zostaje w galerii" nie miałby czego sprawdzać.
     images: (spec.images ?? []).map((url) => ({ url })),
     description: spec.description ?? { sections: [] },
+    // „Poprawa miniatur": kategoria (Erotyka) i karta produktu z katalogu.
+    ...(spec.categoryId ? { category: { id: spec.categoryId } } : {}),
+    ...(spec.productId || spec.productImages
+      ? { productSet: [{ product: { id: spec.productId ?? "prod-1", images: (spec.productImages ?? []).map((url) => ({ url })) } }] }
+      : {}),
   };
 }
 
@@ -151,10 +156,20 @@ async function startAllegroMock(options) {
             visitsCount: spec.visitsCount ?? 0,
           },
           external: { id: spec.externalId },
+          ...(spec.images && spec.images[0] ? { primaryImage: { url: spec.images[0] } } : {}),
+          ...(spec.categoryId ? { category: { id: spec.categoryId } } : {}),
         })),
         count: picked.length,
         totalCount: picked.length,
       });
+    }
+
+    // ---- GET /sale/categories/{id} ---- (drzewo kategorii: options.categories)
+    const catMatch = pathname.match(/^\/sale\/categories\/([^/]+)$/);
+    if (catMatch && req.method === "GET") {
+      const cat = (options.categories ?? {})[catMatch[1]];
+      if (!cat) return send(404, { errors: [{ userMessage: "Nie znaleziono kategorii." }] });
+      return send(200, { id: catMatch[1], name: cat.name, parent: cat.parent ? { id: cat.parent } : null });
     }
 
     // ---- GET /sale/product-offers/{id} ----

@@ -2550,6 +2550,7 @@ export async function listOffersForAccount(
       stats?: { watchersCount?: unknown; visitsCount?: unknown };
       external?: { id?: unknown };
       primaryImage?: { url?: unknown };
+      category?: { id?: unknown };
     };
     const amount = off?.sellingMode?.price?.amount;
     const currency = off?.sellingMode?.price?.currency;
@@ -2574,6 +2575,8 @@ export async function listOffersForAccount(
       visitsCount: num(off?.stats?.visitsCount),
       externalId: str(off?.external?.id),
       thumbnail: str(off?.primaryImage?.url),
+      // Dokładane dla „Poprawy miniatur" (zasady Erotyki zależą od kategorii).
+      categoryId: str(off?.category?.id),
     };
   });
 

@@ -1,0 +1,165 @@
+import { NextRequest, NextResponse } from "next/server";
+
+import { isAllowedVisionModel } from "@/config/models";
+import { AllegroError } from "@/lib/allegro";
+import { analysisExclusionFor } from "@/lib/analysis-exclusions";
+import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
+import { classifyGallery, emptyUsage } from "@/lib/thumbnail-classify";
+import { encodeImageClass } from "@/lib/thumbnail-contract";
+import { readOfferForThumbnails } from "@/lib/thumbnail-scan";
+import type {
+  ApiErrorBody,
+  ThumbnailClassifyItem,
+  ThumbnailClassifyRequest,
+  ThumbnailClassifyResponse,
+} from "@/types";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+/** Ofert na żądanie (UI wysyła paczki i pokazuje postęp oraz koszt). */
+const MAX_OFFERS_PER_REQUEST = 5;
+/** Budżet czasu pod `maxDuration = 300` — sprawdzany przed KAŻDĄ ofertą. */
+const TIME_BUDGET_MS = 250_000;
+
+/**
+ * POST /api/thumbnails/classify  { accountId, model, offers: [{ offerId, hashes }] }
+ * PŁATNE: ocena galerii modelem (zasada domu nr 4 — bramka kosztu jest w UI,
+ * biała lista modeli tutaj). Allegro tylko czytamy.
+ *
+ * 🔴 Zakaz NIVEA (zasada domu nr 11) sprawdzamy TUTAJ, na tytule odczytanym
+ * z Allegro — nie na tym, co przysłała przeglądarka.
+ * Listę zdjęć bierzemy z odczytu serwera; `hashes` (pHash z przeglądarki)
+ * służą wyłącznie za klucz cache — fałszywy hash najwyżej nie trafi w cache.
+ */
+export async function POST(req: NextRequest) {
+  let body: ThumbnailClassifyRequest;
+  try {
+    body = (await req.json()) as ThumbnailClassifyRequest;
+  } catch {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Nieprawidłowe dane wejściowe (oczekiwano JSON)." },
+      { status: 400 },
+    );
+  }
+  const accountId = typeof body?.accountId === "string" ? body.accountId.trim() : "";
+  if (!accountId) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Nie wskazano konta Allegro.", code: "no_account" },
+      { status: 400 },
+    );
+  }
+  const model = typeof body?.model === "string" ? body.model.trim() : "";
+  if (!isAllowedVisionModel(model)) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: `Model „${model}” nie jest dozwolony do analizy zdjęć.`, code: "model_not_allowed" },
+      { status: 400 },
+    );
+  }
+  const seen = new Set<string>();
+  const offers = (Array.isArray(body?.offers) ? body.offers : [])
+    .map((o) => ({
+      offerId: String(o?.offerId ?? "").trim(),
+      hashes: o?.hashes && typeof o.hashes === "object" ? (o.hashes as Record<string, string>) : {},
+    }))
+    .filter((o) => /^\d+$/.test(o.offerId) && !seen.has(o.offerId) && seen.add(o.offerId));
+  if (offers.length === 0) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: "Brak prawidłowych ID ofert.", code: "no_offers" },
+      { status: 400 },
+    );
+  }
+  if (offers.length > MAX_OFFERS_PER_REQUEST) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Za dużo ofert w jednym żądaniu: ${offers.length}. Limit to ${MAX_OFFERS_PER_REQUEST}.`,
+        code: "too_many_offers",
+      },
+      { status: 400 },
+    );
+  }
+
+  let apiKey: string;
+  try {
+    apiKey = await resolveApiKey();
+  } catch (err) {
+    const e = err as AnthropicError;
+    return NextResponse.json<ApiErrorBody>(
+      { error: e.message, code: e.code ?? "missing_api_key" },
+      { status: 400 },
+    );
+  }
+
+  const startedAt = Date.now();
+  const results: ThumbnailClassifyItem[] = [];
+  const total = emptyUsage();
+  let costUsd = 0;
+
+  for (const { offerId, hashes } of offers) {
+    if (Date.now() - startedAt > TIME_BUDGET_MS) {
+      results.push({ offerId, ok: false, notAttempted: true, error: "Nie podjęto próby (limit czasu żądania)." });
+      continue;
+    }
+    try {
+      const data = await readOfferForThumbnails(accountId, offerId);
+      const exclusion = analysisExclusionFor(data.title);
+      if (exclusion) {
+        results.push({ offerId, ok: true, excluded: exclusion.reason, title: data.title, images: [] });
+        continue;
+      }
+      if (data.images.length === 0) {
+        results.push({
+          offerId,
+          ok: false,
+          title: data.title,
+          error: data.usesCatalogImages
+            ? "Oferta nie ma własnych zdjęć — miniaturą jest zdjęcie z karty produktu."
+            : "Oferta nie ma zdjęć.",
+        });
+        continue;
+      }
+      const out = await classifyGallery({
+        title: data.title,
+        images: data.images.map((url) => ({ url, phash: hashes[url] ?? null })),
+        model,
+        apiKey,
+      });
+      total.requests += out.usage.requests;
+      total.uncachedInputTokens += out.usage.uncachedInputTokens;
+      total.cacheWriteTokens += out.usage.cacheWriteTokens;
+      total.cacheReadTokens += out.usage.cacheReadTokens;
+      total.outputTokens += out.usage.outputTokens;
+      costUsd += out.costUsd;
+      results.push({
+        offerId,
+        ok: true,
+        title: data.title,
+        costUsd: out.costUsd,
+        images: out.images.map((img) => ({
+          url: img.url,
+          code: img.ai ? encodeImageClass(img.ai) : null,
+          source: img.source,
+          ...(img.error ? { error: img.error } : {}),
+        })),
+      });
+    } catch (err) {
+      results.push({
+        offerId,
+        ok: false,
+        error:
+          err instanceof AllegroError || err instanceof AnthropicError || err instanceof Error
+            ? err.message
+            : "Nieznany błąd klasyfikacji.",
+      });
+    }
+  }
+
+  return NextResponse.json<ThumbnailClassifyResponse>({
+    results,
+    model,
+    costUsd,
+    requests: total.requests,
+    inputTokens: total.uncachedInputTokens + total.cacheWriteTokens + total.cacheReadTokens,
+    outputTokens: total.outputTokens,
+  });
+}

@@ -4,7 +4,7 @@ Wewnętrzne narzędzie webowe do **zarządzania ofertami Allegro** — od tytuł
 i opisy aż po wykrywanie duplikatów. Część funkcji korzysta z **Anthropic API (Claude)**, część
 działa całkowicie offline i **nie generuje żadnych kosztów**.
 
-Aplikacja ma **siedem zakładek** (szczegóły niżej). Integracja z Allegro jest opcjonalna dla
+Aplikacja ma **osiem zakładek** (szczegóły niżej). Integracja z Allegro jest opcjonalna dla
 optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
 
 > 📌 **Pełny kontekst techniczny — decyzje, pułapki, koszty API, stan wdrożeń — jest w
@@ -43,6 +43,7 @@ optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
 | **Edycja opisów** | Masowa edycja opisów: tryb bez API (znajdź-i-zamień, sekcje, edytor wizualny „jak na Allegro") albo tryb AI, w obu z ochroną nazwy, nagłówków i nazw kolorów. | Tryb bez API: **0**. Tryb AI: 1 wywołanie na ofertę |
 | **Duplikaty ofert** | Grupuje oferty po EAN i pozwala **ręcznie** wygasić zbędne. Zero AI — wykrywanie to deterministyczny kod offline. | **0** |
 | **Dodatkowe akapity** | Dokleja jeden blok treści (zdjęcie + tekst albo sam komunikat) na początku lub końcu opisu wielu ofert naraz — i tak samo hurtowo go wycofuje. Reszta opisu nie jest ruszana ani przy dodawaniu, ani przy wycofywaniu. Zero AI. | **0** |
+| **Poprawa miniatur** | Szuka na wszystkich kontach ofert, których pierwsze zdjęcie łamie zasady Allegro (tło inne niż białe, sam efekt zamiast produktu, napisy) i wskazuje, które zdjęcie z galerii powinno być miniaturą. Etap 1: tylko wykrywanie — nic nie zapisuje. Opis: `docs/THUMBNAIL_FIX.md`. | Sito pikseli i galerie: **0**. Ocena modelem (po dialogu): ~$0,003 na ofertę (Haiku 4.5), kopie z innych kont z cache |
 
 > 💰 **Analiza zdjęć jest jedyną funkcją, która potrafi kosztować dużo** — płacisz za każde
 > zdjęcie, a oferta ma ich zwykle ~6. Powyżej 5 ofert aplikacja pokazuje dialog z szacowanym
@@ -142,7 +143,7 @@ Po skonfigurowaniu otwórz **Ustawienia** (ikona koła zębatego) w aplikacji i 
 
 ## Jak używać
 
-Poniżej opisana jest zakładka **Optymalizacja tytułów**. Pozostałe sześć zakładek ma
+Poniżej opisana jest zakładka **Optymalizacja tytułów**. Pozostałe siedem zakładek ma
 własne instrukcje wprost w interfejsie (opisy pól, dialogi potwierdzeń, kalkulator kosztu),
 a ich zasady działania i ograniczenia są udokumentowane w `CLAUDE.md`.
 
@@ -234,6 +235,7 @@ i klucze nigdy nie trafiają do przeglądarki.
 
 ```
 config/models.ts        ← edytowalne listy modeli: tytuły, vision, opisy + białe listy
+config/allegro-image-rules.json ← zasady Allegro dla zdjęć (ze źródłami i datą) + progi „Poprawy miniatur”
 types/index.ts          ← współdzielone typy
 middleware.ts           ← bramka dostępu (wspólne hasło + strona /login)
 Dockerfile              ← obraz produkcyjny (wariant z własnym serwerem)
@@ -285,6 +287,17 @@ lib/
   content-blocks-store.ts  ← biblioteka bloków, ewidencja zastosowań, kopie opisów
   content-blocks-apply.ts  ← apply/remove na ofercie + odczyt potwierdzający po PATCH
   export-blocks.ts      ← eksport raportu operacji (CSV/XLSX)
+  ── poprawa miniatur ──
+  thumbnail-config.ts   ← typowany dostęp do config/allegro-image-rules.json
+  thumbnail-heuristics.ts ← CZYSTA logika: klasa tła z pikseli pasa przy krawędziach
+  image-phash.ts        ← CZYSTA logika: hash percepcyjny (pHash 64 bity)
+  thumbnail-contract.ts ← CZYSTA logika: prompt i walidacja odpowiedzi modelu, klucz cache
+  thumbnail-verdict.ts  ← CZYSTA logika: OK / zła kolejność / do obróbki / brak packshotu
+  thumbnail-report.ts   ← CZYSTA logika: kategorie raportu, fale oceny (kopie z cache), szacunek
+  thumbnail-scan.ts     ← odczyt oferty i kategorii z Allegro (tylko GET)
+  thumbnail-classify.ts ← ocena galerii modelem + cache po pHash (osobne klucze, TTL 180 dni)
+  thumbnail-worker.ts   ← Web Worker: pobranie wariantu s80, heurystyki, pHash
+  export-thumbnails.ts  ← eksport raportu (CSV/XLSX)
 
 app/
   layout.tsx, page.tsx, globals.css, login/page.tsx
@@ -317,11 +330,14 @@ app/
     blocks/image/               ← upload zdjęcia bloku do Allegro
     blocks/apply/, remove/      ← dodanie i wycofanie bloku (tryb próbny domyślny)
     blocks/applications/        ← ewidencja: gdzie blok wisi i w jakim stanie
+    thumbnails/list/            ← aktywne oferty konta z miniaturą i kategorią (odczyt)
+    thumbnails/galleries/       ← pełne galerie, Erotyka, EAN, produkt (odczyt, do 20 ofert)
+    thumbnails/classify/        ← PŁATNA ocena galerii modelem (do 5 ofert, zakaz NIVEA)
 
 components/
   ui/…                      ← komponenty shadcn/ui + ui/section.tsx (wspólny układ sekcji)
-  main-tabs.tsx             ← siedem zakładek
-  app-rail.tsx              ← boczna szyna nawigacji 01–07 (szuflada na wąskich ekranach)
+  main-tabs.tsx             ← osiem zakładek
+  app-rail.tsx              ← boczna szyna nawigacji 01–08 (szuflada na wąskich ekranach)
   title-optimizer.tsx       ← Optymalizacja tytułów (orkiestracja)
   results-table.tsx         ← tabela wyników + licznik znaków
   advanced-settings.tsx     ← edytor system promptu
@@ -334,6 +350,7 @@ components/
   offer-duplicates.tsx      ← Duplikaty ofert
   offer-blocks.tsx          ← Dodatkowe akapity (biblioteka, kreator, zastosowania)
   block-editor.tsx          ← edytor bloku z podglądem na żywo
+  thumbnail-fix.tsx         ← Poprawa miniatur (skan, ocena modelem, raport)
   settings-provider.tsx     ← kontekst ustawień (model, klucz API, konta Allegro)
   settings-dialog.tsx       ← okno Ustawień (koło zębate)
   account-bar.tsx, header-actions.tsx, app-header.tsx
@@ -342,6 +359,8 @@ components/
 scripts/
   measure-vision-tokens.mjs ← pomiar wymiarów zdjęć i tokenów analizy (uruchamiany ręcznie)
   dedup-audit-recheck.mjs   ← korekta starych wpisów dziennika Duplikatów (NIEuruchomiony)
+  thumbnails/build-fixtures.js ← budowa zestawu testowego zdjęć (lokalny Chrome)
+  perf/                     ← pomiary wydajności (Playwright, atrapa Allegro)
 
 tests/
   description-logic.test.js ← 137 testów: HTML Allegro, ochrona wariantów, szablon, diff, importy
@@ -350,33 +369,43 @@ tests/
   image-cost.test.js        ← 72 testy: model kosztu analizy zdjęć
   image-dimensions.test.js  ← 19 testów: wymiary z nagłówka pliku
   image-ruleset.test.js     ← 120 testów: ruleset v3 i parser odpowiedzi modelu
-  image-infographic.test.js ← 101 testów: tryb „tylko infografiki” (adres 512 px, kontrakt, koszt)
+  image-infographic.test.js ← 115 testów: tryb „tylko infografiki” + zakaz NIVEA
+  image-restore-plan.test.js ← 30 testów: plan przywracania zdjęć
+  allegro-thumbnail.test.js ← 14 testów: wariant s80 miniatur
+  thumbnail-logic.test.js   ← 296 testów: heurystyki na 59 zdjęciach, pHash, kontrakt, werdykt, fale
   dedup-end.test.js         ← 24 scenariusze ścieżki zamykania ofert (atrapa API Allegro)
   blocks-gallery.test.js    ← 9 scenariuszy sprzątania galerii przy wycofaniu bloku (atrapa)
   infographic-analysis.test.js ← 18 scenariuszy trybu infografik (atrapa API Anthropic)
+  analyze-exclusion.test.js ← 4 scenariusze zakazu NIVEA na prawdziwej trasie
+  cleanup-remove.test.js    ← 36 scenariuszy usuwania i przywracania zdjęć
+  thumbnail-routes.test.js  ← 25 scenariuszy tras „Poprawy miniatur” (atrapy Allegro i Anthropic)
+  dedup-regression.test.js  ← regresja wyników Duplikatów (migawka)
+  fixtures/thumbnails/      ← 59 zdjęć testowych (piksele s80 + manifest z etykietami)
   helpers/                  ← atrapa API Allegro + izolowane środowisko serwera
   tsconfig.json, tsconfig.server.json ← dwie kompilacje: czysta logika / warstwa serwerowa
 ANALIZA-ZASMIECONE.md       ← audyt analizy zdjęć (ruleset v3, plan etapów)
 ANALIZA-DUPLIKATY.md        ← audyt Duplikatów ofert z 16.09
 docs/dedup/                 ← kontekst, decyzje i postęp funkcji „Duplikaty ofert"
 docs/blocks/                ← kontekst, decyzje i postęp funkcji „Dodatkowe akapity"
+docs/THUMBNAIL_FIX.md       ← „Poprawa miniatur”: zasady Allegro, pipeline, pomiary, etapy
 ```
 
 ## Testy
 
-Logika jest pokryta **824 testami w 10 plikach, bez żadnego frameworka** (czysty Node) —
-to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu `npm test`; są dwie kompilacje.
+Logika jest pokryta **1243 testami w 16 plikach + testem regresji Duplikatów, bez żadnego
+frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
+`npm test`; są dwie kompilacje.
 
-Czysta logika (773 testy):
+Czysta logika (1127 testów):
 
 ```bash
-npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (51 scenariuszy):
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (116 scenariuszy + regresja):
 
 ```bash
-npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/dedup-regression.test.js
 ```
 
 Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.

@@ -7,6 +7,7 @@
     "moduleResolution": "node",
     "strict": true,
     "esModuleInterop": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": false,
     "baseUrl": "..",
@@ -23,6 +24,11 @@
     "../app/api/cleanup/analyze/route.ts",
     "../app/api/cleanup/remove/route.ts",
     "../app/api/cleanup/backups/route.ts",
-    "../app/api/cleanup/replace/route.ts"
+    "../app/api/cleanup/replace/route.ts",
+    "../lib/thumbnail-classify.ts",
+    "../lib/thumbnail-scan.ts",
+    "../app/api/thumbnails/list/route.ts",
+    "../app/api/thumbnails/galleries/route.ts",
+    "../app/api/thumbnails/classify/route.ts"
   ]
 }

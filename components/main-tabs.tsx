@@ -6,6 +6,7 @@ import {
   Copy,
   CopyCheck,
   ImageOff,
+  ImageUp,
   PenLine,
   PowerOff,
   Sparkles,
@@ -23,6 +24,7 @@ const OfferCleanup = dynamic(() => import("@/components/offer-cleanup").then((m)
 const OfferDescriptionEdit = dynamic(() => import("@/components/offer-description-edit").then((m) => m.OfferDescriptionEdit));
 const OfferDuplicates = dynamic(() => import("@/components/offer-duplicates").then((m) => m.OfferDuplicates));
 const OfferBlocks = dynamic(() => import("@/components/offer-blocks").then((m) => m.OfferBlocks));
+const ThumbnailFix = dynamic(() => import("@/components/thumbnail-fix").then((m) => m.ThumbnailFix));
 
 type Tab =
   | "optimize"
@@ -31,10 +33,11 @@ type Tab =
   | "cleanup"
   | "descriptions"
   | "duplicates"
-  | "blocks";
+  | "blocks"
+  | "thumbnails";
 
 /**
- * Siedem narzędzi pracowni. Cyfry porządkowe są STAŁE i te same, które każda
+ * Osiem narzędzi pracowni. Cyfry porządkowe są STAŁE i te same, które każda
  * zakładka pokazuje we własnym nagłówku — dzięki temu „03" w szynie, „03"
  * w ścieżce u góry i „03" nad tytułem to zawsze to samo miejsce.
  */
@@ -51,6 +54,7 @@ const TABS: (RailTab & { id: Tab })[] = [
     label: "Dodatkowe akapity",
     icon: BetweenHorizontalStart,
   },
+  { id: "thumbnails", ordinal: "08", label: "Poprawa miniatur", icon: ImageUp },
 ];
 
 /**
@@ -112,6 +116,7 @@ export function MainTabs() {
             {tab === "descriptions" && <OfferDescriptionEdit />}
             {tab === "duplicates" && <OfferDuplicates />}
             {tab === "blocks" && <OfferBlocks />}
+            {tab === "thumbnails" && <ThumbnailFix />}
           </div>
         </main>
       </div>

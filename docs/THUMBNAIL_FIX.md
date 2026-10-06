@@ -1,10 +1,10 @@
 # Poprawa miniatur — dokumentacja funkcji
 
-> **Stan 2026-10-06: ETAP 1 (wykrywanie) ZROBIONY i sprawdzony lokalnie — NIEWDROŻONY.**
+> **Stan 2026-10-06: ETAP 1 (wykrywanie) ZROBIONY i WDROŻONY** (`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`).
 > Zakładka 08 „Poprawa miniatur” skanuje konta, liczy piksele w przeglądarce, ocenia galerie
 > modelem (po dialogu kosztu) i pokazuje raport. Niczego nie zapisuje w Allegro.
 > Wyniki etapu 1: sekcja 10. Decyzje użytkownika: sekcja 8.
-> Następny krok: wdrożenie (za zgodą) → skan jednego konta sklepu → etap 2.
+> Następny krok: skan jednego konta sklepu w zakładce 08 → etap 2.
 
 Spis treści: 1. Zasady Allegro · 2. Konta i API w ofertatorze · 3. Co da się wykorzystać ·
 4. Oferta wzorcowa 18982111806 · 5. Usuwanie tła — opcje · 6. Proponowany pipeline i koszty ·
@@ -407,4 +407,5 @@ Eksportu CSV/XLSX nie klikano (pobieranie pliku); kolumny pilnuje test `reportRo
 - Uprawnień do `GET /sale/categories` — przy odmowie Allegro Erotyka jest „nieznana” (werdykt wg
   zasad ogólnych), skan działa dalej.
 - Czasu skanu 50 tys. ofert — zależy od łącza (≈ 50 tys. miniatur po 2–8 kB + galerie podejrzanych).
-- Kolejności `images` oferty 18982111806 w API (na publicznej stronie pierwsza jest konturówka).
+- Kolejności `images` oferty 18982111806 w API. Zrzut z panelu sprzedawcy (06.10) pokazuje usta
+  jako miniaturę — publiczna strona pokazuje kolejność z karty produktu i nie nadaje się do oceny.

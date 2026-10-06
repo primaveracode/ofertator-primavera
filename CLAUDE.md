@@ -2,8 +2,9 @@
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-10-06** (zakładka 08 „Poprawa miniatur”, etap 1 — wykrywanie).
-Ostatnia zmiana KODU: **2026-10-06** — NIEZACOMMITOWANA i **NIEWDROŻONA** (produkcja = `88cc65c`,
-`dpl_2ygumMZAmdjvweg58qNTM4y6gjdp`).
+Ostatnia zmiana KODU: **2026-10-06** — `892c0e5`. **WDROŻONE** (`dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`).
+Do wycofania: `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`, ta sama funkcja bez poprawki strony logowania),
+`dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, stan sprzed zakładki 08).
 
 ---
 
@@ -17,7 +18,7 @@ zmiana na żywej ofercie wyłącznie po akceptacji użytkownika. **Pełna dokume
 | Etap | Stan |
 |---|---|
 | 0 — zasady i rozpoznanie | ✅ `docs/THUMBNAIL_FIX.md` 1–9, zasady w `config/allegro-image-rules.json` (dane, nie kod) |
-| 1 — wykrywanie (tylko odczyt) | ✅ zrobione i sprawdzone lokalnie (atrapa z prawdziwymi zdjęciami + żywy model); **NIEWDROŻONE, NIEZACOMMITOWANE** |
+| 1 — wykrywanie (tylko odczyt) | ✅ zrobione, sprawdzone lokalnie (atrapa z prawdziwymi zdjęciami + żywy model) i **WDROŻONE 06.10** (`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`; logi builda: 3 trasy `/api/thumbnails/*`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200 z „Osiem narzędzi”). ⏳ Pierwszy skan konta sklepu — NIE zrobiony |
 | 2 — ścieżki naprawy (A kolejność, B tło, C katalog) | ⏳ nie zaczęte. P-5: wypełnienie 85%; P-6: porównać silnik w przeglądarce (bez modelu dla jednolitego tła + BiRefNet MIT) z Photoroom ($0,02) na ≥20 zdjęciach |
 | 3–5 — zdjęcia ręczne, publikacja z kolejką akceptacji, test na 18982111806 | ⏳ |
 
@@ -39,15 +40,18 @@ ręczne sprawdzanie odpada.
   (`planClassifyWaves`) — równolegle omijały cache i płaciły 2× (znalezione w teście UI).
 - 🔴 Etap 4 (zmiana kolejności): `patchOfferImages` potwierdza ZBIÓR adresów, nie kolejność →
   potrzebny NOWY eksport z potwierdzeniem kolejności (funkcja chroniona — tylko dodawać).
-- Oferta wzorcowa 18982111806: na publicznej stronie pierwsza jest konturówka; kolejność w API
-  nieznana. Na atrapie (usta na 1.) → ZŁA KOLEJNOŚĆ, kandydat zdjęcie 2.
+- Oferta wzorcowa 18982111806: w panelu sprzedawcy (zrzut od użytkownika 06.10) miniaturą SĄ usta;
+  publiczna strona pokazuje kolejność z karty produktu (konturówka pierwsza) — nie ufać jej przy
+  ocenie kolejności. Na atrapie (usta na 1.) → ZŁA KOLEJNOŚĆ, kandydat zdjęcie 2.
+  Użytkownik: to tylko PRZYKŁAD — chodzi o wszystkie oferty z tym problemem.
 
 **Testy (06.10, wszystkie zielone; `tsc`, lint, build też):** czysta logika **1127** (doszło
 `thumbnail-logic` 296), serwerowe **116** (doszło `thumbnail-routes` 25) + regresja Duplikatów.
 Polecenia: README → „Testy” (zaktualizowane).
 
-**Następne kroki:** (1) zgoda na commit + wdrożenie etapu 1 → (2) użytkownik skanuje jedno konto
-w zakładce 08 i ocenia raport (logi: `[thumbnails] zużycie tokenów`) → (3) etap 2.
+**Następne kroki:** (1) użytkownik skanuje jedno konto w zakładce 08 i ocenia raport (logi:
+`vercel logs https://ofertator-primavera.vercel.app --json` → `[thumbnails] zużycie tokenów`;
+przy odmowie kategorii — Erotyka „nieznana”) → (2) etap 2 (ścieżki A/B/C, porównanie silników tła).
 **Środowisko po sesji:** `.env.development.local`, atrapy kont i cache w `.data/` USUNIĘTE;
 `playwright-core` leży w scratchpadzie sesji (poza repo) — przy ponownej budowie zestawu
 testowego zainstaluj go od nowa (`scripts/perf/README.md`).

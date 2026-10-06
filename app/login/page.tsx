@@ -26,6 +26,7 @@ const TOOLS = [
   "Edycja opisów",
   "Duplikaty ofert",
   "Dodatkowe akapity",
+  "Poprawa miniatur",
 ];
 
 export default function LoginPage() {
@@ -94,9 +95,9 @@ export default function LoginPage() {
               <span className="foil">Primavera</span>
             </h1>
             <p className="mt-6 max-w-[42ch] text-sm leading-relaxed text-muted-foreground">
-              Siedem narzędzi do masowej pracy na ofertach Allegro — tytuły,
-              zdjęcia, opisy, publikacja, duplikaty i dodatkowe akapity. Jedno
-              konto, jedno miejsce.
+              Osiem narzędzi do masowej pracy na ofertach Allegro — tytuły,
+              zdjęcia, opisy, publikacja, duplikaty, dodatkowe akapity
+              i miniatury. Jedno konto, jedno miejsce.
             </p>
           </div>
 

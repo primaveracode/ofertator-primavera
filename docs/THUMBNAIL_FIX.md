@@ -1,6 +1,6 @@
 # Poprawa miniatur — dokumentacja funkcji
 
-> **Stan 2026-10-07: ETAP 2 (propozycje poprawek A/B/C) ZROBIONY lokalnie, NIEWDROŻONY** — sekcja 15.
+> **Stan 2026-10-07: ETAP 2 (propozycje poprawek A/B/C) WDROŻONY 07.10 (`dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH`)** — sekcja 15.
 > Etap 1 (wykrywanie) jest na produkcji od 06.10 (`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`).
 > Zakładka 08 skanuje konta, ocenia galerie modelem (po dialogu kosztu) i przygotowuje poprawki:
 > zmiana kolejności, wymiana tła w przeglądarce (bez modelu / IS-Net), zdjęcie z karty produktu.
@@ -658,7 +658,9 @@ więc zapytać w chwili, gdy etap 4 będzie gotowy.
 ## 15. Etap 2 — wykonanie i wyniki (2026-10-07)
 
 > Stan: **zrobione i sprawdzone lokalnie** (testy, build, przeglądarka na atrapie z prawdziwymi
-> zdjęciami). **NIEWDROŻONE.** Nic nie trafia do Allegro — propozycje żyją w pamięci sesji
+> zdjęciami). **WDROŻONE 07.10: `a723372` = `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH`** (potwierdzone logami
+> builda: prebuild ORT, 4 trasy `/api/thumbnails/*`, `Build Completed`, `Deployment completed`; alias = ten sam
+> `dpl_`). Pierwszy przebieg na koncie sklepu — jeszcze nie. Nic nie trafia do Allegro — propozycje żyją w pamięci sesji
 > przeglądarki; publikacja z kolejką akceptacji to etap 4.
 > Raport porównania silników (strona z podglądem przed/po 28 zdjęć):
 > https://claude.ai/artifact/VemXrKQrcRseecvFnJT3zA (prywatny; narzędzie: `scripts/thumbnails/compare-engines/`).

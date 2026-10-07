@@ -1,41 +1,24 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-07** (zakładka 08 „Poprawa miniatur”, etap 2 — propozycje poprawek A/B/C).
-Produkcja: **`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`** (etap 1, 06.10). **Etap 2 jest w gicie
-— commit `a723372` (07.10) — NIEWDROŻONY** (wdrożenie tylko za zgodą). Drzewo robocze czyste.
-Do wycofania: `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
+Ostatnia aktualizacja: **2026-10-07** (zakładka 08 „Poprawa miniatur”, etap 2 WDROŻONY).
+Produkcja: **`a723372` (kod) = `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH`** (etap 2, 07.10). HEAD różni się od
+produkcji wyłącznie dokumentacją. Drzewo robocze czyste.
+Do wycofania (od najnowszego): `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
+`dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
 
 ## 🚩 STAN NA 2026-10-07 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
 
 > ## ▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 07.10 skończyła się DOKŁADNIE tutaj)
-> Etap 2 „Poprawy miniatur” jest **gotowy, przetestowany i zacommitowany (`a723372`), ale NIEWDROŻONY**.
-> Ostatnia wiadomość do użytkownika brzmiała: „Czy wdrażamy etap 2? Na »wdrażaj« zrobię commit i wdrożenie”.
-> Commit już jest. **Następna czynność = wdrożenie etapu 2 — tylko za wyraźną zgodą** (zasada domu nr 10).
->
-> **1. Gdy użytkownik pisze „wdrażaj” / „kontynuuj” / „rób dalej” / „dalej”:**
-> „kontynuuj” bez słowa o wdrożeniu → zapytaj JEDNYM zdaniem: „Wdrażam etap 2 (`a723372`) na produkcję?”.
-> „wdrażaj” = zgoda → wykonuj bez dalszych pytań:
-> 1. `git status` (czyste?), `ls .data` (tylko `settings.json`; brak `allegro-accounts.json`),
->    brak `.env.development.local` / `.env.production.local`; serwer dev ZATRZYMANY.
-> 2. Testy (README → „Testy”: czysta logika 1303, serwerowe 127 + regresja), `npx tsc --noEmit`,
->    `npx next lint`, `rm -rf .next && npm run build` (w wypisie musi być
->    `onnxruntime-web 1.30.0 → public/ort/1.30.0/`, a „/” ma ~163 kB First Load).
-> 3. Wdrożenie (Bash): `export PATH="$PATH:$APPDATA/npm"`; `mv .env.local <scratchpad>/env.local.bak`
->    z `trap 'mv <scratchpad>/env.local.bak .env.local' EXIT`; `vercel deploy --prod --yes`
->    (exit 255 / szum na stderr bywa przy sukcesie — patrz `readyState: READY`).
-> 4. Potwierdzenie WYŁĄCZNIE logami: `vercel inspect <url-wdrożenia> --logs` → `onnxruntime-web 1.30.0 →
->    public/ort/1.30.0/` (prebuild na Vercelu), `Compiled successfully`, w `Route (app)` trasy
->    `/api/thumbnails/catalog`, `/classify`, `/galleries`, `/list`, `Build Completed`, `Deployment completed`;
->    `vercel inspect ofertator-primavera.vercel.app` = ten sam `dpl_`; `curl` `/` → 307, `/login` → 200.
->    (NIE metodą „401 = trasa istnieje”.) Dodatkowo: `curl -I https://ofertator-primavera.vercel.app/ort/1.30.0/ort.webgpu.bundle.min.mjs`
->    → 307 do logowania jest OK (middleware); 404 po zalogowaniu = brak plików (prebuild nie poszedł).
-> 5. Zaktualizuj ten blok i `docs/THUMBNAIL_FIX.md` §15 (nagłówek „NIEWDROŻONY” → `dpl_…`), commit
->    dokumentacji („Dokumentacja: wdrożenie Poprawy miniatur (etap 2) — dpl_…”), commity kończ
->    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-> 6. Napisz użytkownikowi krótko, co ma zrobić na produkcji (pkt 2 niżej).
+> Etap 2 „Poprawy miniatur” jest **WDROŻONY 07.10** (`a723372` = `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH`).
+> Potwierdzone logami builda z chmury: prebuild `onnxruntime-web 1.30.0 → public/ort/1.30.0/`,
+> `Compiled successfully`, w `Route (app)` 4 trasy `/api/thumbnails/*` (w tym `catalog`), `Build Completed`,
+> `Deployment completed`; `vercel inspect` aliasu = ten sam `dpl_`; `/` 307, `/login` 200 z „Osiem narzędzi”,
+> `/ort/1.30.0/ort.webgpu.bundle.min.mjs` 307 (middleware — bez sesji). Przed wdrożeniem: testy 1303 + 127
+> + regresja, `tsc`, lint, czysty build (`/` 163 kB) — zielone. Wdrożenie szło przepisem z „Deploy”
+> (`.env.local` na bok w `trap`). **Następna czynność = czekać na wynik pkt 2 od użytkownika** (on klika).
 >
 > **2. Po wdrożeniu — prośba do użytkownika (on klika, agent czyta logi):**
 > zakładka 08 → skan JEDNEGO konta (całe, bez trybu dokładnego) → „Oceń modelem…” (dialog kosztu,
@@ -62,7 +45,7 @@ Do wycofania: `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvw
 | Etap | Stan |
 |---|---|
 | 0 — zasady, 1 — wykrywanie | ✅ na produkcji od 06.10 (`892c0e5`) |
-| 2 — propozycje poprawek A/B/C | ✅ zrobione i sprawdzone lokalnie 07.10 (testy, build, przeglądarka na atrapie z prawdziwymi zdjęciami), zacommitowane, **niewdrożone** |
+| 2 — propozycje poprawek A/B/C | ✅ zrobione i sprawdzone lokalnie 07.10 (testy, build, przeglądarka na atrapie z prawdziwymi zdjęciami), **na produkcji od 07.10** (`a723372` = `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH`). ⏳ Pierwszy przebieg na koncie sklepu — NIE zrobiony |
 | 3 — zdjęcia dodawane ręcznie · 4 — publikacja z kolejką akceptacji · 5 — test na 18982111806 | ⏳ |
 
 **Decyzje użytkownika do etapu 2 (06.10, 11.8):** pełna galeria → obrobiona wersja zastępuje swój oryginał (A);

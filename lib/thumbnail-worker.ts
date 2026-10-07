@@ -97,7 +97,11 @@ ctx.onmessage = (event) => {
     return;
   }
   if (msg.type === "jobs") {
-    queue.push(...msg.jobs);
+    // 🔴 Pętla, NIE `queue.push(...msg.jobs)`: w wątku roboczym Chromium rozwinięcie
+    // ≥ 65 000 argumentów rzuca „Maximum call stack size exceeded” (sprawdzone 2026-10-07,
+    // Chrome 152). Tryb dokładny na koncie ~19 tys. ofert wysyłał 74 747 zdjęć galerii
+    // naraz — wyjątek gubił całą paczkę i skan czekał bez końca na wyniki.
+    for (const job of msg.jobs) queue.push(job);
     pump();
   }
 };

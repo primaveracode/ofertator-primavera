@@ -122,6 +122,8 @@ const CLASSIFY_PARALLEL = 2;
 /** Karta produktu: limit trasy /api/thumbnails/catalog. */
 const CATALOG_BATCH = 10;
 const CATALOG_PARALLEL = 2;
+/** Zadania pikseli wysyłane do wątku porcjami (patrz thumbnail-worker.ts — limit argumentów w wątku). */
+const WORKER_POST_CHUNK = 1000;
 /** Jednorazowe pobranie modelu segmentacji: plik modelu + silnik onnxruntime-web (WASM). */
 const MODEL_DOWNLOAD_MB = Math.round((SEGMENTATION_MODEL.bytes + ORT_WASM_BYTES) / 1_000_000);
 
@@ -324,6 +326,26 @@ export function ThumbnailFix() {
           cb(event.data);
         }
       };
+      // Awaria wątku NIE może udawać trwającej pracy: każde czekające zdjęcie dostaje błąd
+      // („nie sprawdzono"), wątek idzie do kosza, następne zadania uruchomią nowy.
+      const fail = (reason: string) => {
+        console.error("[thumbnails] wątek analizy pikseli:", reason);
+        if (workerRef.current === worker) workerRef.current = null;
+        worker.terminate();
+        const pending = Array.from(callbacksRef.current.entries());
+        callbacksRef.current.clear();
+        for (const [id, cb] of pending) {
+          cb({ type: "result", id, ok: false, error: `Analiza pikseli przerwana (${reason}).` });
+        }
+        if (pending.length > 0) {
+          toast.error(`Analiza pikseli przerwała się (${reason}). ${pending.length} zdjęć oznaczono jako nie sprawdzone.`);
+        }
+      };
+      worker.onerror = (event) => {
+        event.preventDefault();
+        fail(event.message || "błąd wątku");
+      };
+      worker.onmessageerror = () => fail("nieczytelna wiadomość z wątku");
       workerRef.current = worker;
     }
     return workerRef.current;
@@ -353,7 +375,13 @@ export function ThumbnailFix() {
         });
         progRef.current.pixelsTotal += jobs.length;
         scheduleRender();
-        getWorker().postMessage({ type: "jobs", jobs: jobs.map(({ id, url }) => ({ id, url })) });
+        // Porcjami — jedna wiadomość z dziesiątkami tysięcy zadań wywracała wątek (thumbnail-worker.ts).
+        for (let i = 0; i < jobs.length; i += WORKER_POST_CHUNK) {
+          getWorker().postMessage({
+            type: "jobs",
+            jobs: jobs.slice(i, i + WORKER_POST_CHUNK).map(({ id, url }) => ({ id, url })),
+          });
+        }
       });
     },
     [callbacksRef, getWorker, progRef, scheduleRender],

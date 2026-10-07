@@ -797,6 +797,18 @@ Napis stykający się z produktem albo nieoddzielony → **wymaga zdjęcia**.
 - Panel przeglądarki: przy emulowanym rozmiarze kliknięcia trafiają obok; w wąskim panelu szyna jest w
   szufladzie (hamburger). Klik przez `javascript_tool` działa dopiero po hydracji (pojawia się „Zaloguj kolejne konto”).
 - Heredoc w Bashu dalej sypie się na polskich cudzysłowach („…”) — skrypty edycji pisz narzędziem Write.
+- 🔴 **Skan zawieszał się na dużym koncie (zgłoszenie 07.10, DrogeriaPrymulka, 19 402 oferty, tryb dokładny).**
+  Objaw: „Zdjęcia (piksele) 18902/93649”, galerie 100%, licznik stoi, „Nie sprawdzono” = wszystkie oferty.
+  Przyczyna: wątek pikseli (`lib/thumbnail-worker.ts`) robił `queue.push(...msg.jobs)`, a klient wysyłał
+  wszystkie zdjęcia galerii JEDNĄ wiadomością (74 747). W wątku roboczym Chromium rozwinięcie ≥ 65 000
+  argumentów rzuca `RangeError: Maximum call stack size exceeded` (zmierzone: 40 000 OK, 65 000 błąd;
+  w głównym wątku 93 649 przechodzi) → paczka ginęła, a nic nie zgłaszało awarii wątku.
+  Odtworzone na atrapie 25 000 ofert (109 335 zdjęć): stary kod stoi na 18223/109335 z tym błędem
+  w konsoli; po poprawce skan kończy się w ~3,5 min, 109335/109335, konsola czysta.
+  Poprawka: pętla zamiast rozwinięcia w wątku, wysyłka porcjami po 1000 (`WORKER_POST_CHUNK`),
+  `onerror`/`onmessageerror` na wątku — awaria oznacza czekające zdjęcia jako „nie sprawdzone”
+  z komunikatem, zamiast wiecznego czekania. Bez trybu dokładnego problem wystąpiłby tak samo, gdy
+  sito odrzuci miniatury ofert mających łącznie ≥ 65 tys. zdjęć w galeriach.
 
 ### 15.9 Następne kroki
 

@@ -20,6 +20,13 @@ Do wycofania (od najnowszego): `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, et
 > + regresja, `tsc`, lint, czysty build (`/` 163 kB) — zielone. Wdrożenie szło przepisem z „Deploy”
 > (`.env.local` na bok w `trap`). **Następna czynność = czekać na wynik pkt 2 od użytkownika** (on klika).
 >
+> 🔴 **07.10 po wdrożeniu: skan DrogeriiPrymulki (19 402 oferty, tryb dokładny) stanął** na „Zdjęcia (piksele)
+> 18902/93649”. Przyczyna i dowód: `docs/THUMBNAIL_FIX.md` §15.8 (wątek pikseli gubił paczkę ≥ 65 tys. zadań —
+> `RangeError` w Workerze Chromium). Poprawka (pętla w wątku, porcje po 1000, `onerror` wątku) sprawdzona na
+> atrapie 25 tys. ofert / 109 tys. zdjęć — **zacommitowana, NIEWDROŻONA** (czeka na „wdrażaj”; przepis jak wyżej).
+> Po wdrożeniu użytkownik musi przeładować stronę (stary wątek siedzi w pamięci karty) i skanować
+> BEZ trybu dokładnego (tryb dokładny = ocena modelem wszystkich ~19 tys. ofert, rząd $55–60).
+>
 > **2. Po wdrożeniu — prośba do użytkownika (on klika, agent czyta logi):**
 > zakładka 08 → skan JEDNEGO konta (całe, bez trybu dokładnego) → „Oceń modelem…” (dialog kosztu,
 > Haiku ~$0,003/ofertę) → „Przygotuj poprawki” → przejrzeć „gotowe” i „do weryfikacji” → eksport XLSX.

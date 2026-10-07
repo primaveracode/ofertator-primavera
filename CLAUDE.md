@@ -2,9 +2,9 @@
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-10-07** (zakładka 08 „Poprawa miniatur”, etap 2 WDROŻONY).
-Produkcja: **`a723372` (kod) = `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH`** (etap 2, 07.10). HEAD różni się od
+Produkcja: **`0563600` (kod) = `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV`** (etap 2 + poprawka zawieszania skanu, 07.10). HEAD różni się od
 produkcji wyłącznie dokumentacją. Drzewo robocze czyste.
-Do wycofania (od najnowszego): `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
+Do wycofania (od najnowszego): `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
@@ -23,7 +23,10 @@ Do wycofania (od najnowszego): `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, et
 > 🔴 **07.10 po wdrożeniu: skan DrogeriiPrymulki (19 402 oferty, tryb dokładny) stanął** na „Zdjęcia (piksele)
 > 18902/93649”. Przyczyna i dowód: `docs/THUMBNAIL_FIX.md` §15.8 (wątek pikseli gubił paczkę ≥ 65 tys. zadań —
 > `RangeError` w Workerze Chromium). Poprawka (pętla w wątku, porcje po 1000, `onerror` wątku) sprawdzona na
-> atrapie 25 tys. ofert / 109 tys. zdjęć — **zacommitowana, NIEWDROŻONA** (czeka na „wdrażaj”; przepis jak wyżej).
+> atrapie 25 tys. ofert / 109 tys. zdjęć — **WDROŻONA 07.10** (`0563600` = `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV`; logi builda:
+> prebuild ORT, 4 trasy `/api/thumbnails/*`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+> Użytkownik zapytał potem o „wszystko darmowe + checkbox dla płatnych” i drastyczne cięcie kosztów — propozycje
+> (przełącznik płatnych funkcji, etapowanie: najpierw zdjęcia z białym tłem, 384 px po pomiarze, Batch API) czekają na decyzję.
 > Po wdrożeniu użytkownik musi przeładować stronę (stary wątek siedzi w pamięci karty) i skanować
 > BEZ trybu dokładnego (tryb dokładny = ocena modelem wszystkich ~19 tys. ofert, rząd $55–60).
 >

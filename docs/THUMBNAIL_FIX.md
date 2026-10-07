@@ -810,6 +810,43 @@ Napis stykający się z produktem albo nieoddzielony → **wymaga zdjęcia**.
   z komunikatem, zamiast wiecznego czekania. Bez trybu dokładnego problem wystąpiłby tak samo, gdy
   sito odrzuci miniatury ofert mających łącznie ≥ 65 tys. zdjęć w galeriach.
 
+### 15.10 Koszty oceny modelem — przełącznik, etapowanie, pomiar 360 px (2026-10-07)
+
+Prośba użytkownika po zawieszonym skanie: „żeby póki co wszystko było darmowe, a przy opłatach dodatkowy
+checkbox” + „drastycznie zmniejszyć koszty”.
+
+- **Przełącznik „Włącz płatne funkcje”** (panel skanu, `paidEnabled`, stan sesji — domyślnie WYŁĄCZONY,
+  po przeładowaniu znów wyłączony). Bez niego przyciski „Oceń modelem…” / „Oceń zdjęcia kart…” są
+  zablokowane, a `runClassify` / `runCatalogClassify` same też odmawiają (druga zapora). Usunięty wyjątek
+  „poniżej 5 ofert bez dialogu” — KAŻDA płatna ocena przechodzi przez dialog kosztu.
+  Skan (także tryb dokładny), zmiana kolejności i wymiana tła były i są darmowe; opis trybu dokładnego
+  poprawiony (nie sugeruje już, że płaci sam skan).
+- **Etapowanie** (`nextClassifyUrls` w `lib/thumbnail-report.ts`, pole `only` w `/api/thumbnails/classify`,
+  `source: "skipped"`): tura 1 = miniatura + zdjęcia z białym tłem (albo nieczytelne); tura 2 = reszta galerii
+  TYLKO gdy wychodzi DO OBRÓBKI / BRAK PACKSHOTU. Kandydat ścieżki A musi mieć białe tło, więc gdy tura 1 da
+  OK albo ZŁĄ KOLEJNOŚĆ, reszta nic nie zmienia. Dowód: test własności w `thumbnail-logic` (5000 losowych
+  galerii, werdykt + kandydat + pewność identyczne jak przy ocenie całości). Oferta przerwana między turami
+  zostaje „do oceny modelem” (werdykt z części galerii nie jest pokazywany); tura 1 jest wtedy w cache.
+  Atrapa z prawdziwymi zdjęciami, żywy Haiku: 8 ofert, 30 zdjęć → wysłano 23 (16 + 7), $0,02, 12/12
+  werdyktów zgodnych z oczekiwanymi. Oszczędność na koncie sklepu zależy od tego, ile ofert ma biały
+  packshot dalej w galerii — nieznane do pierwszej oceny. Dialog pokazuje widełki od–do.
+- **Pomiar 360 px vs 512 px** (Haiku 4.5, 43 zdjęcia z ręcznymi etykietami, po 2 przebiegi, $0,076):
+
+  | | koszt / 1000 zdjęć | typ | nakładka | produkt | werdykty scenariuszy |
+  |---|---|---|---|---|---|
+  | 512 px (przebieg 1 / 2) | $0,52 | 38 / 38 | **43 / 42** | 37 / 34 | identyczne |
+  | 360 px (przebieg 1 / 2) | $0,37 (−29%) | 37 / 38 | **39 / 42** | 37 / 41 | identyczne |
+
+  Oszczędność −29% (nie −50%: narzut promptu jest stały), ale w jednym z dwóch przebiegów 360 px przegapiło
+  4 nałożone napisy/logo (vinyl-2, vinyl-4, cloud-3, cloud-12) — a to najważniejszy błąd (zdjęcie z napisem
+  wybrane na miniaturę). **Decyzja: zostaje 512 px.** Rozrzut między przebiegami tego samego rozmiaru jest
+  duży (produkt 37 vs 34) — próbka za mała na mocniejszy wniosek.
+  ⚠️ Pułapka pomiaru: magazyn plikowy ustala katalog `.data` przy pierwszym imporcie — skrypt musi zrobić
+  `chdir` do katalogu tymczasowego PRZED `require`, inaczej oceny lądują w `.data/` repo i kolejne przebiegi
+  biorą je z cache (koszt $0).
+- Nie zrobione (propozycje): Batch API (−50%, wyniki asynchronicznie — przebudowa), `temperature: 0` dla
+  powtarzalności ocen.
+
 ### 15.9 Następne kroki
 
 1. Decyzja o wdrożeniu etapu 2 (za zgodą; „wdrażaj” = testy, build, commit, wdrożenie wg §13).

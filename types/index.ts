@@ -1506,14 +1506,25 @@ export interface ThumbnailClassifyRequest {
    * zamiast galerii oferty. Listę zdjęć ustala serwer (lib/thumbnail-scan.ts →
    * lookupCatalog), nie przeglądarka.
    */
-  offers: Array<{ offerId: string; hashes?: Record<string, string>; source?: "gallery" | "catalog" }>;
+  offers: Array<{
+    offerId: string;
+    hashes?: Record<string, string>;
+    source?: "gallery" | "catalog";
+    /**
+     * Etapowanie (oszczędność): ocenić TYLKO te adresy z galerii (najpierw miniatura
+     * i zdjęcia z białym tłem — lib/thumbnail-report.ts → nextClassifyUrls). Pozostałe
+     * wracają jako `source: "skipped"`. Brak pola = cała galeria. Ignorowane dla katalogu.
+     */
+    only?: string[];
+  }>;
 }
 
 /** Ocena zdjęcia w formie kodu kontraktu (np. "P W 0 1 0 9") — patrz lib/thumbnail-contract.ts. */
 export interface ThumbnailClassifiedImageDto {
   url: string;
   code: string | null;
-  source: "model" | "cache" | "failed";
+  /** `skipped` — nie oceniane w tej turze (etapowanie, pole `only`); `code` jest wtedy `null` i NIE znaczy awarii. */
+  source: "model" | "cache" | "failed" | "skipped";
   error?: string;
 }
 

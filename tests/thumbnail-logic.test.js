@@ -442,6 +442,78 @@ const erotica = { erotica: true };
 }
 
 /* =========================================================================
+ * ETAPOWANIE OCENY MODELEM (oszczędność, 07.10) — wynik bez zmian
+ * ========================================================================= */
+{
+  const gal = (images, extra = {}) => ({ images, catalogImages: [], usesCatalogImages: false, erotica: false, productId: null, ean: null, ...extra });
+  const offer = (images, extra = {}) => ({ key: "s:1", accountId: "s", accountLabel: "S", offerId: "1", title: "T", thumbUrl: "u0", categoryId: null, gallery: gal(images, extra) });
+  const imgs = (spec) => spec.map(([bg, code], i) => ({ url: `u${i}`, bg, ...(code === undefined ? {} : { code }) }));
+
+  // Tura 1: miniatura + białe + nieczytelne piksele; szare i sceny czekają.
+  const o1 = offer(imgs([["mixed"], ["near_white"], ["white"], [null], ["dark"]]));
+  check("etapy: tura 1 = miniatura + białe + nieczytelne", rp.nextClassifyUrls(o1), ["u0", "u2", "u3"]);
+  check("etapy: liczniki tury 1 i całości", rp.classifyImageCounts(o1), { first: 3, all: 5 });
+
+  // Po turze 1 jest dobry packshot na białym → ZŁA KOLEJNOŚĆ, reszty nie wysyłamy.
+  const a = offer(imgs([["mixed", "S S 0 0 0 9"], ["near_white"], ["white", "P W 0 1 0 9"]]));
+  check("etapy: tura 1 dała ZŁĄ KOLEJNOŚĆ → koniec (szare zdjęcie nie idzie do modelu)", rp.nextClassifyUrls(a), null);
+  // Po turze 1 brak dobrego zdjęcia → tura 2 z resztą galerii.
+  const b = offer(imgs([["mixed", "S S 0 0 0 9"], ["near_white"], ["white", "I W 1 1 0 9"]]));
+  check("etapy: tura 1 bez kandydata → tura 2 z pozostałymi", rp.nextClassifyUrls(b), ["u1"]);
+  check("etapy: werdykt z części galerii nie jest pokazywany jako wynik", rp.offerBucket(b).bucket, "DO_KLASYFIKACJI");
+  check("etapy: przerwana między turami → nadal do oceny (także bez trybu dokładnego)", rp.needsClassification(b, false), true);
+  // Miniatura OK (tryb dokładny) → reszta galerii zbędna.
+  const ok = offer(imgs([["white", "P W 0 1 0 9"], ["dark"], ["mixed"]]));
+  check("etapy: miniatura zgodna → koniec po turze 1", rp.nextClassifyUrls(ok), null);
+  // Miniatura bez oceny (awaria) i niebiała → nie płacimy dalej.
+  const fail = offer(imgs([["mixed", null], ["dark"]]));
+  check("etapy: awaria oceny niebiałej miniatury → bez tury 2", rp.nextClassifyUrls(fail), null);
+  // Piksele nieznane (oferta zmieniła się od skanu) → bez etapowania.
+  check("etapy: nieznane piksele → wszystkie nieocenione naraz", rp.nextClassifyUrls(offer([{ url: "u0", bg: "mixed", code: "S S 0 0 0 9" }, { url: "n1" }, { url: "n2", bg: "dark" }])), ["n1", "n2"]);
+  check("etapy: wszystko ocenione → null", rp.nextClassifyUrls(offer(imgs([["white", "P W 0 1 0 9"]]))), null);
+
+  // Własność: tury dają TEN SAM werdykt i kandydata co ocena całej galerii (losowo, ziarno stałe).
+  let seed = 20261007;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+  const BGS = ["white", "white", "white", "near_white", "transparent", "dark", "uniform_color", "mixed", null];
+  const randomCode = () => {
+    if (rnd() < 0.05) return null;
+    return [pick(["P", "P", "O", "S", "L", "M", "I", "X"]), pick(["W", "W", "T", "D", "C", "S"]), rnd() < 0.25 ? 1 : 0, pick(["1", "1", "0", "?"]), rnd() < 0.2 ? 1 : 0, pick([3, 5, 7, 9])].join(" ");
+  };
+  let mismatches = 0;
+  let sentStaged = 0;
+  let sentFull = 0;
+  const examples = [];
+  for (let t = 0; t < 5000; t++) {
+    const n = 1 + Math.floor(rnd() * 8);
+    const truth = Array.from({ length: n }, (_, i) => ({ url: `u${i}`, bg: pick(BGS), code: randomCode() }));
+    const erotica = rnd() < 0.15;
+    const full = offer(truth.map((x) => ({ ...x })), { erotica });
+    full.classified = true;
+    const staged = offer(truth.map(({ url, bg }) => ({ url, bg })), { erotica });
+    for (let round = 0; round < 3; round++) {
+      const urls = rp.nextClassifyUrls(staged);
+      if (!urls) break;
+      for (const u of urls) staged.gallery.images.find((x) => x.url === u).code = truth.find((x) => x.url === u).code;
+      sentStaged += urls.length;
+    }
+    if (rp.nextClassifyUrls(staged) === null) staged.classified = true;
+    sentFull += n;
+    const A = rp.offerBucket(full).decision;
+    const B = rp.offerBucket(staged).decision;
+    const same = A.state === B.state && A.candidateIndex === B.candidateIndex && A.candidateHasOverlay === B.candidateHasOverlay && A.lowConfidence === B.lowConfidence;
+    if (!same) {
+      mismatches++;
+      if (examples.length < 3) examples.push(JSON.stringify({ truth, erotica, full: [A.state, A.candidateIndex], staged: [B.state, B.candidateIndex] }));
+    }
+  }
+  check("etapy: 5000 losowych galerii — werdykt, kandydat i pewność jak przy ocenie całości", mismatches, 0);
+  if (mismatches) console.error(examples.join("\n"));
+  checkTrue(`etapy: wysłano mniej zdjęć (${sentStaged} zamiast ${sentFull})`, sentStaged < sentFull);
+}
+
+/* =========================================================================
  * CZYSTOŚĆ — moduły bez sieci i bez Allegro/Anthropic
  * ========================================================================= */
 for (const file of ["thumbnail-heuristics.js", "thumbnail-verdict.js", "thumbnail-contract.js", "image-phash.js", "thumbnail-config.js", "thumbnail-report.js"]) {

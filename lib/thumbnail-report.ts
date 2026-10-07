@@ -178,12 +178,68 @@ function toSignals(images: ScanImage[]): GalleryImageSignals[] {
   }));
 }
 
+/**
+ * ETAPOWANIE OCENY MODELEM — oszczędność bez zmiany wyniku.
+ *
+ * Tura 1: miniatura + zdjęcia, które piksele uznały za białe (albo nieczytelne —
+ * wtedy o bieli rozstrzyga model). Tylko one mogą dać werdykt OK albo ZŁA KOLEJNOŚĆ
+ * (kandydat ścieżki A musi mieć białe tło — `thumbnailProblems`), więc gdy tura 1
+ * go da, reszta galerii nic by nie zmieniła.
+ * Tura 2: pozostałe zdjęcia — wyłącznie gdy po turze 1 wychodzi DO OBRÓBKI albo
+ * BRAK PACKSHOTU (lepszy kandydat do obróbki może być na zdjęciu z tłem).
+ *
+ * Zwraca adresy do wysłania w następnej turze albo `null`, gdy nie ma czego wysyłać.
+ * Gwarancja (test „etapowanie = ocena całej galerii”): werdykt i kandydat po
+ * turach są takie same jak po ocenie wszystkich zdjęć naraz.
+ */
+export function nextClassifyUrls(o: ScanOffer): string[] | null {
+  const images = o.gallery?.images ?? [];
+  const pending = images.filter((img) => img.code === undefined);
+  if (pending.length === 0) return null;
+  // Piksele części zdjęć jeszcze nieznane (oferta zmieniła się od skanu) — bez etapowania.
+  if (images.some((img) => img.bg === undefined)) return pending.map((img) => img.url);
+  const first = pending.filter((img) => img === images[0] || img.bg === "white" || img.bg === null);
+  if (first.length > 0) return first.map((img) => img.url);
+  const state = decideOffer(toSignals(images), { erotica: o.gallery?.erotica === true }).state;
+  return state === "DO_OBROBKI" || state === "BRAK_PACKSHOTU" ? pending.map((img) => img.url) : null;
+}
+
+/** Część galerii oceniona, ale werdykt wymaga kolejnej tury (np. przerwana ocena). */
+function partiallyClassified(o: ScanOffer): boolean {
+  const images = o.gallery?.images ?? [];
+  return images.some((img) => img.code !== undefined) && nextClassifyUrls(o) !== null;
+}
+
+/**
+ * Liczba zdjęć do oceny: `first` — pierwsza tura (najmniej, jeśli wszystkie oferty
+ * rozstrzygną się na zdjęciach z białym tłem), `all` — wszystkie nieocenione
+ * (górna granica). Do szacunku kosztu w UI.
+ */
+export function classifyImageCounts(o: ScanOffer): { first: number; all: number } {
+  const all = (o.gallery?.images ?? []).filter((img) => img.code === undefined).length;
+  return { first: nextClassifyUrls(o)?.length ?? 0, all };
+}
+
 /** Kategoria raportu i werdykt oferty na bieżącym etapie skanu. */
 export function offerBucket(o: ScanOffer): { bucket: ReportBucket; decision: OfferDecision | null } {
   if (o.excluded) return { bucket: "POMINIETE", decision: null };
   if (o.gallery) {
     if (o.gallery.usesCatalogImages) return { bucket: "KATALOG", decision: null };
     if (o.gallery.images.some((img) => img.bg === undefined)) return { bucket: "W_TOKU", decision: null };
+    if (!o.classified && partiallyClassified(o)) {
+      // Werdykt z części galerii nie jest ostateczny — nie pokazujemy go jako wyniku.
+      return {
+        bucket: "DO_KLASYFIKACJI",
+        decision: {
+          state: "DO_KLASYFIKACJI",
+          source: "model",
+          candidateIndex: null,
+          lowConfidence: false,
+          candidateHasOverlay: false,
+          reasons: ["Oceniono miniaturę i zdjęcia z białym tłem — potrzebna ocena pozostałych zdjęć galerii."],
+        },
+      };
+    }
     const decision = decideOffer(toSignals(o.gallery.images), { erotica: o.gallery.erotica === true });
     if (o.fix && o.fix.status !== "PENDING") return { bucket: FIX_BUCKET[o.fix.status], decision };
     return { bucket: decision.state, decision };
@@ -211,6 +267,8 @@ export function needsClassification(o: ScanOffer, deep: boolean): boolean {
   if (o.excluded || o.classified || o.fix || !o.gallery || o.gallery.usesCatalogImages) return false;
   if (o.gallery.images.length === 0) return false;
   if (o.gallery.images.some((img) => img.bg === undefined)) return false;
+  // Ocena przerwana między turami — dokończyć (oceny z tury 1 są w cache, nie płacimy drugi raz).
+  if (o.gallery.images.some((img) => img.code !== undefined)) return nextClassifyUrls(o) !== null;
   return deep || offerBucket(o).bucket === "DO_KLASYFIKACJI";
 }
 

@@ -25,8 +25,11 @@ Do wycofania (od najnowszego): `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, et
 > `RangeError` w Workerze Chromium). Poprawka (pętla w wątku, porcje po 1000, `onerror` wątku) sprawdzona na
 > atrapie 25 tys. ofert / 109 tys. zdjęć — **WDROŻONA 07.10** (`0563600` = `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV`; logi builda:
 > prebuild ORT, 4 trasy `/api/thumbnails/*`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-> Użytkownik zapytał potem o „wszystko darmowe + checkbox dla płatnych” i drastyczne cięcie kosztów — propozycje
-> (przełącznik płatnych funkcji, etapowanie: najpierw zdjęcia z białym tłem, 384 px po pomiarze, Batch API) czekają na decyzję.
+> Potem (07.10, zgoda „Tak”): przełącznik „Włącz płatne funkcje” (domyślnie wyłączony, bez wyjątku <5 ofert),
+> etapowanie oceny (tura 1: miniatura + białe zdjęcia; tura 2 tylko przy DO OBRÓBKI/BRAK), pomiar 360 px
+> (−29%, ale gubi nakładki → zostaje 512 px). Szczegóły i liczby: `docs/THUMBNAIL_FIX.md` §15.10.
+> Testy 1315 + 130 + regresja, `tsc`, lint, build zielone; sprawdzone w przeglądarce na atrapie (żywy Haiku, $0,02).
+> **Zacommitowane, NIEWDROŻONE** — czeka na „wdrażaj”. Batch API (−50%) — propozycja, nie zrobione.
 > Po wdrożeniu użytkownik musi przeładować stronę (stary wątek siedzi w pamięci karty) i skanować
 > BEZ trybu dokładnego (tryb dokładny = ocena modelem wszystkich ~19 tys. ofert, rząd $55–60).
 >

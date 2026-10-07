@@ -21,6 +21,8 @@ export const maxDuration = 300;
 const MAX_OFFERS_PER_REQUEST = 5;
 /** Budżet czasu pod `maxDuration = 300` — sprawdzany przed KAŻDĄ ofertą. */
 const TIME_BUDGET_MS = 250_000;
+/** Pole `only` (etapowanie): galeria Allegro ma najwyżej 16 zdjęć — zapas na zmiany. */
+const MAX_ONLY_URLS = 32;
 
 /**
  * POST /api/thumbnails/classify  { accountId, model, offers: [{ offerId, hashes }] }
@@ -33,6 +35,8 @@ const TIME_BUDGET_MS = 250_000;
  * służą wyłącznie za klucz cache — fałszywy hash najwyżej nie trafi w cache.
  * `source: "catalog"` (etap 2, ścieżka C): oceniamy zdjęcia karty produktu —
  * też ustalone przez serwer (lookupCatalog), z tytułem oferty.
+ * `only` (etapowanie kosztu): oceniamy wyłącznie te zdjęcia galerii; pozostałe
+ * wracają z `source: "skipped"` (nie oceniano — to NIE jest awaria).
  */
 export async function POST(req: NextRequest) {
   let body: ThumbnailClassifyRequest;
@@ -64,6 +68,9 @@ export async function POST(req: NextRequest) {
       offerId: String(o?.offerId ?? "").trim(),
       hashes: o?.hashes && typeof o.hashes === "object" ? (o.hashes as Record<string, string>) : {},
       source: o?.source === "catalog" ? ("catalog" as const) : ("gallery" as const),
+      only: Array.isArray(o?.only)
+        ? new Set(o.only.filter((u): u is string => typeof u === "string").slice(0, MAX_ONLY_URLS))
+        : null,
     }))
     .filter((o) => /^\d+$/.test(o.offerId) && !seen.has(o.offerId) && seen.add(o.offerId));
   if (offers.length === 0) {
@@ -98,7 +105,7 @@ export async function POST(req: NextRequest) {
   const total = emptyUsage();
   let costUsd = 0;
 
-  for (const { offerId, hashes, source } of offers) {
+  for (const { offerId, hashes, source, only } of offers) {
     if (Date.now() - startedAt > TIME_BUDGET_MS) {
       results.push({ offerId, ok: false, notAttempted: true, error: "Nie podjęto próby (limit czasu żądania)." });
       continue;
@@ -129,30 +136,41 @@ export async function POST(req: NextRequest) {
         });
         continue;
       }
-      const out = await classifyGallery({
-        title: data.title,
-        images: images.map((url) => ({ url, phash: hashes[url] ?? null })),
-        model,
-        apiKey,
-      });
+      // Etapowanie: tylko wskazane zdjęcia (listę i tak ustala serwer — adres spoza
+      // galerii nic nie da). Reszta wraca jako „skipped”, bez kosztu.
+      const selected = source === "gallery" && only ? images.filter((url) => only.has(url)) : images;
+      const out =
+        selected.length > 0
+          ? await classifyGallery({
+              title: data.title,
+              images: selected.map((url) => ({ url, phash: hashes[url] ?? null })),
+              model,
+              apiKey,
+            })
+          : { images: [], usage: emptyUsage(), costUsd: 0 };
       total.requests += out.usage.requests;
       total.uncachedInputTokens += out.usage.uncachedInputTokens;
       total.cacheWriteTokens += out.usage.cacheWriteTokens;
       total.cacheReadTokens += out.usage.cacheReadTokens;
       total.outputTokens += out.usage.outputTokens;
       costUsd += out.costUsd;
+      const byUrl = new Map(out.images.map((img) => [img.url, img]));
       results.push({
         offerId,
         source,
         ok: true,
         title: data.title,
         costUsd: out.costUsd,
-        images: out.images.map((img) => ({
-          url: img.url,
-          code: img.ai ? encodeImageClass(img.ai) : null,
-          source: img.source,
-          ...(img.error ? { error: img.error } : {}),
-        })),
+        images: images.map((url) => {
+          const img = byUrl.get(url);
+          if (!img) return { url, code: null, source: "skipped" as const };
+          return {
+            url: img.url,
+            code: img.ai ? encodeImageClass(img.ai) : null,
+            source: img.source,
+            ...(img.error ? { error: img.error } : {}),
+          };
+        }),
       });
     } catch (err) {
       results.push({

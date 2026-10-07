@@ -83,12 +83,14 @@ import {
   BUCKET_LABEL,
   BUCKET_ORDER,
   catalogStep,
+  classifyImageCounts,
   estimateClassifyCostUsd,
   failedFix,
   fixPathOf,
   needsCatalogClassification,
   needsClassification,
   needsGallery,
+  nextClassifyUrls,
   offerBucket,
   planClassifyWaves,
   processedFix,
@@ -119,6 +121,8 @@ const GALLERY_BATCH = 20;
 const GALLERY_PARALLEL = 3;
 const CLASSIFY_BATCH = 5;
 const CLASSIFY_PARALLEL = 2;
+/** Tury oceny galerii (etapowanie): 1 — miniatura i zdjęcia z białym tłem, 2 — reszta; 3 — zapas na zmienioną ofertę. */
+const CLASSIFY_STAGES = 3;
 /** Karta produktu: limit trasy /api/thumbnails/catalog. */
 const CATALOG_BATCH = 10;
 const CATALOG_PARALLEL = 2;
@@ -145,8 +149,6 @@ const ENGINE_OPTIONS: Array<{ id: EnginePreference; label: string; note: string 
   },
 ];
 const REPORT_PAGE = 50;
-/** Poniżej tej liczby ofert ocena modelem rusza bez dialogu (grosze). */
-const COST_CONFIRM_MIN_OFFERS = 5;
 /** Dławienie odświeżania widoku w trakcie skanu. */
 const RENDER_THROTTLE_MS = 400;
 
@@ -260,6 +262,12 @@ export function ThumbnailFix() {
   const [idsText, setIdsText] = useSessionState(sk("idsText"), "");
   const [idsAccount, setIdsAccount] = useSessionState<string | null>(sk("idsAccount"), null);
   const [deep, setDeep] = useSessionState(sk("deep"), false);
+  /**
+   * Płatne funkcje (ocena zdjęć modelem Anthropic) — DOMYŚLNIE WYŁĄCZONE, w każdej nowej
+   * sesji karty od nowa. Bez tego zakładka nie wyśle ani jednego zapytania do modelu;
+   * po włączeniu każda ocena i tak przechodzi przez dialog kosztu.
+   */
+  const [paidEnabled, setPaidEnabled] = useSessionState(sk("paidEnabled"), false);
   const [phase, setPhase] = useSessionState<Phase>(sk("phase"), "idle");
   const [progress, setProgress] = useSessionState<Progress>(sk("progress"), EMPTY_PROGRESS);
   const [notes, setNotes] = useSessionState<string[]>(sk("notes"), []);
@@ -695,12 +703,15 @@ export function ThumbnailFix() {
 
   const count = (b: ReportBucket) => report.counts.get(b) ?? 0;
   const total = report.rows.length;
-  const toClassifyImages = report.toClassify.map((r) => r.o.gallery?.images.length ?? 0);
-  const fullEstimate = estimateClassifyCostUsd(toClassifyImages, model);
+  /** Zdjęcia do oceny: pierwsza tura (dolna granica) i wszystkie nieocenione (górna). */
+  const toClassifyCounts = report.toClassify.map((r) => classifyImageCounts(r.o));
+  const toClassifyImages = toClassifyCounts.map((c) => c.all);
+  const toClassifyFirst = toClassifyCounts.map((c) => c.first);
 
   // ---- Ocena modelem ---------------------------------------------------------
   const runClassify = React.useCallback(
     async (limit: number) => {
+      if (!paidEnabled) return; // przełącznik płatnych funkcji — druga zapora obok ukrytych przycisków
       const targets = report.toClassify.slice(0, limit).map((r) => r.o);
       if (targets.length === 0) return;
       const ctrl = new AbortController();
@@ -725,9 +736,9 @@ export function ThumbnailFix() {
         });
         return out;
       };
-      // Kopie (to samo zdjęcie i tytuł) w kolejnych falach — trafią w cache zamiast płacić drugi raz.
-      const waves = planClassifyWaves(targets);
       let batches: ScanOffer[][] = [];
+      /** Adresy wysyłane w bieżącej turze (etapowanie — nextClassifyUrls). */
+      const stageUrls = new Map<ScanOffer, string[]>();
 
       let spent = 0;
       let failedOffers = 0;
@@ -748,6 +759,7 @@ export function ThumbnailFix() {
                   hashes: Object.fromEntries(
                     (o.gallery?.images ?? []).filter((i) => i.phash).map((i) => [i.url, i.phash as string]),
                   ),
+                  ...(stageUrls.has(o) ? { only: stageUrls.get(o) } : {}),
                 })),
               }),
               signal,
@@ -792,11 +804,12 @@ export function ThumbnailFix() {
               }
               server.forEach((s, i) => {
                 const img = o.gallery?.images[i];
-                if (!img) return;
+                if (!img || s.source === "skipped") return; // nie oceniano w tej turze — to nie awaria
                 img.code = s.code;
                 img.aiError = s.error;
               });
-              o.classified = true;
+              // Ostatecznie ocenione dopiero, gdy kolejna tura nie jest potrzebna.
+              if (nextClassifyUrls(o) === null) o.classified = true;
             }
           } catch (err) {
             if ((err as Error)?.name === "AbortError") return;
@@ -809,11 +822,28 @@ export function ThumbnailFix() {
         }
       };
       try {
-        for (const wave of waves) {
-          if (signal.aborted) break;
-          batches = batchesOf(wave);
-          cursor = 0;
-          await Promise.all(Array.from({ length: Math.min(CLASSIFY_PARALLEL, batches.length) }, runner));
+        // Tury: najpierw miniatura i zdjęcia z białym tłem, reszta galerii tylko tam, gdzie
+        // to coś zmieni (nextClassifyUrls). Pułap tur chroni przed pętlą, gdy oferta zmieniła się w Allegro.
+        let round = targets;
+        for (let stage = 0; stage < CLASSIFY_STAGES && round.length > 0 && !signal.aborted; stage++) {
+          stageUrls.clear();
+          for (const o of round) {
+            const urls = nextClassifyUrls(o);
+            if (urls) stageUrls.set(o, urls);
+          }
+          round = round.filter((o) => stageUrls.has(o));
+          if (stage > 0) {
+            progRef.current.classifyTotal += round.length;
+            scheduleRender();
+          }
+          // Kopie (to samo zdjęcie i tytuł) w kolejnych falach — trafią w cache zamiast płacić drugi raz.
+          for (const wave of planClassifyWaves(round)) {
+            if (signal.aborted) break;
+            batches = batchesOf(wave);
+            cursor = 0;
+            await Promise.all(Array.from({ length: Math.min(CLASSIFY_PARALLEL, batches.length) }, runner));
+          }
+          round = round.filter((o) => !o.error && !o.excluded && !o.classified);
         }
         if (repixel.length > 0 && !signal.aborted) await analyzePixels(repixel, signal);
         if (failedOffers > 0) {
@@ -828,16 +858,13 @@ export function ThumbnailFix() {
         setVersion((v) => v + 1);
       }
     },
-    [abortRef, analyzePixels, model, pixelJob, progRef, report, scheduleRender, setPhase, setProgress, setSpentUsd, setVersion],
+    [abortRef, analyzePixels, model, paidEnabled, pixelJob, progRef, report, scheduleRender, setPhase, setProgress, setSpentUsd, setVersion],
   );
 
+  // Każda płatna ocena — także jednej oferty — przechodzi przez dialog kosztu (bez wyjątku „poniżej 5”).
   const requestClassify = () => {
     const n = report.toClassify.length;
-    if (n === 0) return;
-    if (n < COST_CONFIRM_MIN_OFFERS) {
-      void runClassify(n);
-      return;
-    }
+    if (n === 0 || !paidEnabled) return;
     setCostMode("gallery");
     setCostLimit(String(n));
     setCostOpen(true);
@@ -846,7 +873,25 @@ export function ThumbnailFix() {
   const costCount = costMode === "catalog" ? report.catalogToClassify.length : report.toClassify.length;
   const costImages = costMode === "catalog" ? catalogImagesCount : toClassifyImages;
   const limitNumber = Math.max(0, Math.min(costCount, Math.floor(Number(costLimit) || 0)));
-  const limitedEstimate = estimateClassifyCostUsd(costImages.slice(0, limitNumber), model);
+  /**
+   * Górna granica: wszystkie nieocenione zdjęcia + drugi narzut oferty (tura 2).
+   * Dolna: sama tura 1 (miniatura + zdjęcia z białym tłem).
+   */
+  const estimateRange = (first: number[], all: number[]) => {
+    const low = estimateClassifyCostUsd(first, model);
+    const high =
+      estimateClassifyCostUsd(all, model) +
+      estimateClassifyCostUsd(all.filter((n, i) => n > first[i]).map(() => 0), model);
+    return { low, high };
+  };
+  const limitedRange =
+    costMode === "catalog"
+      ? (() => {
+          const v = estimateClassifyCostUsd(costImages.slice(0, limitNumber), model);
+          return { low: v, high: v };
+        })()
+      : estimateRange(toClassifyFirst.slice(0, limitNumber), toClassifyImages.slice(0, limitNumber));
+  const fullRange = estimateRange(toClassifyFirst, toClassifyImages);
 
   // ---- Etap 2: poprawki ------------------------------------------------------
   const getFixWorker = React.useCallback((): Worker => {
@@ -1112,6 +1157,7 @@ export function ThumbnailFix() {
   /** Ocena zdjęć kart produktu (ścieżka C) — PŁATNA, po dialogu kosztu. */
   const runCatalogClassify = React.useCallback(
     async (limit: number) => {
+      if (!paidEnabled) return; // przełącznik płatnych funkcji
       const targets = report.catalogToClassify.slice(0, limit);
       if (targets.length === 0) return;
       const ctrl = new AbortController();
@@ -1205,16 +1251,12 @@ export function ThumbnailFix() {
         setVersion((v) => v + 1);
       }
     },
-    [abortRef, advanceCatalog, model, progRef, report, scheduleRender, setPhase, setProgress, setSpentUsd, setVersion],
+    [abortRef, advanceCatalog, model, paidEnabled, progRef, report, scheduleRender, setPhase, setProgress, setSpentUsd, setVersion],
   );
 
   const requestCatalogClassify = () => {
     const n = report.catalogToClassify.length;
-    if (n === 0) return;
-    if (n < COST_CONFIRM_MIN_OFFERS) {
-      void runCatalogClassify(n);
-      return;
-    }
+    if (n === 0 || !paidEnabled) return;
     setCostMode("catalog");
     setCostLimit(String(n));
     setCostOpen(true);
@@ -1370,10 +1412,28 @@ export function ThumbnailFix() {
           <label className="flex cursor-pointer items-start gap-2.5 text-sm">
             <Checkbox checked={deep} onCheckedChange={(v) => setDeep(v === true)} disabled={busy} className="mt-0.5" />
             <span>
-              Tryb dokładny — oceniaj modelem także oferty z miniaturą na białym tle.
+              Tryb dokładny — kieruj do oceny modelem także oferty z miniaturą na białym tle.
               <span className="block text-xs text-muted-foreground">
-                Piksele widzą tylko tło. Sam efekt (np. rozmaz szminki) albo napis na białym tle wykryje
-                dopiero model — ale wtedy ocena obejmie każdą ofertę, więc koszt rośnie wielokrotnie.
+                Sam skan jest darmowy także w tym trybie (pobiera wtedy galerie wszystkich ofert, więc trwa dłużej).
+                Piksele widzą tylko tło — napis albo efekt na białym tle wykryje dopiero model, a późniejsza
+                (płatna) ocena obejmie wtedy każdą ofertę, nie tylko te z niebiałą miniaturą.
+              </span>
+            </span>
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <Checkbox
+              checked={paidEnabled}
+              onCheckedChange={(v) => setPaidEnabled(v === true)}
+              disabled={busy}
+              className="mt-0.5"
+            />
+            <span>
+              Włącz płatne funkcje — ocena zdjęć modelem Anthropic.
+              <span className="block text-xs text-muted-foreground">
+                Domyślnie wyłączone: skan, zmiana kolejności i wymiana tła są darmowe, a bez tej zgody zakładka nie
+                wyśle ani jednego zapytania do modelu. Po włączeniu każda ocena i tak pokaże koszt do potwierdzenia.
+                Przełącznik wraca do „wyłączone” po przeładowaniu strony.
               </span>
             </span>
           </label>
@@ -1477,9 +1537,18 @@ export function ThumbnailFix() {
                 <p className="min-w-0 flex-1 text-sm">
                   <strong>{report.toClassify.length}</strong> {plOffers(report.toClassify.length)} (
                   {toClassifyImages.reduce((a, b) => a + b, 0)} zdjęć) czeka na ocenę modelem. Szacunek:{" "}
-                  <strong>{fmtUsd(fullEstimate)}</strong> — mniej, jeśli zdjęcia są już w cache.
+                  <strong>
+                    {fmtUsd(fullRange.low)}–{fmtUsd(fullRange.high)}
+                  </strong>{" "}
+                  — najpierw idą tylko miniatury i zdjęcia z białym tłem ({toClassifyFirst.reduce((a, b) => a + b, 0)}),
+                  resztę galerii model ogląda tylko tam, gdzie to potrzebne. Zdjęcia już ocenione są darmowe.
+                  {!paidEnabled && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      Płatne funkcje są wyłączone — włącz je w panelu skanu, żeby ocenić.
+                    </span>
+                  )}
                 </p>
-                <Button onClick={requestClassify} disabled={busy}>
+                <Button onClick={requestClassify} disabled={busy || !paidEnabled}>
                   {phase === "classify" ? (
                     <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
                   ) : (
@@ -1605,8 +1674,13 @@ export function ThumbnailFix() {
                   produktu ze zdjęciami ({catalogImagesCount.reduce((a, b) => a + b, 0)} zdjęć). Żeby wybrać packshot,
                   model musi je obejrzeć. Szacunek:{" "}
                   <strong>{fmtUsd(estimateClassifyCostUsd(catalogImagesCount, model))}</strong>.
+                  {!paidEnabled && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      Płatne funkcje są wyłączone — włącz je w panelu skanu, żeby ocenić.
+                    </span>
+                  )}
                 </p>
-                <Button onClick={requestCatalogClassify} disabled={busy}>
+                <Button onClick={requestCatalogClassify} disabled={busy || !paidEnabled}>
                   <Sparkles className="mr-1.5 h-4 w-4" />
                   Oceń zdjęcia kart produktu…
                 </Button>
@@ -1686,7 +1760,7 @@ export function ThumbnailFix() {
             <DialogDescription>
               {costMode === "catalog"
                 ? "Ścieżka C: model ogląda zdjęcia karty produktu Allegro, żeby wybrać packshot na miniaturę. Jedno wywołanie na ofertę, 512 px; zdjęcia już ocenione nie są wysyłane ponownie."
-                : "Jedno wywołanie na ofertę, zdjęcia w rozmiarze 512 px. Zdjęcia już ocenione (także na innych kontach — rozpoznajemy je po treści) nie są wysyłane ponownie."}
+                : "Zdjęcia w rozmiarze 512 px. Najpierw model ogląda miniaturę i zdjęcia z białym tłem; resztę galerii — tylko w ofertach, gdzie wśród nich nie ma dobrego zdjęcia na miniaturę. Zdjęcia już ocenione (także na innych kontach — rozpoznajemy je po treści) nie są wysyłane ponownie."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -1732,7 +1806,18 @@ export function ThumbnailFix() {
             <div className="rounded-[10px] border border-hairline/70 p-3 text-sm">
               {limitNumber} {plOffers(limitNumber)},{" "}
               {costImages.slice(0, limitNumber).reduce((a, b) => a + b, 0)} zdjęć — szacunek{" "}
-              <strong>{fmtUsd(limitedEstimate)}</strong> (górna granica, bez trafień w cache).
+              {limitedRange.low === limitedRange.high ? (
+                <>
+                  <strong>{fmtUsd(limitedRange.high)}</strong> (górna granica, bez trafień w cache).
+                </>
+              ) : (
+                <>
+                  <strong>
+                    {fmtUsd(limitedRange.low)}–{fmtUsd(limitedRange.high)}
+                  </strong>{" "}
+                  (od: wystarczą zdjęcia z białym tłem; do: model ogląda całe galerie; bez trafień w cache).
+                </>
+              )}
             </div>
           </div>
           <DialogFooter>

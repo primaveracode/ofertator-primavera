@@ -222,6 +222,35 @@ async function main() {
     assert.ok(body.costUsd > 0);
     assert.strictEqual(writes(), 0, "Allegro tylko czytane");
   });
+  await test("klasyfikacja: etapowanie `only` → model widzi tylko wskazane zdjęcia, reszta „skipped”", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const { status, body } = await classify([{ offerId: "18982111806", only: [IMG(1), IMG(3)] }]);
+    assert.strictEqual(status, 200);
+    assert.strictEqual(calls.length, 1);
+    const sent = calls[0].messages[0].content.filter((c) => c.type === "image").map((c) => c.source.url);
+    assert.deepStrictEqual(sent, [S512(1), S512(3)]);
+    const r = body.results[0];
+    assert.deepStrictEqual(r.images.map((i) => i.url), [IMG(1), IMG(2), IMG(3), IMG(4)], "kolejność i komplet galerii z serwera");
+    assert.deepStrictEqual(r.images.map((i) => i.source), ["model", "skipped", "model", "skipped"]);
+    assert.strictEqual(r.images[1].code, null);
+    assert.ok(!r.images[1].error, "pominięte w turze to nie awaria");
+  });
+  await test("klasyfikacja: tura 2 dosyła resztę — tura 1 z cache, płacimy tylko za nowe", async () => {
+    calls = [];
+    const { body } = await classify([{ offerId: "18982111806", only: [IMG(2), IMG(4)] }]);
+    assert.strictEqual(calls.length, 1);
+    assert.deepStrictEqual(calls[0].messages[0].content.filter((c) => c.type === "image").map((c) => c.source.url), [S512(2), S512(4)]);
+    assert.deepStrictEqual(body.results[0].images.map((i) => i.source), ["skipped", "model", "skipped", "model"]);
+  });
+  await test("klasyfikacja: `only` spoza galerii → 0 wywołań i 0 kosztu", async () => {
+    calls = [];
+    const { body } = await classify([{ offerId: "18982111806", only: ["https://a.allegroimg.com/original/obce"] }]);
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(body.costUsd, 0);
+    assert.ok(body.results[0].images.every((i) => i.source === "skipped"));
+  });
+
   await test("klasyfikacja: powtórka tej samej oferty → 0 wywołań (cache)", async () => {
     calls = [];
     const { body } = await classify([{ offerId: "18982111806" }]);

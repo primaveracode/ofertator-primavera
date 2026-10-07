@@ -1,7 +1,9 @@
 "use client";
 
 /**
- * Zakładka 08 · Poprawa miniatur — ETAP 1: WYKRYWANIE (tylko odczyt).
+ * Zakładka 08 · Poprawa miniatur — ETAP 1: WYKRYWANIE (tylko odczyt)
+ * i ETAP 2: PROPOZYCJE POPRAWEK z podglądem (ścieżki A/B/C). Nic nie jest
+ * zapisywane w Allegro — publikacja z kolejką akceptacji to etap 4.
  *
  * Kolejność metod od najtańszej (zlecenie użytkownika):
  *  1. lista aktywnych ofert każdego konta (`primaryImage` = miniatura) — 0 $,
@@ -9,7 +11,14 @@
  *  3. pełna galeria tylko dla ofert, które sito odrzuciło — 0 $ (API Allegro),
  *  4. ocena galerii modelem — PŁATNA, po dialogu kosztu, z cache po pHash.
  *
- * Nic nie jest zapisywane w Allegro. Publikacja zmian to etap 4.
+ * Etap 2 (docs/THUMBNAIL_FIX.md §11, §15):
+ *  A. zła kolejność → kandydat na 1. miejsce (czysta funkcja, od razu),
+ *  B. do obróbki → wymiana tła w Web Workerze (lib/thumbnail-fix-worker.ts):
+ *     bez modelu, a gdy kontrola jakości odrzuci — model IS-Net (za zgodą,
+ *     jednorazowe pobranie), wynik JPEG tylko w pamięci sesji,
+ *  C. brak packshotu → karta produktu Allegro (darmowy odczyt) + ocena jej
+ *     zdjęć modelem (płatna, ten sam dialog kosztu) → gotowe / obróbka /
+ *     „wymaga zdjęcia".
  *
  * Wydajność (lekcja z Duplikatów, docs/PERFORMANCE_AUDIT.md): piksele liczy
  * Web Worker, dane skanu siedzą w referencji sesji (nie w stanie Reacta),
@@ -21,6 +30,7 @@ import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowRight,
+  Cpu,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -28,10 +38,12 @@ import {
   Loader2,
   ScanSearch,
   Sparkles,
+  Wand2,
   X,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
+import { FixSection } from "@/components/thumbnail-fix-parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -60,25 +72,38 @@ import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
 import { exportThumbnailsToCsv, exportThumbnailsToXlsx } from "@/lib/export-thumbnails";
 import { extractIdsFromPastedText, plOffers, uniqueNonEmptyLines } from "@/lib/parse-offer-ids";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
-import { CLASSIFY_DEFAULT_MODEL, RULES_VERIFIED_AT } from "@/lib/thumbnail-config";
+import { CLASSIFY_DEFAULT_MODEL, MAX_OFFER_IMAGES, RULES_VERIFIED_AT } from "@/lib/thumbnail-config";
+import { fixPathFor, type FixPath } from "@/lib/thumbnail-fix-plan";
+import type { FixJob, FixWorkerOut, ProcessedImage } from "@/lib/thumbnail-fix-worker";
+import type { EnginePreference } from "@/lib/thumbnail-process";
+import { ORT_WASM_BYTES, SEGMENTATION_MODEL } from "@/lib/thumbnail-segmentation";
 import { IMAGE_TYPE_LABEL, parseImageCode } from "@/lib/thumbnail-contract";
 import type { BackgroundClass } from "@/lib/thumbnail-heuristics";
 import {
   BUCKET_LABEL,
   BUCKET_ORDER,
+  catalogStep,
   estimateClassifyCostUsd,
+  failedFix,
+  fixPathOf,
+  needsCatalogClassification,
   needsClassification,
   needsGallery,
   offerBucket,
   planClassifyWaves,
+  processedFix,
+  reorderFix,
+  type ProcessedInput,
   type ReportBucket,
+  type ScanCatalog,
   type ScanImage,
   type ScanOffer,
 } from "@/lib/thumbnail-report";
-import type { OfferDecision } from "@/lib/thumbnail-verdict";
+import { STATE_LABEL, type OfferDecision } from "@/lib/thumbnail-verdict";
 import type { WorkerJob, WorkerResult } from "@/lib/thumbnail-worker";
 import type {
   ApiErrorBody,
+  ThumbnailCatalogResponse,
   ThumbnailClassifyResponse,
   ThumbnailGalleriesResponse,
   ThumbnailListResponse,
@@ -94,6 +119,29 @@ const GALLERY_BATCH = 20;
 const GALLERY_PARALLEL = 3;
 const CLASSIFY_BATCH = 5;
 const CLASSIFY_PARALLEL = 2;
+/** Karta produktu: limit trasy /api/thumbnails/catalog. */
+const CATALOG_BATCH = 10;
+const CATALOG_PARALLEL = 2;
+/** Jednorazowe pobranie modelu segmentacji: plik modelu + silnik onnxruntime-web (WASM). */
+const MODEL_DOWNLOAD_MB = Math.round((SEGMENTATION_MODEL.bytes + ORT_WASM_BYTES) / 1_000_000);
+
+const ENGINE_OPTIONS: Array<{ id: EnginePreference; label: string; note: string }> = [
+  {
+    id: "auto",
+    label: "Automatycznie (zalecane)",
+    note: "Tło jednolite: najpierw bez modelu (deterministycznie, piksele produktu bez zmian). Gdy kontrola jakości odrzuci wynik (np. cień, gradient) albo tło jest niejednolite — model IS-Net.",
+  },
+  {
+    id: "fill",
+    label: "Tylko bez modelu",
+    note: "Wyłącznie tła jednolite (złamana biel, szare, kolor, ciemne). Sceny i cienie trafią do ręcznej weryfikacji.",
+  },
+  {
+    id: "model",
+    label: "Tylko model IS-Net",
+    note: "Model segmentacji w przeglądarce: z kartą graficzną (WebGPU) ok. 2–3 s na zdjęcie, bez niej ok. 12–15 s.",
+  },
+];
 const REPORT_PAGE = 50;
 /** Poniżej tej liczby ofert ocena modelem rusza bez dialogu (grosze). */
 const COST_CONFIRM_MIN_OFFERS = 5;
@@ -111,7 +159,7 @@ const MODEL_NOTE: Record<string, string> = {
     "Dokładniej rozpoznaje, czy widać produkt z oferty (40/43 wobec 31/43), ok. 2× drożej ($1,14 za 1000 zdjęć).",
 };
 
-type Phase = "idle" | "listing" | "galleries" | "pixels" | "classify";
+type Phase = "idle" | "listing" | "galleries" | "pixels" | "classify" | "fixing";
 
 interface Progress {
   listed: number;
@@ -122,6 +170,8 @@ interface Progress {
   galleriesTotal: number;
   classifyDone: number;
   classifyTotal: number;
+  fixDone: number;
+  fixTotal: number;
 }
 
 const EMPTY_PROGRESS: Progress = {
@@ -133,10 +183,17 @@ const EMPTY_PROGRESS: Progress = {
   galleriesTotal: 0,
   classifyDone: 0,
   classifyTotal: 0,
+  fixDone: 0,
+  fixTotal: 0,
 };
 
 /** Kategorie raportu, które pokazujemy domyślnie — to, czym trzeba się zająć. */
 const PROBLEM_BUCKETS: ReportBucket[] = [
+  "FIX_READY",
+  "FIX_REVIEW",
+  "FIX_NEEDS_PHOTO",
+  "FIX_NEEDS_DECISION",
+  "FIX_FAILED",
   "ZLA_KOLEJNOSC",
   "DO_OBROBKI",
   "BRAK_PACKSHOTU",
@@ -146,6 +203,11 @@ const PROBLEM_BUCKETS: ReportBucket[] = [
 ];
 
 const BUCKET_BADGE: Record<ReportBucket, "success" | "warning" | "destructive" | "secondary" | "foil" | "default"> = {
+  FIX_READY: "success",
+  FIX_REVIEW: "warning",
+  FIX_NEEDS_PHOTO: "destructive",
+  FIX_NEEDS_DECISION: "foil",
+  FIX_FAILED: "secondary",
   OK: "success",
   ZLA_KOLEJNOSC: "warning",
   DO_OBROBKI: "warning",
@@ -171,6 +233,12 @@ function fmtUsd(v: number): string {
   if (v > 0 && v < 0.01) return "< $0,01";
   return `$${v.toFixed(2).replace(".", ",")}`;
 }
+
+function fmtMb(bytes: number): string {
+  return `${Math.round(bytes / 1_000_000)} MB`;
+}
+
+type ProcessedMsg = Extract<FixWorkerOut, { type: "processed" }>;
 
 async function readError(res: Response): Promise<string> {
   try {
@@ -200,6 +268,18 @@ export function ThumbnailFix() {
   const [visible, setVisible] = useSessionState(sk("visible"), REPORT_PAGE);
   const [costOpen, setCostOpen] = React.useState(false);
   const [costLimit, setCostLimit] = React.useState("");
+  /** Co wycenia dialog kosztu: galerie ofert (etap 1) czy zdjęcia kart produktu (ścieżka C). */
+  const [costMode, setCostMode] = React.useState<"gallery" | "catalog">("gallery");
+  const [fixEngine, setFixEngine] = useSessionState<EnginePreference>(sk("fixEngine"), "auto");
+  /** Zgoda na pobranie modelu segmentacji (w tej sesji). */
+  const [allowModel, setAllowModel] = useSessionState(sk("allowModel"), false);
+  /** Model już jest w pamięci przeglądarki (Cache Storage) — `null`: nie sprawdzono. */
+  const [modelCached, setModelCached] = useSessionState<boolean | null>(sk("modelCached"), null);
+  const [modelProgress, setModelProgress] = useSessionState<{ loaded: number; total: number } | null>(
+    sk("modelProgress"),
+    null,
+  );
+  const [consentOpen, setConsentOpen] = React.useState(false);
 
   const offersRef = useSessionRef<Map<string, ScanOffer>>(sk("offers"), new Map());
   const abortRef = useSessionRef<AbortController | null>(sk("abort"), null);
@@ -208,6 +288,10 @@ export function ThumbnailFix() {
   const renderTimerRef = useSessionRef<number | null>(sk("renderTimer"), null);
   /** Liczniki postępu — w referencji; do widoku trafiają razem z dławionym odświeżeniem. */
   const progRef = useSessionRef<Progress>(sk("prog"), { ...EMPTY_PROGRESS });
+  const fixWorkerRef = useSessionRef<Worker | null>(sk("fixWorker"), null);
+  const fixCallbacksRef = useSessionRef<Map<string, (m: ProcessedMsg) => void>>(sk("fixCallbacks"), new Map());
+  /** Podglądy obrobionych zdjęć (URL obiektów) — zwalniane przy nowym skanie. */
+  const objectUrlsRef = useSessionRef<string[]>(sk("objectUrls"), []);
 
   const busy = phase !== "idle";
   const chosenAccounts = React.useMemo(
@@ -383,6 +467,8 @@ export function ThumbnailFix() {
     const { signal } = ctrl;
     const map = new Map<string, ScanOffer>();
     offersRef.current = map;
+    objectUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    objectUrlsRef.current = [];
     setNotes([]);
     progRef.current = { ...EMPTY_PROGRESS };
     setProgress({ ...EMPTY_PROGRESS });
@@ -512,6 +598,7 @@ export function ThumbnailFix() {
     labelOf,
     loadGalleries,
     mode,
+    objectUrlsRef,
     offersRef,
     pixelJob,
     scheduleRender,
@@ -525,8 +612,9 @@ export function ThumbnailFix() {
   const stop = React.useCallback(() => {
     abortRef.current?.abort();
     workerRef.current?.postMessage({ type: "cancel" });
+    fixWorkerRef.current?.postMessage({ type: "cancel" });
     toast.message("Przerwano. Raport pokazuje to, co zdążyło się policzyć.");
-  }, [abortRef, workerRef]);
+  }, [abortRef, fixWorkerRef, workerRef]);
 
   // ---- Raport ----------------------------------------------------------------
   const report = React.useMemo(() => {
@@ -546,7 +634,29 @@ export function ThumbnailFix() {
         a.o.offerId.localeCompare(b.o.offerId),
     );
     const toClassify = rows.filter((r) => needsClassification(r.o, deep));
-    return { rows, counts, toClassify };
+    // Etap 2: oferty z werdyktem A/B/C, dla których nie ma jeszcze poprawki.
+    const fixTargets: ScanOffer[] = [];
+    const fixByPath: Record<FixPath, number> = { A: 0, B: 0, C: 0 };
+    const failedFixes: ScanOffer[] = [];
+    /** Do ręcznej weryfikacji po obróbce BEZ modelu — po włączeniu modelu warto ponowić. */
+    const reviewWithoutModel: ScanOffer[] = [];
+    const catalogToClassify: ScanOffer[] = [];
+    for (const r of rows) {
+      if (r.o.fix) {
+        if (r.o.fix.status === "FAILED") failedFixes.push(r.o);
+        if (r.o.fix.status === "REVIEW" && r.o.fix.processed && !r.o.fix.processed.tried.includes("model")) {
+          reviewWithoutModel.push(r.o);
+        }
+        if (needsCatalogClassification(r.o)) catalogToClassify.push(r.o);
+        continue;
+      }
+      const path = r.decision && !r.o.excluded && r.o.gallery && !r.o.gallery.usesCatalogImages ? fixPathFor(r.decision.state) : null;
+      if (path) {
+        fixTargets.push(r.o);
+        fixByPath[path]++;
+      }
+    }
+    return { rows, counts, toClassify, fixTargets, fixByPath, failedFixes, reviewWithoutModel, catalogToClassify };
   }, [version, offersRef, deep]);
 
   const filteredRows = React.useMemo(() => {
@@ -700,11 +810,404 @@ export function ThumbnailFix() {
       void runClassify(n);
       return;
     }
+    setCostMode("gallery");
     setCostLimit(String(n));
     setCostOpen(true);
   };
-  const limitNumber = Math.max(0, Math.min(report.toClassify.length, Math.floor(Number(costLimit) || 0)));
-  const limitedEstimate = estimateClassifyCostUsd(toClassifyImages.slice(0, limitNumber), model);
+  const catalogImagesCount = report.catalogToClassify.map((o) => o.fix?.catalog?.images.length ?? 0);
+  const costCount = costMode === "catalog" ? report.catalogToClassify.length : report.toClassify.length;
+  const costImages = costMode === "catalog" ? catalogImagesCount : toClassifyImages;
+  const limitNumber = Math.max(0, Math.min(costCount, Math.floor(Number(costLimit) || 0)));
+  const limitedEstimate = estimateClassifyCostUsd(costImages.slice(0, limitNumber), model);
+
+  // ---- Etap 2: poprawki ------------------------------------------------------
+  const getFixWorker = React.useCallback((): Worker => {
+    if (!fixWorkerRef.current) {
+      const worker = new Worker(new URL("../lib/thumbnail-fix-worker.ts", import.meta.url));
+      worker.onmessage = (event: MessageEvent<FixWorkerOut>) => {
+        const msg = event.data;
+        if (msg.type === "processed") {
+          const cb = fixCallbacksRef.current.get(msg.id);
+          if (cb) {
+            fixCallbacksRef.current.delete(msg.id);
+            cb(msg);
+          }
+        } else if (msg.type === "model-progress") {
+          setModelProgress({ loaded: msg.loaded, total: msg.total });
+          if (msg.loaded >= msg.total) setModelCached(true);
+        } else if (msg.type === "model-status") {
+          setModelCached(msg.cached);
+        }
+      };
+      fixWorkerRef.current = worker;
+    }
+    return fixWorkerRef.current;
+  }, [fixCallbacksRef, fixWorkerRef, setModelCached, setModelProgress]);
+
+  const processOnWorker = React.useCallback(
+    (job: FixJob, signal: AbortSignal): Promise<ProcessedMsg> =>
+      new Promise((resolve) => {
+        const aborted: ProcessedMsg = { type: "processed", id: job.id, ok: false, error: "Przerwano." };
+        if (signal.aborted) {
+          resolve(aborted);
+          return;
+        }
+        fixCallbacksRef.current.set(job.id, resolve);
+        signal.addEventListener(
+          "abort",
+          () => {
+            if (fixCallbacksRef.current.delete(job.id)) resolve(aborted);
+          },
+          { once: true },
+        );
+        getFixWorker().postMessage({ type: "process", job });
+      }),
+    [fixCallbacksRef, getFixWorker],
+  );
+
+  const toProcessedInput = React.useCallback(
+    (r: ProcessedImage, sourceUrl: string): ProcessedInput => {
+      const previewUrl = URL.createObjectURL(r.blob);
+      objectUrlsRef.current.push(previewUrl);
+      return {
+        previewUrl,
+        sourceUrl,
+        width: r.width,
+        height: r.height,
+        bytes: r.bytes,
+        engine: r.engine,
+        tried: r.tried,
+        qc: { passed: r.qc.passed, failures: r.qc.failures, warnings: r.qc.warnings },
+        encodedFailures: r.encoded.failures,
+        modelSkipped: r.modelSkipped,
+        ms: r.ms,
+        fromCache: r.fromCache,
+      };
+    },
+    [objectUrlsRef],
+  );
+
+  /** Obróbka zdjęcia (B, albo C na zdjęciu karty) → poprawka oferty. */
+  const processInto = React.useCallback(
+    async (
+      o: ScanOffer,
+      path: FixPath,
+      url: string,
+      originalIndex: number | null,
+      overlay: boolean,
+      signal: AbortSignal,
+      catalog?: ScanCatalog,
+    ) => {
+      const msg = await processOnWorker(
+        {
+          id: `${o.key}#${path}#${url}`,
+          url,
+          engine: fixEngine,
+          allowModel: allowModel || modelCached === true,
+          candidateHasOverlay: overlay,
+        },
+        signal,
+      );
+      o.fix = msg.ok
+        ? processedFix(o, path, originalIndex, toProcessedInput(msg.result, url), {
+            maxImages: MAX_OFFER_IMAGES,
+            candidateHasOverlay: overlay,
+            catalog,
+          })
+        : failedFix(path, msg.error, catalog);
+    },
+    [allowModel, fixEngine, modelCached, processOnWorker, toProcessedInput],
+  );
+
+  /** Ścieżka C po ocenie (albo bez potrzeby oceny): gotowe / obróbka / wymaga zdjęcia. */
+  const advanceCatalog = React.useCallback(
+    async (o: ScanOffer, signal: AbortSignal) => {
+      const step = catalogStep(o, MAX_OFFER_IMAGES);
+      if (step.kind === "fix") o.fix = step.fix;
+      else if (step.kind === "process" && o.fix?.catalog) {
+        await processInto(o, "C", step.url, null, false, signal, o.fix.catalog);
+      }
+    },
+    [processInto],
+  );
+
+  /** Karta produktu (odczyt, bez kosztów) + piksele jej zdjęć. */
+  const loadCatalogs = React.useCallback(
+    async (targets: ScanOffer[], signal: AbortSignal, done: () => void) => {
+      const batches: ScanOffer[][] = [];
+      const byAccount = new Map<string, ScanOffer[]>();
+      for (const o of targets) byAccount.set(o.accountId, [...(byAccount.get(o.accountId) ?? []), o]);
+      byAccount.forEach((list) => {
+        for (let i = 0; i < list.length; i += CATALOG_BATCH) batches.push(list.slice(i, i + CATALOG_BATCH));
+      });
+      let cursor = 0;
+      const runner = async () => {
+        while (cursor < batches.length && !signal.aborted) {
+          const batch = batches[cursor++];
+          const followUps: Promise<void>[] = [];
+          try {
+            const res = await fetch("/api/thumbnails/catalog", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ accountId: batch[0].accountId, offerIds: batch.map((o) => o.offerId) }),
+              signal,
+            });
+            if (!res.ok) throw new Error(await readError(res));
+            const data = (await res.json()) as ThumbnailCatalogResponse;
+            const byId = new Map(data.results.map((r) => [r.offerId, r]));
+            for (const o of batch) {
+              const r = byId.get(o.offerId);
+              if (!r || !r.ok || !r.catalog) {
+                if (r?.excluded) {
+                  o.excluded = r.excluded;
+                  o.fix = undefined;
+                } else {
+                  o.fix = failedFix("C", r?.error ?? "Brak odpowiedzi dla tej oferty.");
+                }
+                done();
+                continue;
+              }
+              // Te same zdjęcia karty co przy poprzednim przygotowaniu → ocena (opłacona) i piksele zostają.
+              const prev = o.fix?.catalog;
+              const urls = r.catalog.images;
+              const reuse =
+                !!prev?.classified &&
+                prev.images.length === urls.length &&
+                prev.images.every((img, i) => img.url === urls[i]);
+              const catalog: ScanCatalog = reuse && prev
+                ? { ...r.catalog, images: prev.images, classified: true, costUsd: prev.costUsd }
+                : { ...r.catalog, images: urls.map((url) => ({ url })) };
+              o.fix = { ...(o.fix ?? failedFix("C", "")), status: "PENDING", reasons: [catalog.message], catalog };
+              if (reuse) {
+                followUps.push(advanceCatalog(o, signal).finally(done));
+                continue;
+              }
+              const jobs = catalog.images.map((img, i) =>
+                pixelJob(`${o.key}#c${i}`, img.url, (w) => {
+                  img.bg = w.ok ? w.bg : null;
+                  img.whiteShare = w.ok ? w.whiteShare : undefined;
+                  img.phash = w.ok ? w.phash : null;
+                }),
+              );
+              followUps.push(
+                analyzePixels(jobs, signal)
+                  .then(() => (signal.aborted ? undefined : advanceCatalog(o, signal)))
+                  .finally(done),
+              );
+            }
+          } catch (err) {
+            if ((err as Error)?.name === "AbortError") return;
+            for (const o of batch) {
+              o.fix = failedFix("C", err instanceof Error ? err.message : "Błąd odczytu karty produktu.");
+              done();
+            }
+          }
+          await Promise.all(followUps);
+          scheduleRender();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CATALOG_PARALLEL, batches.length) }, runner));
+    },
+    [advanceCatalog, analyzePixels, pixelJob, scheduleRender],
+  );
+
+  /** Przygotowanie poprawek (A od razu, B w Workerze, C przez kartę produktu). Nic nie trafia do Allegro. */
+  const runFixes = React.useCallback(
+    async (targets: ScanOffer[]) => {
+      const work = targets
+        .map((o) => ({ o, plan: fixPathOf(o) }))
+        .filter((t): t is { o: ScanOffer; plan: NonNullable<ReturnType<typeof fixPathOf>> } => t.plan !== null);
+      if (work.length === 0) return;
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      const { signal } = ctrl;
+      setPhase("fixing");
+      progRef.current.fixDone = 0;
+      progRef.current.fixTotal = work.length;
+      scheduleRender();
+      const done = () => {
+        progRef.current.fixDone++;
+        scheduleRender();
+      };
+      const tasks: Promise<void>[] = [];
+      const catalogTargets: ScanOffer[] = [];
+      try {
+        for (const { o, plan } of work) {
+          if (plan.path === "A") {
+            o.fix = reorderFix(o, plan.decision);
+            done();
+          } else if (plan.path === "B") {
+            const cand = plan.decision.candidateIndex;
+            const url = cand !== null ? o.gallery?.images[cand]?.url : undefined;
+            if (cand === null || !url) {
+              o.fix = failedFix("B", "Brak zdjęcia-kandydata do obróbki.");
+              done();
+              continue;
+            }
+            o.fix = { ...failedFix("B", "Wymiana tła w toku…"), status: "PENDING", lowConfidence: false };
+            tasks.push(processInto(o, "B", url, cand, plan.decision.candidateHasOverlay, signal).finally(done));
+          } else {
+            // Poprzednia karta zostaje w poprawce — loadCatalogs przeniesie jej ocenę, jeśli zdjęcia się nie zmieniły.
+            o.fix = {
+              ...failedFix("C", "Szukam karty produktu…", o.fix?.catalog),
+              status: "PENDING",
+              lowConfidence: false,
+            };
+            catalogTargets.push(o);
+          }
+        }
+        scheduleRender();
+        if (catalogTargets.length > 0) tasks.push(loadCatalogs(catalogTargets, signal, done));
+        await Promise.all(tasks);
+        if (signal.aborted) {
+          for (const { o } of work) if (o.fix?.status === "PENDING" && !o.fix.catalog?.images.length) o.fix = undefined;
+          return;
+        }
+        const offers = work.map((w) => w.o);
+        const ready = offers.filter((o) => o.fix?.status === "READY").length;
+        const waiting = offers.filter((o) => needsCatalogClassification(o)).length;
+        toast.success(
+          `Przygotowano ${ready} ${plOffers(ready)} do akceptacji.` +
+            (waiting > 0 ? ` ${waiting} ${plOffers(waiting)} czeka na ocenę zdjęć karty produktu modelem.` : "") +
+            " Nic nie zostało zmienione w Allegro.",
+        );
+      } finally {
+        if (abortRef.current === ctrl) abortRef.current = null;
+        setPhase("idle");
+        setProgress({ ...progRef.current });
+        setVersion((v) => v + 1);
+      }
+    },
+    [abortRef, loadCatalogs, processInto, progRef, scheduleRender, setPhase, setProgress, setVersion],
+  );
+
+  /** Ocena zdjęć kart produktu (ścieżka C) — PŁATNA, po dialogu kosztu. */
+  const runCatalogClassify = React.useCallback(
+    async (limit: number) => {
+      const targets = report.catalogToClassify.slice(0, limit);
+      if (targets.length === 0) return;
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      const { signal } = ctrl;
+      setPhase("classify");
+      progRef.current.classifyDone = 0;
+      progRef.current.classifyTotal = targets.length;
+      scheduleRender();
+      let spent = 0;
+      const followUps: Promise<void>[] = [];
+      const waves = planClassifyWaves(targets, (o) => o.fix?.catalog?.images ?? []);
+      try {
+        for (const wave of waves) {
+          if (signal.aborted) break;
+          const batches: ScanOffer[][] = [];
+          const byAccount = new Map<string, ScanOffer[]>();
+          for (const o of wave) byAccount.set(o.accountId, [...(byAccount.get(o.accountId) ?? []), o]);
+          byAccount.forEach((list) => {
+            for (let i = 0; i < list.length; i += CLASSIFY_BATCH) batches.push(list.slice(i, i + CLASSIFY_BATCH));
+          });
+          let cursor = 0;
+          const runner = async () => {
+            while (cursor < batches.length && !signal.aborted) {
+              const batch = batches[cursor++];
+              try {
+                const res = await fetch("/api/thumbnails/classify", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    accountId: batch[0].accountId,
+                    model,
+                    offers: batch.map((o) => ({
+                      offerId: o.offerId,
+                      source: "catalog",
+                      hashes: Object.fromEntries(
+                        (o.fix?.catalog?.images ?? []).filter((i) => i.phash).map((i) => [i.url, i.phash as string]),
+                      ),
+                    })),
+                  }),
+                  signal,
+                });
+                if (!res.ok) throw new Error(await readError(res));
+                const data = (await res.json()) as ThumbnailClassifyResponse;
+                spent += data.costUsd;
+                setSpentUsd((v) => v + data.costUsd);
+                const byId = new Map(data.results.map((r) => [r.offerId, r]));
+                for (const o of batch) {
+                  const c = o.fix?.catalog;
+                  const r = byId.get(o.offerId);
+                  if (!c || !r) continue;
+                  if (r.excluded) {
+                    o.excluded = r.excluded;
+                    o.fix = undefined;
+                    continue;
+                  }
+                  if (!r.ok) {
+                    o.fix = failedFix("C", r.error ?? "Nie udało się ocenić zdjęć karty produktu.", c);
+                    continue;
+                  }
+                  const codes = new Map((r.images ?? []).map((s) => [s.url, s]));
+                  for (const img of c.images) {
+                    const s = codes.get(img.url);
+                    img.code = s ? s.code : null;
+                    img.aiError = s?.error;
+                  }
+                  c.classified = true;
+                  c.costUsd = (c.costUsd ?? 0) + (r.costUsd ?? 0);
+                  followUps.push(advanceCatalog(o, signal).then(scheduleRender));
+                }
+              } catch (err) {
+                if ((err as Error)?.name === "AbortError") return;
+                for (const o of batch) {
+                  o.fix = failedFix("C", err instanceof Error ? err.message : "Błąd oceny modelem.", o.fix?.catalog);
+                }
+              } finally {
+                progRef.current.classifyDone += batch.length;
+                scheduleRender();
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(CLASSIFY_PARALLEL, batches.length) }, runner));
+        }
+        setPhase("fixing");
+        await Promise.all(followUps);
+        if (!signal.aborted) toast.success(`Ocena zdjęć kart produktu zakończona. Koszt: ${fmtUsd(spent)}.`);
+      } finally {
+        if (abortRef.current === ctrl) abortRef.current = null;
+        setPhase("idle");
+        setProgress({ ...progRef.current });
+        setVersion((v) => v + 1);
+      }
+    },
+    [abortRef, advanceCatalog, model, progRef, report, scheduleRender, setPhase, setProgress, setSpentUsd, setVersion],
+  );
+
+  const requestCatalogClassify = () => {
+    const n = report.catalogToClassify.length;
+    if (n === 0) return;
+    if (n < COST_CONFIRM_MIN_OFFERS) {
+      void runCatalogClassify(n);
+      return;
+    }
+    setCostMode("catalog");
+    setCostLimit(String(n));
+    setCostOpen(true);
+  };
+
+  const prepareOne = React.useCallback((o: ScanOffer) => void runFixes([o]), [runFixes]);
+
+  // Czy model jest już w pamięci przeglądarki — sprawdzamy, gdy jest co poprawiać.
+  const hasFixWork = report.fixTargets.length > 0 || report.rows.some((r) => r.o.fix);
+  React.useEffect(() => {
+    if (hasFixWork && modelCached === null) getFixWorker().postMessage({ type: "model-status" });
+  }, [getFixWorker, hasFixWork, modelCached]);
+
+  const modelReady = allowModel || modelCached === true;
+  const modelDownloading = !!modelProgress && modelProgress.loaded < modelProgress.total;
+  /** Do ponowienia: błędy, a po włączeniu modelu także „do weryfikacji" obrobione bez niego. */
+  const retryable = React.useMemo(() => {
+    const set = new Set(report.failedFixes);
+    if (modelReady && fixEngine !== "fill") report.reviewWithoutModel.forEach((o) => set.add(o));
+    return set;
+  }, [fixEngine, modelReady, report]);
 
   const handlePasteIds = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const parsed = extractIdsFromPastedText(e.clipboardData.getData("text"));
@@ -725,9 +1228,10 @@ export function ThumbnailFix() {
         description={
           <>
             Szuka ofert, których pierwsze zdjęcie łamie zasady Allegro (tło inne niż białe, sam efekt
-            zamiast produktu, napisy), na wszystkich zalogowanych kontach.{" "}
-            <strong className="text-foreground">Etap 1: tylko wykrywanie</strong> — nic nie jest
-            zmieniane w Allegro.
+            zamiast produktu, napisy), na wszystkich zalogowanych kontach, i przygotowuje propozycje
+            poprawek z podglądem.{" "}
+            <strong className="text-foreground">Nic nie jest zmieniane w Allegro</strong> — publikacja
+            to kolejny etap.
           </>
         }
       />
@@ -961,14 +1465,137 @@ export function ThumbnailFix() {
         </Card>
       )}
 
+      {/* ---------------- Poprawki (etap 2) ---------------- */}
+      {hasScan && hasFixWork && (
+        <Card>
+          <CardHeader>
+            <PanelHeader
+              step="3"
+              title="Poprawki"
+              description={
+                <>
+                  Propozycje z podglądem „obecna → nowa miniatura”.{" "}
+                  <strong className="text-foreground">Nic nie trafia do Allegro</strong> — publikacja i kolejka
+                  akceptacji to etap 4. Obrobione zdjęcia są tylko w tej sesji przeglądarki.
+                </>
+              }
+            />
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <StatGrid>
+              <Stat label="A · zła kolejność" value={report.fixByPath.A} hint="do przygotowania — bez obróbki" />
+              <Stat label="B · wymiana tła" value={report.fixByPath.B} hint="do przygotowania — obróbka w przeglądarce" />
+              <Stat label="C · karta produktu" value={report.fixByPath.C} hint="do przygotowania — katalog Allegro" />
+              <Stat label="Gotowe do akceptacji" value={count("FIX_READY")} tone="success" hint="etap 4: publikacja" />
+              <Stat label="Do ręcznej weryfikacji" value={count("FIX_REVIEW")} tone="warning" hint="kontrola jakości nie przeszła" />
+              <Stat label="Wymaga zdjęcia" value={count("FIX_NEEDS_PHOTO")} hint="nie ma z czego zrobić miniatury" />
+              <Stat label="Wymaga decyzji" value={count("FIX_NEEDS_DECISION") + count("FIX_FAILED")} hint="kilka produktów pod EAN, pełna galeria, błąd" />
+            </StatGrid>
+
+            <SubPanel title="Wymiana tła (ścieżka B)">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <Label htmlFor="thumb-engine">Silnik:</Label>
+                  <div className="w-72">
+                    <Select value={fixEngine} onValueChange={(v) => setFixEngine(v as EnginePreference)} disabled={busy}>
+                      <SelectTrigger id="thumb-engine">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ENGINE_OPTIONS.map((e) => (
+                          <SelectItem key={e.id} value={e.id}>
+                            {e.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">{ENGINE_OPTIONS.find((e) => e.id === fixEngine)?.note}</p>
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <Cpu className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    Model segmentacji {SEGMENTATION_MODEL.label} ({SEGMENTATION_MODEL.license}):{" "}
+                    {modelCached === true ? (
+                      <strong>w pamięci przeglądarki — gotowy</strong>
+                    ) : allowModel ? (
+                      <strong>włączony — pobierze się przy pierwszym użyciu</strong>
+                    ) : (
+                      <strong>wyłączony</strong>
+                    )}
+                    {modelDownloading && modelProgress && (
+                      <span className="ml-1 font-mono text-xs">
+                        (pobieranie {fmtMb(modelProgress.loaded)} z {fmtMb(modelProgress.total)})
+                      </span>
+                    )}
+                  </span>
+                  {!modelReady && fixEngine !== "fill" && (
+                    <Button variant="outline" size="sm" onClick={() => setConsentOpen(true)} disabled={busy}>
+                      Włącz model…
+                    </Button>
+                  )}
+                </div>
+                <p className="text-[11.5px] text-muted-foreground">
+                  Zasady: produkt piksel w piksel jak w oryginale (skala 1:1), tło dokładnie białe, kwadrat, produkt 85%
+                  boku. Bez modeli generatywnych i bez oznaczenia „AI” (P-3). Oryginał zostaje w galerii (P-4); przy
+                  pełnej galerii nowa wersja zastępuje swój oryginał.
+                </p>
+              </div>
+            </SubPanel>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button onClick={() => void runFixes(report.fixTargets)} disabled={busy || report.fixTargets.length === 0}>
+                {phase === "fixing" ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Wand2 className="mr-1.5 h-4 w-4" />}
+                Przygotuj poprawki ({report.fixTargets.length})
+              </Button>
+              {retryable.size > 0 && (
+                <Button variant="outline" onClick={() => void runFixes(Array.from(retryable))} disabled={busy}>
+                  {report.reviewWithoutModel.length > 0 && modelReady && fixEngine !== "fill"
+                    ? `Ponów nieudane i „do weryfikacji” z modelem (${retryable.size})`
+                    : `Ponów nieudane (${retryable.size})`}
+                </Button>
+              )}
+              {busy && (
+                <Button variant="destructive" onClick={stop}>
+                  <X className="mr-1.5 h-4 w-4" />
+                  Przerwij
+                </Button>
+              )}
+            </div>
+
+            {progress.fixTotal > 0 && (busy || progress.fixDone < progress.fixTotal) && (
+              <div className="space-y-2 text-xs text-muted-foreground" aria-live="polite">
+                <ProgressRow label="Poprawki" done={progress.fixDone} total={progress.fixTotal} pct={pct(progress.fixDone, progress.fixTotal)} />
+              </div>
+            )}
+
+            {report.catalogToClassify.length > 0 && (
+              <div className="flex flex-wrap items-center gap-3 rounded-[12px] border border-champagne/35 bg-champagne/8 p-4">
+                <Sparkles className="h-4 w-4 text-champagne-ink" aria-hidden />
+                <p className="min-w-0 flex-1 text-sm">
+                  <strong>{report.catalogToClassify.length}</strong> {plOffers(report.catalogToClassify.length)} ma kartę
+                  produktu ze zdjęciami ({catalogImagesCount.reduce((a, b) => a + b, 0)} zdjęć). Żeby wybrać packshot,
+                  model musi je obejrzeć. Szacunek:{" "}
+                  <strong>{fmtUsd(estimateClassifyCostUsd(catalogImagesCount, model))}</strong>.
+                </p>
+                <Button onClick={requestCatalogClassify} disabled={busy}>
+                  <Sparkles className="mr-1.5 h-4 w-4" />
+                  Oceń zdjęcia kart produktu…
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* ---------------- Raport ---------------- */}
       {hasScan && (
         <Card>
           <CardHeader>
             <PanelHeader
-              step="3"
+              step={hasFixWork ? "4" : "3"}
               title="Raport"
-              description="Obecna miniatura → zdjęcie-kandydat na pierwsze miejsce. Ścieżki naprawy (zmiana kolejności, wymiana tła, katalog) to kolejne etapy."
+              description="Obecna miniatura → zdjęcie-kandydat na pierwsze miejsce. Przy ofertach z przygotowaną poprawką: podgląd nowej miniatury, proponowana kolejność i wynik kontroli jakości."
             />
           </CardHeader>
           <CardContent className="space-y-4">
@@ -997,6 +1624,14 @@ export function ThumbnailFix() {
                     bucket={r.bucket}
                     decision={r.decision}
                     stamp={`${version}`}
+                    canPrepare={
+                      (!r.o.fix || retryable.has(r.o)) &&
+                      !!r.decision &&
+                      !r.o.excluded &&
+                      fixPathFor(r.decision.state) !== null
+                    }
+                    busy={busy}
+                    onPrepare={prepareOne}
                   />
                 ))}
               </div>
@@ -1017,10 +1652,13 @@ export function ThumbnailFix() {
       <Dialog open={costOpen} onOpenChange={setCostOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Ocena galerii modelem — to kosztuje</DialogTitle>
+            <DialogTitle>
+              {costMode === "catalog" ? "Ocena zdjęć kart produktu modelem — to kosztuje" : "Ocena galerii modelem — to kosztuje"}
+            </DialogTitle>
             <DialogDescription>
-              Jedno wywołanie na ofertę, zdjęcia w rozmiarze 512 px. Zdjęcia już ocenione (także na innych
-              kontach — rozpoznajemy je po treści) nie są wysyłane ponownie.
+              {costMode === "catalog"
+                ? "Ścieżka C: model ogląda zdjęcia karty produktu Allegro, żeby wybrać packshot na miniaturę. Jedno wywołanie na ofertę, 512 px; zdjęcia już ocenione nie są wysyłane ponownie."
+                : "Jedno wywołanie na ofertę, zdjęcia w rozmiarze 512 px. Zdjęcia już ocenione (także na innych kontach — rozpoznajemy je po treści) nie są wysyłane ponownie."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -1050,22 +1688,22 @@ export function ThumbnailFix() {
                   onChange={(e) => setCostLimit(e.target.value.replace(/\D/g, ""))}
                   className="w-28"
                 />
-                {[25, 100, 250].filter((n) => n < report.toClassify.length).map((n) => (
+                {[25, 100, 250].filter((n) => n < costCount).map((n) => (
                   <Button key={n} type="button" variant="outline" size="sm" onClick={() => setCostLimit(String(n))}>
                     {n}
                   </Button>
                 ))}
-                <Button type="button" variant="outline" size="sm" onClick={() => setCostLimit(String(report.toClassify.length))}>
-                  wszystkie ({report.toClassify.length})
+                <Button type="button" variant="outline" size="sm" onClick={() => setCostLimit(String(costCount))}>
+                  wszystkie ({costCount})
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
-                Pozostałe oferty zostają w raporcie jako „do oceny modelem” — ocenisz je później.
+                Pozostałe oferty zostają w raporcie — ocenisz je później.
               </p>
             </div>
             <div className="rounded-[10px] border border-hairline/70 p-3 text-sm">
               {limitNumber} {plOffers(limitNumber)},{" "}
-              {toClassifyImages.slice(0, limitNumber).reduce((a, b) => a + b, 0)} zdjęć — szacunek{" "}
+              {costImages.slice(0, limitNumber).reduce((a, b) => a + b, 0)} zdjęć — szacunek{" "}
               <strong>{fmtUsd(limitedEstimate)}</strong> (górna granica, bez trafień w cache).
             </div>
           </div>
@@ -1077,11 +1715,47 @@ export function ThumbnailFix() {
               disabled={limitNumber === 0}
               onClick={() => {
                 setCostOpen(false);
-                void runClassify(limitNumber);
+                if (costMode === "catalog") void runCatalogClassify(limitNumber);
+                else void runClassify(limitNumber);
               }}
             >
               <Sparkles className="mr-1.5 h-4 w-4" />
               Oceń {limitNumber} {plOffers(limitNumber)}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ---------------- Zgoda na pobranie modelu ---------------- */}
+      <Dialog open={consentOpen} onOpenChange={setConsentOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Włączyć model segmentacji w przeglądarce?</DialogTitle>
+            <DialogDescription>
+              {SEGMENTATION_MODEL.label}, licencja {SEGMENTATION_MODEL.license}. Przy pierwszym użyciu przeglądarka
+              pobierze jednorazowo ok. {MODEL_DOWNLOAD_MB} MB (model z Hugging Face + silnik onnxruntime), potem
+              działa z pamięci przeglądarki.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            <li>Koszt: 0 zł — obróbka na tym komputerze, zdjęcia nie trafiają do zewnętrznych usług.</li>
+            <li>Model wyznacza wyłącznie maskę produktu — niczego nie dorysowuje (zakaz modeli generatywnych).</li>
+            <li>Plik jest sprawdzany sumą SHA-256 przed użyciem.</li>
+            <li>Z kartą graficzną (WebGPU) ok. 2–3 s na zdjęcie; bez niej ok. 12–15 s.</li>
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConsentOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              onClick={() => {
+                setAllowModel(true);
+                setConsentOpen(false);
+                toast.message("Model włączony. Pobierze się przy pierwszej obróbce, która go potrzebuje.");
+              }}
+            >
+              <Cpu className="mr-1.5 h-4 w-4" />
+              Włącz model
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1151,11 +1825,17 @@ const OfferCard = React.memo(
     o,
     bucket,
     decision,
+    canPrepare,
+    busy,
+    onPrepare,
   }: {
     o: ScanOffer;
     bucket: ReportBucket;
     decision: OfferDecision | null;
     stamp: string;
+    canPrepare: boolean;
+    busy: boolean;
+    onPrepare: (o: ScanOffer) => void;
   }) {
     const images = o.gallery?.images ?? [];
     const cand = decision?.candidateIndex ?? null;
@@ -1175,6 +1855,7 @@ const OfferCard = React.memo(
           <div className="min-w-0 flex-1 basis-60 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={BUCKET_BADGE[bucket]}>{BUCKET_LABEL[bucket]}</Badge>
+              {o.fix && decision && <Badge variant="secondary">{STATE_LABEL[decision.state]}</Badge>}
               {decision?.lowConfidence && <Badge variant="warning">do ręcznej oceny</Badge>}
               {decision?.candidateHasOverlay && <Badge variant="warning">napis na kandydacie</Badge>}
               {o.gallery?.erotica === true && <Badge variant="foil">Erotyka</Badge>}
@@ -1200,8 +1881,16 @@ const OfferCard = React.memo(
                 ))}
               </ul>
             )}
+            {canPrepare && (
+              <Button variant="outline" size="sm" className="mt-1" disabled={busy} onClick={() => onPrepare(o)}>
+                <Wand2 className="mr-1.5 h-3.5 w-3.5" />
+                {o.fix ? "Przygotuj ponownie" : "Przygotuj poprawkę"}
+              </Button>
+            )}
           </div>
         </div>
+
+        {o.fix && <FixSection fix={o.fix} currentThumb={thumbUrl} />}
 
         {images.length > 0 && (
           <div className="mt-3 flex gap-2 overflow-x-auto pb-1" aria-label="Galeria oferty">
@@ -1223,6 +1912,12 @@ const OfferCard = React.memo(
       </article>
     );
   },
-  (prev, next) => prev.o === next.o && prev.stamp === next.stamp && prev.bucket === next.bucket,
+  (prev, next) =>
+    prev.o === next.o &&
+    prev.stamp === next.stamp &&
+    prev.bucket === next.bucket &&
+    prev.canPrepare === next.canPrepare &&
+    prev.busy === next.busy &&
+    prev.onPrepare === next.onPrepare,
 );
 

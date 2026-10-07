@@ -1501,7 +1501,12 @@ export interface ThumbnailGalleriesResponse {
 export interface ThumbnailClassifyRequest {
   accountId: string;
   model: string;
-  offers: Array<{ offerId: string; hashes?: Record<string, string> }>;
+  /**
+   * `source: "catalog"` (etap 2, ścieżka C) — ocenić zdjęcia KARTY PRODUKTU
+   * zamiast galerii oferty. Listę zdjęć ustala serwer (lib/thumbnail-scan.ts →
+   * lookupCatalog), nie przeglądarka.
+   */
+  offers: Array<{ offerId: string; hashes?: Record<string, string>; source?: "gallery" | "catalog" }>;
 }
 
 /** Ocena zdjęcia w formie kodu kontraktu (np. "P W 0 1 0 9") — patrz lib/thumbnail-contract.ts. */
@@ -1514,6 +1519,8 @@ export interface ThumbnailClassifiedImageDto {
 
 export interface ThumbnailClassifyItem {
   offerId: string;
+  /** Co oceniano: galerię oferty (domyślnie) albo zdjęcia karty produktu. */
+  source?: "gallery" | "catalog";
   ok: boolean;
   error?: string;
   notAttempted?: boolean;
@@ -1521,6 +1528,31 @@ export interface ThumbnailClassifyItem {
   title?: string;
   images?: ThumbnailClassifiedImageDto[];
   costUsd?: number;
+}
+
+/** Karta produktu dla ścieżki C (POST /api/thumbnails/catalog) — patrz lib/thumbnail-scan.ts. */
+export interface ThumbnailCatalogLookupDto {
+  status: "found" | "not_found" | "ambiguous" | "no_ean" | "no_permission";
+  source: "offer" | "product" | "gtin" | null;
+  productId: string | null;
+  productName: string | null;
+  images: string[];
+  candidates: Array<{ id: string; name: string }>;
+  message: string;
+}
+
+export interface ThumbnailCatalogItem {
+  offerId: string;
+  ok: boolean;
+  error?: string;
+  notAttempted?: boolean;
+  excluded?: string;
+  title?: string;
+  catalog?: ThumbnailCatalogLookupDto;
+}
+
+export interface ThumbnailCatalogResponse {
+  results: ThumbnailCatalogItem[];
 }
 
 export interface ThumbnailClassifyResponse {

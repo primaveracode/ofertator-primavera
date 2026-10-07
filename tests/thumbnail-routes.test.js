@@ -3,7 +3,8 @@
  * i z podsłuchem Anthropic (zero sieci, zero kosztów):
  *   GET  /api/thumbnails/list
  *   POST /api/thumbnails/galleries
- *   POST /api/thumbnails/classify   (płatna w produkcji)
+ *   POST /api/thumbnails/classify   (płatna w produkcji; także `source: "catalog"` — etap 2)
+ *   POST /api/thumbnails/catalog    (etap 2, ścieżka C — karta produktu, tylko odczyt)
  *
  * Pilnuje: zakazu NIVEA (0 wywołań modelu), białej listy modeli, odmowy
  * całego żądania ponad limit, cache po pHash + tytule (kopie ofert na innych
@@ -51,7 +52,20 @@ const OFFERS = [
   { id: "44444444444", name: "Kopia: ESSENCE Poutline Soft Glide Lip Pencil 04 Cocoa", categoryId: "111", images: [IMG(11), IMG(12)] },
   { id: "55555555555", name: "Oferta na zdjęciach katalogu", categoryId: "111", images: [], productImages: [IMG(91)] },
   { id: "66666666666", name: "Pomadka testowa 3 zdjęcia", categoryId: "111", images: [IMG(21), IMG(22), IMG(23)] },
+  // Etap 2, ścieżka C — karta produktu:
+  { id: "77777777771", name: "Kredka powiązana z produktem bez zdjęć w ofercie", categoryId: "111", images: [IMG(31)], productId: "prod-z-karty" },
+  { id: "77777777772", name: "Kredka z EAN, bez powiązania", categoryId: "111", images: [IMG(32)], ean: "5900000000001" },
+  { id: "77777777773", name: "Kredka z EAN dwóch produktów", categoryId: "111", images: [IMG(33)], ean: "5900000000002" },
+  { id: "77777777774", name: "Kredka bez EAN i bez produktu", categoryId: "111", images: [IMG(34)] },
+  { id: "77777777775", name: "Kredka z EAN spoza katalogu", categoryId: "111", images: [IMG(35)], ean: "5900000000003" },
 ];
+
+const PRODUCTS = {
+  "prod-z-karty": { name: "Kredka z karty", images: [IMG(94)], gtins: [] },
+  "prod-uniq": { name: "Kredka jedyna", images: [IMG(95), IMG(96)], gtins: ["5900000000001"] },
+  "prod-a": { name: "Wariant A", images: [IMG(97)], gtins: ["5900000000002"] },
+  "prod-b": { name: "Wariant B", images: [IMG(98)], gtins: ["5900000000002"] },
+};
 
 async function main() {
   const boot = await startAllegroMock({ offers: [] });
@@ -90,8 +104,9 @@ async function main() {
   const listRoute = require(path.join(OUT_DIR, "app", "api", "thumbnails", "list", "route.js"));
   const galleriesRoute = require(path.join(OUT_DIR, "app", "api", "thumbnails", "galleries", "route.js"));
   const classifyRoute = require(path.join(OUT_DIR, "app", "api", "thumbnails", "classify", "route.js"));
+  const catalogRoute = require(path.join(OUT_DIR, "app", "api", "thumbnails", "catalog", "route.js"));
 
-  const mock = await startAllegroMock({ offers: OFFERS, categories: CATEGORIES });
+  const mock = await startAllegroMock({ offers: OFFERS, categories: CATEGORIES, products: PRODUCTS });
   useMock(mock.origin);
 
   const post = async (route, url, body) => {
@@ -342,6 +357,105 @@ async function main() {
       process.env.ANTHROPIC_API_KEY = savedKey;
     }
   });
+  // ================= KARTA PRODUKTU (etap 2, ścieżka C) =================
+  const catalog = (offerIds) => post(catalogRoute, "/api/thumbnails/catalog", { accountId: env.accountId, offerIds });
+  await test("katalog: oferta powiązana z produktem — zdjęcia z productSet, bez zapytań do katalogu", async () => {
+    const before = mock.calls.filter((c) => c.path.startsWith("/sale/products")).length;
+    const { status, body } = await catalog(["18982111806"]);
+    assert.strictEqual(status, 200);
+    const c = body.results[0].catalog;
+    assert.strictEqual(c.status, "found");
+    assert.strictEqual(c.source, "offer");
+    assert.deepStrictEqual(c.images, [IMG(90)]);
+    assert.strictEqual(mock.calls.filter((x) => x.path.startsWith("/sale/products")).length, before);
+  });
+  await test("katalog: produkt powiązany, ale bez zdjęć w ofercie → GET /sale/products/{id}", async () => {
+    const { body } = await catalog(["77777777771"]);
+    const c = body.results[0].catalog;
+    assert.strictEqual(c.status, "found");
+    assert.strictEqual(c.source, "product");
+    assert.deepStrictEqual(c.images, [IMG(94)]);
+    assert.strictEqual(c.productName, "Kredka z karty");
+  });
+  await test("katalog: EAN jednego produktu → znaleziony po GTIN", async () => {
+    const { body } = await catalog(["77777777772"]);
+    const c = body.results[0].catalog;
+    assert.strictEqual(c.status, "found");
+    assert.strictEqual(c.source, "gtin");
+    assert.strictEqual(c.productId, "prod-uniq");
+    assert.deepStrictEqual(c.images, [IMG(95), IMG(96)]);
+    const q = mock.calls.filter((x) => x.path === "/sale/products").length;
+    assert.ok(q >= 1);
+  });
+  await test("katalog: EAN dwóch produktów → wymaga decyzji, bez zgadywania", async () => {
+    const { body } = await catalog(["77777777773"]);
+    const c = body.results[0].catalog;
+    assert.strictEqual(c.status, "ambiguous");
+    assert.deepStrictEqual(c.images, []);
+    assert.deepStrictEqual(c.candidates.map((p) => p.id).sort(), ["prod-a", "prod-b"]);
+  });
+  await test("katalog: bez EAN i bez produktu → no_ean; EAN spoza katalogu → not_found", async () => {
+    const { body } = await catalog(["77777777774", "77777777775"]);
+    assert.strictEqual(body.results[0].catalog.status, "no_ean");
+    assert.strictEqual(body.results[1].catalog.status, "not_found");
+  });
+  await test("katalog: NIVEA → wykluczona, bez zapytań o katalog", async () => {
+    const before = mock.calls.filter((c) => c.path.startsWith("/sale/products")).length;
+    const { body } = await catalog(["22222222222"]);
+    assert.ok(body.results[0].excluded.includes("NIVEA"));
+    assert.strictEqual(body.results[0].catalog, undefined);
+    assert.strictEqual(mock.calls.filter((c) => c.path.startsWith("/sale/products")).length, before);
+  });
+  await test("katalog: 11 ofert → odmowa całego żądania", async () => {
+    const ids = Array.from({ length: 11 }, (_, i) => String(30000000000 + i));
+    const { status, body } = await catalog(ids);
+    assert.strictEqual(status, 400);
+    assert.strictEqual(body.code, "too_many_offers");
+  });
+  await test("katalog: Allegro odmawia dostępu (403) → no_permission, trasa nie wywraca się", async () => {
+    const forbidden = await startAllegroMock({ offers: OFFERS, categories: CATEGORIES, products: PRODUCTS, productsForbidden: true });
+    useMock(forbidden.origin);
+    try {
+      const { status, body } = await catalog(["77777777772"]);
+      assert.strictEqual(status, 200);
+      assert.strictEqual(body.results[0].ok, true);
+      assert.strictEqual(body.results[0].catalog.status, "no_permission");
+    } finally {
+      useMock(mock.origin);
+      await forbidden.close();
+    }
+  });
+  await test("ocena karty produktu: zdjęcia KARTY (ustalone przez serwer) jednym wywołaniem, tytuł oferty", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const { status, body } = await classify([{ offerId: "77777777772", source: "catalog" }]);
+    assert.strictEqual(status, 200);
+    assert.strictEqual(calls.length, 1);
+    const urls = calls[0].messages[0].content.filter((c) => c.type === "image").map((c) => c.source.url);
+    assert.deepStrictEqual(urls, [S512(95), S512(96)]);
+    const text = calls[0].messages[0].content.filter((c) => c.type === "text").map((c) => c.text).join(" ");
+    assert.ok(text.includes("Kredka z EAN, bez powiązania"));
+    assert.strictEqual(body.results[0].source, "catalog");
+    assert.deepStrictEqual(body.results[0].images.map((i) => i.url), [IMG(95), IMG(96)]);
+  });
+  await test("ocena karty produktu: brak karty / kilka produktów → błąd oferty, zero wywołań modelu", async () => {
+    calls = [];
+    const { body } = await classify([
+      { offerId: "77777777773", source: "catalog" },
+      { offerId: "77777777774", source: "catalog" },
+    ]);
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(body.results[0].ok, false);
+    assert.ok(body.results[0].error.includes("2 produkty"));
+    assert.strictEqual(body.results[1].ok, false);
+  });
+  await test("ocena karty produktu: NIVEA → 0 wywołań modelu", async () => {
+    calls = [];
+    const { body } = await classify([{ offerId: "22222222222", source: "catalog" }]);
+    assert.strictEqual(calls.length, 0);
+    assert.ok(body.results[0].excluded);
+  });
+
   await test("całość: żadna trasa nie zapisuje w Allegro", async () => {
     assert.strictEqual(writes(), 0);
   });

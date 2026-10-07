@@ -6,7 +6,7 @@ import { analysisExclusionFor } from "@/lib/analysis-exclusions";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { classifyGallery, emptyUsage } from "@/lib/thumbnail-classify";
 import { encodeImageClass } from "@/lib/thumbnail-contract";
-import { readOfferForThumbnails } from "@/lib/thumbnail-scan";
+import { lookupCatalog, readOfferForThumbnails } from "@/lib/thumbnail-scan";
 import type {
   ApiErrorBody,
   ThumbnailClassifyItem,
@@ -31,6 +31,8 @@ const TIME_BUDGET_MS = 250_000;
  * z Allegro — nie na tym, co przysłała przeglądarka.
  * Listę zdjęć bierzemy z odczytu serwera; `hashes` (pHash z przeglądarki)
  * służą wyłącznie za klucz cache — fałszywy hash najwyżej nie trafi w cache.
+ * `source: "catalog"` (etap 2, ścieżka C): oceniamy zdjęcia karty produktu —
+ * też ustalone przez serwer (lookupCatalog), z tytułem oferty.
  */
 export async function POST(req: NextRequest) {
   let body: ThumbnailClassifyRequest;
@@ -61,6 +63,7 @@ export async function POST(req: NextRequest) {
     .map((o) => ({
       offerId: String(o?.offerId ?? "").trim(),
       hashes: o?.hashes && typeof o.hashes === "object" ? (o.hashes as Record<string, string>) : {},
+      source: o?.source === "catalog" ? ("catalog" as const) : ("gallery" as const),
     }))
     .filter((o) => /^\d+$/.test(o.offerId) && !seen.has(o.offerId) && seen.add(o.offerId));
   if (offers.length === 0) {
@@ -95,7 +98,7 @@ export async function POST(req: NextRequest) {
   const total = emptyUsage();
   let costUsd = 0;
 
-  for (const { offerId, hashes } of offers) {
+  for (const { offerId, hashes, source } of offers) {
     if (Date.now() - startedAt > TIME_BUDGET_MS) {
       results.push({ offerId, ok: false, notAttempted: true, error: "Nie podjęto próby (limit czasu żądania)." });
       continue;
@@ -104,10 +107,18 @@ export async function POST(req: NextRequest) {
       const data = await readOfferForThumbnails(accountId, offerId);
       const exclusion = analysisExclusionFor(data.title);
       if (exclusion) {
-        results.push({ offerId, ok: true, excluded: exclusion.reason, title: data.title, images: [] });
+        results.push({ offerId, source, ok: true, excluded: exclusion.reason, title: data.title, images: [] });
         continue;
       }
-      if (data.images.length === 0) {
+      let images = data.images;
+      if (source === "catalog") {
+        const catalog = await lookupCatalog(accountId, data);
+        if (catalog.status !== "found") {
+          results.push({ offerId, source, ok: false, title: data.title, error: catalog.message });
+          continue;
+        }
+        images = catalog.images;
+      } else if (data.images.length === 0) {
         results.push({
           offerId,
           ok: false,
@@ -120,7 +131,7 @@ export async function POST(req: NextRequest) {
       }
       const out = await classifyGallery({
         title: data.title,
-        images: data.images.map((url) => ({ url, phash: hashes[url] ?? null })),
+        images: images.map((url) => ({ url, phash: hashes[url] ?? null })),
         model,
         apiKey,
       });
@@ -132,6 +143,7 @@ export async function POST(req: NextRequest) {
       costUsd += out.costUsd;
       results.push({
         offerId,
+        source,
         ok: true,
         title: data.title,
         costUsd: out.costUsd,

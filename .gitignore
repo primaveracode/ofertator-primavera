@@ -52,3 +52,6 @@ test-backup/
 # Pomiary wydajności (scripts/perf) — obrazy testowe i wyniki są generowane lokalnie
 scripts/perf/img/
 scripts/perf/results/
+
+# silnik onnxruntime-web kopiowany z node_modules przed buildem (scripts/copy-onnxruntime.mjs)
+/public/ort/

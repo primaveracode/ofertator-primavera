@@ -7,6 +7,7 @@
  *
  * Atrapa odtwarza to, co w API Allegro jest istotne dla tej funkcji:
  *  - `GET  /sale/product-offers/{id}`                       — stan oferty,
+ *  - `GET  /sale/products?phrase=…&mode=GTIN`, `/sale/products/{id}` — katalog (options.products),
  *  - `PUT  /sale/offer-publication-commands/{uuid}`         — zlecenie polecenia,
  *  - `GET  /sale/offer-publication-commands/{uuid}`         — `taskCount`,
  *  - `GET  /sale/offer-publication-commands/{uuid}/tasks`   — WYNIK PER OFERTA.
@@ -162,6 +163,24 @@ async function startAllegroMock(options) {
         count: picked.length,
         totalCount: picked.length,
       });
+    }
+
+    // ---- GET /sale/products… ---- (katalog: options.products = { id: { name, images, gtins } })
+    if (pathname === "/sale/products" && req.method === "GET") {
+      if (options.productsForbidden) return send(403, { errors: [{ userMessage: "Brak uprawnień do katalogu." }] });
+      const phrase = url.searchParams.get("phrase") ?? "";
+      const mode = url.searchParams.get("mode");
+      const found = Object.entries(options.products ?? {})
+        .filter(([, p]) => mode === "GTIN" && (p.gtins ?? []).includes(phrase))
+        .map(([id, p]) => ({ id, name: p.name, images: (p.images ?? []).map((u) => ({ url: u })) }));
+      return send(200, { products: found });
+    }
+    const productMatch = pathname.match(/^\/sale\/products\/([^/]+)$/);
+    if (productMatch && req.method === "GET") {
+      if (options.productsForbidden) return send(403, { errors: [{ userMessage: "Brak uprawnień do katalogu." }] });
+      const p = (options.products ?? {})[productMatch[1]];
+      if (!p) return send(404, { errors: [{ userMessage: "Nie znaleziono produktu." }] });
+      return send(200, { id: productMatch[1], name: p.name, images: (p.images ?? []).map((u) => ({ url: u })) });
     }
 
     // ---- GET /sale/categories/{id} ---- (drzewo kategorii: options.categories)

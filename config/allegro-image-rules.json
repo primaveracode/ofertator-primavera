@@ -200,39 +200,144 @@
     },
     "composition": {
       "targetFillLongerSide": {
-        "value": null,
-        "status": "DO DECYZJI",
-        "note": "Allegro nie podaje wartości. Propozycja: 0,85 dłuższego boku produktu względem boku płótna."
+        "value": 0.85,
+        "status": "decyzja użytkownika 2026-10-06 (P-5 A)",
+        "note": "Dłuższy bok produktu = 85% boku kwadratowego płótna. Allegro nie podaje wartości."
       },
       "canvas": {
         "value": "kwadrat",
         "status": "z zadania użytkownika"
       },
-      "outputSizePx": {
-        "value": null,
-        "status": "DO DECYZJI",
-        "note": "Propozycja: 1000–2000 px, bez powiększania produktu ponad 1:1."
+      "minSidePx": {
+        "value": 400,
+        "status": "zasada Allegro (dłuższy bok ≥ 400 px)",
+        "note": "Płótno mniejsze niż to → powiększenie proporcjonalne i „niska pewność” (decyzja 11.8-3 A)."
+      },
+      "maxSidePx": {
+        "value": 2560,
+        "status": "zasada Allegro (wyświetla do 2560×2560)",
+        "note": "Produkt w skali 1:1 (piksele bez zmian); większe płótno → zmniejszenie proporcjonalne."
+      },
+      "maxInputSidePx": {
+        "value": 4096,
+        "status": "ustawienie ofertatora (pamięć przeglądarki)",
+        "note": "Oryginał dłuższy niż to jest najpierw proporcjonalnie zmniejszany."
+      },
+      "smallProduct": {
+        "value": "upscale_low_confidence",
+        "status": "decyzja użytkownika 2026-10-06 (11.8-3 A)"
+      },
+      "outputFormat": {
+        "value": "image/jpeg",
+        "status": "decyzja użytkownika 2026-10-06 (11.8-2 A)"
+      },
+      "jpegQuality": {
+        "value": 0.95,
+        "status": "decyzja użytkownika 2026-10-06 (11.8-2 A)",
+        "note": "Biel tła po kompresji sprawdza kontrola jakości (encoded*)."
       },
       "backgroundHex": {
         "value": "#FFFFFF",
         "status": "zasada Allegro"
       },
       "edgeFeatherPx": {
-        "value": null,
-        "status": "kalibracja w Etapie 2"
+        "value": 2,
+        "status": "kalibracja w Etapie 2",
+        "note": "Szerokość pasa antyaliasingu przy silniku bez modelu (wypełnienie od krawędzi)."
+      },
+      "fullGallery": {
+        "value": "replace_original",
+        "status": "decyzja użytkownika 2026-10-06 (11.8-1 A)",
+        "note": "Galeria pełna (16 zdjęć z kartą produktu): obrobiona wersja zastępuje SWÓJ oryginał — jedyny wyjątek od P-4."
+      },
+      "resultCache": {
+        "value": "session",
+        "status": "decyzja użytkownika 2026-10-06 (11.8-6 A)",
+        "note": "Obrobione zdjęcia tylko w pamięci sesji przeglądarki (klucz: SHA-256 bajtów oryginału + ustawienia)."
+      }
+    },
+    "backgroundRemoval": {
+      "$comment": "Silniki wymiany tła (etap 2). Photoroom NIE jest używany (decyzja 11.8-4 B). Modele generatywne zakazane przez zlecenie.",
+      "fill": {
+        "bgTolerance": {
+          "value": 10,
+          "status": "kalibracja w Etapie 2",
+          "note": "Największa różnica SĄSIEDNICH pikseli tła (na kanał): wypełnienie od krawędzi kadru idzie po łagodnym gradiencie, zatrzymuje się na krawędzi produktu."
+        },
+        "bgGlobalTolerance": {
+          "value": 32,
+          "status": "kalibracja w Etapie 2",
+          "note": "Największe odchylenie piksela tła od mediany tła (pasa przy krawędzi)."
+        },
+        "fgTolerance": {
+          "value": 48,
+          "status": "kalibracja w Etapie 2",
+          "note": "Minimalny kontrast produktu wobec tła używany do liczenia alfy w pasie antyaliasingu."
+        }
+      },
+      "model": {
+        "id": {
+          "value": null,
+          "status": "wybór po porównaniu w Etapie 2"
+        }
       }
     },
     "qualityControl": {
       "maxProductPixelDiff": {
-        "value": null,
+        "value": 0,
+        "status": "z zadania (produkt piksel w piksel); przed kompresją",
+        "note": "Największa różnica kanału w rdzeniu produktu względem oryginału po tym samym skalowaniu."
+      },
+      "maxEncodedProductMeanDiff": {
+        "value": 4,
+        "status": "kalibracja w Etapie 2",
+        "note": "Średnia różnica rdzenia produktu po kompresji JPEG (oryginał też jest JPEG-iem)."
+      },
+      "minEncodedExactWhiteShare": {
+        "value": 0.995,
+        "status": "kalibracja w Etapie 2",
+        "note": "Udział pikseli tła dokładnie 255 po kompresji (z pominięciem pasa jpegMarginPx przy produkcie)."
+      },
+      "jpegMarginPx": {
+        "value": 16,
+        "status": "skalibrowane 2026-10-06 na 28 zdjęciach",
+        "note": "Blok JPEG 8 px, ale kolor jest podpróbkowany 2× (blok 16 px) — przy krawędzi produktu kompresja daje 250–254."
+      },
+      "maxHaloShare": {
+        "value": 0.15,
+        "status": "kalibracja w Etapie 2",
+        "note": "Widoczna obwódka starego tła (≥ 12 poziomów od bieli) jako część obwodu produktu: 1,0 = obwódka 1 px dookoła całego produktu."
+      },
+      "haloTolerance": {
+        "value": 12,
         "status": "kalibracja w Etapie 2"
       },
-      "maxHaloPixels": {
-        "value": null,
-        "status": "kalibracja w Etapie 2"
+      "maxLostObjectShare": {
+        "value": 0.005,
+        "status": "kalibracja w Etapie 2",
+        "note": "Piksele wyraźnie różne od tła, które maska zostawiła poza produktem (ucięcie) — udział w powierzchni produktu. Tylko przy tle jednolitym."
+      },
+      "maxShadowShare": {
+        "value": 0.08,
+        "status": "kalibracja w Etapie 2",
+        "note": "Udział maski, który wygląda na cień na starym tle (ta sama barwa, ciemniej) — więcej = cień został przy produkcie."
+      },
+      "lostObjectTolerance": {
+        "value": 40,
+        "status": "kalibracja w Etapie 2",
+        "note": "Piksel różniący się od tła o więcej niż tyle, a pozostawiony poza maską, liczy się jako ucięty fragment produktu."
       },
       "maxMaskComponents": {
-        "value": null,
+        "value": 8,
+        "status": "kalibracja w Etapie 2",
+        "note": "Więcej osobnych części maski = maska rozdrobniona → ręczna weryfikacja."
+      },
+      "minMaskShare": {
+        "value": 0.01,
+        "status": "kalibracja w Etapie 2"
+      },
+      "maxMaskShare": {
+        "value": 0.97,
         "status": "kalibracja w Etapie 2"
       }
     },

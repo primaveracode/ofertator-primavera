@@ -4,7 +4,8 @@
  * z tests/fixtures/thumbnails/manifest.json), więc Web Worker liczy prawdziwe
  * piksele, a klasyfikacja (jeśli ją uruchomisz) widzi prawdziwe zdjęcia.
  *
- * Nie jest częścią aplikacji ani buildu. Użyte 2026-10-06 (docs/THUMBNAIL_FIX.md 10.5).
+ * Nie jest częścią aplikacji ani buildu. Użyte 2026-10-06 (docs/THUMBNAIL_FIX.md 10.5)
+ * i 2026-10-07 (etap 2 — ścieżki A/B/C, karty produktów w `products`).
  *
  * Uruchomienie:
  *   node scripts/thumbnails/ui-mock.js      → wypisuje „ATRAPA http://127.0.0.1:PORT”
@@ -60,8 +61,12 @@ const offers = [
     images: ["dior-4", "dior-3"].map(U) },
   // DO OBRÓBKI, kandydat 2 (konturówka na złamanej bieli 247) — dobry przypadek dla etapu 2
   { id: "18900000001", name: ESS, categoryId: "45674", images: ["essence-2-usta", "essence-4-konturowka-szare", "essence-5-modelka"].map(U) },
-  // BRAK PACKSHOTU (etap 2: ścieżka C — katalog)
-  { id: "18900000002", name: "ESSENCE konturówka do ust zestaw próbek", categoryId: "45674", images: ["essence-2-usta", "essence-5-modelka", "loreal-3"].map(U) },
+  // BRAK PACKSHOTU (etap 2: ścieżka C — katalog: EAN jednego produktu, packshot na białym → gotowe)
+  { id: "18900000002", name: "ESSENCE konturówka do ust zestaw próbek", categoryId: "45674", ean: "4059729585226", images: ["essence-2-usta", "essence-5-modelka", "loreal-3"].map(U) },
+  // BRAK PACKSHOTU, karta z packshotem na SZARYM (dior-3) → obróbka zdjęcia karty
+  { id: "18900000006", name: "Dior Addict Lip Maximizer Błyszczyk do ust 001 Pink 6 ml (próbki)", categoryId: "45674", ean: "3348901601009", images: ["dior-4", "essence-2-usta"].map(U) },
+  // BRAK PACKSHOTU, dwa produkty pod jednym EAN → wymaga decyzji
+  { id: "18900000007", name: "L'Oréal Color Riche pomadka (próbki kolorów)", categoryId: "45674", ean: "3600523000000", images: ["loreal-4", "loreal-5"].map(U) },
   // pominięta — zakaz NIVEA
   { id: "18900000003", name: "NIVEA Soft krem 200 ml", categoryId: "45674", images: ["loreal-1"].map(U) },
   // zdjęcia z karty produktu (brak własnych)
@@ -73,7 +78,15 @@ const offers = [
   { id: "18015192493", name: "Max Factor Colour Elixir Pomadka - 050 PINK BRANDY 4g", categoryId: "45674", images: ["maxfactor-1", "maxfactor-2"].map(U) },
 ];
 
-startAllegroMock({ offers, categories }).then((m) => {
+/** Karty produktów (ścieżka C): GET /sale/products?mode=GTIN i /sale/products/{id}. */
+const products = {
+  "prod-essence-04": { name: "essence POUTline Soft Glide Lip Pencil 04 Cocoa", images: ["essence-1-konturowka", "essence-2-usta"].map(U), gtins: ["4059729585226"] },
+  "prod-dior-001": { name: "Dior Addict Lip Maximizer 001 Pink", images: ["dior-3", "dior-4"].map(U), gtins: ["3348901601009"] },
+  "prod-loreal-a": { name: "L'Oréal Color Riche 550", images: [U("loreal-10")], gtins: ["3600523000000"] },
+  "prod-loreal-b": { name: "L'Oréal Color Riche 302", images: [U("loreal-1")], gtins: ["3600523000000"] },
+};
+
+startAllegroMock({ offers, categories, products }).then((m) => {
   fs.writeFileSync(path.join(os.tmpdir(), "ofertator-ui-mock-origin.txt"), m.origin);
   console.log("ATRAPA", m.origin);
   setInterval(() => {}, 1 << 30);

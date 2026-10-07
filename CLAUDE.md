@@ -1,14 +1,75 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-06** (zakładka 08 „Poprawa miniatur”, etap 1 — wykrywanie).
-Ostatnia zmiana KODU: **2026-10-06** — `892c0e5`. **WDROŻONE** (`dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`).
-Do wycofania: `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`, ta sama funkcja bez poprawki strony logowania),
-`dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, stan sprzed zakładki 08).
+Ostatnia aktualizacja: **2026-10-07** (zakładka 08 „Poprawa miniatur”, etap 2 — propozycje poprawek A/B/C).
+Produkcja: **`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`** (etap 1, 06.10). **Etap 2 jest w gicie
+(commit „Poprawa miniatur (zakładka 08): etap 2 …”, 07.10) — NIEWDROŻONY** (wdrożenie tylko za zgodą).
+Do wycofania: `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
 
-## 🚩 STAN NA 2026-10-06 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
+## 🚩 STAN NA 2026-10-07 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
+
+> ### ▶ Jeśli użytkownik pisze „wdrażaj”
+> Etap 2 jest zacommitowany: uruchom testy (README → „Testy”: 1303 + 127 + regresja),
+> `npx tsc --noEmit`, `npx next lint`, `npm run build` (serwer dev zatrzymany!), wdrożenie wg
+> `docs/THUMBNAIL_FIX.md` §13, potem commit dokumentacji z `dpl_`. W logach builda z chmury szukaj DODATKOWO:
+> `onnxruntime-web 1.30.0 → public/ort/1.30.0/` (skrypt `prebuild`) i trasy `/api/thumbnails/catalog`.
+> ### ▶ Jeśli „Rób etap 3” / „Rób etap 4”
+> Czytaj: `docs/THUMBNAIL_FIX_ZLECENIE.md` (etapy 3–5), `docs/THUMBNAIL_FIX.md` **§15 (wynik etapu 2,
+> 15.9 = następne kroki)**, §12, §7.1–7.3 (pułapki publikacji), §8 + §15.1 (decyzje). Najpierw zapytaj,
+> czy etap 2 jest wdrożony i czy był skan konta sklepu (eksport raportu ma kolumny poprawek).
+
+**Etapy „Poprawy miniatur”:**
+
+| Etap | Stan |
+|---|---|
+| 0 — zasady, 1 — wykrywanie | ✅ na produkcji od 06.10 (`892c0e5`) |
+| 2 — propozycje poprawek A/B/C | ✅ zrobione i sprawdzone lokalnie 07.10 (testy, build, przeglądarka na atrapie z prawdziwymi zdjęciami), zacommitowane, **niewdrożone** |
+| 3 — zdjęcia dodawane ręcznie · 4 — publikacja z kolejką akceptacji · 5 — test na 18982111806 | ⏳ |
+
+**Decyzje użytkownika do etapu 2 (06.10, 11.8):** pełna galeria → obrobiona wersja zastępuje swój oryginał (A);
+JPEG 95 (A); mały produkt → powiększenie + niska pewność (A); **Photoroom NIE** (B — tylko silniki darmowe);
+model w przeglądarce ~100–220 MB akceptowalny (A); wyniki obróbki tylko w sesji przeglądarki (A).
+Skan konta sklepu: użytkownik przerwał go sam w połowie — etap 2 robiony na zdjęciach publicznych.
+
+**Najważniejsze ustalenia etapu 2 (nie gubić — szczegóły `docs/THUMBNAIL_FIX.md` §15):**
+- Tryb automatyczny: **bez modelu** (wypełnienie tła od krawędzi z ciągłością sąsiadów, `lib/thumbnail-mask.ts`)
+  → gdy kontrola jakości odrzuci (cień, gradient) albo tło jest sceną → **IS-Net general use** (Apache-2.0,
+  178,6 MB, SHA-256 `60920e99…`, HF `jellybox/isnet-general-use@bc3706ce…` — bit w bit = rembg).
+  Na 28 zdjęciach: 13 gotowych + 7 z niską pewnością, 7 do weryfikacji, 1 wymaga zdjęcia. Raport porównania:
+  https://claude.ai/artifact/VemXrKQrcRseecvFnJT3zA (prywatny), narzędzie `scripts/thumbnails/compare-engines/`.
+- 🔴 **BiRefNet (decyzja P-6/11.8-5) NIE DZIAŁA w onnxruntime-web** (1.20/1.22/1.30) — konwolucje deformowalne
+  → `bad_alloc`/błąd shadera. Nie wracać bez nowej wersji ORT. ormbg odrzucony (produkt półprzezroczysty).
+- 🔴 **Next 14 + ORT w Workerze:** webpack pada na `import.meta` paczki ORT → `scripts/copy-onnxruntime.mjs`
+  (`prebuild`/`predev`) kopiuje silnik do `public/ort/1.30.0/` (w `.gitignore`), Worker robi
+  `import(/* webpackIgnore: true */ ORT_MODULE_URL)`. Zmiana wersji ORT = `ORT_VERSION` + `ORT_WASM_BYTES`
+  w `lib/thumbnail-segmentation.ts` (test pilnuje zgodności z package.json).
+- Kontrola jakości (progi w `config/allegro-image-rules.json` → `qualityControl`): produkt piksel w piksel (0),
+  tło 255 także po JPEG (99,5% poza 16 px), nasz detektor z etapu 1 musi uznać plik za biały, obwódka,
+  cień, ucięcie, rozdrobnienie; napis styka się z produktem → „wymaga zdjęcia”.
+- Ścieżka C: `/api/thumbnails/catalog` (odczyt) + płatna ocena zdjęć karty (`classify` z `source: "catalog"` —
+  listę zdjęć ustala serwer). Kilka produktów pod EAN → „wymaga decyzji”. Ponowienie nie płaci drugi raz.
+- Do sprawdzenia w etapie 4: czy zdjęcie karty dodane do `images` liczy się podwójnie do limitu 16 / pokazuje 2×.
+
+**Pliki etapu 2 (w commicie z 07.10):** nowe — `lib/{image-resample,thumbnail-mask,thumbnail-compose,thumbnail-qc,
+thumbnail-process,thumbnail-fix-plan,thumbnail-segmentation,thumbnail-fix-worker}.ts`, `components/thumbnail-fix-parts.tsx`,
+`app/api/thumbnails/catalog/route.ts`, `scripts/copy-onnxruntime.mjs`, `scripts/thumbnails/compare-engines/*`,
+`tests/thumbnail-fix.test.js`; zmienione — `components/thumbnail-fix.tsx`, `lib/{thumbnail-report,thumbnail-scan,
+thumbnail-config}.ts`, `app/api/thumbnails/classify/route.ts`, `types/index.ts`, `config/allegro-image-rules.json`,
+`package.json` (+`onnxruntime-web@1.30.0`, `prebuild`/`predev`), `package-lock.json`, `.gitignore`, testy
+(`tsconfig*.json`, `thumbnail-routes`, `helpers/allegro-mock.js`), `scripts/thumbnails/ui-mock.js`, README, docs.
+
+**Testy (07.10, wszystkie zielone; `tsc`, lint, build też):** czysta logika **1303** (doszło `thumbnail-fix` 176),
+serwerowe **127** (`thumbnail-routes` 36) + regresja Duplikatów. Polecenia: README → „Testy”.
+
+**Środowisko po sesji 07.10:** `.env.development.local` i atrapy w `.data/` USUNIĘTE (`.data/` = `settings.json`);
+`public/ort/1.30.0/` wygenerowane (ignorowane przez git); model IS-Net leży w Cache Storage panelu przeglądarki
+Claude (nie dotyczy przeglądarki użytkownika). Koszt żywego modelu w sesji: ~$0,02 (ocena galerii na atrapie).
+
+---
+
+## 🚩 STAN NA 2026-10-06 (historia; aktualny stan — blok wyżej)
 
 > ### ▶ Jeśli użytkownik pisze „Rób etap 2” (albo kolejny etap „Poprawy miniatur”)
 > Przeczytaj w tej kolejności, w całości:

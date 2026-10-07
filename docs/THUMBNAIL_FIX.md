@@ -1,16 +1,17 @@
 # Poprawa miniatur — dokumentacja funkcji
 
-> **Stan 2026-10-06: ETAP 1 (wykrywanie) ZROBIONY i WDROŻONY** (`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`).
-> Zakładka 08 „Poprawa miniatur” skanuje konta, liczy piksele w przeglądarce, ocenia galerie
-> modelem (po dialogu kosztu) i pokazuje raport. Niczego nie zapisuje w Allegro.
-> Wyniki etapu 1: sekcja 10. Decyzje użytkownika: sekcja 8.
-> Następny krok: skan jednego konta sklepu w zakładce 08 → etap 2.
+> **Stan 2026-10-07: ETAP 2 (propozycje poprawek A/B/C) ZROBIONY lokalnie, NIEWDROŻONY** — sekcja 15.
+> Etap 1 (wykrywanie) jest na produkcji od 06.10 (`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`).
+> Zakładka 08 skanuje konta, ocenia galerie modelem (po dialogu kosztu) i przygotowuje poprawki:
+> zmiana kolejności, wymiana tła w przeglądarce (bez modelu / IS-Net), zdjęcie z karty produktu.
+> Niczego nie zapisuje w Allegro (publikacja = etap 4). Decyzje: sekcje 8 i 15.1.
+> Następny krok: zgoda na wdrożenie etapu 2 → skan konta sklepu → etap 3/4 (15.9).
 
 Spis treści: 1. Zasady Allegro · 2. Konta i API w ofertatorze · 3. Co da się wykorzystać ·
 4. Oferta wzorcowa 18982111806 · 5. Usuwanie tła — opcje · 6. Proponowany pipeline i koszty ·
 7. Ryzyka i pułapki · 8. Decyzje · 9. Plan Etapu 1 · **10. Etap 1 — wykonanie i wyniki** ·
 **11. ETAP 2 — plan wykonawczy** · 12. Etapy 3–5 — skrót · 13. Pułapki i narzędzia ·
-14. Mapa kodu etapu 1. Oryginalne zlecenie: `docs/THUMBNAIL_FIX_ZLECENIE.md`.
+14. Mapa kodu etapu 1 · **15. Etap 2 — wykonanie i wyniki**. Oryginalne zlecenie: `docs/THUMBNAIL_FIX_ZLECENIE.md`.
 
 ---
 
@@ -293,6 +294,7 @@ przy dużych kontach.
 | **P-8** | Oferta wzorcowa: publicznie pierwsza jest konturówka | — | Usta to tylko przykład; problem dotyczy wielu ofert, a **kont jest razem ok. 50 tys. ofert** — ręczne sprawdzanie odpada. To ustawiło skalę etapu 1 (sekcja 10). |
 
 Progi heurystyk zostały skalibrowane w etapie 1 (sekcja 10.3).
+Decyzje do pytań etapu 2 (11.8-1…6) i informacja o przerwanym skanie: sekcja 15.1.
 
 ---
 
@@ -415,6 +417,9 @@ Eksportu CSV/XLSX nie klikano (pobieranie pliku); kolumny pilnuje test `reportRo
 ---
 
 ## 11. ETAP 2 — plan wykonawczy (dla sesji, która dostanie „Rób etap 2”)
+
+> ✅ **WYKONANE 2026-10-07 — patrz sekcja 15.** Plan zostaje jako zapis założeń. Odstępstwa:
+> BiRefNet → IS-Net (15.4), Photoroom pominięty (11.8-4 B), cache wyników tylko w sesji (11.8-6 A).
 
 > Przeczytaj najpierw: `docs/THUMBNAIL_FIX_ZLECENIE.md` (oryginalne zlecenie, sekcja „Etap 2”),
 > sekcję 8 (decyzje P-1…P-8) i sekcję 14 (mapa kodu etapu 1). Etap 2 = **propozycje poprawek
@@ -647,3 +652,158 @@ więc zapytać w chwili, gdy etap 4 będzie gotowy.
 | UI | `components/thumbnail-fix.tsx` (`ThumbnailFix`; stan w `useSessionState`/`useSessionRef` z kluczem `thumbnails:*`; `OfferCard`, `Thumb`, dialog kosztu); wpis w `components/main-tabs.tsx` (`next/dynamic`, ikona `ImageUp`, ordinal „08”); strona logowania `app/login/page.tsx` (lista `TOOLS`) | eksport `lib/export-thumbnails.ts` |
 | magazyn | `lib/storage.ts` → `readJsonMany(keys)` (Redis MGET), `writeJsonMany(entries, ttlSeconds)` (pipeline) | dopisane addytywnie 06.10 |
 | testy | `tests/thumbnail-logic.test.js` (296), `tests/thumbnail-routes.test.js` (25); zestaw `tests/fixtures/thumbnails/` (59 zdjęć, `manifest.json` z `expected` i `url` oryginału); atrapa `tests/helpers/allegro-mock.js` (`categories`, `primaryImage`, `productSet`) | polecenia w README → „Testy” |
+
+---
+
+## 15. Etap 2 — wykonanie i wyniki (2026-10-07)
+
+> Stan: **zrobione i sprawdzone lokalnie** (testy, build, przeglądarka na atrapie z prawdziwymi
+> zdjęciami). **NIEWDROŻONE.** Nic nie trafia do Allegro — propozycje żyją w pamięci sesji
+> przeglądarki; publikacja z kolejką akceptacji to etap 4.
+> Raport porównania silników (strona z podglądem przed/po 28 zdjęć):
+> https://claude.ai/artifact/VemXrKQrcRseecvFnJT3zA (prywatny; narzędzie: `scripts/thumbnails/compare-engines/`).
+
+### 15.1 Decyzje użytkownika do 11.8 (2026-10-06)
+
+| # | Pytanie | Decyzja |
+|---|---|---|
+| 11.8-1 | Pełna galeria (16 z kartą produktu) | **A** — obrobiona wersja zastępuje SWÓJ oryginał (jedyny wyjątek od P-4). Ścieżka C przy pełnej galerii → „wymaga decyzji” (nie ma oryginału do zastąpienia) |
+| 11.8-2 | Format wyniku | **A** — JPEG 95 (`ofertator.composition.jpegQuality`) |
+| 11.8-3 | Mały produkt (płótno < 400 px) | **A** — powiększenie proporcjonalne + „niska pewność” |
+| 11.8-4 | Photoroom w porównaniu | **B** — tylko silniki darmowe (Photoroom nie jest używany nigdzie) |
+| 11.8-5 | Model w przeglądarce (~100–220 MB) | **A** — akceptowalne. ⚠️ BiRefNet nie działa (15.4) → IS-Net (~205 MB z silnikiem) |
+| 11.8-6 | Trwały cache obrobionych zdjęć | **A** — tylko sesja przeglądarki (klucz: SHA-256 bajtów oryginału + ustawienia) |
+| skan | Czy był skan konta w zakładce 08 | Użytkownik przerwał go w połowie sam — etap 2 robiony na zdjęciach publicznych |
+
+### 15.2 Co powstało
+
+| Warstwa | Pliki | Uwagi |
+|---|---|---|
+| Czysta logika (testy bez sieci, `tests/tsconfig.json`) | `lib/image-resample.ts` (skalowanie deterministyczne — QC „po tym samym skalowaniu”), `lib/thumbnail-mask.ts` (silnik bez modelu, alfa, matowanie modelu, doprecyzowanie krawędzi kolorem, cień, składowe), `lib/thumbnail-compose.ts` (płótno 85%, skala 1:1, biel bez obwódki), `lib/thumbnail-qc.ts` (kontrola przed i po JPEG), `lib/thumbnail-process.ts` (kolejność silników, potok), `lib/thumbnail-fix-plan.ts` (ścieżki A/B/C, kolejność, pełna galeria, karta produktu), `lib/thumbnail-segmentation.ts` (model IS-Net: adres, SHA-256, wejście/wyjście, `ORT_VERSION`) | wszystkie dopisane do jawnej listy `files:` |
+| Przeglądarka | `lib/thumbnail-fix-worker.ts` (Web Worker: oryginał → SHA-256 → silniki → JPEG → kontrola pliku; model z Cache Storage), `components/thumbnail-fix.tsx` (panel „3 · Poprawki”, ścieżki A/B/C, zgoda na model, dialog kosztu w dwóch trybach), `components/thumbnail-fix-parts.tsx` (karta poprawki) | zakładka 08 nadal ładowana na żądanie |
+| Serwer (tylko odczyt Allegro) | `app/api/thumbnails/catalog` (nowa: karta produktu, ≤ 10 ofert, równoległość 2), `lib/thumbnail-scan.ts` → `lookupCatalog` (addytywnie), `app/api/thumbnails/classify` (+ `source: "catalog"` — listę zdjęć karty ustala SERWER) | 403 katalogu → `no_permission`, nie wyjątek |
+| Raport/eksport | `lib/thumbnail-report.ts` (`ScanFix`, kategorie `FIX_*`, `reorderFix`, `processedFix`, `catalogStep`, `planClassifyWaves(…, imagesOf)`), eksport +10 kolumn | |
+| Konfiguracja | `config/allegro-image-rules.json`: `composition.*` (85%, 400/2560 px, JPEG 95, decyzje 11.8), `backgroundRemoval.fill.*`, `qualityControl.*` (skalibrowane, 15.5) | |
+| Build | zależność `onnxruntime-web@1.30.0` (dokładna wersja), `scripts/copy-onnxruntime.mjs` w `prebuild`/`predev` → `public/ort/1.30.0/` (w `.gitignore`) | 15.8 — dlaczego nie przez webpack |
+| Testy | `tests/thumbnail-fix.test.js` (176), `tests/thumbnail-routes.test.js` +11 (36), atrapa `tests/helpers/allegro-mock.js` (+ `GET /sale/products…`, `products`, `productsForbidden`) | |
+| Narzędzia | `scripts/thumbnails/compare-engines/` (harness w Chrome + raport), `scripts/thumbnails/ui-mock.js` (+ karty produktów: C gotowe / C obróbka / C dwa produkty pod EAN) | |
+
+Usunięte: nic z istniejącego kodu. Funkcje chronione z `lib/allegro.ts` nietknięte.
+
+### 15.3 Przepływ w zakładce 08
+
+```
+werdykt z etapu 1 → „Przygotuj poprawki (N)” (albo przycisk na karcie oferty)
+  A  zła kolejność  → reorderFix: kandydat na 1., reszta w tej samej kolejności → GOTOWE (od razu, $0)
+  B  do obróbki     → Worker: oryginał zdjęcia-kandydata → SHA-256 (sesja) → klasa tła (pełna rozdz.)
+                        → silniki: bez modelu (tło jednolite) → IS-Net (gdy QC odrzuci albo scena; za zgodą)
+                        → płótno 85% → QC → JPEG 95 → QC pliku → GOTOWE / NISKA PEWNOŚĆ / DO WERYFIKACJI / WYMAGA ZDJĘCIA
+                        → kolejność: [NOWA, …galeria]; pełna galeria → NOWA zastępuje swój oryginał
+  C  brak packshotu → /api/thumbnails/catalog (odczyt): powiązany produkt / wyszukanie po EAN
+                        → piksele zdjęć karty (Worker etapu 1) → „Oceń zdjęcia kart produktu…” (PŁATNE, dialog ≥ 5 ofert)
+                        → packshot na białym: GOTOWE (istniejący adres Allegro, bez wgrywania)
+                        → packshot z innym tłem: obróbka jak B; brak packshotu / brak karty: WYMAGA ZDJĘCIA
+                        → kilka produktów pod EAN, pełna galeria: WYMAGA DECYZJI; 403: BŁĄD (do ponowienia)
+„Ponów nieudane” (+ „do weryfikacji” obrobione bez modelu, gdy model jest włączony); ponowienie C
+nie płaci drugi raz za ocenę karty (przenosi ocenę, gdy zdjęcia karty się nie zmieniły).
+```
+Model: przycisk „Włącz model…” → dialog (205 MB jednorazowo, Apache-2.0, $0, tylko maska) →
+pobranie przy pierwszym użyciu z postępem, SHA-256, Cache Storage (`ofertator-modele-v1`).
+Gdy model już jest w przeglądarce, zgoda nie jest potrzebna (pobranie się nie powtórzy).
+
+### 15.4 Silniki — porównanie (P-6 C, bez Photoroom wg 11.8-4 B)
+
+28 zdjęć (16 packshotów z bieli przeniesionych na inne tła — wzorzec znany; 6 prawdziwych z tłem
+do wymiany; 6 syntetycznych trudnych), Chrome + WebGPU, kod aplikacji:
+
+| Silnik | Zdjęć | QC przeszła (z JPEG) | Mediana IoU wobec wzorca | Mediana błędu wobec wzorca | Mediana czasu |
+|---|---|---|---|---|---|
+| bez modelu | 22 (tylko tła jednolite) | 11 | 0,908 | 7,62 poz. (cienie zostają — QC je łapie) | 0,15 s |
+| **IS-Net general use** | 28 | 17 | **0,989** | **2,32 poz.** | 2,5 s |
+| ormbg | 28 | 17 | 0,936 | 6,84 poz. (produkt półprzezroczysty) | 1,7 s |
+
+**Tryb automatyczny** (bez modelu → IS-Net): **13 gotowych + 7 gotowych z niską pewnością, 7 do
+ręcznej weryfikacji, 1 wymaga zdjęcia** (napis przez produkt). Bez modelu wygrał 11×, IS-Net 9×.
+Do weryfikacji trafiają: szkło Dior (dior-1, dior-3), kolaż 5 kredek z kropkami koloru, scena
+L'Oréal 9, dior-2 na scenie, odbicie, packshot z cieniem gdzie IS-Net uciął fragment.
+
+**BiRefNet_lite (MIT) — nie działa w przeglądarce.** onnxruntime-web 1.20/1.22/1.30, Chrome, Windows:
+(1) `Concat` z 16–1024 wejściami i 59 × `Split` z 16–32 wyjściami przekraczają limit buforów WebGPU
+(gwarantowane 8, ta karta 16) — obejście przepisaniem grafu działało (ten kod NIE został w repo);
+(2) konwolucje deformowalne dekodera rozbite na `GatherND` → `std::bad_alloc` (4 GB WASM; część węzłów
+int64 spada na CPU) albo błąd shadera JSEP `i32(vec4<u32>)`. Nie wracać bez nowej wersji ORT.
+**Wybrany IS-Net general use** (Apache-2.0, plik identyczny bit w bit z wydaniem rembg; HF ma CORS,
+GitHub nie): `jellybox/isnet-general-use@bc3706ce…`, SHA-256 `60920e99…`, 178,6 MB, fp32.
+WebGPU: model 1,5 s; procesor (WASM): ~12 s. ⚠️ Repozytorium HF jest prywatnym kontem
+(`jellybox`) — jeśli zniknie, plik trzeba wystawić gdzie indziej (sprawdzenie SHA-256 zostaje).
+
+### 15.5 Kontrola jakości — progi (skalibrowane na 28 zdjęciach + testach)
+
+| Próg | Wartość | Znaczenie |
+|---|---|---|
+| `maxProductPixelDiff` | 0 | rdzeń produktu (alfa 255) identyczny z oryginałem po tym samym skalowaniu |
+| `jpegMarginPx` / `minEncodedExactWhiteShare` | 16 / 0,995 | po JPEG ≥ 99,5% tła = 255 poza 16 px od produktu (kolor podpróbkowany 2×) |
+| `maxEncodedProductMeanDiff` | 4 | zmierzone 0,3–2,3 |
+| detektor z etapu 1 | biel na pełnym rozmiarze i w 128 px | plik ma przejść nasze własne sito |
+| `maxHaloShare` / `haloTolerance` | 0,15 obwodu / 12 | widoczna (≥ 12 poziomów) obwódka starego tła |
+| `maxLostObjectShare` / `lostObjectTolerance` | 0,5% / 40 | ucięcie produktu (bez pikseli „cienia”) — tylko tło jednolite |
+| `maxShadowShare` | 8% | cień starego tła zostawiony przy produkcie |
+| `maxMaskComponents` | 8 | rozdrobnienie |
+| `minMaskShare` / `maxMaskShare` | 1% / 97% | brak produktu / nie oddzielono tła |
+| silnik bez modelu | `bgTolerance` 10 (sąsiedzi), `bgGlobalTolerance` 32 (mediana), `fgTolerance` 48, pas 2 px | idzie po gradiencie i winiecie |
+
+Ostrzeżenia (wynik gotowy, „niska pewność”): powiększone, usunięty napis obok, prześwity (duże
+obszary w kolorze tła zamknięte w produkcie — małe jasne litery nadruku się nie liczą), dotyka
+krawędzi kadru, jasny produkt, miękka maska, tło niejednolite, „model widział napis”.
+Napis stykający się z produktem albo nieoddzielony → **wymaga zdjęcia**.
+
+### 15.6 Weryfikacja w przeglądarce (atrapa, izolacja, 2 konta × 12 ofert, prawdziwe zdjęcia)
+
+| Sprawdzenie | Wynik |
+|---|---|
+| skan + ocena galerii (Haiku) | 16 ofert do oceny, koszt **$0,02** (drugie konto z cache); ponowny przebieg na czystej sesji: **$0** |
+| A (18982111806 usta → konturówka, Cloudtopia, Erotyka) | gotowe, kolejność: kandydat na 1., reszta bez zmian |
+| B essence-4 (247) | gotowe, 1170×1170, 36 kB, 1,2 s; kopia z 2. konta „z pamięci sesji” (SHA-256) |
+| B Dior szkło (242) | bez modelu → IS-Net → do ręcznej weryfikacji (obwódka/cień/prześwity) |
+| C essence (EAN jednego produktu) | gotowe — zdjęcie 1 karty na 1. miejsce, bez wgrywania |
+| C Dior (karta z packshotem na szarym) | obróbka zdjęcia karty → do weryfikacji (to samo zdjęcie co B — z sesji) |
+| C L'Oréal (2 produkty pod EAN) | wymaga decyzji, z listą kandydatów |
+| model w panelu przeglądarki | pobranie + SHA-256 ~20 s, potem „w pamięci przeglądarki — gotowy” |
+| wąski panel (467 px) | karta poprawki czytelna, bez przewijania w poziomie |
+| znalezione i naprawione w tym teście | (1) ponowienie C gubiło opłaconą ocenę karty; (2) biały nadruk liter liczył się jako „prześwit” (fałszywa niska pewność); (3) „jest 2 produktów” → „Allegro ma 2 produkty” |
+
+### 15.7 Czego etap 2 NIE sprawdził / ograniczenia
+
+- **Prawdziwego konta sklepu** (wdrożenie tylko za zgodą) — liczby A/B/C dla ~50 tys. ofert nieznane.
+- Uprawnień aplikacji do `GET /sale/products` na produkcji — przy 403 oferta C dostaje „błąd: brak dostępu do katalogu”.
+- Ścieżka C wstawia do `images` adres zdjęcia, który jest też w karcie produktu — czy Allegro pokaże je
+  podwójnie i czy policzy dwa razy do limitu 16 — **do sprawdzenia w etapie 4** (dokumentacja nie mówi).
+- Przeglądarki bez WebGPU (model ~12 s/zdjęcie na procesorze) — działa, nie mierzone na innych komputerach.
+- Sceny (tło niejednolite): QC nie umie sprawdzić ucięcia → zawsze „niska pewność”; wzorzec IoU przy
+  produktach wypełniających kadr bywa niewiarygodny (maxfactor-1: IoU 0,52, a wynik wizualnie poprawny).
+- Klasa tła dla obróbki liczona na pełnej rozdzielczości — może się różnić od werdyktu z `s80` (etap 1).
+
+### 15.8 Pułapki etapu 2
+
+- 🔴 **Next.js 14 + onnxruntime-web w Workerze:** webpack pakuje Worker jako klasyczny skrypt, a paczka ORT
+  to moduł ES z `import.meta` → `npm run build` pada („'import.meta' cannot be used outside of module code”).
+  Rozwiązanie: `scripts/copy-onnxruntime.mjs` (prebuild/predev) kopiuje `ort.webgpu.bundle.min.mjs` + `.wasm`
+  do `public/ort/<wersja>/`, Worker ładuje je `import(/* webpackIgnore: true */ …)`. **Zmiana wersji
+  `onnxruntime-web` = zmiana `ORT_VERSION` i `ORT_WASM_BYTES`** (test pilnuje zgodności z package.json).
+- Wdrożenie: Vercel uruchamia `npm run build` → `prebuild` sam skopiuje pliki (public/ort jest w .gitignore,
+  więc CLI ich nie wysyła). Sprawdzić w logach builda linię `onnxruntime-web 1.30.0 → public/ort/1.30.0/`.
+- Panel przeglądarki: przy emulowanym rozmiarze kliknięcia trafiają obok; w wąskim panelu szyna jest w
+  szufladzie (hamburger). Klik przez `javascript_tool` działa dopiero po hydracji (pojawia się „Zaloguj kolejne konto”).
+- Heredoc w Bashu dalej sypie się na polskich cudzysłowach („…”) — skrypty edycji pisz narzędziem Write.
+
+### 15.9 Następne kroki
+
+1. Decyzja o wdrożeniu etapu 2 (za zgodą; „wdrażaj” = testy, build, commit, wdrożenie wg §13).
+2. Skan konta sklepu → „Przygotuj poprawki” → przejrzeć gotowe i do weryfikacji (eksport ma kolumny poprawek).
+3. **Etap 3** — ten sam potok (Worker etapu 2) przy ręcznym wgrywaniu zdjęcia: `components/offer-cleanup.tsx`
+   → `handleReplaceFile` i `components/block-editor.tsx`; podgląd przed/po, wybór wersji.
+4. **Etap 4** — kolejka akceptacji (zatwierdź/odrzuć/zaznaczone), kopia przed zmianą
+   (`lib/image-backup-store.ts`, nowy `reason: "thumbnail"`), upload JPEG (`uploadOfferImageBinary`, bez
+   `isAiCoCreated` — P-3), NOWY eksport w `lib/allegro.ts` z potwierdzeniem KOLEJNOŚCI (7.1), porównanie
+   pełnej oferty przed/po (7.2). Wyniki z etapu 2 są w pamięci sesji — publikacja musi działać w tej samej
+   sesji albo ponowić obróbkę (deterministyczna dla silnika bez modelu).

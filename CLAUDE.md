@@ -2,9 +2,9 @@
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-10-07** (zakładka 08 „Poprawa miniatur”, etap 2 WDROŻONY).
-Produkcja: **`e63b071` (kod) = `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU`** (etap 2 + poprawka skanu + przełącznik płatnych funkcji i tury oceny, 07.10). HEAD różni się od
+Produkcja: **`83cdc48` (kod) = `dpl_7FH29U4VmTPPgfRtvMDshbkompe9`** (etap 2 + poprawka skanu + przełącznik płatnych funkcji i tury oceny + poprawki z audytu, 07.10). HEAD różni się od
 produkcji wyłącznie dokumentacją. Drzewo robocze czyste.
-Do wycofania (od najnowszego): `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
+Do wycofania (od najnowszego): `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
@@ -39,9 +39,10 @@ Do wycofania (od najnowszego): `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `
 > zmian; 5 błędny (`xlsx` i ORT są ładowane dynamicznie). Zrobione: limit 500 znaków tytułu + ostrzeżenie
 > o wierszach bez ID przed płatną optymalizacją (wiersze bez ID są dozwolone — same tytuły do skopiowania);
 > cache analizy zdjęć per zdjęcie `img-cls.*` z jednorazowym przeniesieniem starego klucza; nowy test
-> `optimize-route` (5). Testy 1315 + 137 + regresja, `tsc`, lint zielone. **NIEWDROŻONE**; lokalny build
-> pominięty, bo port 3000 zajmuje `next dev` uruchomiony w czasie audytu (13:36, nie przez Claude) —
-> build przy działającym dev psuje `.next`.
+> `optimize-route` (5). Testy 1315 + 137 + regresja, `tsc`, lint, build zielone. **WDROŻONE 07.10**
+> (`83cdc48` = `dpl_7FH29U4VmTPPgfRtvMDshbkompe9`; logi builda: `/api/optimize`, `/api/cleanup/analyze`, `Build Completed`,
+> `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200). Pierwsza analiza zdjęć (04) na produkcji
+> przeniesie stary klucz `image-analysis-cache` — w logach linia `[image-analysis] cache przeniesiony…`.
 > Po wdrożeniu użytkownik musi przeładować stronę (stary wątek siedzi w pamięci karty) i skanować
 > BEZ trybu dokładnego (tryb dokładny = ocena modelem wszystkich ~19 tys. ofert, rząd $55–60).
 >

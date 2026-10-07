@@ -271,6 +271,11 @@ Waga: 🔴 krytyczne · 🟠 istotne · 🟡 drobne · 💸 kosztowe
   jako szybka ścieżka pomocnicza.
 
 #### Z-09 — Eksmisja z cache kasuje opłacone wyniki
+
+> ✅ **NAPRAWIONE 2026-10-07** (po audycie zewnętrznym): cache ocen to jeden klucz na zdjęcie
+> (`img-cls.{skrót}`, TTL 180 dni) bez limitu 5000; stary wspólny klucz jest jednorazowo przenoszony
+> i usuwany (`lib/image-analysis.ts` → `migrateLegacyCache`). Klucz nadal po ADRESIE, nie po treści
+> (klucz po treści — etap 3 planu, nie zrobione). Opis poniżej jest historyczny.
 - **Plik:** `lib/image-analysis.ts:65` (`CACHE_MAX_ENTRIES = 5000`), `:247–262`
 - **Przyczyna:** twardy limit, eksmisja najstarszych po znaczniku czasu.
 - **Skutek:** konto z 2000 ofert × ~6 zdjęć = ~12 000 zdjęć **nie mieści się w cache**.

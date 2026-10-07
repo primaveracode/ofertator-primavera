@@ -87,9 +87,12 @@ const SETTINGS = (extra = {}) => ({
   ...extra,
 });
 
+/** Pliki cache ocen: od 07.10 jeden plik na zdjęcie (`img-cls.*`) + ewentualny stary wspólny. */
+const cacheFiles = () =>
+  fs.readdirSync(path.join(dataDir, ".data")).filter((f) => f.startsWith("img-cls.") || f === "image-analysis-cache.json");
+
 function resetStore() {
-  const f = path.join(dataDir, ".data", "image-analysis-cache.json");
-  if (fs.existsSync(f)) fs.rmSync(f);
+  for (const f of cacheFiles()) fs.rmSync(path.join(dataDir, ".data", f));
   calls = [];
 }
 
@@ -147,6 +150,39 @@ async function main() {
     assert.strictEqual(calls.length, 0);
     assert.strictEqual(r.fromCache, 3);
     assert.strictEqual(r.images[1].verdict, "VIOLATION");
+  });
+
+  await test("cache: jeden wpis na zdjęcie (bez wspólnego klucza, bez limitu 5000)", async () => {
+    responder = () => okText('{"oceny":"CIC"}');
+    await analyzeOfferImages(imgs(3), SETTINGS());
+    const files = cacheFiles();
+    assert.strictEqual(files.filter((f) => f.startsWith("img-cls.")).length, 3);
+    assert.ok(!files.includes("image-analysis-cache.json"), "stary wspólny klucz nie powstaje");
+  });
+
+  await test("cache: STARY wspólny klucz przeniesiony na klucze per zdjęcie — opłacone oceny dalej darmowe", async () => {
+    responder = () => okText('{"oceny":"CIC"}');
+    await analyzeOfferImages(imgs(3), SETTINGS());
+    // Odtwarzamy stan sprzed 07.10: te same wpisy w jednym wspólnym kluczu.
+    const dir = path.join(dataDir, ".data");
+    const entries = {};
+    for (const f of cacheFiles()) {
+      entries[f.slice("img-cls.".length, -".json".length)] = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+      fs.rmSync(path.join(dir, f));
+    }
+    fs.writeFileSync(path.join(dir, "image-analysis-cache.json"), JSON.stringify({ entries }));
+    // Świeży moduł = świeży proces (przeniesienie robi się raz na proces).
+    const file = require.resolve(path.join(OUT_DIR, "lib", "image-analysis.js"));
+    delete require.cache[file];
+    const fresh = require(file);
+    calls = [];
+    const r = await fresh.analyzeOfferImages(imgs(3), SETTINGS());
+    assert.strictEqual(calls.length, 0, "oceny ze starego klucza nie są kupowane drugi raz");
+    assert.strictEqual(r.fromCache, 3);
+    assert.strictEqual(r.images[1].verdict, "VIOLATION");
+    const after = cacheFiles();
+    assert.ok(!after.includes("image-analysis-cache.json"), "stary klucz usunięty po przeniesieniu");
+    assert.strictEqual(after.filter((f) => f.startsWith("img-cls.")).length, 3);
   });
 
   await test("cache trybu infografik NIE jest cache pełnego rulesetu (inny model = nowa analiza)", async () => {

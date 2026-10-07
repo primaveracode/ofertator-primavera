@@ -28,6 +28,13 @@ export const maxDuration = 60;
 const MAX_SYSTEM_PROMPT_CHARS = 12_000;
 
 /**
+ * Górna granica długości tytułu wejściowego (audyt 07.10.2026). Tytuł Allegro ma
+ * najwyżej 75 znaków; 500 to szeroki zapas na tytuły z innych źródeł, a odcina
+ * wklejenie całego dokumentu jako „tytułu" — poszedłby do modelu w całości (koszt).
+ */
+const MAX_TITLE_CHARS = 500;
+
+/**
  * POST /api/optimize
  * Optymalizuje pojedynczy tytuł (klient zrównolegla wywołania z limitem
  * współbieżności). Klucz API jest używany wyłącznie tutaj, po stronie serwera.
@@ -50,6 +57,15 @@ export async function POST(req: NextRequest) {
   if (!title) {
     return NextResponse.json<ApiErrorBody>(
       { error: "Brak tytułu do optymalizacji." },
+      { status: 400 },
+    );
+  }
+  if (title.length > MAX_TITLE_CHARS) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Tytuł ma ${title.length} znaków — limit to ${MAX_TITLE_CHARS}. Sprawdź, czy w wierszu nie skleiło się kilka pól.`,
+        code: "title_too_long",
+      },
       { status: 400 },
     );
   }

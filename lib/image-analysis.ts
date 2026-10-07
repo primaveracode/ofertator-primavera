@@ -54,7 +54,7 @@ import {
   type PhotoAssessment,
   type ViolationCategory,
 } from "@/lib/image-ruleset";
-import { readJson, withLock, writeJson } from "@/lib/storage";
+import { deleteKey, readJson, readJsonMany, withLock, writeJsonMany } from "@/lib/storage";
 import type { AnalysisMode, AnalysisSettings, AnalyzedImage } from "@/types";
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -113,18 +113,23 @@ export const IMAGES_PER_CALL = 1;
  */
 const CONTRACT_ATTEMPTS = 2;
 
-const CACHE_KEY = "image-analysis-cache";
 /**
- * Limit wpisów w cache — starsze wypadają.
+ * Cache ocen: JEDEN KLUCZ NA ZDJĘCIE (`img-cls.{skrót}`), TTL 180 dni — ten sam
+ * wzorzec co „Poprawa miniatur" (`thumb-cls.*`).
  *
- * 🔴 ZNANY PROBLEM (Z-09 w `ANALIZA-ZASMIECONE.md`): konto z 2000 ofert ma
- * ~12 000 zdjęć, czyli NIE MIEŚCI SIĘ tutaj, a eksmisja kasuje wyniki, za które
- * już zapłacono. Do tego cały cache jest jednym kluczem Redis, czytanym
- * i zapisywanym przy każdej ofercie. Naprawa (wpisy pod osobnymi kluczami)
- * jest w etapie 3 planu — tam, gdzie i tak przechodzimy na klucz po treści
- * obrazu zamiast po adresie.
+ * Naprawa Z-09 (`ANALIZA-ZASMIECONE.md`, audyt 07.10.2026): do tej pory cały cache
+ * był jednym kluczem (`image-analysis-cache`) z limitem 5000 wpisów — konto z 2000
+ * ofert (~12 000 zdjęć) się nie mieściło, eksmisja kasowała opłacone wyniki, a cały
+ * obiekt był czytany i zapisywany przy każdej ofercie. Upstash przyjmuje najwyżej
+ * 1 MB w jednym żądaniu, a nieudany zapis cache jest celowo cichy — po przekroczeniu
+ * progu cache przestałby przybywać i powtórki znów by kosztowały.
  */
-const CACHE_MAX_ENTRIES = 5000;
+const ENTRY_PREFIX = "img-cls.";
+const CACHE_TTL_SECONDS = 180 * 24 * 3600;
+/** Stary, wspólny klucz — przenoszony jednorazowo do kluczy per zdjęcie, potem usuwany. */
+const LEGACY_CACHE_KEY = "image-analysis-cache";
+/** Paczka zapisu przy przenoszeniu (jedno żądanie pipeline Upstash — daleko od limitu 1 MB). */
+const MIGRATION_CHUNK = 200;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -191,45 +196,82 @@ function infographicCacheKey(url: string, model: string): string {
     .slice(0, 32);
 }
 
-async function readCache(): Promise<CacheShape> {
-  const data = await readJson<CacheShape>(CACHE_KEY);
-  if (!data || typeof data.entries !== "object" || data.entries === null) {
-    return { entries: {} };
-  }
-  return { entries: data.entries };
-}
+/** Ten proces już przeniósł (albo sprawdził) stary cache — nie czytamy go przy każdej ofercie. */
+let legacyMigrated = false;
 
-async function writeCache(cache: CacheShape): Promise<void> {
-  const keys = Object.keys(cache.entries);
-  if (keys.length > CACHE_MAX_ENTRIES) {
-    const kept = keys
-      .sort((a, b) => (cache.entries[b]?.t ?? 0) - (cache.entries[a]?.t ?? 0))
-      .slice(0, CACHE_MAX_ENTRIES);
-    const trimmed: CacheShape["entries"] = {};
-    for (const k of kept) trimmed[k] = cache.entries[k];
-    cache = { entries: trimmed };
-  }
-  await writeJson(CACHE_KEY, cache);
+type CacheEntry = CacheShape["entries"][string];
+
+function isCacheEntry(v: unknown): v is CacheEntry {
+  return !!v && typeof v === "object" && !!(v as CacheEntry).c && typeof (v as CacheEntry).c === "object";
 }
 
 /**
- * Dopisuje NOWE wyniki do cache — pod blokadą i po ponownym odczycie.
- *
- * 🔴 DLACZEGO NIE WOLNO ZAPISAĆ WŁASNEJ MIGAWKI: UI wysyła oferty paczkami, więc
- * kilka wywołań analizy biegnie równolegle. Każde odczytało cache na starcie i
- * gdyby na końcu zapisało swoją (już nieaktualną) kopię, nadpisałoby wyniki
- * paczek, które skończyły w międzyczasie. Te wyniki poszłyby do modelu PONOWNIE
- * przy następnym przebiegu — czyli za pieniądze.
- *
- * To dokładnie ta sama pułapka „read-modify-write bez blokady", która przy
- * tokenach Allegro dawała trwały `invalid_grant` (patrz `lib/token-store.ts`).
+ * Jednorazowe przeniesienie starego wspólnego cache do kluczy per zdjęcie —
+ * opłacone oceny nie przepadają. Pod blokadą (dwie instancje nie przenoszą naraz;
+ * gdyby jednak — operacja jest idempotentna). Wpisów, które już istnieją pod
+ * nowym kluczem, nie nadpisujemy. Stary klucz usuwamy dopiero po udanym zapisie.
+ */
+async function migrateLegacyCache(): Promise<void> {
+  if (legacyMigrated) return;
+  await withLock(LEGACY_CACHE_KEY, async () => {
+    const legacy = await readJson<CacheShape>(LEGACY_CACHE_KEY);
+    if (!legacy) return;
+    const entries = Object.entries(legacy.entries ?? {}).filter(([, v]) => isCacheEntry(v));
+    for (let i = 0; i < entries.length; i += MIGRATION_CHUNK) {
+      const chunk = entries.slice(i, i + MIGRATION_CHUNK);
+      const existing = await readJsonMany<unknown>(chunk.map(([k]) => ENTRY_PREFIX + k));
+      await writeJsonMany(
+        chunk.filter((_, j) => !existing[j]).map(([k, v]) => ({ key: ENTRY_PREFIX + k, value: v })),
+        CACHE_TTL_SECONDS,
+      );
+    }
+    await deleteKey(LEGACY_CACHE_KEY);
+    console.log("[image-analysis] cache przeniesiony na klucze per zdjęcie", { wpisy: entries.length });
+  });
+  legacyMigrated = true;
+}
+
+/**
+ * Wpisy cache dla podanych kluczy (tylko te — nie cały cache). Cache jest
+ * optymalizacją: awaria odczytu = brak trafień, analiza działa dalej.
+ */
+async function readCache(keys: string[]): Promise<CacheShape> {
+  let legacy: CacheShape["entries"] | null = null;
+  try {
+    await migrateLegacyCache();
+  } catch (err) {
+    console.error("[image-analysis] przeniesienie starego cache nie powiodło się — czytam go wprost", err);
+    try {
+      legacy = (await readJson<CacheShape>(LEGACY_CACHE_KEY))?.entries ?? null;
+    } catch {
+      legacy = null;
+    }
+  }
+  const unique = Array.from(new Set(keys));
+  const entries: CacheShape["entries"] = {};
+  let found: unknown[] = unique.map(() => null);
+  try {
+    found = await readJsonMany<unknown>(unique.map((k) => ENTRY_PREFIX + k));
+  } catch {
+    // brak trafień — płacimy, ale działamy
+  }
+  unique.forEach((k, i) => {
+    const v = isCacheEntry(found[i]) ? found[i] : legacy?.[k];
+    if (isCacheEntry(v)) entries[k] = v;
+  });
+  return { entries };
+}
+
+/**
+ * Zapis NOWYCH wyników — każdy pod własnym kluczem. Bez blokady i bez
+ * read-modify-write: równoległe paczki piszą różne klucze, więc nie nadpisują
+ * sobie wyników (to była pułapka wspólnego klucza — patrz historia w gicie).
  */
 async function mergeIntoCache(freshEntries: CacheShape["entries"]): Promise<void> {
-  await withLock(CACHE_KEY, async () => {
-    const current = await readCache();
-    Object.assign(current.entries, freshEntries);
-    await writeCache(current);
-  });
+  await writeJsonMany(
+    Object.entries(freshEntries).map(([k, v]) => ({ key: ENTRY_PREFIX + k, value: v })),
+    CACHE_TTL_SECONDS,
+  );
 }
 
 // ---- Rozpoznawanie rodzaju awarii ------------------------------------------
@@ -694,7 +736,7 @@ async function analyzeInfographicImages(
 ): Promise<AnalyzeBatchResult> {
   const apiKey = await resolveApiKey();
   const model = resolveVisionModel(settings);
-  const cache = await readCache();
+  const cache = await readCache(urls.map((url) => infographicCacheKey(url, model)));
   const freshEntries: CacheShape["entries"] = {};
   const usage: TokenUsage = {
     requests: 0,
@@ -837,7 +879,7 @@ export async function analyzeOfferImages(
     return analyzeInfographicImages(urls, settings);
   }
   const apiKey = await resolveApiKey();
-  const cache = await readCache();
+  const cache = await readCache(urls.map((url, index) => cacheKeyFor(url, settings, index === 0)));
   let fromCache = 0;
   let analyzed = 0;
   let failures = 0;

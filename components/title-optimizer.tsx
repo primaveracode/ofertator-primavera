@@ -197,6 +197,14 @@ export function TitleOptimizer() {
     }
 
     warnDuplicateIds(parsed);
+    // Wiersz bez numeru oferty to dozwolony tryb (same tytuły do skopiowania), ale
+    // płatny i bez zapisu w Allegro — mówimy to wprost (audyt 07.10.2026).
+    const withoutId = parsed.filter((p) => !/^\d+$/.test(p.id)).length;
+    if (withoutId > 0) {
+      toast.warning(
+        `${withoutId} ${plRows(withoutId)} bez numeru oferty — AI je zoptymalizuje (płatnie), ale wyniku nie da się zapisać w Allegro, tylko skopiować.`,
+      );
+    }
 
     const stamp = Date.now();
     const newRows: ResultRow[] = parsed.map((p, i) => ({

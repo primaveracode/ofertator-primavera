@@ -32,6 +32,16 @@ Do wycofania (od najnowszego): `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `
 > **WDROŻONE 07.10** (`e63b071` = `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU`; logi builda: prebuild ORT, 4 trasy `/api/thumbnails/*`,
 > `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200). Batch API (−50%) — propozycja, nie zrobione.
 > Następnie: użytkownik skanuje DrogeriaPrymulka BEZ trybu dokładnego (darmowo) i podaje „Do oceny modelem” + widełki z dialogu.
+>
+> **07.10 po audycie zewnętrznym (Antigravity/Gemini, plik użytkownika `Desktop/Ofertator_Audit_Report.md`):**
+> ocena punktów — 1 (brak limitu tytułu w `/api/optimize`) trafny, waga średnia; 2 (wspólny cache analizy
+> zdjęć, Z-09) trafny i poważniejszy (eksmisja + limit 1 MB żądania Upstash przy cichym zapisie); 3 i 4 bez
+> zmian; 5 błędny (`xlsx` i ORT są ładowane dynamicznie). Zrobione: limit 500 znaków tytułu + ostrzeżenie
+> o wierszach bez ID przed płatną optymalizacją (wiersze bez ID są dozwolone — same tytuły do skopiowania);
+> cache analizy zdjęć per zdjęcie `img-cls.*` z jednorazowym przeniesieniem starego klucza; nowy test
+> `optimize-route` (5). Testy 1315 + 137 + regresja, `tsc`, lint zielone. **NIEWDROŻONE**; lokalny build
+> pominięty, bo port 3000 zajmuje `next dev` uruchomiony w czasie audytu (13:36, nie przez Claude) —
+> build przy działającym dev psuje `.next`.
 > Po wdrożeniu użytkownik musi przeładować stronę (stary wątek siedzi w pamięci karty) i skanować
 > BEZ trybu dokładnego (tryb dokładny = ocena modelem wszystkich ~19 tys. ofert, rząd $55–60).
 >

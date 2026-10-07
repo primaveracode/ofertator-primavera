@@ -810,7 +810,7 @@ Napis stykający się z produktem albo nieoddzielony → **wymaga zdjęcia**.
   z komunikatem, zamiast wiecznego czekania. Bez trybu dokładnego problem wystąpiłby tak samo, gdy
   sito odrzuci miniatury ofert mających łącznie ≥ 65 tys. zdjęć w galeriach.
 
-### 15.10 Koszty oceny modelem — przełącznik, etapowanie, pomiar 360 px (2026-10-07)
+### 15.10 Koszty oceny modelem — przełącznik, etapowanie, pomiar 360 px (2026-10-07, wdrożone: `e63b071` = `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU`)
 
 Prośba użytkownika po zawieszonym skanie: „żeby póki co wszystko było darmowe, a przy opłatach dodatkowy
 checkbox” + „drastycznie zmniejszyć koszty”.

@@ -2,9 +2,9 @@
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-10-07** (zakładka 08 „Poprawa miniatur”, etap 2 WDROŻONY).
-Produkcja: **`0563600` (kod) = `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV`** (etap 2 + poprawka zawieszania skanu, 07.10). HEAD różni się od
+Produkcja: **`e63b071` (kod) = `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU`** (etap 2 + poprawka skanu + przełącznik płatnych funkcji i tury oceny, 07.10). HEAD różni się od
 produkcji wyłącznie dokumentacją. Drzewo robocze czyste.
-Do wycofania (od najnowszego): `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
+Do wycofania (od najnowszego): `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
@@ -29,7 +29,9 @@ Do wycofania (od najnowszego): `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, et
 > etapowanie oceny (tura 1: miniatura + białe zdjęcia; tura 2 tylko przy DO OBRÓBKI/BRAK), pomiar 360 px
 > (−29%, ale gubi nakładki → zostaje 512 px). Szczegóły i liczby: `docs/THUMBNAIL_FIX.md` §15.10.
 > Testy 1315 + 130 + regresja, `tsc`, lint, build zielone; sprawdzone w przeglądarce na atrapie (żywy Haiku, $0,02).
-> **Zacommitowane, NIEWDROŻONE** — czeka na „wdrażaj”. Batch API (−50%) — propozycja, nie zrobione.
+> **WDROŻONE 07.10** (`e63b071` = `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU`; logi builda: prebuild ORT, 4 trasy `/api/thumbnails/*`,
+> `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200). Batch API (−50%) — propozycja, nie zrobione.
+> Następnie: użytkownik skanuje DrogeriaPrymulka BEZ trybu dokładnego (darmowo) i podaje „Do oceny modelem” + widełki z dialogu.
 > Po wdrożeniu użytkownik musi przeładować stronę (stary wątek siedzi w pamięci karty) i skanować
 > BEZ trybu dokładnego (tryb dokładny = ocena modelem wszystkich ~19 tys. ofert, rząd $55–60).
 >

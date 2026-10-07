@@ -3,22 +3,59 @@
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-10-07** (zakładka 08 „Poprawa miniatur”, etap 2 — propozycje poprawek A/B/C).
 Produkcja: **`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`** (etap 1, 06.10). **Etap 2 jest w gicie
-(commit „Poprawa miniatur (zakładka 08): etap 2 …”, 07.10) — NIEWDROŻONY** (wdrożenie tylko za zgodą).
+— commit `a723372` (07.10) — NIEWDROŻONY** (wdrożenie tylko za zgodą). Drzewo robocze czyste.
 Do wycofania: `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
 
 ## 🚩 STAN NA 2026-10-07 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
 
-> ### ▶ Jeśli użytkownik pisze „wdrażaj”
-> Etap 2 jest zacommitowany: uruchom testy (README → „Testy”: 1303 + 127 + regresja),
-> `npx tsc --noEmit`, `npx next lint`, `npm run build` (serwer dev zatrzymany!), wdrożenie wg
-> `docs/THUMBNAIL_FIX.md` §13, potem commit dokumentacji z `dpl_`. W logach builda z chmury szukaj DODATKOWO:
-> `onnxruntime-web 1.30.0 → public/ort/1.30.0/` (skrypt `prebuild`) i trasy `/api/thumbnails/catalog`.
-> ### ▶ Jeśli „Rób etap 3” / „Rób etap 4”
-> Czytaj: `docs/THUMBNAIL_FIX_ZLECENIE.md` (etapy 3–5), `docs/THUMBNAIL_FIX.md` **§15 (wynik etapu 2,
-> 15.9 = następne kroki)**, §12, §7.1–7.3 (pułapki publikacji), §8 + §15.1 (decyzje). Najpierw zapytaj,
-> czy etap 2 jest wdrożony i czy był skan konta sklepu (eksport raportu ma kolumny poprawek).
+> ## ▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 07.10 skończyła się DOKŁADNIE tutaj)
+> Etap 2 „Poprawy miniatur” jest **gotowy, przetestowany i zacommitowany (`a723372`), ale NIEWDROŻONY**.
+> Ostatnia wiadomość do użytkownika brzmiała: „Czy wdrażamy etap 2? Na »wdrażaj« zrobię commit i wdrożenie”.
+> Commit już jest. **Następna czynność = wdrożenie etapu 2 — tylko za wyraźną zgodą** (zasada domu nr 10).
+>
+> **1. Gdy użytkownik pisze „wdrażaj” / „kontynuuj” / „rób dalej” / „dalej”:**
+> „kontynuuj” bez słowa o wdrożeniu → zapytaj JEDNYM zdaniem: „Wdrażam etap 2 (`a723372`) na produkcję?”.
+> „wdrażaj” = zgoda → wykonuj bez dalszych pytań:
+> 1. `git status` (czyste?), `ls .data` (tylko `settings.json`; brak `allegro-accounts.json`),
+>    brak `.env.development.local` / `.env.production.local`; serwer dev ZATRZYMANY.
+> 2. Testy (README → „Testy”: czysta logika 1303, serwerowe 127 + regresja), `npx tsc --noEmit`,
+>    `npx next lint`, `rm -rf .next && npm run build` (w wypisie musi być
+>    `onnxruntime-web 1.30.0 → public/ort/1.30.0/`, a „/” ma ~163 kB First Load).
+> 3. Wdrożenie (Bash): `export PATH="$PATH:$APPDATA/npm"`; `mv .env.local <scratchpad>/env.local.bak`
+>    z `trap 'mv <scratchpad>/env.local.bak .env.local' EXIT`; `vercel deploy --prod --yes`
+>    (exit 255 / szum na stderr bywa przy sukcesie — patrz `readyState: READY`).
+> 4. Potwierdzenie WYŁĄCZNIE logami: `vercel inspect <url-wdrożenia> --logs` → `onnxruntime-web 1.30.0 →
+>    public/ort/1.30.0/` (prebuild na Vercelu), `Compiled successfully`, w `Route (app)` trasy
+>    `/api/thumbnails/catalog`, `/classify`, `/galleries`, `/list`, `Build Completed`, `Deployment completed`;
+>    `vercel inspect ofertator-primavera.vercel.app` = ten sam `dpl_`; `curl` `/` → 307, `/login` → 200.
+>    (NIE metodą „401 = trasa istnieje”.) Dodatkowo: `curl -I https://ofertator-primavera.vercel.app/ort/1.30.0/ort.webgpu.bundle.min.mjs`
+>    → 307 do logowania jest OK (middleware); 404 po zalogowaniu = brak plików (prebuild nie poszedł).
+> 5. Zaktualizuj ten blok i `docs/THUMBNAIL_FIX.md` §15 (nagłówek „NIEWDROŻONY” → `dpl_…`), commit
+>    dokumentacji („Dokumentacja: wdrożenie Poprawy miniatur (etap 2) — dpl_…”), commity kończ
+>    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+> 6. Napisz użytkownikowi krótko, co ma zrobić na produkcji (pkt 2 niżej).
+>
+> **2. Po wdrożeniu — prośba do użytkownika (on klika, agent czyta logi):**
+> zakładka 08 → skan JEDNEGO konta (całe, bez trybu dokładnego) → „Oceń modelem…” (dialog kosztu,
+> Haiku ~$0,003/ofertę) → „Przygotuj poprawki” → przejrzeć „gotowe” i „do weryfikacji” → eksport XLSX.
+> Przy B na scenach / cieniach: „Włącz model…” (jednorazowo ~205 MB w JEGO przeglądarce).
+> Do sprawdzenia w odpowiedzi/eksporcie: liczby A/B/C/gotowe/weryfikacja/wymaga zdjęcia; czy C dostaje
+> „brak dostępu do katalogu” (403 = brak uprawnienia aplikacji do `GET /sale/products` → panel Allegro
+> Developer); czy model działa w jego przeglądarce (WebGPU ~2,5 s/zdj., bez karty ~12 s);
+> logi: `vercel logs https://ofertator-primavera.vercel.app --json` → `[thumbnails] zużycie tokenów`.
+>
+> **3. Potem — etap 3 albo 4 (decyzja użytkownika, zapytaj A/B z rekomendacją):**
+> rekomendacja: **etap 4 (publikacja z kolejką akceptacji) przed etapem 3**, bo daje realny efekt na
+> ofertach; etap 3 (podgląd białego tła przy ręcznym wgrywaniu) to wygoda. Czytaj przed pracą:
+> `docs/THUMBNAIL_FIX_ZLECENIE.md` (etapy 3–5), `docs/THUMBNAIL_FIX.md` **§15 (15.7 ograniczenia,
+> 15.9 następne kroki)**, §12, §7.1–7.3 (pułapki publikacji: `patchOfferImages` potwierdza ZBIÓR nie
+> kolejność → nowy eksport; dowód „zmieniono tylko zdjęcia”; kopia przed zmianą), §8 + §15.1 (decyzje).
+> Wyniki obróbki z etapu 2 żyją tylko w sesji przeglądarki (decyzja 11.8-6 A) — publikacja musi działać
+> w tej samej sesji (Blob z Workera → upload) albo ponawiać obróbkę.
+>
+> **Gdyby użytkownik pisał o czymś innym** — normalnie; ten plik niżej ma resztę historii.
 
 **Etapy „Poprawy miniatur”:**
 

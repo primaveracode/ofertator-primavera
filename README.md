@@ -390,7 +390,7 @@ tests/
   thumbnail-fix.test.js     ← 176 testów: maski, kompozycja, kontrola jakości, ścieżki A/B/C, model
   dedup-end.test.js         ← 24 scenariusze ścieżki zamykania ofert (atrapa API Allegro)
   blocks-gallery.test.js    ← 9 scenariuszy sprzątania galerii przy wycofaniu bloku (atrapa)
-  infographic-analysis.test.js ← 20 scenariuszy trybu infografik i cache ocen per zdjęcie (atrapa API Anthropic)
+  infographic-analysis.test.js ← 21 scenariuszy trybu infografik i cache ocen per zdjęcie (atrapa API Anthropic)
   analyze-exclusion.test.js ← 4 scenariusze zakazu NIVEA na prawdziwej trasie
   cleanup-remove.test.js    ← 36 scenariuszy usuwania i przywracania zdjęć
   thumbnail-routes.test.js  ← 39 scenariuszy tras „Poprawy miniatur” (atrapy Allegro i Anthropic, karta produktu)
@@ -409,7 +409,7 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1466 testami w 18 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1467 testami w 18 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 
@@ -419,7 +419,7 @@ Czysta logika (1329 testów):
 npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (137 scenariuszy + regresja):
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (138 scenariuszy + regresja):
 
 ```bash
 npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js

@@ -64,8 +64,14 @@ export const INFOGRAPHIC_RULESET_VERSION = 2;
  */
 
 /**
- * Domyślny model trybu: Sonnet 5.
+ * Domyślny model trybu: Haiku 5.5 (od 08.10.2026, decyzja użytkownika — koszt ma być jak najniższy).
  *
+ * Pomiar 08.10 (43 zdjęcia z etykietami, nałożony napis jako wzorzec): Haiku 5.5 i Sonnet 5 wykryły
+ * 6/6 infografik; fałszywe alarmy Haiku 5.5 — 3 na 29 czystych, Sonnet 5 — 1. Haiku 5.5 jest ok. 20×
+ * tańszy. Fałszywy alarm = czyste zdjęcie zaznaczone do usunięcia (usunięcie i tak wymaga
+ * potwierdzenia) — UI przypomina, żeby przejrzeć oznaczone. Sonnet 5 zostaje do wyboru.
+ *
+ * Historia (30.09, wtedy domyślny był Sonnet 5):
  * 🔴 NIE Haiku 4.5, choć jest o połowę tańszy (~$0,5/1000). Na żywym teście
  * (30.09) Haiku zgłaszał jako infografikę 4 z 16 CZYSTYCH zdjęć i 5 z 6 granicznych — głównie
  * napisy nadrukowane na pudełkach perfum („OLYMPEA", „Sweet Tooth") i logo
@@ -73,7 +79,7 @@ export const INFOGRAPHIC_RULESET_VERSION = 2;
  * model zaznaczałby do usunięcia dobre zdjęcia. Sonnet 5 na tym samym zbiorze:
  * 1 błędne zgłoszenie z 16 czystych, 7/7 infografik wykrytych.
  */
-export const INFOGRAPHIC_DEFAULT_MODEL = "claude-sonnet-5";
+export const INFOGRAPHIC_DEFAULT_MODEL = "claude-haiku-5-5";
 
 /** Warianty rozmiaru, które serwer Allegro faktycznie oddaje (sprawdzone). */
 export const ALLEGRO_IMAGE_SIZES = [360, 512, 720, 1024, 1440] as const;

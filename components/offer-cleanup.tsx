@@ -1721,10 +1721,10 @@ export function OfferCleanup() {
                 </p>
                 {isInfographicMode && selectedModel.id === "claude-haiku-5-5" && (
                   <p className="text-xs text-warning-ink">
-                    Ok. 20× taniej niż Sonnet 5, ale częściej myli się w stronę „to
-                    infografika”: w pomiarze 08.10 wykrył wszystkie 6 infografik
-                    i oznaczył 3 z 29 czystych zdjęć (Sonnet 5: 1). Oznaczone
-                    zdjęcia trafiają od razu do zaznaczonych do usunięcia —
+                    Domyślny — najtańszy (ok. 20× taniej niż Sonnet 5), ale częściej
+                    myli się w stronę „to infografika”: w pomiarze 08.10 wykrył
+                    wszystkie 6 infografik i oznaczył 3 z 29 czystych zdjęć (Sonnet 5: 1).
+                    Oznaczone zdjęcia trafiają od razu do zaznaczonych do usunięcia —
                     przejrzyj je przed usunięciem.
                   </p>
                 )}

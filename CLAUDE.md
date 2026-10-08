@@ -30,7 +30,7 @@ powyżej $0,50/$2,50), Haiku 4.5 $1/$5, Sonnet 5.5 = Sonnet 5 $2/$10, Opus 5.5 $
 | Funkcja | Wynik | Decyzja |
 |---|---|---|
 | Miniatury (43 zdjęcia z etykietami, 2 przebiegi) | Haiku 5.5: typ 39, produkt 38, nakładka 35–38/43 (Haiku 4.5: 38, 34–37, 42–43); $0,0027 vs $0,022 | **domyślny Haiku 5.5** (`config/allegro-image-rules.json`); słabsze nakładki, ale błędy na packshotach w bezpieczną stronę |
-| Infografiki (te same 43, nakładka jako wzorzec) | Sonnet 5: 6/6, 1 fałszywy alarm; Haiku 5.5: 6/6, 3 fałszywe na 29 czystych; ~20× taniej | **bez zmian (Sonnet 5)** — fałszywy alarm = zdjęcie zaznaczone do usunięcia; Haiku 5.5 jako opcja z ostrzeżeniem — **decyzja użytkownika otwarta** |
+| Infografiki (te same 43, nakładka jako wzorzec) | Sonnet 5: 6/6, 1 fałszywy alarm; Haiku 5.5: 6/6, 3 fałszywe na 29 czystych; ~20× taniej | **domyślny Haiku 5.5 — decyzja użytkownika 08.10** („Tak, domyślny Haiku 5.5”) mimo 3 vs 1 fałszywych alarmów; UI przypomina, żeby przejrzeć oznaczone przed usunięciem; Sonnet 5 do wyboru |
 | Tytuły (9, prompt SEO aplikacji) | Sonnet 4.6: 9/9 ≤ 75 zn.; Sonnet 5.5: 3/9 ponad (76–77); Haiku 5.5: 6/9 ponad (do 87) + zmyślony odcień | **bez zmian (Sonnet 4.6)** |
 | Opisy AI (1 opis, kontrakt JSON) | Haiku 5.5 OK; Haiku 4.5 w tym teście niepoprawny JSON (1 przypadek) | **domyślny Haiku 5.5** (~$0,11/100 ofert zamiast ~$0,80) |
 
@@ -38,7 +38,8 @@ Pliki: `config/models.ts` (listy, `thinkingParams`, `thinkingAlwaysOn`, domyśln
 i warstwy nowych modeli), `lib/{anthropic,description-ai,image-analysis,thumbnail-classify}.ts`,
 `components/{thumbnail-fix,offer-cleanup}.tsx`, `config/allegro-image-rules.json`, testy (`description-logic`
 +14 → 158; `tsconfig.server.json` + `lib/description-ai.ts`). Testy 1329 + 137 + regresja, `tsc`, lint zielone;
-UI sprawdzone w przeglądarce (izolacja). Skrypt pomiaru: scratchpad sesji (`measure-models-2.js`, wzór:
+UI sprawdzone w przeglądarce (izolacja). Infografiki → Haiku 5.5: `INFOGRAPHIC_DEFAULT_MODEL`
+w `lib/image-infographic.ts`, test `infographic-analysis` 21. Skrypt pomiaru: scratchpad sesji (`measure-models-2.js`, wzór:
 `scripts/thumbnails/measure-models.js` + `chdir` do pustego katalogu PRZED `require`).
 
 ---

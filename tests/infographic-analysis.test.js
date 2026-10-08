@@ -206,9 +206,16 @@ async function main() {
     assert.deepStrictEqual(calls[0].thinking, { type: "disabled" });
   });
 
-  await test("model spoza białej listy → domyślny model TRYBU (Sonnet 5, bez myślenia)", async () => {
+  await test("model spoza białej listy → domyślny model TRYBU (Haiku 5.5 od 08.10, bez myślenia, bez temperature)", async () => {
     responder = () => okText('{"oceny":"C"}');
     await analyzeOfferImages(imgs(1), SETTINGS({ model: "claude-opus-drogi" }));
+    assert.strictEqual(calls[0].model, "claude-haiku-5-5");
+    assert.deepStrictEqual(calls[0].thinking, { type: "disabled" });
+    assert.strictEqual(calls[0].temperature, undefined, "Haiku 5.5 odrzuca niedomyślne temperature (400)");
+  });
+  await test("Sonnet 5 wybrany jawnie — nadal bez myślenia", async () => {
+    responder = () => okText('{"oceny":"C"}');
+    await analyzeOfferImages(imgs(1), SETTINGS({ model: "claude-sonnet-5" }));
     assert.strictEqual(calls[0].model, "claude-sonnet-5");
     assert.deepStrictEqual(calls[0].thinking, { type: "disabled" });
   });

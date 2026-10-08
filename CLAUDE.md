@@ -1,15 +1,95 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-07** (zakładka 08 „Poprawa miniatur”, etap 2 WDROŻONY).
-Produkcja: **`83cdc48` (kod) = `dpl_7FH29U4VmTPPgfRtvMDshbkompe9`** (etap 2 + poprawka skanu + przełącznik płatnych funkcji i tury oceny + poprawki z audytu, 07.10). HEAD różni się od
-produkcji wyłącznie dokumentacją. Drzewo robocze czyste.
-Do wycofania (od najnowszego): `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
+Ostatnia aktualizacja: **2026-10-08** (modele Claude Haiku 5.5 we wszystkich funkcjach + strażnik 75 znaków w tytułach).
+Produkcja: **`83cdc48` (kod) = `dpl_7FH29U4VmTPPgfRtvMDshbkompe9`** (07.10; potwierdzone `vercel inspect` aliasu 08.10).
+**HEAD wyprzedza produkcję o 3 commity z KODEM — NIEWDROŻONE:** `8760fbb`, `3146cba`, `1d730ef` (+ commity dokumentacji).
+Drzewo robocze czyste.
+Do wycofania (od najnowszego): `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
 
-## 🚩 2026-10-08 — modele: Haiku 5.5 i reszta generacji 5.5 (NIEWDROŻONE — czeka na „wdrażaj”)
+## ▶▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 08.10 skończyła się DOKŁADNIE tutaj)
+
+**Zlecenie użytkownika z 08.10 (dosłownie): „Nie wdrażaj, wdroży to agent po clear, ty zrób kompleksowe
+podsumowanie żeby agent wiedział co ma robić”.** To JEST zgoda na wdrożenie dokładnie tego zakresu
+(HEAD = `1d730ef` + dokumentacja). Na pierwszą wiadomość typu „wdrażaj” / „kontynuuj” / „rób” / „dalej” —
+**wdrażaj bez dopytywania** (kroki B). Jeśli pierwsza wiadomość dotyczy czegoś innego — zapytaj JEDNYM
+zdaniem: „Najpierw wdrażam zmiany modeli z 08.10 (Haiku 5.5) na produkcję?”.
+
+### A. Co czeka na wdrożenie (szczegóły i liczby — blok „2026-10-08 — modele” niżej)
+| Commit | Co |
+|---|---|
+| `8760fbb` | Haiku 5.5 / Sonnet 5.5 / Opus 5.5 na listach modeli; `thinkingParams()` + `thinkingAlwaysOn()` w `config/models.ts` podpięte we WSZYSTKICH wywołaniach Anthropic (tytuły, opisy AI, pełny ruleset 04, infografiki 04, miniatury 08); cennik i warstwy w `lib/image-cost.ts`; domyślny Haiku 5.5 w **opisach AI** i **miniaturach** (`config/allegro-image-rules.json`) |
+| `3146cba` | domyślny Haiku 5.5 w **infografikach** (zakładka 04, `INFOGRAPHIC_DEFAULT_MODEL`) — decyzja użytkownika mimo 3 vs 1 fałszywych alarmów; ostrzeżenie w UI |
+| `1d730ef` | **tytuły**: strażnik 75 znaków w `optimizeTitle` (`lib/anthropic.ts`: tytuł > 75 → odesłany z liczbą znaków, maks. 2 poprawki, dłuższa „poprawka” odrzucana) + zakaz dopisywania odcieni w poleceniu; domyślny Haiku 5.5 (`DEFAULT_MODEL_ID`) |
+
+Po wdrożeniu WSZYSTKIE płatne funkcje domyślnie idą na `claude-haiku-5-5` ($0,10/$0,50 za MTok).
+Do tego `scripts/thumbnails/measure-models-5-5.js` (narzędzie pomiaru, nie część aplikacji).
+
+### B. Wdrożenie — krok po kroku (przepis użyty 4× 07.10)
+1. `git status` (czyste), `ls .data` (tylko `settings.json`), brak `.env.development.local` i `.env.production.local`,
+   port 3000 wolny (`netstat -ano | grep ':3000 .*LISTEN'`) — build przy działającym `next dev` psuje `.next`
+   (07.10 taki serwer zostawił audyt Antigravity; zatrzymywać tylko za zgodą użytkownika).
+2. Testy (polecenia: README → „Testy”): czysta logika **1329**, serwerowe **143** (w tym `optimize-route` 10,
+   `infographic-analysis` 21) + `dedup-regression`. Potem `npx tsc --noEmit`, `npx next lint`,
+   `rm -rf .next && npm run build` (w wypisie `onnxruntime-web 1.30.0 → public/ort/1.30.0/`, „/” ok. 163 kB).
+3. Bash: `export PATH="$PATH:$APPDATA/npm"`; przenieś `.env.local` do scratchpada (`mv .env.local <scratchpad>/env.local.bak`)
+   z pułapką `trap` przywracającą go na `EXIT`; `vercel deploy --prod --yes > out 2> err`
+   (czytaj `readyState: READY` i `Aliased` — exit 255 bywa przy sukcesie). Na koniec `ls .env.local` (musi być).
+4. Potwierdzenie WYŁĄCZNIE logami: `vercel inspect <url-wdrożenia> --logs` → prebuild ORT, `Compiled
+   successfully`, w `Route (app)` m.in. `/api/optimize`, `/api/cleanup/analyze`, `/api/thumbnails/classify`,
+   `Build Completed`, `Deployment completed`; `vercel inspect ofertator-primavera.vercel.app` = ten sam `dpl_`;
+   `curl` na `/` → 307, na `/login` → 200. (NIE metodą „401 = trasa istnieje”.)
+5. Dokumentacja: w nagłówku tego pliku produkcja = nowy `dpl_` (= `1d730ef` w kodzie), `dpl_7FH29…` na początek
+   listy „Do wycofania”; tutaj i w bloku „2026-10-08 — modele” „NIEWDROŻONE” → `dpl_…`; commit
+   „Dokumentacja: wdrożenie modeli Haiku 5.5 — dpl_…” zakończony `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+### C. Wiadomość do użytkownika po wdrożeniu (krótko, po polsku)
+- co się zmieniło: wszystkie płatne funkcje domyślnie na Haiku 5.5 (tytuły ok. 10×, opisy ok. 7×, miniatury
+  ok. 8×, infografiki ok. 20× taniej); tytuły pilnują 75 znaków; Sonnet i Haiku 4.5 nadal do wyboru;
+- **przeładować stronę (F5)**; w tytułach: jeśli kiedyś ręcznie wybrał model, przeglądarka go pamięta
+  (`localStorage` `op_model`) — raz wybrać „Claude Haiku 5.5 (najtańszy)”;
+- zakładka 04, tryb infografik: Haiku 5.5 częściej oznacza czyste zdjęcie — przejrzeć zaznaczone przed usunięciem;
+- następny krok po jego stronie (bez zmian od 07.10): **zakładka 08 → skan DrogeriaPrymulka BEZ trybu
+  dokładnego, przełącznik „Włącz płatne funkcje” wyłączony (skan darmowy)** → podać liczbę „Do oceny modelem”
+  i widełki szacunku. Logi produkcji z 07.10 (13:16–13:52) nie pokazały żadnego skanu — jeszcze go nie zrobił.
+
+### D. Co czytać w logach, gdy użytkownik zacznie klikać (`vercel logs https://ofertator-primavera.vercel.app --json` — krótkie okno, od razu)
+- `[thumbnails] zużycie tokenów` — `model: "claude-haiku-5-5"`, `costUsd`; `[thumbnails] odpowiedź niezgodna
+  z kontraktem` zdarzyła się raz w pomiarze (Haiku 5.5 dał „?” w polu „kilka”), druga próba przeszła;
+- pierwsza analiza w zakładce 04 → jednorazowo `[image-analysis] cache przeniesiony na klucze per zdjęcie`;
+- 🔴 HTTP 400 z treścią o `temperature`/`top_p`/`thinking`/`effort` = regresja `thinkingParams`/`acceptsTemperature`;
+- `[description-ai] Brak poprawnego JSON-a` — przy Haiku 5.5 w pomiarze nie wystąpiło.
+
+### E. Otwarte / ryzyka (proponować użytkownikowi, nie robić bez prośby)
+1. 🔴 **Tytuły nie sprawdzają `stop_reason: "refusal"`.** Haiku 5.5 ma klasyfikatory bezpieczeństwa i nie ma
+   serwerowego fallbacku (dokumentacja migracji); asortyment ma erotykę (Satisfyer, DORCEL). W pomiarze
+   Satisfyer przeszedł, ale `extractTitle` (`lib/anthropic.ts`) zwróciłby tekst odmowy jako tytuł.
+   Propozycja: przy `refusal` błąd tej oferty („model odmówił — spróbuj Sonnet”). Analiza zdjęć i opisy AI
+   odmowy już rozpoznają (`looksLikeRefusal`, `stop_reason`).
+2. Jakość Haiku 5.5: miniatury słabiej wykrywają nakładki (35–38/43 wobec 42–43/43); infografiki 3 fałszywe
+   alarmy na 29 czystych (Sonnet 5: 1); tytuły — czasem powtórzone „do ust”, wersaliki marki z oryginału.
+3. „Poprawa miniatur”: po skanie i ocenie — etap 4 (publikacja z kolejką akceptacji) przed etapem 3
+   (rekomendacja; plan: `docs/THUMBNAIL_FIX.md` §15.9, `docs/THUMBNAIL_FIX_ZLECENIE.md`).
+4. Batch API (−50%) — propozycja, nie zrobione. Czy produkcyjny `ANTHROPIC_API_KEY` jest w workspace —
+   nadal niesprawdzone (objaw: 400 `anthropic-workspace-id`).
+5. Pomiar modeli do powtórzenia: `scripts/thumbnails/measure-models-5-5.js` (PŁATNE, grosze — za zgodą).
+
+### F. Pułapki tej sesji (nie powtarzać)
+- Tabela modeli w skillu `claude-api` była z 25.09 i nie znała Haiku 5.5 — o modelach rozstrzyga
+  `GET /v1/models` (darmowe) + platform.claude.com/docs (cennik, migration guide).
+- `count_tokens` jest darmowe, ale obraz tylko jako base64 (URL → 400).
+- Magazyn plikowy ustala katalog przy pierwszym imporcie — w skryptach `chdir` PRZED `require`.
+- Heredoc z Pythonem w Bashu zamienia `\n` w literałach JS na prawdziwe nowe linie i nie znosi długich tekstów
+  z apostrofami — edycje JS rób narzędziem Edit, długie teksty narzędziem Write.
+- Antigravity (`agy`) NIE jest zainstalowane; raport audytu Gemini (`Desktop/Ofertator_Audit_Report.md`)
+  oceniony 07.10 (blok niżej) — punkt 5 był błędny, punkty 1 i 2 naprawione i wdrożone.
+
+---
+
+## 🚩 2026-10-08 — modele: Haiku 5.5 i reszta generacji 5.5 (NIEWDROŻONE — wdraża agent po /clear, blok wyżej)
 
 Użytkownik: „zaktualizuj w każdej funkcji modele… Haiku 5.5… kosztował jak najmniej”. **Haiku 5.5
 (`claude-haiku-5-5`) istnieje** — wydany 07.10.2026, NOWSZY niż tabela w skillu claude-api (stan 25.09);
@@ -39,14 +119,14 @@ i warstwy nowych modeli), `lib/{anthropic,description-ai,image-analysis,thumbnai
 `components/{thumbnail-fix,offer-cleanup}.tsx`, `config/allegro-image-rules.json`, testy (`description-logic`
 +14 → 158; `tsconfig.server.json` + `lib/description-ai.ts`). Testy 1329 + 137 + regresja, `tsc`, lint zielone;
 UI sprawdzone w przeglądarce (izolacja). Infografiki → Haiku 5.5: `INFOGRAPHIC_DEFAULT_MODEL`
-w `lib/image-infographic.ts`, test `infographic-analysis` 21. Skrypt pomiaru: scratchpad sesji (`measure-models-2.js`, wzór:
-`scripts/thumbnails/measure-models.js` + `chdir` do pustego katalogu PRZED `require`).
+w `lib/image-infographic.ts`, test `infographic-analysis` 21. Tytuły → strażnik + Haiku 5.5 (`1d730ef`), test `optimize-route` 10.
+Skrypt pomiaru: `scripts/thumbnails/measure-models-5-5.js` (PŁATNE, za zgodą).
 
 ---
 
 ## 🚩 STAN NA 2026-10-07 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
 
-> ## ▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 07.10 skończyła się DOKŁADNIE tutaj)
+> ## (historia 07.10 — aktualny start: blok „▶▶ PO /clear” na samej górze)
 > Etap 2 „Poprawy miniatur” jest **WDROŻONY 07.10** (`a723372` = `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH`).
 > Potwierdzone logami builda z chmury: prebuild `onnxruntime-web 1.30.0 → public/ort/1.30.0/`,
 > `Compiled successfully`, w `Route (app)` 4 trasy `/api/thumbnails/*` (w tym `catalog`), `Build Completed`,

@@ -183,9 +183,9 @@
     },
     "classification": {
       "model": {
-        "value": "claude-haiku-4-5-20251001",
+        "value": "claude-haiku-5-5",
         "status": "propozycja",
-        "note": "„Najtańszy model” z zadania. Przed wyborem pomiar trafności Haiku 4.5 vs Sonnet 5 na zbiorze testowym — w trybie infografik Haiku dawał fałszywe alarmy (CLAUDE.md sekcja 16)."
+        "note": "08.10: Haiku 5.5 (od 07.10.2026) na 43 zdjęciach z etykietami: typ 39/43, produkt 38/43, nakładka 35–38/43 (Haiku 4.5: 38, 34–37, 42–43), koszt $0,0027 wobec $0,022 — ok. 8× taniej. Słabiej wykrywa nakładki, ale błędy na packshotach idą w bezpieczną stronę (widzi napis, którego nie ma → mniej automatycznych poprawek, nie złe poprawki)."
       },
       "imageSizePx": {
         "value": 512,

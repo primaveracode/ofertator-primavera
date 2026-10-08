@@ -31,6 +31,7 @@
     "../app/api/thumbnails/galleries/route.ts",
     "../app/api/thumbnails/classify/route.ts",
     "../app/api/thumbnails/catalog/route.ts",
-    "../app/api/optimize/route.ts"
+    "../app/api/optimize/route.ts",
+    "../lib/description-ai.ts"
   ]
 }

@@ -377,7 +377,7 @@ scripts/
   perf/                     ← pomiary wydajności (Playwright, atrapa Allegro)
 
 tests/
-  description-logic.test.js ← 137 testów: HTML Allegro, ochrona wariantów, szablon, diff, importy
+  description-logic.test.js ← 158 testów: HTML Allegro, ochrona wariantów, szablon, diff, importy, modele (temperature/myślenie)
   dedup-logic.test.js       ← 186 testów: EAN, podobieństwo tytułów, zestawy, warianty
   content-blocks.test.js    ← 131 testów: fingerprint sekcji, kaskada wycofywania, cykl życia
   image-cost.test.js        ← 72 testy: model kosztu analizy zdjęć
@@ -409,11 +409,11 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1452 testami w 18 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1466 testami w 18 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 
-Czysta logika (1315 testów):
+Czysta logika (1329 testów):
 
 ```bash
 npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js

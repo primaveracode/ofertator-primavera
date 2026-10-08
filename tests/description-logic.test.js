@@ -754,10 +754,39 @@ check(
   check("T: Opus 4.8 NIE przyjmuje (400)", ok("claude-opus-4-8"), false);
   check("T: Fable 5 NIE przyjmuje (400)", ok("claude-fable-5"), false);
   check("T: nieznany nowy model — bez temperature (bezpiecznie)", ok("claude-sonnet-6"), false);
+  check("T: Haiku 5.5 NIE przyjmuje (400 — dokumentacja 07.10)", ok("claude-haiku-5-5"), false);
+  check("T: Sonnet 5.5 NIE przyjmuje (400)", ok("claude-sonnet-5-5"), false);
+  check("T: Opus 5.5 NIE przyjmuje (400)", ok("claude-opus-5-5"), false);
   check(
     "T: każdy model opisów z listy albo przyjmuje, albo jest poza białą listą",
     models.DESCRIPTION_MODELS.map((m) => [m.id, ok(m.id)]),
-    [["claude-haiku-4-5-20251001", true], ["claude-sonnet-5", false], ["claude-opus-4-8", false]],
+    [
+      ["claude-haiku-5-5", false],
+      ["claude-haiku-4-5-20251001", true],
+      ["claude-sonnet-5-5", false],
+      ["claude-sonnet-5", false],
+      ["claude-opus-4-8", false],
+    ],
+  );
+
+  // Myślenie (zmierzone 08.10: Haiku 5.5 bez pola myśli i potrafi wypisać rozumowanie do treści;
+  // Sonnet 5.5 odrzuca `disabled`; Opus 5.5 nie da się wyłączyć).
+  const th = (id) => models.thinkingParams(id);
+  check("M: Haiku 5.5 → thinking disabled", th("claude-haiku-5-5"), { thinking: { type: "disabled" } });
+  check("M: Sonnet 5 → thinking disabled", th("claude-sonnet-5"), { thinking: { type: "disabled" } });
+  check("M: Sonnet 5.5 → between_tools (disabled to 400)", th("claude-sonnet-5-5"), { thinking: { type: "between_tools" } });
+  check("M: Opus 5.5 → najniższy effort", th("claude-opus-5-5"), { output_config: { effort: "low" } });
+  check("M: Haiku 4.5 → nic (bez pola nie myśli)", th("claude-haiku-4-5-20251001"), {});
+  check("M: Sonnet 4.6 → nic", th("claude-sonnet-4-6"), {});
+  check("M: nieznany model → nic (bez ryzyka 400)", th("claude-sonnet-6"), {});
+  check("M: Opus 5.5 myśli zawsze (tytuły dostają większy limit)", models.thinkingAlwaysOn("claude-opus-5-5"), true);
+  check("M: Haiku 5.5 nie myśli zawsze", models.thinkingAlwaysOn("claude-haiku-5-5"), false);
+  check("M: domyślny model opisów to Haiku 5.5", models.DEFAULT_DESCRIPTION_MODEL_ID, "claude-haiku-5-5");
+  checkTrue(
+    "M: każdy model z list jest na białej liście swojej funkcji",
+    models.VISION_MODELS.every((m) => models.isAllowedVisionModel(m.id)) &&
+      models.DESCRIPTION_MODELS.every((m) => models.isAllowedDescriptionModel(m.id)) &&
+      models.STATIC_MODELS.every((m) => models.isAllowedTitleModel(m.id)),
   );
 }
 

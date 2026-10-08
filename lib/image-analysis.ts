@@ -27,6 +27,7 @@ import { createHash } from "node:crypto";
 import {
   DEFAULT_VISION_MODEL_ID,
   isAllowedVisionModel,
+  thinkingParams,
 } from "@/config/models";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { runWithConcurrency } from "@/lib/concurrency";
@@ -75,20 +76,6 @@ function resolveVisionModel(settings: AnalysisSettings): string {
   return settings.mode === "infographic"
     ? INFOGRAPHIC_DEFAULT_MODEL
     : DEFAULT_VISION_MODEL;
-}
-
-/**
- * Jawne wyłączenie myślenia tam, gdzie model domyślnie myśli.
- *
- * 🔴 Claude Sonnet 5 przy POMINIĘTYM `thinking` działa z adaptive thinking.
- * Tokeny myślenia są płatne stawką wyjściową i liczą się do `max_tokens`, więc
- * przy kontrakcie „jedna litera na zdjęcie" byłyby czystym kosztem i ryzykiem
- * obcięcia odpowiedzi. Haiku 4.5 i Sonnet 4.x bez tego pola nie myślą.
- * Używane w trybie infografik; pełny ruleset zostaje bez zmian do decyzji
- * po pomiarze (docs/AUDIT.md, 2.6 p. 2).
- */
-function thinkingOffFor(model: string): { type: "disabled" } | undefined {
-  return model === "claude-sonnet-5" ? { type: "disabled" } : undefined;
 }
 
 const MAX_RETRIES = 3;
@@ -411,6 +398,8 @@ async function classifyBatch(
        * ponowieniu), nie od liczby zdjęć.
        */
       maxTokens: 250 * messages.length + 250,
+      // Od 08.10 także pełny ruleset: Haiku 5.5 / Sonnet 5 / Sonnet 5.5 bez tego myślą płatnie.
+      modelParams: thinkingParams(model),
     });
 
     if (looksLikeRefusal(text)) {
@@ -452,8 +441,8 @@ interface CallOptions {
   /** Pole `system` żądania — tekst albo tablica bloków (z `cache_control`). */
   system: unknown;
   maxTokens: number;
-  /** Pominięte = domyślne zachowanie modelu. */
-  thinking?: { type: "disabled" };
+  /** Pola sterujące myśleniem (`thinkingParams` z config/models.ts); pominięte = domyślne zachowanie modelu. */
+  modelParams?: Record<string, unknown>;
 }
 
 /** Jedno żądanie do Anthropic, z ponawianiem 429 / 5xx. Zwraca tekst odpowiedzi. */
@@ -467,7 +456,7 @@ export async function callModel(
   const payload = {
     model,
     max_tokens: opts.maxTokens,
-    ...(opts.thinking ? { thinking: opts.thinking } : {}),
+    ...(opts.modelParams ?? {}),
     system: opts.system,
     messages,
   };
@@ -608,7 +597,7 @@ async function classifyInfographicBatch(
         // na zdjęcie — zapis do cache nie miałby czego oszczędzić.
         system: buildInfographicSystemPrompt(),
         maxTokens: infographicMaxTokens(items.length, attempt),
-        thinking: thinkingOffFor(model),
+        modelParams: thinkingParams(model),
       });
     } catch (err) {
       /*

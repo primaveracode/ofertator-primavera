@@ -1719,9 +1719,18 @@ export function OfferCleanup() {
                   przy {validIds.length} {plOffers(validIds.length)} (zakładając ~6
                   zdjęć na ofertę; powtórki z cache są darmowe).
                 </p>
-                {isInfographicMode && selectedModel.id.startsWith("claude-haiku") && (
+                {isInfographicMode && selectedModel.id === "claude-haiku-5-5" && (
                   <p className="text-xs text-warning-ink">
-                    Niezalecany w tym trybie: w teście na żywych zdjęciach Haiku
+                    Ok. 20× taniej niż Sonnet 5, ale częściej myli się w stronę „to
+                    infografika”: w pomiarze 08.10 wykrył wszystkie 6 infografik
+                    i oznaczył 3 z 29 czystych zdjęć (Sonnet 5: 1). Oznaczone
+                    zdjęcia trafiają od razu do zaznaczonych do usunięcia —
+                    przejrzyj je przed usunięciem.
+                  </p>
+                )}
+                {isInfographicMode && selectedModel.id.startsWith("claude-haiku-4-5") && (
+                  <p className="text-xs text-warning-ink">
+                    Niezalecany w tym trybie: w teście na żywych zdjęciach Haiku 4.5
                     zgłaszał jako infografikę napisy nadrukowane na pudełkach —
                     4 z 16 czystych zdjęć. Sonnet 5 kosztuje ~2× więcej i mylił
                     się raz na 16.

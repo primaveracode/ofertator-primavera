@@ -6,6 +6,8 @@ import {
   acceptsTemperature,
   isAllowedTitleModel,
   STATIC_MODELS,
+  thinkingAlwaysOn,
+  thinkingParams,
   type ModelOption,
 } from "@/config/models";
 import { getStoredAnthropicKey } from "@/lib/settings-store";
@@ -71,9 +73,12 @@ export async function optimizeTitle({
   const apiKey = await resolveApiKey();
   const payload = {
     model,
-    max_tokens: 256,
+    // Tytuł to kilkadziesiąt tokenów; modele, które myślą zawsze, potrzebują miejsca na myślenie.
+    max_tokens: thinkingAlwaysOn(model) ? 4096 : 256,
     // Tylko tam, gdzie model to przyjmuje — patrz `acceptsTemperature`.
     ...(acceptsTemperature(model) ? { temperature: 0.4 } : {}),
+    // Bez tego Haiku 5.5 myśli i potrafi wypisać rozumowanie do treści (zmierzone 08.10).
+    ...thinkingParams(model),
     system: systemPrompt,
     messages: [
       {

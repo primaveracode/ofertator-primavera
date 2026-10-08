@@ -9,6 +9,40 @@ Do wycofania (od najnowszego): `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `
 
 ---
 
+## 🚩 2026-10-08 — modele: Haiku 5.5 i reszta generacji 5.5 (NIEWDROŻONE — czeka na „wdrażaj”)
+
+Użytkownik: „zaktualizuj w każdej funkcji modele… Haiku 5.5… kosztował jak najmniej”. **Haiku 5.5
+(`claude-haiku-5-5`) istnieje** — wydany 07.10.2026, NOWSZY niż tabela w skillu claude-api (stan 25.09);
+potwierdzone `GET /v1/models` i dokumentacją. Cena **$0,10/$0,50 za MTok** (zapytania ≤ 100 tys. tokenów;
+powyżej $0,50/$2,50), Haiku 4.5 $1/$5, Sonnet 5.5 = Sonnet 5 $2/$10, Opus 5.5 $4/$20.
+🔴 **Pułapki Haiku 5.5 / Sonnet 5.5 / Opus 5.5** (zmierzone 08.10 na żywym API):
+- niedomyślne `temperature`/`top_p`/`top_k` → 400 (`acceptsTemperature` = false — lista biała, bez zmian);
+- Haiku 5.5 BEZ pola `thinking` myśli (adaptive) i potrafi wypisać rozumowanie DO TREŚCI — tytuł urwany na
+  256 tokenach; z `thinking: {type:"disabled"}` czysto (51 tok.). Sonnet 5.5: `disabled` = 400, wyłącznik to
+  `{type:"between_tools"}`. Opus 5.5/Fable: myślą zawsze — przy `effort: low` i `max_tokens: 256` oddał SAM
+  blok `thinking` bez tekstu. → **`thinkingParams(model)` i `thinkingAlwaysOn(model)` w `config/models.ts`**,
+  podpięte we WSZYSTKICH wywołaniach (tytuły, opisy AI, pełny ruleset, infografiki, miniatury); tytuły dla
+  modeli „zawsze myślących” dostają `max_tokens` 4096;
+- nowy tokenizer: tekst +35% (76 → 103 tok.), obraz 512 px bez zmian (~364 tok., `count_tokens` — darmowe,
+  ale tylko z obrazem base64, nie URL); prefill zakazany (nasze powtórki z korektą to nie prefill).
+**Pomiary jakości (żywe API, łącznie ~$0,10):**
+
+| Funkcja | Wynik | Decyzja |
+|---|---|---|
+| Miniatury (43 zdjęcia z etykietami, 2 przebiegi) | Haiku 5.5: typ 39, produkt 38, nakładka 35–38/43 (Haiku 4.5: 38, 34–37, 42–43); $0,0027 vs $0,022 | **domyślny Haiku 5.5** (`config/allegro-image-rules.json`); słabsze nakładki, ale błędy na packshotach w bezpieczną stronę |
+| Infografiki (te same 43, nakładka jako wzorzec) | Sonnet 5: 6/6, 1 fałszywy alarm; Haiku 5.5: 6/6, 3 fałszywe na 29 czystych; ~20× taniej | **bez zmian (Sonnet 5)** — fałszywy alarm = zdjęcie zaznaczone do usunięcia; Haiku 5.5 jako opcja z ostrzeżeniem — **decyzja użytkownika otwarta** |
+| Tytuły (9, prompt SEO aplikacji) | Sonnet 4.6: 9/9 ≤ 75 zn.; Sonnet 5.5: 3/9 ponad (76–77); Haiku 5.5: 6/9 ponad (do 87) + zmyślony odcień | **bez zmian (Sonnet 4.6)** |
+| Opisy AI (1 opis, kontrakt JSON) | Haiku 5.5 OK; Haiku 4.5 w tym teście niepoprawny JSON (1 przypadek) | **domyślny Haiku 5.5** (~$0,11/100 ofert zamiast ~$0,80) |
+
+Pliki: `config/models.ts` (listy, `thinkingParams`, `thinkingAlwaysOn`, domyślne), `lib/image-cost.ts` (stawki
+i warstwy nowych modeli), `lib/{anthropic,description-ai,image-analysis,thumbnail-classify}.ts`,
+`components/{thumbnail-fix,offer-cleanup}.tsx`, `config/allegro-image-rules.json`, testy (`description-logic`
++14 → 158; `tsconfig.server.json` + `lib/description-ai.ts`). Testy 1329 + 137 + regresja, `tsc`, lint zielone;
+UI sprawdzone w przeglądarce (izolacja). Skrypt pomiaru: scratchpad sesji (`measure-models-2.js`, wzór:
+`scripts/thumbnails/measure-models.js` + `chdir` do pustego katalogu PRZED `require`).
+
+---
+
 ## 🚩 STAN NA 2026-10-07 — CZYTAJ NAJPIERW (aktualniejsze niż wszystko niżej)
 
 > ## ▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 07.10 skończyła się DOKŁADNIE tutaj)

@@ -25,6 +25,7 @@ import {
   acceptsTemperature,
   DEFAULT_DESCRIPTION_MODEL_ID,
   isAllowedDescriptionModel,
+  thinkingParams,
 } from "@/config/models";
 import { normalizeDescriptionHtml } from "@/lib/allegro-description-html";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
@@ -257,6 +258,8 @@ Zwróć wyłącznie obiekt JSON w ustalonym formacie.`;
     max_tokens: MAX_TOKENS,
     // Sonnet 5 i Opus 4.8 z listy odrzucają niedomyślne `temperature` (400).
     ...(acceptsTemperature(model) ? { temperature: 0.2 } : {}),
+    // Myślenie wyłączone (Haiku 5.5, Sonnet 5/5.5) albo najniższy wysiłek (Opus 5.5) — patrz config/models.ts.
+    ...thinkingParams(model),
     system: buildSystemPrompt(input.protectedPhrases),
     messages: [{ role: "user", content: userMessage }],
   };

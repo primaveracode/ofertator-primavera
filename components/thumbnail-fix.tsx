@@ -152,13 +152,15 @@ const REPORT_PAGE = 50;
 /** Dławienie odświeżania widoku w trakcie skanu. */
 const RENDER_THROTTLE_MS = 400;
 
-/** Modele do wyboru — dwa najtańsze z białej listy analizy zdjęć. */
+/** Modele do wyboru — najtańsze z białej listy analizy zdjęć (pomiary w MODEL_NOTE). */
 const CLASSIFY_MODELS = VISION_MODELS.filter(
-  (m) => m.id === "claude-haiku-4-5-20251001" || m.id === "claude-sonnet-5",
+  (m) => m.id === "claude-haiku-5-5" || m.id === "claude-haiku-4-5-20251001" || m.id === "claude-sonnet-5",
 );
 const MODEL_NOTE: Record<string, string> = {
+  "claude-haiku-5-5":
+    "Domyślny od 08.10. Pomiar na 43 zdjęciach: typ i produkt jak Haiku 4.5, słabiej wykrywa nałożone napisy (35–38/43 wobec 42–43/43) — częściej widzi napis, którego nie ma. Ok. $0,06 za 1000 zdjęć, ok. 8× taniej niż Haiku 4.5.",
   "claude-haiku-4-5-20251001":
-    "Domyślny. Pomiar 06.10 na 43 zdjęciach: te same werdykty co Sonnet 5 (12/12), ok. $0,52 za 1000 zdjęć.",
+    "Pomiar 06.10 na 43 zdjęciach: te same werdykty co Sonnet 5 (12/12), najlepiej wykrywa nałożone napisy, ok. $0,52 za 1000 zdjęć.",
   "claude-sonnet-5":
     "Dokładniej rozpoznaje, czy widać produkt z oferty (40/43 wobec 31/43), ok. 2× drożej ($1,14 za 1000 zdjęć).",
 };

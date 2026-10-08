@@ -17,6 +17,7 @@
  */
 import { createHash } from "node:crypto";
 
+import { thinkingParams } from "@/config/models";
 import {
   BatchFailure,
   callModel,
@@ -78,11 +79,6 @@ export function usageCostUsd(usage: TokenUsage, model: string): number {
   return (input * r.inputPerMTok + usage.outputTokens * r.outputPerMTok) / 1_000_000;
 }
 
-/** Sonnet 5 bez pola `thinking` myśli (płatnie) — przy kodzie 6 znaków to czysty koszt. */
-function thinkingOffFor(model: string): { type: "disabled" } | undefined {
-  return model === "claude-sonnet-5" ? { type: "disabled" } : undefined;
-}
-
 function cacheKeyFor(source: string): string {
   return `thumb-cls.${createHash("sha256").update(source).digest("hex").slice(0, 32)}`;
 }
@@ -117,7 +113,7 @@ async function classifyBatch(
         // cache'owania modeli z listy i leci raz na ofertę.
         system: buildClassifySystemPrompt(),
         maxTokens: classifyMaxTokens(items.length, attempt),
-        thinking: thinkingOffFor(model),
+        modelParams: thinkingParams(model),
       });
     } catch (err) {
       if (err instanceof BatchFailure && err.kind === "truncated" && attempt + 1 < CONTRACT_ATTEMPTS) {

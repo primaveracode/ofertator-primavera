@@ -56,6 +56,12 @@ export const TIER_LIMITS: Record<ResolutionTier, TierLimits> = {
  * zdjęciem nie zużywa tokenów. Robi to `scripts/measure-vision-tokens.mjs`.
  */
 export const MODEL_RESOLUTION_TIER: Record<string, ResolutionTier> = {
+  // 08.10: modele z nowym tokenizerem (reguła „Claude 4.7 and later") — warstwa wysoka, jak Sonnet 5.
+  // Przy zdjęciach 512 px warstwa nie ma znaczenia: count_tokens dał ~364 tokeny na każdym modelu.
+  "claude-haiku-5-5": "high",
+  "claude-sonnet-5-5": "high",
+  "claude-opus-5-5": "high",
+  "claude-opus-4-8": "high",
   "claude-sonnet-5": "high",
   "claude-opus-5": "high",
   "claude-sonnet-4-6": "standard",
@@ -72,7 +78,7 @@ export function resolutionTierFor(modelId: string): ResolutionTier {
   return MODEL_RESOLUTION_TIER[modelId] ?? "high";
 }
 
-/** Stawki modelu w USD za MILION tokenów. Stan cennika: 2026-09-21. */
+/** Stawki modelu w USD za MILION tokenów. Stan cennika: 2026-10-08 (platform.claude.com/docs/en/about-claude/pricing). */
 export interface ModelRates {
   inputPerMTok: number;
   outputPerMTok: number;
@@ -83,6 +89,12 @@ export interface ModelRates {
  * — mnożniki są wspólne dla wszystkich modeli, więc trzymamy je osobno niżej.
  */
 export const MODEL_RATES: Record<string, ModelRates> = {
+  // Haiku 5.5: stawka dla zapytań do 100 tys. tokenów (nasze to pojedyncze tysiące); powyżej 0,50/2,50.
+  "claude-haiku-5-5": { inputPerMTok: 0.1, outputPerMTok: 0.5 },
+  // Sonnet 5.5 i Opus 5.5 czytają cache za 0,05× (nie 0,1×) — liczymy 0,1×, czyli szacunek wychodzi wyżej.
+  "claude-sonnet-5-5": { inputPerMTok: 2, outputPerMTok: 10 },
+  "claude-opus-5-5": { inputPerMTok: 4, outputPerMTok: 20 },
+  "claude-opus-4-8": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-sonnet-5": { inputPerMTok: 2, outputPerMTok: 10 },
   "claude-opus-5": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-sonnet-4-6": { inputPerMTok: 3, outputPerMTok: 15 },

@@ -15,14 +15,30 @@ export interface ModelOption {
   label: string;
 }
 
+/*
+ * Stan cennika 2026-10-08 (platform.claude.com/docs/en/about-claude/pricing), $/MTok wejście/wyjście:
+ *   Haiku 5.5 0,10/0,50 (zapytania ≤ 100 tys. tokenów) · Haiku 4.5 1/5 · Sonnet 5.5 i Sonnet 5 2/10 ·
+ *   Sonnet 4.6 3/15 · Opus 5.5 4/20 · Opus 4.8 5/25 · Fable 5/5.1 10/50.
+ * 🔴 Haiku 5.5, Sonnet 5.5, Opus 5.5 i Fable odrzucają niedomyślne `temperature` (400) — patrz
+ * `acceptsTemperature`. Nowy tokenizer (od Claude 4.7, w tym Haiku 5.5): ten sam tekst ≈ 30–35%
+ * więcej tokenów niż na Haiku 4.5 / Sonnet 4.6 (zmierzone 08.10: 76 → 103); obraz 512 px bez zmian (~364).
+ */
 export const STATIC_MODELS: ModelOption[] = [
-  { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (najtańszy; często przekracza 75 znaków)" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
   { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
   { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+  { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
   { id: "claude-fable-5", label: "Claude Fable 5" },
 ];
 
-/** Domyślnie zaznaczony model (dobry stosunek jakość/koszt). */
+/**
+ * Domyślnie zaznaczony model (dobry stosunek jakość/koszt).
+ * Pomiar 08.10 (9 tytułów, prompt SEO aplikacji): Sonnet 4.6 — 9/9 w limicie 75 znaków, bez zmyśleń;
+ * Sonnet 5.5 — 3/9 ponad limit (76–77); Haiku 5.5 — 6/9 ponad limit (do 87) i zmyślony odcień („130 Coy”).
+ * Tytuł kosztuje ~$0,002 — oszczędność na tańszym modelu nie równoważy ręcznych poprawek.
+ */
 export const DEFAULT_MODEL_ID = "claude-sonnet-4-6";
 
 /**
@@ -53,6 +69,41 @@ const TEMPERATURE_MODEL_PREFIXES = [
 /** Czy wolno wysłać do tego modelu niedomyślne `temperature`. */
 export function acceptsTemperature(modelId: string): boolean {
   return TEMPERATURE_MODEL_PREFIXES.some((p) => modelId.startsWith(p));
+}
+
+/*
+ * Sterowanie MYŚLENIEM — jedno miejsce dla WSZYSTKICH wywołań Anthropic (tytuły, opisy,
+ * analiza zdjęć, miniatury). Myślenie to tokeny płatne stawką WYJŚCIOWĄ i liczone do
+ * `max_tokens`; przy naszych zadaniach (tytuł, kod 6 znaków, litera na zdjęcie) jest
+ * czystym kosztem i ryzykiem obcięcia odpowiedzi. Każdy model wyłącza je inaczej:
+ *  - `disabled`: Haiku 5.5 (domyślnie MYŚLI — adaptive), Sonnet 5, Opus 5 (przy effort ≤ high,
+ *    a domyślne jest high) — Models API `capabilities.thinking.types.disabled = true`;
+ *  - `between_tools`: Sonnet 5.5 — `disabled` daje tam 400, a to jest jego wyłącznik;
+ *  - nie da się wyłączyć: Opus 5.5, Fable 5/5.1 → najniższy `effort` (myślą najmniej);
+ *  - Haiku 4.5, Sonnet 4.x, Opus 4.6–4.8: bez pola `thinking` nie myślą — nic nie wysyłamy.
+ * Lista jest BIAŁA: model spoza niej (np. nowy z `GET /v1/models` w tytułach) dostaje żądanie
+ * bez tych pól, czyli takie, które przyjmie każdy model — w najgorszym razie pomyśli (koszt),
+ * ale nie dostanie 400.
+ */
+const THINKING_DISABLED = new Set(["claude-haiku-5-5", "claude-sonnet-5", "claude-opus-5"]);
+const THINKING_BETWEEN_TOOLS = new Set(["claude-sonnet-5-5"]);
+const THINKING_LOW_EFFORT = new Set(["claude-opus-5-5", "claude-fable-5", "claude-fable-5-1"]);
+
+/**
+ * Model myśli ZAWSZE (Opus 5.5, Fable) — limit odpowiedzi musi zmieścić myślenie.
+ * Zmierzone 08.10: Opus 5.5 przy `effort: low` i `max_tokens: 256` (tytuły) oddał sam blok
+ * `thinking`, bez tekstu (`stop_reason: max_tokens`).
+ */
+export function thinkingAlwaysOn(modelId: string): boolean {
+  return THINKING_LOW_EFFORT.has(modelId);
+}
+
+/** Pola żądania wyłączające (albo minimalizujące) myślenie — do rozpakowania w payloadzie. */
+export function thinkingParams(modelId: string): Record<string, unknown> {
+  if (THINKING_DISABLED.has(modelId)) return { thinking: { type: "disabled" } };
+  if (THINKING_BETWEEN_TOOLS.has(modelId)) return { thinking: { type: "between_tools" } };
+  if (THINKING_LOW_EFFORT.has(modelId)) return { output_config: { effort: "low" } };
+  return {};
 }
 
 /**
@@ -86,10 +137,24 @@ export interface VisionModelOption extends ModelOption {
 
 export const VISION_MODELS: VisionModelOption[] = [
   {
+    id: "claude-haiku-5-5",
+    label: "Claude Haiku 5.5",
+    description:
+      "Najtańszy (od 07.10.2026), ok. 20× taniej niż Sonnet 5. Infografiki 08.10: 6/6 wykrytych, 3 fałszywe alarmy na 29 czystych (Sonnet 5: 1)",
+    // ~1400 tok. obrazu + ~2400 tok. promptu (nowy tokenizer, +35%) + ~270 odpowiedzi × $0,10/$0,50
+    costPer1k: 0.6,
+  },
+  {
+    id: "claude-sonnet-5-5",
+    label: "Claude Sonnet 5.5",
+    description: "Najnowszy Sonnet (28.09.2026), ta sama cena co Sonnet 5",
+    costPer1k: 10,
+  },
+  {
     id: "claude-sonnet-5",
     label: "Claude Sonnet 5",
     description:
-      "Zalecany — najnowszy, cena wprowadzająca do 31.08.2026 i najlepsze czytanie drobnego tekstu na planszach",
+      "Najlepsze czytanie drobnego tekstu na planszach w teście z 30.09 ($2/$10 to od 01.09 cena stała)",
     costPer1k: 9,
   },
   {
@@ -144,30 +209,48 @@ export interface DescriptionModelOption extends ModelOption {
 
 export const DESCRIPTION_MODELS: DescriptionModelOption[] = [
   {
+    id: "claude-haiku-5-5",
+    label: "Claude Haiku 5.5",
+    description:
+      "Zalecany do pracy masowej — najtańszy (od 07.10.2026), ok. 7× taniej niż Haiku 4.5; myślenie wyłączone",
+    // ~2600 tok. wejścia + ~1600 wyjścia (nowy tokenizer, +35%) × $0,10/$0,50 na ofertę
+    costPer100: 0.11,
+  },
+  {
     id: "claude-haiku-4-5-20251001",
     label: "Claude Haiku 4.5",
     description:
-      "Zalecany do pracy masowej — najszybszy i najtańszy, wystarcza do zamian i przeredagowań w istniejącym tekście",
+      "Poprzedni Haiku — wystarcza do zamian i przeredagowań, ok. 7× droższy od Haiku 5.5",
     costPer100: 0.8,
+  },
+  {
+    id: "claude-sonnet-5-5",
+    label: "Claude Sonnet 5.5",
+    description:
+      "Dokładniejszy przy złożonych poleceniach (przebudowa sekcji, spójny styl w całym opisie)",
+    costPer100: 2.1,
   },
   {
     id: "claude-sonnet-5",
     label: "Claude Sonnet 5",
-    description:
-      "Dokładniejszy przy złożonych poleceniach (przebudowa sekcji, spójny styl w całym opisie)",
-    costPer100: 1.6,
+    description: "Poprzedni Sonnet — ta sama cena co 5.5",
+    costPer100: 2.1,
   },
   {
     id: "claude-opus-4-8",
     label: "Claude Opus 4.8",
     description:
       "Najmocniejszy i najdroższy — tylko do trudnych, pojedynczych przypadków, nie do setek ofert",
-    costPer100: 4,
+    costPer100: 5.3,
   },
 ];
 
-/** Domyślny model edycji opisów (szybki i tani — praca masowa). */
-export const DEFAULT_DESCRIPTION_MODEL_ID = "claude-haiku-4-5-20251001";
+/**
+ * Domyślny model edycji opisów (szybki i tani — praca masowa).
+ * 08.10: Haiku 5.5 — ok. 7× taniej niż Haiku 4.5; w teście poprawił polskie znaki zgodnie z kontraktem
+ * JSON, a Haiku 4.5 w tym samym teście zwrócił niepoprawny JSON (jeden przypadek, nie statystyka).
+ */
+export const DEFAULT_DESCRIPTION_MODEL_ID = "claude-haiku-5-5";
 
 /**
  * Czy podany identyfikator jest dozwolonym modelem edycji opisów.

@@ -34,12 +34,14 @@ async function main() {
   process.env.ANTHROPIC_API_KEY = "test-key-atrapa";
 
   let calls = [];
+  /** Odpowiedź modelu dla kolejnego wywołania (1, 2, …). */
+  let replyText = () => "MAYBELLINE Superstay pomadka 130";
   const realFetch = global.fetch;
   global.fetch = async (url, init) => {
     if (String(url).startsWith("https://api.anthropic.com/")) {
       calls.push(init?.body ? JSON.parse(init.body) : null);
       return new Response(
-        JSON.stringify({ content: [{ type: "text", text: "MAYBELLINE Superstay pomadka 130" }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }),
+        JSON.stringify({ content: [{ type: "text", text: replyText(calls.length) }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     }
@@ -89,6 +91,55 @@ async function main() {
     assert.strictEqual(status, 400);
     assert.strictEqual(body.code, "system_prompt_too_long");
     assert.strictEqual(calls.length, 0);
+  });
+
+  // ---- Strażnik długości (08.10) ----
+  const T84 = "Maybelline SuperStay Vinyl Ink pomadka w płynie matowa długotrwała odcień 130 do ust"; // 84 znaki
+  const T70 = "Maybelline SuperStay Vinyl Ink pomadka w płynie długotrwała 130 do ust"; // 70 znaków
+  const T77 = "Maybelline SuperStay Vinyl Ink pomadka w płynie matowa długotrwała 130 do ust"; // 77 znaków
+  const len = (t) => [...t].length;
+
+  await test("strażnik: tytuł ponad 75 znaków → jedna poprawka, zwraca krótszy", async () => {
+    calls = [];
+    replyText = (n) => (n === 1 ? T84 : T70);
+    const { status, body } = await optimize({ title: "Maybelline pomadka 130", model: HAIKU });
+    assert.strictEqual(status, 200);
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(body.title, T70);
+    const fix = calls[1].messages;
+    assert.deepStrictEqual(fix.map((m) => m.role), ["user", "assistant", "user"]);
+    assert.strictEqual(fix[1].content, T84, "model widzi własną za długą odpowiedź");
+    assert.ok(fix[2].content.includes(`${len(T84)} znaków`), "poprawka podaje dokładną liczbę znaków");
+  });
+  await test("strażnik: tytuł w limicie → bez dodatkowych zapytań", async () => {
+    calls = [];
+    replyText = () => T70;
+    await optimize({ title: "Maybelline pomadka 130", model: HAIKU });
+    assert.strictEqual(calls.length, 1);
+  });
+  await test("strażnik: najwyżej 2 poprawki, potem najkrótsza wersja (UI oznaczy „ponad limit”)", async () => {
+    calls = [];
+    replyText = (n) => (n === 1 ? T84 : n === 2 ? T77 : T77);
+    const { body } = await optimize({ title: "Maybelline pomadka 130", model: HAIKU });
+    assert.ok(calls.length <= 3);
+    assert.strictEqual(body.title, T77);
+  });
+  await test("strażnik: „poprawka” dłuższa od oryginału jest odrzucana", async () => {
+    calls = [];
+    replyText = (n) => (n === 1 ? T77 : T84);
+    const { body } = await optimize({ title: "Maybelline pomadka 130", model: HAIKU });
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(body.title, T77);
+  });
+  await test("Haiku 5.5: myślenie wyłączone, bez temperature, zakaz dopisywania odcieni w poleceniu", async () => {
+    calls = [];
+    replyText = () => T70;
+    const { status } = await optimize({ title: "Maybelline pomadka 130", model: "claude-haiku-5-5" });
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(calls[0].thinking, { type: "disabled" });
+    assert.strictEqual(calls[0].temperature, undefined);
+    assert.strictEqual(calls[0].max_tokens, 256);
+    assert.ok(calls[0].messages[0].content.includes("Nie dodawaj nazw odcieni"));
   });
 
   global.fetch = realFetch;

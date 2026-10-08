@@ -11,6 +11,7 @@ import {
   type ModelOption,
 } from "@/config/models";
 import { getStoredAnthropicKey } from "@/lib/settings-store";
+import { countChars, TITLE_MAX_LENGTH, TITLE_MIN_LENGTH } from "@/lib/title";
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models";
@@ -64,6 +65,13 @@ interface OptimizeArgs {
   systemPrompt: string;
 }
 
+/**
+ * Strażnik długości (08.10): ile razy wolno poprosić model o skrócenie tytułu ponad limit Allegro.
+ * Modele słabo liczą znaki, a prompt SEO każe celować w 70–75 — Haiku 5.5 w pomiarze przekraczał
+ * limit w 6 z 9 tytułów. Poprawka to jedno krótkie zapytanie (na Haiku 5.5 ułamek centa).
+ */
+const MAX_LENGTH_FIXES = 2;
+
 /** Wysyła pojedynczy tytuł do optymalizacji i zwraca sam tekst tytułu. */
 export async function optimizeTitle({
   title,
@@ -71,7 +79,7 @@ export async function optimizeTitle({
   systemPrompt,
 }: OptimizeArgs): Promise<string> {
   const apiKey = await resolveApiKey();
-  const payload = {
+  const base = {
     model,
     // Tytuł to kilkadziesiąt tokenów; modele, które myślą zawsze, potrzebują miejsca na myślenie.
     max_tokens: thinkingAlwaysOn(model) ? 4096 : 256,
@@ -80,14 +88,44 @@ export async function optimizeTitle({
     // Bez tego Haiku 5.5 myśli i potrafi wypisać rozumowanie do treści (zmierzone 08.10).
     ...thinkingParams(model),
     system: systemPrompt,
-    messages: [
+  };
+  const messages: Array<{ role: "user" | "assistant"; content: string }> = [
+    {
+      role: "user",
+      content:
+        `Oryginalny tytuł oferty:\n${title}\n\n` +
+        // Zakaz z promptu SEO dotyczy pojemności, SPF, ilości, modelu i marki — tańsze modele dopisywały
+        // też nazwy odcieni („130 Coy”), więc przypominamy w każdym zapytaniu (prompt systemowy zostaje
+        // nietknięty: zmiana jego wersji nadpisałaby własny prompt zapisany w przeglądarce).
+        "Nie dodawaj nazw odcieni, zapachów, kolorów ani parametrów, których nie ma w oryginalnym tytule. " +
+        "Zwróć wyłącznie zoptymalizowany tytuł w jednej linii, bez komentarzy.",
+    },
+  ];
+
+  let result = await requestTitle(apiKey, { ...base, messages });
+  for (let fix = 0; fix < MAX_LENGTH_FIXES && countChars(result) > TITLE_MAX_LENGTH; fix++) {
+    const length = countChars(result);
+    messages.push(
+      { role: "assistant", content: result },
       {
         role: "user",
-        content: `Oryginalny tytuł oferty:\n${title}\n\nZwróć wyłącznie zoptymalizowany tytuł w jednej linii, bez komentarzy.`,
+        content:
+          `Ten tytuł ma ${length} znaków ze spacjami, a twardy limit Allegro to ${TITLE_MAX_LENGTH}. ` +
+          `Skróć go do 66–72 znaków: usuń najmniej ważne określenia albo powtórzenia, zachowaj markę, ` +
+          `typ produktu i parametry z oryginału, nie dodawaj nowych słów. Zwróć wyłącznie tytuł.`,
       },
-    ],
-  };
+    );
+    const shorter = await requestTitle(apiKey, { ...base, messages });
+    // Bierzemy krótszą wersję tylko, gdy nadal jest sensownym tytułem (twarde minimum Allegro).
+    if (countChars(shorter) >= TITLE_MIN_LENGTH && countChars(shorter) < length) result = shorter;
+    else break;
+  }
+  // Nadal ponad limit → oddajemy najkrótszą wersję; UI oznacza ją jako „ponad limit” i nie pozwoli zapisać.
+  return result;
+}
 
+/** Jedno żądanie tytułu z ponawianiem błędów sieci i 5xx; 429 wraca do klienta (on ponawia). */
+async function requestTitle(apiKey: string, payload: Record<string, unknown>): Promise<string> {
   let attempt = 0;
   while (true) {
     let res: Response;

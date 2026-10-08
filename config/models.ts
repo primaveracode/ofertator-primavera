@@ -24,7 +24,7 @@ export interface ModelOption {
  * więcej tokenów niż na Haiku 4.5 / Sonnet 4.6 (zmierzone 08.10: 76 → 103); obraz 512 px bez zmian (~364).
  */
 export const STATIC_MODELS: ModelOption[] = [
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (najtańszy; często przekracza 75 znaków)" },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (najtańszy)" },
   { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
   { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
   { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5" },
@@ -37,9 +37,12 @@ export const STATIC_MODELS: ModelOption[] = [
  * Domyślnie zaznaczony model (dobry stosunek jakość/koszt).
  * Pomiar 08.10 (9 tytułów, prompt SEO aplikacji): Sonnet 4.6 — 9/9 w limicie 75 znaków, bez zmyśleń;
  * Sonnet 5.5 — 3/9 ponad limit (76–77); Haiku 5.5 — 6/9 ponad limit (do 87) i zmyślony odcień („130 Coy”).
- * Tytuł kosztuje ~$0,002 — oszczędność na tańszym modelu nie równoważy ręcznych poprawek.
+ * Po dodaniu strażnika długości w `lib/anthropic.ts` (poprawka, gdy tytuł > 75 znaków, maks. 2) i zakazu
+ * dopisywania odcieni w poleceniu: Haiku 5.5 — 30/30 tytułów w limicie (2 przebiegi × 15), bez zmyślonych
+ * odcieni, średnio 2 zapytania na tytuł; ~$0,0003/tytuł wobec ~$0,0035 na Sonnet 4.6 (ok. 10× taniej).
+ * Drobne wady: czasem powtórzone „do ust”, wersaliki marki z oryginału. Decyzja użytkownika 08.10: Haiku 5.5.
  */
-export const DEFAULT_MODEL_ID = "claude-sonnet-4-6";
+export const DEFAULT_MODEL_ID = "claude-haiku-5-5";
 
 /**
  * Modele, które przyjmują NIEDOMYŚLNE `temperature` (prefiksy identyfikatorów).

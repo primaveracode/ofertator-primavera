@@ -31,7 +31,7 @@ powyżej $0,50/$2,50), Haiku 4.5 $1/$5, Sonnet 5.5 = Sonnet 5 $2/$10, Opus 5.5 $
 |---|---|---|
 | Miniatury (43 zdjęcia z etykietami, 2 przebiegi) | Haiku 5.5: typ 39, produkt 38, nakładka 35–38/43 (Haiku 4.5: 38, 34–37, 42–43); $0,0027 vs $0,022 | **domyślny Haiku 5.5** (`config/allegro-image-rules.json`); słabsze nakładki, ale błędy na packshotach w bezpieczną stronę |
 | Infografiki (te same 43, nakładka jako wzorzec) | Sonnet 5: 6/6, 1 fałszywy alarm; Haiku 5.5: 6/6, 3 fałszywe na 29 czystych; ~20× taniej | **domyślny Haiku 5.5 — decyzja użytkownika 08.10** („Tak, domyślny Haiku 5.5”) mimo 3 vs 1 fałszywych alarmów; UI przypomina, żeby przejrzeć oznaczone przed usunięciem; Sonnet 5 do wyboru |
-| Tytuły (9, prompt SEO aplikacji) | Sonnet 4.6: 9/9 ≤ 75 zn.; Sonnet 5.5: 3/9 ponad (76–77); Haiku 5.5: 6/9 ponad (do 87) + zmyślony odcień | **bez zmian (Sonnet 4.6)** |
+| Tytuły (9, prompt SEO aplikacji) | Sonnet 4.6: 9/9 ≤ 75 zn.; Sonnet 5.5: 3/9 ponad (76–77); Haiku 5.5: 6/9 ponad (do 87) + zmyślony odcień | **domyślny Haiku 5.5 — decyzja użytkownika 08.10**, po dodaniu strażnika długości w `optimizeTitle` (tytuł > 75 zn. → odesłany z liczbą znaków do skrócenia, maks. 2 poprawki, dłuższa „poprawka” odrzucana) i zakazu dopisywania odcieni w poleceniu: 30/30 w limicie (2 × 15 tytułów), ~2 zapytania/tytuł, ~$0,0003/tytuł (Sonnet 4.6 ~$0,0035); prompt systemowy NIETKNIĘTY (zmiana wersji nadpisałaby własny prompt w przeglądarce); test `optimize-route` 10 |
 | Opisy AI (1 opis, kontrakt JSON) | Haiku 5.5 OK; Haiku 4.5 w tym teście niepoprawny JSON (1 przypadek) | **domyślny Haiku 5.5** (~$0,11/100 ofert zamiast ~$0,80) |
 
 Pliki: `config/models.ts` (listy, `thinkingParams`, `thinkingAlwaysOn`, domyślne), `lib/image-cost.ts` (stawki

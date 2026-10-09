@@ -1,20 +1,21 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-09** (wdrożenie modeli Haiku 5.5, strażnika 75 znaków, rozpoznawania odmowy w tytułach i okna „Co nowego”).
-Produkcja: **`d2ca231` (kod) = `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1`** (09.10, okno „Co nowego” — zasada domu nr 12; logi builda: prebuild ORT,
-`Compiled successfully`, `/` 168 kB, `/api/optimize`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+Ostatnia aktualizacja: **2026-10-09** (wdrożenie modeli Haiku 5.5, strażnika 75 znaków, rozpoznawania odmowy w tytułach, okna „Co nowego” i własnej ikony).
+Produkcja: **`a684adb` (kod) = `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB`** (09.10, ikona `app/favicon.ico` 16–256 px; logi builda: prebuild ORT,
+`Compiled successfully`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200 z `<link rel="icon" href="/favicon.ico">`,
+`/favicon.ico` 200 bez logowania, bajt w bajt = plik z repo). Ikona jest poza bramką hasła dzięki matcherowi `middleware.ts` — `app/icon.png` byłby blokowany (307 na `/login`).
 HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo robocze czyste.
 Przed wdrożeniami 09.10: testy czystej logiki (+`changelog` 10) + serwerowe 148 (`optimize-route` 15) + `dedup-regression`, `tsc`, lint, czysty build (`/` 168 kB po oknie „Co nowego”, wcześniej 163) — zielone.
-Do wycofania (od najnowszego): `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` (`5a455f3`, bez okna „Co nowego”), `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`, Haiku 5.5 bez rozpoznawania odmowy), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
+Do wycofania (od najnowszego): `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, bez ikony), `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` (`5a455f3`, bez okna „Co nowego”), `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`, Haiku 5.5 bez rozpoznawania odmowy), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
 
-## ▶▶ STAN NA 09.10 — modele Haiku 5.5 + odmowa w tytułach + „Co nowego” WDROŻONE (`dpl_3QpZUq2k9yPnj7kko71jvAYDojW1`)
+## ▶▶ STAN NA 09.10 — modele Haiku 5.5 + odmowa w tytułach + „Co nowego” + ikona WDROŻONE (`dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB`)
 
 ✅ **09.10 wdrożone** zgodnie ze zleceniem z 08.10 (kroki B niżej wykonane w całości; `dpl_85qg…`), potem E1
-(odmowa modelu w tytułach, `dpl_37Zc…`), potem okno „Co nowego” (`dpl_3QpZ…`). **NIE wdrażać ponownie.**
+(odmowa modelu w tytułach, `dpl_37Zc…`), potem okno „Co nowego” (`dpl_3QpZ…`), potem ikona (`dpl_4rC5…`). **NIE wdrażać ponownie.**
 Przy KAŻDYM kolejnym wdrożeniu zmiany widocznej dla użytkownika: wpis w `config/changelog.ts` (zasada domu nr 12).
 Następna czynność: czekać na użytkownika — przeładowanie strony, skan DrogeriaPrymulka (pkt C), odczyt logów (pkt D;
 doszła linia `[optimize] model odmówił`); pozostałe propozycje z pkt E (2–5) — tylko za zgodą.

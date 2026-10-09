@@ -12,7 +12,10 @@ Do wycofania (od najnowszego): `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, be
 
 ---
 
-## ▶▶▶ NAJNOWSZE (09.10, druga sesja): „Zmiana zdjęć po EAN” — zakładka 09, etap 1 ZROBIONY, NIEWDROŻONY
+## ▶▶▶ NAJNOWSZE (09.10, druga sesja): „Zmiana zdjęć po EAN” — zakładka 09, etap 1 WDROŻONY
+
+**Produkcja = `75b466f` (kod) = `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m`** (logi builda OK, alias = ten sam `dpl_`, cron `15 2 * * *`
+zarejestrowany, `CRON_SECRET` w Vercel; `/api/cron/ean-index` → 401 „Brak dostępu.”). Do wycofania: `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` (`a684adb`).
 
 Zlecenie użytkownika (BOK przysyła link + zdjęcie → podmiana na WSZYSTKICH kontach po EAN), etapy 0–5.
 **Źródło prawdy: `docs/EAN_PHOTO_UPDATE.md`** (ustalenia API ze źródłami, decyzje 4.6, krok 0b, etap 1 §4c).
@@ -25,8 +28,7 @@ Zlecenie użytkownika (BOK przysyła link + zdjęcie → podmiana na WSZYSTKICH 
 - Etap 1 ✅ lokalnie: `lib/{offer-gtin,ean-index,ean-index-store,ean-index-sync}.ts`, trasy `ean-index/{status,sync}`,
   `cron/ean-index` (+ wyjątek w `middleware.ts`, `vercel.json`), `storage.tryLock`, `components/ean-photos.tsx`, testy
   `ean-index` 73 + `ean-index-sync` 14; całość testów, `tsc`, lint, build zielone (`/` 169 kB).
-- **Następne:** wdrożenie etapu 1 (za zgodą; wcześniej `CRON_SECRET` w Vercel + wpis `config/changelog.ts`) → użytkownik buduje
-  indeks na produkcji → etap 2 (wyszukiwanie po ofercie/linku i po linii). Etap 5 — EAN testowy wskaże użytkownik.
+- **Następne:** użytkownik buduje indeks na produkcji (zakładka 09, ~1,5 h; logi `[ean-index] cron` po 04:15 PL) → etap 2 (wyszukiwanie po ofercie/linku i po linii). Etap 5 — EAN testowy wskaże użytkownik.
 
 ## ▶▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 09.10 skończyła się DOKŁADNIE tutaj)
 

@@ -24,6 +24,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-09-ikona",
+    date: "2026-10-09",
+    area: "Cała aplikacja",
+    title: "Własna ikona aplikacji",
+    items: [
+      "Karta przeglądarki, zakładki i skróty pokazują teraz ikonę Ofertatora (pomarańczowy dokument z listkiem) zamiast domyślnej kuli ziemskiej.",
+    ],
+    note: "Jeśli nadal widać starą ikonę, przeładuj stronę (Ctrl+F5) — przeglądarka zapamiętuje ikony dłużej niż resztę strony.",
+  },
+  {
     id: "2026-10-09-changelog",
     date: "2026-10-09",
     area: "Cała aplikacja",

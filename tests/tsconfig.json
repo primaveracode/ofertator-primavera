@@ -44,6 +44,7 @@
     "../lib/thumbnail-qc.ts",
     "../lib/thumbnail-process.ts",
     "../lib/thumbnail-fix-plan.ts",
-    "../lib/thumbnail-segmentation.ts"
+    "../lib/thumbnail-segmentation.ts",
+    "../config/changelog.ts"
   ]
 }

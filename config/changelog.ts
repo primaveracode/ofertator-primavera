@@ -1,0 +1,297 @@
+/**
+ * Historia zmian widoczna w aplikacji (przycisk „Co nowego” obok Ustawień).
+ *
+ * Piszemy dla OSÓB KORZYSTAJĄCYCH z narzędzia, nie dla programisty: co się zmieniło
+ * w działaniu i na co uważać. Bez nazw plików, commitów i identyfikatorów wdrożeń.
+ *
+ * 🔴 Każda zmiana widoczna dla użytkownika, która trafia na produkcję, dostaje tu wpis
+ * (najnowszy NA GÓRZE). `id` musi być unikalne — po nim przeglądarka pamięta, co już
+ * widziano (`localStorage` `op_changelog_seen`). Kolejność i unikalność pilnuje test.
+ */
+
+export interface ChangelogEntry {
+  /** Unikalny, stały identyfikator — nie zmieniaj po publikacji. */
+  id: string;
+  /** Data wdrożenia na produkcję, RRRR-MM-DD. */
+  date: string;
+  /** Zakładka, której dotyczy zmiana (np. „01 · Optymalizacja tytułów”), albo „Cała aplikacja”. */
+  area: string;
+  title: string;
+  items: string[];
+  /** Na co uważać po tej zmianie — pokazywane wyróżnione. */
+  note?: string;
+}
+
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    id: "2026-10-09-changelog",
+    date: "2026-10-09",
+    area: "Cała aplikacja",
+    title: "Okno „Co nowego”",
+    items: [
+      "Przycisk obok koła zębatego pokazuje historię zmian w aplikacji. Kropka na przycisku oznacza zmiany od ostatniego otwarcia tego okna.",
+    ],
+  },
+  {
+    id: "2026-10-09-odmowa-tytulow",
+    date: "2026-10-09",
+    area: "01 · Optymalizacja tytułów",
+    title: "Odmowa modelu nie trafia już do tabeli jako tytuł",
+    items: [
+      "Gdy model odmówi optymalizacji (zdarza się przy produktach erotycznych), oferta dostaje czytelny błąd z podpowiedzią, żeby spróbować innym modelem, np. Claude Sonnet.",
+      "Wcześniej tekst odmowy mógł się pojawić w kolumnie „Tytuł nowy” jak zwykła propozycja.",
+    ],
+  },
+  {
+    id: "2026-10-09-haiku-5-5",
+    date: "2026-10-09",
+    area: "Cała aplikacja",
+    title: "Nowy, dużo tańszy model domyślny: Claude Haiku 5.5",
+    items: [
+      "Wszystkie płatne funkcje domyślnie używają Claude Haiku 5.5: tytuły ok. 10× taniej, opisy AI ok. 7×, ocena miniatur ok. 8×, wyszukiwanie infografik ok. 20×.",
+      "Tytuły pilnują limitu 75 znaków: za długi tytuł wraca do modelu do skrócenia (najwyżej 2 razy). Model nie może też dopisywać odcieni ani parametrów, których nie ma w oryginale.",
+      "Starsze modele (Sonnet, Haiku 4.5) nadal są do wyboru na listach.",
+    ],
+    note:
+      "Po aktualizacji przeładuj stronę (F5). Jeśli model w tytułach był kiedyś wybrany ręcznie, przeglądarka go pamięta — wybierz raz „Claude Haiku 5.5 (najtańszy)”. W wyszukiwaniu infografik Haiku 5.5 częściej oznacza czyste zdjęcie — przejrzyj zaznaczone przed usunięciem.",
+  },
+  {
+    id: "2026-10-07-audyt",
+    date: "2026-10-07",
+    area: "01 · Optymalizacja tytułów · 04 · Analiza zaśmieconych ofert",
+    title: "Drobne zabezpieczenia przed niepotrzebnymi kosztami",
+    items: [
+      "Tytuł dłuższy niż 500 znaków (np. sklejone kilka kolumn z Excela) jest odrzucany przed wysłaniem do modelu.",
+      "Przed płatną optymalizacją pojawia się ostrzeżenie o wierszach bez numeru oferty — takie tytuły da się tylko skopiować, nie zapisać w Allegro.",
+      "Wyniki analizy zdjęć są pamiętane osobno dla każdego zdjęcia, więc powtórna analiza tych samych zdjęć nie płaci drugi raz także przy dużych kontach.",
+    ],
+  },
+  {
+    id: "2026-10-07-miniatury-etap-2",
+    date: "2026-10-07",
+    area: "08 · Poprawa miniatur",
+    title: "Propozycje poprawek miniatur",
+    items: [
+      "Dla każdej wadliwej miniatury aplikacja proponuje poprawkę: przestawienie dobrego zdjęcia na pierwsze miejsce, wymianę tła na czysto białe albo zdjęcie z karty produktu Allegro.",
+      "Wymiana tła działa w Twojej przeglądarce i jest darmowa. Przy trudnych zdjęciach (sceny, cienie) można jednorazowo pobrać model do wycinania tła (ok. 180 MB).",
+      "Każda propozycja przechodzi kontrolę jakości: gotowa, do weryfikacji albo „wymaga zdjęcia”. Nic nie trafia jeszcze do Allegro — publikacja to kolejny etap.",
+      "Przełącznik „Włącz płatne funkcje” (domyślnie wyłączony): bez niego skan jest całkowicie darmowy.",
+      "Skan bardzo dużego konta nie zawiesza się już w połowie.",
+    ],
+  },
+  {
+    id: "2026-10-06-miniatury-etap-1",
+    date: "2026-10-06",
+    area: "08 · Poprawa miniatur",
+    title: "Nowa zakładka: Poprawa miniatur",
+    items: [
+      "Wyszukuje oferty, których pierwsze zdjęcie łamie zasady Allegro: tło inne niż białe, napisy i nakładki, zła kolejność zdjęć, za mała rozdzielczość.",
+      "Tylko odczyt — zakładka niczego nie zmienia w ofertach. Oferty NIVEA są pomijane.",
+    ],
+  },
+  {
+    id: "2026-10-02-duplikaty-wydajnosc",
+    date: "2026-10-02",
+    area: "06 · Duplikaty ofert",
+    title: "Szybsze Duplikaty przy dużych kontach",
+    items: [
+      "Lista grup jest stronicowana po 50 („Pokaż kolejne 50”), miniatury ładują się lżejsze — przeglądanie tysięcy ofert jest płynne.",
+      "Wyniki skanu, ustawienia i zaznaczenia zostają po przejściu do innej zakładki i z powrotem; skan trwa dalej w tle. Przeładowanie strony je czyści.",
+      "Naprawione: lista ofert do „Skanuj całe konto” i „Wybierz z listy” czasem pokazywała nieaktualny stan.",
+    ],
+  },
+  {
+    id: "2026-09-30-zdjecia-usuwanie",
+    date: "2026-09-30",
+    area: "04 · Analiza zaśmieconych ofert",
+    title: "Bezpieczniejsze usuwanie i przywracanie zdjęć",
+    items: [
+      "„Przywróć poprzednie zdjęcia” najpierw pokazuje podgląd w trybie próbnym i dotyczy tylko ofert zmienionych w tej sesji. Zdjęcia wracają na swoje dawne miejsca.",
+      "Przed przywróceniem zapisywana jest kopia bieżącego stanu, więc i to da się cofnąć.",
+      "Naprawione: podmiana zdjęcia zaraz po usunięciu innego mogła trafić w złe zdjęcie.",
+    ],
+  },
+  {
+    id: "2026-09-30-infografiki",
+    date: "2026-09-30",
+    area: "04 · Analiza zaśmieconych ofert",
+    title: "Tryb „tylko infografiki” i zakaz analizy NIVEA",
+    items: [
+      "Nowy, domyślny tryb wyszukuje wyłącznie infografiki (zdjęcie produktu + tekst obok) — kilka razy taniej niż pełna analiza. Napis nadrukowany na opakowaniu nie jest infografiką.",
+      "Oferty z „NIVEA” w tytule nigdy nie trafiają do analizy — są w raporcie jako „pominięte — zakaz analizy”.",
+      "Oferty, których nie udało się sprawdzić, są widoczne jako „nie sprawdzono”, zamiast udawać czyste. Eksport nie oznacza już nieocenionych zdjęć jako zgodnych.",
+      "Naprawione błędy przy wyborze niektórych nowszych modeli w opisach AI i tytułach.",
+    ],
+  },
+  {
+    id: "2026-09-16-bloki-galeria",
+    date: "2026-09-16",
+    area: "07 · Dodatkowe akapity",
+    title: "Wycofanie bloku sprząta też galerię",
+    items: [
+      "Przy wycofywaniu bloku można (domyślnie włączone) zdjąć jego zdjęcie także z galerii oferty — wcześniej zostawało na karcie oferty.",
+      "Miniatura (pierwsze zdjęcie) nigdy nie jest usuwana automatycznie, a oferta nigdy nie zostaje bez zdjęć.",
+    ],
+  },
+  {
+    id: "2026-09-16-duplikaty-audyt",
+    date: "2026-09-16",
+    area: "06 · Duplikaty ofert · 03 · Wyłączanie ofert",
+    title: "Zamknięcie oferty potwierdzane w Allegro",
+    items: [
+      "Oferta jest oznaczana jako zamknięta dopiero wtedy, gdy Allegro to potwierdzi. W przeciwnym razie widać „niepotwierdzone” albo „rozbieżność” — nie fałszywy sukces.",
+      "Warianty z tym samym EAN-em (inny kolor, pojemność, odcień) trafiają do ręcznej weryfikacji, zamiast wychodzić jako czysty duplikat.",
+      "Raport pokazuje wizyty, sprzedane sztuki i obserwujących, a oferta z największą sprzedażą w grupie ma pieczątkę — łatwiej nie zamknąć tej „rozkręconej”.",
+    ],
+  },
+  {
+    id: "2026-09-15-akapity",
+    date: "2026-09-15",
+    area: "07 · Dodatkowe akapity",
+    title: "Nowa zakładka: Dodatkowe akapity",
+    items: [
+      "Hurtowe doklejanie jednego bloku treści (zdjęcie + tekst albo sam komunikat) na górze lub na dole opisu wielu ofert.",
+      "Równie hurtowe wycofanie — także gdy opisy były w międzyczasie ręcznie edytowane. Przy wątpliwościach opis zostaje nietknięty, a oferta trafia do ręcznej decyzji.",
+    ],
+  },
+  {
+    id: "2026-09-14-usuwanie-zdjec",
+    date: "2026-09-14",
+    area: "04 · Analiza zaśmieconych ofert",
+    title: "Usuwanie zdjęć sprawdzane po zapisie",
+    items: [
+      "Po usunięciu zdjęć aplikacja odczytuje ofertę z Allegro i porównuje. Gdy zdjęcie nadal jest w ofercie, widać „niepotwierdzone” zamiast „usunięto”, a przycisk „Ponów nieudane i niepotwierdzone” ponawia zapis.",
+    ],
+  },
+  {
+    id: "2026-09-02-atelier-noir",
+    date: "2026-09-02",
+    area: "Cała aplikacja",
+    title: "Nowy wygląd aplikacji",
+    items: [
+      "Ciemny motyw domyślnie (jasny dostępny przyciskiem słońca/księżyca), nawigacja w lewej kolumnie z numerami zakładek, konto Allegro na dole kolumny.",
+      "Wszystkie funkcje i przyciski zostały na swoich miejscach w zakładkach.",
+    ],
+  },
+  {
+    id: "2026-09-02-duplikaty-nieaktywne",
+    date: "2026-09-02",
+    area: "06 · Duplikaty ofert",
+    title: "Zakończone oferty nie wracają jako duplikaty",
+    items: [
+      "Oferty zakończone i szkice nie tworzą już grup duplikatów. Pod podsumowaniem skanu widać, ile takich ofert pominięto.",
+    ],
+  },
+  {
+    id: "2026-08-31-tytuly-reczne",
+    date: "2026-08-31",
+    area: "01 · Optymalizacja tytułów",
+    title: "Ręczna edycja tytułów i import z pliku",
+    items: [
+      "Przycisk „Edytuj ręcznie (bez AI)” — tabela do poprawiania tytułów bez kosztów.",
+      "„Importuj z pliku” (CSV, TXT, XLSX): plik z kolumnami „ID oferty” (albo „Numer oferty”) i „Tytuł”.",
+    ],
+  },
+  {
+    id: "2026-08-27-kopiowanie",
+    date: "2026-08-27",
+    area: "02 · Kopiowanie ofert",
+    title: "Masowe kopiowanie aktywnych ofert",
+    items: [
+      "Kopiowanie do 30 ofert w jednym przebiegu, z paskiem postępu i „Ponów tylko nieudane”.",
+      "Cennik dostawy, zwroty, rękojmię i gwarancję konta docelowego można wskazać ręcznie — oferty wychodzą aktywne, a nie jako szkice, nawet gdy ustawienia mają na kontach różne nazwy.",
+      "Tryb próbny podpowiada, dlaczego oferta wyszłaby jako szkic.",
+    ],
+  },
+  {
+    id: "2026-08-24-zabezpieczenia",
+    date: "2026-08-24",
+    area: "Cała aplikacja",
+    title: "Tryb próbny i zapis paczkami",
+    items: [
+      "Wyłączanie ofert działa domyślnie w trybie próbnym — zmiana następuje dopiero po potwierdzeniu.",
+      "Zapis tytułów idzie paczkami, a oferty, do których nie zdążono, są jasno oznaczone.",
+      "Edycja opisów: przy ofercie wstrzymanej przez ochronę wariantu można zaznaczyć „Zapisz mimo utraty chronionej frazy”.",
+    ],
+  },
+  {
+    id: "2026-08-14-duplikaty",
+    date: "2026-08-14",
+    area: "06 · Duplikaty ofert · 03 · Wyłączanie ofert",
+    title: "Nowa zakładka: Duplikaty ofert",
+    items: [
+      "Grupowanie aktywnych ofert po EAN i ręczne wygaszanie zbędnych — bez AI i bez kosztów.",
+      "Przed „Trwałym wyłączeniem” zapisywany jest stan magazynowy, który da się przywrócić przyciskiem „Przywróć stany magazynowe”.",
+      "Przed płatną analizą zdjęć powyżej 5 ofert pojawia się okno z szacowanym kosztem.",
+    ],
+  },
+  {
+    id: "2026-08-12-opisy-zdjecia",
+    date: "2026-08-12",
+    area: "04 · Analiza zaśmieconych ofert · 05 · Edycja opisów",
+    title: "Edycja opisów i zarządzanie zdjęciami",
+    items: [
+      "Nowa zakładka „Edycja opisów”: edytor wizualny jak na Allegro, znajdź-i-zamień, szablony oraz tryb AI — z ochroną nazwy, linii i koloru produktu.",
+      "Zdjęcia ofert: darmowe wczytanie galerii, usuwanie zaznaczonych zdjęć i podmiana zdjęcia plikiem z dysku, także w opisie.",
+      "Numery ofert można wklejać prosto z kolumny Excela.",
+    ],
+  },
+  {
+    id: "2026-07-23-trwale-wylaczenie",
+    date: "2026-07-23",
+    area: "03 · Wyłączanie ofert",
+    title: "Trwałe wyłączenie ofert",
+    items: [
+      "Tryb „Trwałe wyłączenie”: zakończenie oferty i wyzerowanie stanu magazynowego. Allegro nie pozwala usunąć wystawionej oferty, więc to najmocniejsza dostępna opcja.",
+    ],
+  },
+  {
+    id: "2026-07-22-wylaczanie",
+    date: "2026-07-22",
+    area: "03 · Wyłączanie ofert",
+    title: "Nowa zakładka: Wyłączanie ofert",
+    items: [
+      "Masowe kończenie i przywracanie ofert — z listy konta, z pliku albo wklejonych numerów.",
+    ],
+  },
+  {
+    id: "2026-06-24-kopiowanie",
+    date: "2026-06-24",
+    area: "02 · Kopiowanie ofert",
+    title: "Nowa zakładka: Kopiowanie ofert",
+    items: ["Kopiowanie oferty między kontami Allegro z wyborem kopiowanych pól."],
+  },
+  {
+    id: "2026-06-15-start",
+    date: "2026-06-15",
+    area: "01 · Optymalizacja tytułów",
+    title: "Start: optymalizacja tytułów pod SEO",
+    items: [
+      "Tytuły ofert przepisywane przez AI pod wyszukiwarkę Allegro, z zapisem bezpośrednio na koncie. Logowanie hasłem, wiele kont Allegro.",
+    ],
+  },
+];
+
+/**
+ * Ile wpisów (od góry listy) jest nowszych niż ostatnio obejrzany `seenId`.
+ * Pierwsza wizyta (brak `seenId`) — nowe są tylko wpisy z najświeższego dnia,
+ * żeby cała historia nie świeciła się jako „nowa”.
+ */
+export function unseenCount(entries: ChangelogEntry[], seenId: string | null): number {
+  if (entries.length === 0) return 0;
+  if (!seenId) return entries.filter((e) => e.date === entries[0].date).length;
+  const index = entries.findIndex((e) => e.id === seenId);
+  // Nieznany identyfikator (np. wpis usunięty) — nie zgadujemy, nic nie oznaczamy.
+  return index === -1 ? 0 : index;
+}
+
+/** „2026-10-09” → „9 października 2026”. */
+export function formatChangelogDate(date: string): string {
+  const months = [
+    "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
+    "lipca", "sierpnia", "września", "października", "listopada", "grudnia",
+  ];
+  const [y, m, d] = date.split("-").map(Number);
+  if (!y || !m || !d || m > 12) return date;
+  return `${d} ${months[m - 1]} ${y}`;
+}

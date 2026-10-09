@@ -2,6 +2,7 @@
 
 import { ShieldCheck } from "lucide-react";
 
+import { ChangelogDialog } from "@/components/changelog-dialog";
 import { useSettings } from "@/components/settings-provider";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -20,6 +21,7 @@ export function HeaderActions() {
           </span>
         </Badge>
       )}
+      <ChangelogDialog />
       <SettingsDialog />
       <ThemeToggle />
     </div>

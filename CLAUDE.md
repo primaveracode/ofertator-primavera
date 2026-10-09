@@ -4,7 +4,7 @@ Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-10-09** (wdrożenie modeli Haiku 5.5, strażnika 75 znaków i rozpoznawania odmowy w tytułach).
 Produkcja: **`5a455f3` (kod) = `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy`** (09.10, odmowa modelu w tytułach — pkt E1; logi builda: prebuild ORT,
 `Compiled successfully`, `/api/optimize`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo robocze czyste.
+**HEAD wyprzedza produkcję o 1 commit z KODEM — NIEWDROŻONE:** okno „Co nowego” (zasada domu nr 12, `config/changelog.ts`). Drzewo robocze czyste.
 Przed wdrożeniami 09.10: testy czystej logiki + serwerowe 148 (`optimize-route` 15) + `dedup-regression`, `tsc`, lint, czysty build (`/` 163 kB) — zielone.
 Do wycofania (od najnowszego): `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`, Haiku 5.5 bez rozpoznawania odmowy), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
@@ -767,6 +767,12 @@ Sekcje w nawiasach to miejsca, gdzie opisany jest incydent.
     w tytule nie może trafić do modelu vision w żadnym trybie. Nie usuwaj i nie osłabiaj
     `lib/analysis-exclusions.ts` ani sprawdzenia w `app/api/cleanup/analyze/route.ts` bez wyraźnej
     prośby użytkownika; nowa ścieżka analizy zdjęć MUSI przejść przez to samo sprawdzenie.
+12. 📣 **Każde wdrożenie zmiany widocznej dla użytkownika = wpis w `config/changelog.ts`** (prośba
+    użytkownika 09.10: „żeby osoby inne również widziały, jakie są zmiany”). Okno „Co nowego” (przycisk
+    ✨ obok koła zębatego, `components/changelog-dialog.tsx`). Wpis NA GÓRZE listy, nowe unikalne `id`,
+    data wdrożenia, język dla użytkownika (bez plików, commitów, `dpl_`), uwaga w `note`, gdy trzeba
+    coś zrobić (F5, wybór modelu). Kropka „nowe” liczy wpisy nad ostatnio obejrzanym `id`
+    (`localStorage` `op_changelog_seen`). Test `tests/changelog.test.js` pilnuje kolejności i unikalności.
 
 ## 💰 KOSZTY API — czytaj przed każdą zmianą w analizie zdjęć
 

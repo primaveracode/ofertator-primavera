@@ -1,22 +1,22 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-08** (modele Claude Haiku 5.5 we wszystkich funkcjach + strażnik 75 znaków w tytułach).
-Produkcja: **`83cdc48` (kod) = `dpl_7FH29U4VmTPPgfRtvMDshbkompe9`** (07.10; potwierdzone `vercel inspect` aliasu 08.10).
-**HEAD wyprzedza produkcję o 3 commity z KODEM — NIEWDROŻONE:** `8760fbb`, `3146cba`, `1d730ef` (+ commity dokumentacji).
-Drzewo robocze czyste.
+Ostatnia aktualizacja: **2026-10-09** (wdrożenie modeli Haiku 5.5 + strażnika 75 znaków w tytułach).
+Produkcja: **`1d730ef` (kod) = `dpl_85qg1sfZtEQcZDeGuM6adqpgradE`** (09.10; logi builda: prebuild ORT, `Compiled successfully`,
+`/api/optimize`, `/api/cleanup/analyze`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo robocze czyste.
+Przed wdrożeniem 09.10: testy czystej logiki + serwerowe 143 + `dedup-regression`, `tsc`, lint, czysty build (`/` 163 kB) — zielone.
 Do wycofania (od najnowszego): `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
 
-## ▶▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 08.10 skończyła się DOKŁADNIE tutaj)
+## ▶▶ STAN NA 09.10 — modele Haiku 5.5 WDROŻONE (`dpl_85qg1sfZtEQcZDeGuM6adqpgradE`)
 
-**Zlecenie użytkownika z 08.10 (dosłownie): „Nie wdrażaj, wdroży to agent po clear, ty zrób kompleksowe
-podsumowanie żeby agent wiedział co ma robić”.** To JEST zgoda na wdrożenie dokładnie tego zakresu
-(HEAD = `1d730ef` + dokumentacja). Na pierwszą wiadomość typu „wdrażaj” / „kontynuuj” / „rób” / „dalej” —
-**wdrażaj bez dopytywania** (kroki B). Jeśli pierwsza wiadomość dotyczy czegoś innego — zapytaj JEDNYM
-zdaniem: „Najpierw wdrażam zmiany modeli z 08.10 (Haiku 5.5) na produkcję?”.
+✅ **09.10 wdrożone** zgodnie ze zleceniem z 08.10 (kroki B niżej wykonane w całości). **NIE wdrażać ponownie.**
+Następna czynność: czekać na użytkownika — przeładowanie strony, skan DrogeriaPrymulka (pkt C), odczyt logów (pkt D);
+propozycje z pkt E (najpierw 🔴 `stop_reason: "refusal"` w tytułach) — tylko za zgodą.
+Bloki A–F zostają jako opis zakresu, przepis wdrożenia i lista ryzyk.
 
 ### A. Co czeka na wdrożenie (szczegóły i liczby — blok „2026-10-08 — modele” niżej)
 | Commit | Co |
@@ -89,7 +89,7 @@ Do tego `scripts/thumbnails/measure-models-5-5.js` (narzędzie pomiaru, nie czę
 
 ---
 
-## 🚩 2026-10-08 — modele: Haiku 5.5 i reszta generacji 5.5 (NIEWDROŻONE — wdraża agent po /clear, blok wyżej)
+## 🚩 2026-10-08 — modele: Haiku 5.5 i reszta generacji 5.5 (WDROŻONE 09.10: `dpl_85qg1sfZtEQcZDeGuM6adqpgradE`)
 
 Użytkownik: „zaktualizuj w każdej funkcji modele… Haiku 5.5… kosztował jak najmniej”. **Haiku 5.5
 (`claude-haiku-5-5`) istnieje** — wydany 07.10.2026, NOWSZY niż tabela w skillu claude-api (stan 25.09);

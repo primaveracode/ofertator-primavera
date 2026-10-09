@@ -285,5 +285,40 @@ widok zmiany oznaczy osobno („galeria zawiera zdjęcia karty produktu”).
    przerwać i wznowić). Logi: `[ean-index] cron` (raz na dobę).
 - Wpis w `config/changelog.ts`: `2026-10-09-ean-indeks`.
 
+## 4d. ETAP 2 — wyszukiwanie (zrobiony 2026-10-09, NIEWDROŻONY)
+
+### Co powstało
+| Plik | Rola |
+|---|---|
+| `lib/ean-search.ts` | CZYSTA: `parseOfferRef` (numer, link `/oferta/…-ID`, `?offerId=`, separator tysięcy; zapis wykładniczy odrzucony), `eanKey` (GTIN-14), `findRelated`, `imageSets` (A = najczęstszy zestaw), `matchesLine`/`searchLine`/`groupByEan`, `filterGroups`, `thumbUrl` |
+| `lib/ean-index-search.ts` | serwer: `lookupByOffer`, `searchByLine`, `refreshOffers`; pamięć kubełków w ciepłej funkcji (czyta tylko kubełki o zmienionej wersji) |
+| `app/api/ean-index/lookup` (POST), `…/search` (GET), `…/refresh` (POST, ≤ 60 ofert) | trasy, tylko odczyt |
+| `components/ean-search-panel.tsx` | krok 2 zakładki 09: dwa tryby, tabela ofert z miniaturą, kontem, linkiem, statusem, liczbą zdjęć i zestawem zdjęć; grupy linii (paginacja 30, `React.memo`), filtry konto/status/„tylko różne zdjęcia”, „Odśwież z Allegro” |
+
+### Zasady dopasowania (🔴 fałszywe dopasowanie groźniejsze niż brak — w etapie 4 zdjęcie trafi do wszystkich wybranych)
+- **Pewne** = wyłącznie ten sam POPRAWNY EAN (porównanie GTIN-14, więc UPC-12 = EAN-13).
+- **„Prawdopodobnie ten sam — sprawdź”** = oferty BEZ poprawnego EAN-u z tą samą kartą produktu (pierwsze) albo tą samą
+  sygnaturą (bez wielkości liter/odstępów, min. 3 znaki). Oferta z INNYM poprawnym EAN-em nigdy tu nie trafia (inny odcień
+  potrafi dzielić kartę albo sygnaturę). Pokazywane osobno, nie będą zaznaczane automatycznie.
+- Oferta źródłowa: zawsze świeży odczyt z Allegro; konto ustalane z indeksu (1 żądanie), a gdy oferty tam nie ma — próba
+  na wszystkich kontach (cudza oferta → 403 = „nie to konto”). Zakończona też działa (wynik z jej EAN-em, do indeksu nie trafia).
+- Świeży odczyt poprawia indeks — tylko gdy synchronizacja konta nie trwa (ta sama blokada), inaczej jej zapis stanu nadpisałby zmianę.
+- Linia: każdy token frazy musi być POCZĄTKIEM słowa w tytule/marce/linii („lip” ≠ „flip”; ograniczenie: „red” → „redukcja”);
+  marka z parametru, a bez niego z tytułu. Grupy: EAN; bez EAN-u — wspólna karta produktu, inaczej każda oferta osobno.
+  Powyżej 1500 trafień — brak grup i komunikat „zawęź frazę” (pół wyniku wyglądałoby jak komplet).
+- Wyniki pokazują ostrzeżenie, gdy któreś konto nie ma jeszcze zbudowanego indeksu.
+
+### Jak sprawdzono
+- `tests/ean-search.test.js` — **60**; `tests/ean-index-search.test.js` — **14** scenariuszy na 2 kontach (atrapa z
+  właścicielem oferty po tokenie): link z konta B, oferta spoza indeksu (dopisana), zakończona, bez EAN-u (produkt →
+  sygnatura), cudza/nieistniejąca → 404, zły numer → 400 bez żądań, linia z grupą „różne zdjęcia”, filtr marki, odświeżenie
+  (nowe zdjęcia, zakończona, cudza), limity, blokada synchronizacji, pamięć kubełków (0 odczytów bez zmian, 1 po zmianie), zero zapisów.
+- Przeglądarka (izolacja, 2 konta-atrapy, 1028 ofert, prawdziwe miniatury z allegroimg): indeks 513 + 515; link do
+  oferty → 3 oferty / 2 konta / 2 zestawy, oferta ze starym zdjęciem „B — inne zdjęcia”; „prawdopodobny” po karcie produktu;
+  linia „Essence Poutline” → 12 wariantów, 28 ofert, 3 grupy z różnymi zdjęciami (dokładnie te z atrapy), 2 bez EAN-u;
+  filtry; „Odśwież z Allegro”; 404 dla obcego numeru; 375 px bez przewijania w poziomie. Znaleziony i naprawiony
+  `<div>` (pieczątka) w `<p>`. Pliki testowe usunięte.
+- Pełne testy, `tsc`, lint, czysty build (`/` 169 kB) — zielone.
+
 ## 5. Instrukcja obsługi i wyniki testu
 (uzupełniane w kolejnych etapach)

@@ -41,6 +41,13 @@ function baseOffers() {
   ];
 }
 
+// Log kroku (`[ean-index] krok`) zaśmiecałby wynik testów.
+const origLog = console.log;
+console.log = (...a) => {
+  if (typeof a[0] === "string" && a[0].startsWith("[ean-index]")) return;
+  origLog(...a);
+};
+
 (async () => {
   const mock = await startAllegroMock({ offers: baseOffers(), listFiltersAndPages: true, maxListPage: 2 });
   const env = loadServerModules({ apiOrigin: mock.origin });
@@ -247,6 +254,60 @@ function baseOffers() {
     assert.strictEqual(r.count, 4);
   });
   await mock2.close();
+
+  // Zapis hurtowy i odporność na awarię zapisu (poprawka 09.10 po wolnej budowie na produkcji).
+  const many = Array.from({ length: 300 }, (_, i) => ({
+    id: String(50000000000 + i),
+    name: `Produkt ${i}`,
+    ean: EAN_A,
+    images: [`${H}/original/${(i + 16).toString(16)}/aa`],
+  }));
+  const mock3 = await startAllegroMock({ offers: many, listFiltersAndPages: true });
+  useMock(mock3.origin);
+  resetStore(env.dataDir);
+  const fsp = require("node:fs").promises;
+  const origWrite = fsp.writeFile;
+  let bucketWrites = 0;
+  let failBuckets = false;
+  fsp.writeFile = function (file, ...rest) {
+    if (String(file).includes("ean-idx.b.")) {
+      if (failBuckets) return Promise.reject(new Error("symulowana awaria magazynu"));
+      bucketWrites++;
+    }
+    return origWrite.call(this, file, ...rest);
+  };
+  try {
+    await test("15. awaria zapisu kubełków w trakcie kroku → stan nie zapisany, oferty zostają w kolejce", async () => {
+      // Przegląd listy nie zapisuje kubełków (nic do usunięcia), więc awaria dotyka
+      // dopiero zapisu bufora z fazy odczytu — na końcu tego samego kroku.
+      failBuckets = true;
+      const r = await sync.syncAccountStep(ACC, { budgetMs: 30_000 });
+      failBuckets = false;
+      assert.match(r.message ?? "", /Nie udało się zapisać indeksu/);
+      const after = await store.readIndexState(ACC);
+      assert.strictEqual(after.phase, "fetch", "stan sprzed fazy odczytu");
+      assert.strictEqual(after.queue.length, 300, "żadna oferta nie zniknęła z kolejki");
+      assert.strictEqual((await store.readAccountRows(ACC)).size, 0);
+    });
+
+    await test("16. budowa 300 ofert: każdy kubełek zapisany raz na zapis bufora (nie po każdej porcji)", async () => {
+      bucketWrites = 0;
+      let r;
+      let steps = 0;
+      for (; steps < 10; steps++) {
+        r = await sync.syncAccountStep(ACC, { budgetMs: 30_000 });
+        if (r.done) break;
+      }
+      assert.strictEqual(r.done, true);
+      assert.strictEqual(r.count, 300);
+      // 300 ofert w 64 kubełkach; przy zapisie po każdej porcji 48 ofert byłoby ~7 × do 48 zapisów.
+      // Hurtowo: ≤ 64 zapisów na jeden zapis bufora (tu 1 bufor ≤ 400 ofert).
+      assert.ok(bucketWrites <= 64, `zapisów kubełków: ${bucketWrites}`);
+    });
+  } finally {
+    fsp.writeFile = origWrite;
+  }
+  await mock3.close();
 
   console.log(`\n${passed} OK, ${failed.length} nie przeszło`);
   if (failed.length) process.exit(1);

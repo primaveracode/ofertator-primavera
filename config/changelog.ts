@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-09-ean-wyszukiwanie",
+    date: "2026-10-09",
+    area: "09 · Zmiana zdjęć po EAN",
+    title: "Wyszukiwanie po ofercie i po linii produktów, szybsza budowa spisu ofert",
+    items: [
+      "Wklej numer albo link aukcji z dowolnego konta — zobaczysz wszystkie oferty z tym samym EAN-em na wszystkich kontach, z miniaturą, statusem i liczbą zdjęć. Oferty, które mają inne zdjęcia niż większość, są oznaczone jako „inne zdjęcia”.",
+      "Oferty bez EAN-u, ale z tą samą kartą produktu albo sygnaturą, pokazujemy osobno jako „prawdopodobnie ten sam produkt — sprawdź”.",
+      "Wyszukiwanie linii (np. „Essence Poutline”) grupuje warianty po EAN; można filtrować po koncie, statusie i pokazać tylko grupy z różniącymi się zdjęciami.",
+      "Budowa spisu ofert jest kilka razy szybsza. Trwająca budowa sama przejdzie na nową wersję — postęp jest zachowany.",
+    ],
+    note: "Przeładuj stronę (F5), żeby zobaczyć wyszukiwanie. Zmiana zdjęć z poziomu ofertatora dojdzie w kolejnym kroku.",
+  },
+  {
     id: "2026-10-09-ean-indeks",
     date: "2026-10-09",
     area: "09 · Zmiana zdjęć po EAN",

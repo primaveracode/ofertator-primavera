@@ -12,7 +12,7 @@
  * a Upstash ma limit rozmiaru żądania (~1 MB). Ciężkie listy zdjęć leżą osobno,
  * bo wyszukiwanie ich nie potrzebuje — czyta się je tylko dla wybranego EAN-u.
  */
-import { deleteKey, readJson, readJsonMany, withLock, writeJson, writeJsonMany } from "@/lib/storage";
+import { deleteKeys, readJson, readJsonMany, writeJson, writeJsonMany } from "@/lib/storage";
 import {
   EAN_INDEX_BUCKETS,
   EAN_INDEX_VERSION,
@@ -148,11 +148,37 @@ export async function readBuckets(
   return out;
 }
 
+/** Upstash ma limit rozmiaru żądania (~1 MB) — zbiorcze zapisy dzielimy z zapasem. */
+const MAX_WRITE_BYTES = 700_000;
+
+async function writeChunked(entries: Array<{ key: string; value: unknown }>): Promise<void> {
+  let part: Array<{ key: string; value: unknown }> = [];
+  let size = 0;
+  for (const e of entries) {
+    const bytes = JSON.stringify(e.value).length + e.key.length;
+    if (part.length > 0 && size + bytes > MAX_WRITE_BYTES) {
+      await writeJsonMany(part);
+      part = [];
+      size = 0;
+    }
+    part.push(e);
+    size += bytes;
+  }
+  if (part.length > 0) await writeJsonMany(part);
+}
+
 /**
  * Wprowadza zmiany do indeksu konta: nowe/zmienione rekordy i usunięcia.
- * Kubełki zmieniane pod blokadą (zapis stanu po publikacji w etapie 4 może
- * zbiec się z synchronizacją). Zwraca zmienione kubełki i nową liczbę wierszy
- * — stan aktualizuje wołający (trzyma go w pamięci przez cały krok).
+ *
+ * 🔴 WYMAGA, żeby wołający trzymał blokadę konta `ean-idx.sync.{konto}`
+ * (synchronizacja i `patchIndex` w wyszukiwaniu ją biorą). Dlatego kubełki NIE
+ * mają już własnych blokad: pierwsza wersja (09.10) brała blokadę i robiła
+ * odczyt + zapis OSOBNO dla każdego kubełka po każdej porcji 24 ofert — ok. 100
+ * zapytań do Upstash na porcję, coraz cięższych w miarę wzrostu kubełków; budowa
+ * indeksu na produkcji szła przez to godzinami. Teraz: jeden zbiorczy odczyt
+ * dotkniętych kubełków i jeden zbiorczy zapis (w porcjach pod limit rozmiaru).
+ *
+ * Stan (`bucketVer`, `count`) aktualizuje się w obiekcie `state` — zapisuje go wołający.
  */
 export async function applyIndexChanges(
   state: EanIndexState,
@@ -170,28 +196,31 @@ export async function applyIndexChanges(
   for (const r of upserts) slot(bucketOf(r.id)).up.push(r);
   for (const id of removals) slot(bucketOf(id)).rm.push(id);
 
-  // Pełne rekordy — osobne klucze, bez blokady (jeden rekord = jedna oferta).
-  await writeJsonMany(upserts.map((r) => ({ key: recordKey(acc, r.id), value: r })));
-  for (const id of removals) await deleteKey(recordKey(acc, id));
+  // Pełne rekordy — osobne klucze (jeden rekord = jedna oferta).
+  await writeChunked(upserts.map((r) => ({ key: recordKey(acc, r.id), value: r })));
+  await deleteKeys(removals.map((id) => recordKey(acc, id)));
 
+  const ks = [...byBucket.keys()];
+  const current = await readBuckets(acc, ks);
   let delta = 0;
-  for (const [k, ch] of byBucket) {
-    await withLock(bucketKey(acc, k), async () => {
-      const b = (await readJson<Bucket>(bucketKey(acc, k))) ?? { rows: {} };
-      for (const r of ch.up) {
-        if (!b.rows[r.id]) delta++;
-        b.rows[r.id] = toRow(r);
+  const writes: Array<{ key: string; value: Bucket }> = [];
+  for (const k of ks) {
+    const ch = byBucket.get(k)!;
+    const rows = { ...(current.get(k) ?? {}) };
+    for (const r of ch.up) {
+      if (!rows[r.id]) delta++;
+      rows[r.id] = toRow(r);
+    }
+    for (const id of ch.rm) {
+      if (rows[id]) {
+        delete rows[id];
+        delta--;
       }
-      for (const id of ch.rm) {
-        if (b.rows[id]) {
-          delete b.rows[id];
-          delta--;
-        }
-      }
-      await writeJson(bucketKey(acc, k), b);
-    });
+    }
+    writes.push({ key: bucketKey(acc, k), value: { rows } });
     state.bucketVer[k] = (state.bucketVer[k] ?? 0) + 1;
   }
+  await writeChunked(writes);
   state.count = Math.max(0, state.count + delta);
 }
 
@@ -224,5 +253,5 @@ export async function readListPages(accountId: string, pages: number): Promise<L
 }
 
 export async function clearListPages(accountId: string, pages: number): Promise<void> {
-  for (let n = 0; n < pages; n++) await deleteKey(listPageKey(accountId, n));
+  await deleteKeys(Array.from({ length: pages }, (_, n) => listPageKey(accountId, n)));
 }

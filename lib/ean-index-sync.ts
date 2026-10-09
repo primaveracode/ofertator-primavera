@@ -49,10 +49,21 @@ import {
 import { tryLock } from "@/lib/storage";
 import { listAccounts } from "@/lib/token-store";
 
-/** Równoległość pełnych odczytów — jak w Duplikatach (limit Allegro jest wspólny). */
-export const EAN_SYNC_CONCURRENCY = 6;
-/** Ile ofert czytamy w jednej porcji (między zapisami zmian). */
-const FETCH_BATCH = 24;
+/**
+ * Równoległość pełnych odczytów. 12, a nie 6 jak w Duplikatach: budowa indeksu
+ * to jedyne masowe zadanie, a limit Allegro (9000/min na aplikację) zostawia
+ * duży zapas; 429 i tak jest ponawiane z `Retry-After`.
+ */
+export const EAN_SYNC_CONCURRENCY = 12;
+/** Ile ofert czytamy w jednej porcji. */
+const FETCH_BATCH = 48;
+/**
+ * Zmiany zapisujemy do magazynu HURTEM — co tyle ofert albo co tyle ms (i na
+ * końcu kroku). Zapis po każdej porcji był główną przyczyną powolnej budowy
+ * (09.10: ~100 zapytań do Upstash na 24 oferty).
+ */
+const FLUSH_EVERY_OFFERS = 400;
+const FLUSH_EVERY_MS = 8_000;
 const LIST_PAGE = 1000;
 const EVENTS_PAGE = 1000;
 /** Ile stron zdarzeń najwyżej w jednym kroku. */
@@ -65,8 +76,6 @@ const REFRESH_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const REFRESH_LIMIT = 2500;
 /** Po tylu nieudanych odczytach oferta wypada z kolejki (z wpisem błędu). */
 const MAX_FAILURES = 3;
-/** Co ile zapisujemy stan w trakcie długiego kroku (kolejka bywa duża). */
-const STATE_SAVE_EVERY_MS = 10_000;
 
 export interface SyncStepResult {
   accountId: string;
@@ -187,8 +196,27 @@ export async function syncAccountStep(
 
   const state = await readIndexState(accountId);
   const stats = { fetched: 0, removed: 0, listed: 0, events: 0, failed: 0 };
-  let lastSave = clock();
   let message: string | undefined;
+
+  // Bufor zmian z fazy odczytu. 🔴 Stan (z przesuniętą kolejką) zapisujemy
+  // WYŁĄCZNIE po zapisie bufora: gdyby funkcja padła w połowie, niezapisane
+  // oferty zostaną w kolejce w magazynie i zostaną przeczytane ponownie.
+  const pendingUp = new Map<string, EanIndexRecord>();
+  const pendingRm = new Set<string>();
+  let lastFlush = clock();
+  // Pomiar czasu (log `[ean-index] krok`): ile zajmuje Allegro, a ile magazyn.
+  const timing = { allegroMs: 0, storeMs: 0 };
+  const flush = async () => {
+    const t0 = Date.now();
+    if (pendingUp.size > 0 || pendingRm.size > 0) {
+      await applyIndexChanges(state, [...pendingUp.values()], [...pendingRm]);
+      pendingUp.clear();
+      pendingRm.clear();
+    }
+    await writeIndexState(state);
+    timing.storeMs += Date.now() - t0;
+    lastFlush = clock();
+  };
 
   const startList = (full: boolean) => {
     state.phase = "list";
@@ -265,13 +293,13 @@ export async function syncAccountStep(
           state.phase = "fetch";
         }
         await writeIndexState(state);
-        lastSave = clock();
         continue;
       }
 
       // ---- Pełny odczyt ofert z kolejki ----------------------------------------------
       if (state.phase === "fetch") {
         if (state.queue.length === 0) {
+          await flush();
           state.phase = "idle";
           if (state.full) {
             state.full = false;
@@ -281,20 +309,31 @@ export async function syncAccountStep(
         }
         const batch = state.queue.slice(0, FETCH_BATCH);
         const now = clock();
+        const tA = Date.now();
         const outcomes = await runWithConcurrency(batch, EAN_SYNC_CONCURRENCY, (id) =>
           fetchOffer(accountId, id, now),
         );
+        timing.allegroMs += Date.now() - tA;
         const upserts: EanIndexRecord[] = [];
         const removals: string[] = [];
         const retry: string[] = [];
         for (const o of outcomes) {
           if (o.kind === "record") {
             delete state.failures[o.record.id];
-            if (isIndexedStatus(o.record.s)) upserts.push(o.record);
-            else removals.push(o.record.id);
+            if (isIndexedStatus(o.record.s)) {
+              upserts.push(o.record);
+              pendingUp.set(o.record.id, o.record);
+              pendingRm.delete(o.record.id);
+            } else {
+              removals.push(o.record.id);
+              pendingRm.add(o.record.id);
+              pendingUp.delete(o.record.id);
+            }
           } else if (o.kind === "gone") {
             delete state.failures[o.offerId];
             removals.push(o.offerId);
+            pendingRm.add(o.offerId);
+            pendingUp.delete(o.offerId);
           } else {
             const n = (state.failures[o.offerId] ?? 0) + 1;
             if (n >= MAX_FAILURES) {
@@ -307,7 +346,6 @@ export async function syncAccountStep(
             }
           }
         }
-        await applyIndexChanges(state, upserts, removals);
         stats.fetched += upserts.length;
         stats.removed += removals.length;
         state.queue = [...state.queue.slice(batch.length), ...retry];
@@ -319,9 +357,8 @@ export async function syncAccountStep(
           message = firstError ? `Odczyt ofert się nie udaje: ${firstError.message}` : undefined;
           break;
         }
-        if (clock() - lastSave > STATE_SAVE_EVERY_MS) {
-          await writeIndexState(state);
-          lastSave = clock();
+        if (pendingUp.size + pendingRm.size >= FLUSH_EVERY_OFFERS || clock() - lastFlush > FLUSH_EVERY_MS) {
+          await flush();
         }
         continue;
       }
@@ -355,12 +392,33 @@ export async function syncAccountStep(
   } finally {
     state.lastStepAt = clock();
     try {
-      await writeIndexState(state);
+      // Bufor + stan. Gdy zapis bufora się nie uda, stanu NIE zapisujemy —
+      // kolejka w magazynie zostaje sprzed kroku i te oferty przeczytamy ponownie.
+      await flush();
+    } catch (err) {
+      message = `Nie udało się zapisać indeksu: ${err instanceof Error ? err.message : String(err)}`;
     } finally {
       await release();
     }
   }
 
+  console.log(
+    "[ean-index] krok",
+    JSON.stringify({
+      konto: accountId,
+      faza: state.phase,
+      odczytane: stats.fetched,
+      usuniete: stats.removed,
+      lista: stats.listed,
+      zdarzenia: stats.events,
+      kolejka: state.queue.length,
+      wIndeksie: state.count,
+      ms: clock() - started,
+      msAllegro: timing.allegroMs,
+      msMagazyn: timing.storeMs,
+      komunikat: message,
+    }),
+  );
   return summary(state, { ...stats, message });
 }
 

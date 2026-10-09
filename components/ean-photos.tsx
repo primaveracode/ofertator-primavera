@@ -3,9 +3,10 @@
 /**
  * Zakładka 09 — „Zmiana zdjęć po EAN".
  *
- * ETAP 1: indeks ofert ze wszystkich kont (stan, budowa z przeglądarki,
- * przyrost). Wyszukiwanie (etap 2), zmiana zdjęć (3) i publikacja (4)
- * dochodzą kolejno — plan: docs/EAN_PHOTO_UPDATE.md.
+ * Krok 1: indeks ofert ze wszystkich kont (stan, budowa z przeglądarki,
+ * przyrost). Krok 2: wyszukiwanie (`components/ean-search-panel.tsx`).
+ * Zmiana zdjęć (etap 3) i publikacja (etap 4) dochodzą kolejno — plan:
+ * docs/EAN_PHOTO_UPDATE.md.
  *
  * Budowa indeksu idzie z PRZEGLĄDARKI: pętla wywołań `POST /api/ean-index/sync`
  * (jeden krok ≤ 25 s na konto), bo plan Vercel Hobby pozwala na cron tylko raz
@@ -14,7 +15,9 @@
  */
 import * as React from "react";
 import { toast } from "sonner";
-import { Database, Loader2, Pause, Play, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { Loader2, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
+
+import { EanSearchPanel } from "@/components/ean-search-panel";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -391,19 +394,18 @@ export function EanPhotos() {
           <PanelHeader
             step="2"
             title="Wyszukiwanie"
-            description="Po numerze lub linku oferty (wszystkie oferty z tym EAN-em na wszystkich kontach) i po linii produktów (np. „Essence Poutline”), pogrupowane po EAN."
-            actions={
-              <Badge variant="secondary" className="gap-1">
-                <Search className="h-3 w-3" /> etap 2
-              </Badge>
+            description={
+              <>
+                Wklej numer albo link oferty z dowolnego konta — ofertator odczyta ją na żywo i pokaże
+                wszystkie oferty z tym samym EAN-em na wszystkich kontach. Albo wpisz linię produktów
+                (np. „Essence Poutline”) — warianty pogrupowane po EAN. Oferty z innymi zdjęciami niż
+                większość są oznaczone.
+              </>
             }
           />
         </CardHeader>
         <CardContent>
-          <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            <Database className="h-4 w-4 shrink-0" />
-            Wyszukiwanie zadziała na zbudowanym indeksie — dochodzi w kolejnym etapie.
-          </p>
+          <EanSearchPanel />
         </CardContent>
       </Card>
     </div>

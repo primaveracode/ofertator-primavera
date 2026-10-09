@@ -111,6 +111,10 @@ async function startAllegroMock(options) {
     const url = new URL(req.url, "http://127.0.0.1");
     const pathname = decodeURIComponent(url.pathname);
     calls.push({ method: req.method, path: pathname });
+    // Token konta z nagłówka — oferta z polem `token` należy tylko do tego konta
+    // (cudze konto dostaje 403 przy odczycie i nie widzi jej na liście, jak w Allegro).
+    const bearer = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    const visible = (spec) => !spec.token || spec.token === bearer;
 
     const send = (status, body) => {
       const payload = JSON.stringify(body ?? {});
@@ -145,7 +149,8 @@ async function startAllegroMock(options) {
       }
       let picked = (wanted.length ? wanted : [...offers.keys()])
         .map((id) => offers.get(String(id)))
-        .filter(Boolean);
+        .filter(Boolean)
+        .filter(visible);
       // Opcjonalnie (indeks „Zmiany zdjęć po EAN"): filtr statusów i stronicowanie
       // jak w Allegro. Domyślnie wyłączone — starsze testy liczą na pełną listę.
       let listTotal = picked.length;
@@ -230,6 +235,7 @@ async function startAllegroMock(options) {
     if (offerMatch && req.method === "GET") {
       const spec = offers.get(offerMatch[1]);
       if (!spec) return send(404, { errors: [{ userMessage: "Nie znaleziono oferty." }] });
+      if (!visible(spec)) return send(403, { errors: [{ userMessage: "Brak dostępu do oferty." }] });
       // Zapis „asynchroniczny": staje się widoczny po zadanej liczbie odczytów.
       if (spec.pendingImages) {
         if (spec.pendingReadsLeft > 0) {

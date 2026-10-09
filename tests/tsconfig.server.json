@@ -36,6 +36,9 @@
     "../lib/ean-index-sync.ts",
     "../app/api/ean-index/sync/route.ts",
     "../app/api/ean-index/status/route.ts",
-    "../app/api/cron/ean-index/route.ts"
+    "../app/api/cron/ean-index/route.ts",
+    "../app/api/ean-index/lookup/route.ts",
+    "../app/api/ean-index/search/route.ts",
+    "../app/api/ean-index/refresh/route.ts"
   ]
 }

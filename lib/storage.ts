@@ -219,3 +219,15 @@ export async function tryLock(
     }
   };
 }
+
+/** Usuwa wiele kluczy naraz (Redis: jedno DEL). Brakujące klucze są pomijane. */
+export async function deleteKeys(keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  if (hasRedis) {
+    for (let i = 0; i < keys.length; i += 500) {
+      await getRedis().del(...keys.slice(i, i + 500).map((k) => REDIS_PREFIX + k));
+    }
+    return;
+  }
+  for (const k of keys) await deleteKey(k);
+}

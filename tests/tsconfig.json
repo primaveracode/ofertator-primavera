@@ -47,6 +47,7 @@
     "../lib/thumbnail-segmentation.ts",
     "../config/changelog.ts",
     "../lib/offer-gtin.ts",
-    "../lib/ean-index.ts"
+    "../lib/ean-index.ts",
+    "../lib/ean-search.ts"
   ]
 }

@@ -4,7 +4,7 @@ Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-10-09** (wdrożenie modeli Haiku 5.5 + strażnika 75 znaków w tytułach).
 Produkcja: **`1d730ef` (kod) = `dpl_85qg1sfZtEQcZDeGuM6adqpgradE`** (09.10; logi builda: prebuild ORT, `Compiled successfully`,
 `/api/optimize`, `/api/cleanup/analyze`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo robocze czyste.
+**HEAD wyprzedza produkcję o 1 commit z KODEM — NIEWDROŻONE:** rozpoznawanie odmowy modelu w tytułach (pkt E1). Drzewo robocze czyste.
 Przed wdrożeniem 09.10: testy czystej logiki + serwerowe 143 + `dedup-regression`, `tsc`, lint, czysty build (`/` 163 kB) — zielone.
 Do wycofania (od najnowszego): `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
@@ -64,11 +64,11 @@ Do tego `scripts/thumbnails/measure-models-5-5.js` (narzędzie pomiaru, nie czę
 - `[description-ai] Brak poprawnego JSON-a` — przy Haiku 5.5 w pomiarze nie wystąpiło.
 
 ### E. Otwarte / ryzyka (proponować użytkownikowi, nie robić bez prośby)
-1. 🔴 **Tytuły nie sprawdzają `stop_reason: "refusal"`.** Haiku 5.5 ma klasyfikatory bezpieczeństwa i nie ma
-   serwerowego fallbacku (dokumentacja migracji); asortyment ma erotykę (Satisfyer, DORCEL). W pomiarze
-   Satisfyer przeszedł, ale `extractTitle` (`lib/anthropic.ts`) zwróciłby tekst odmowy jako tytuł.
-   Propozycja: przy `refusal` błąd tej oferty („model odmówił — spróbuj Sonnet”). Analiza zdjęć i opisy AI
-   odmowy już rozpoznają (`looksLikeRefusal`, `stop_reason`).
+1. ✅ **ZROBIONE 09.10 (zgoda „Tak”), NIEWDROŻONE** — odmowa modelu w tytułach. `extractTitle`
+   (`lib/anthropic.ts`): `stop_reason: "refusal"` albo proza odmowy (`looksLikeTitleRefusal`, PL/EN) →
+   `AnthropicError` 422 `model_refusal` („spróbuj innym modelem, np. Claude Sonnet”), UI pokazuje to jako błąd
+   wiersza (bez zmian w kliencie). Odmowa przy SKRACANIU zostawia pierwszy tytuł (UI oznaczy „ponad limit”).
+   Log: `[optimize] model odmówił`. Test `optimize-route` 10 → 15; pozostałe testy, `tsc`, lint zielone.
 2. Jakość Haiku 5.5: miniatury słabiej wykrywają nakładki (35–38/43 wobec 42–43/43); infografiki 3 fałszywe
    alarmy na 29 czystych (Sonnet 5: 1); tytuły — czasem powtórzone „do ust”, wersaliki marki z oryginału.
 3. „Poprawa miniatur”: po skanie i ocenie — etap 4 (publikacja z kolejką akceptacji) przed etapem 3

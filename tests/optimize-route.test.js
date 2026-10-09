@@ -36,12 +36,14 @@ async function main() {
   let calls = [];
   /** Odpowiedź modelu dla kolejnego wywołania (1, 2, …). */
   let replyText = () => "MAYBELLINE Superstay pomadka 130";
+  /** `stop_reason` dla kolejnego wywołania (1, 2, …). */
+  let replyStop = () => "end_turn";
   const realFetch = global.fetch;
   global.fetch = async (url, init) => {
     if (String(url).startsWith("https://api.anthropic.com/")) {
       calls.push(init?.body ? JSON.parse(init.body) : null);
       return new Response(
-        JSON.stringify({ content: [{ type: "text", text: replyText(calls.length) }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }),
+        JSON.stringify({ content: [{ type: "text", text: replyText(calls.length) }], stop_reason: replyStop(calls.length), usage: { input_tokens: 10, output_tokens: 5 } }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     }
@@ -141,6 +143,62 @@ async function main() {
     assert.strictEqual(calls[0].max_tokens, 256);
     assert.ok(calls[0].messages[0].content.includes("Nie dodawaj nazw odcieni"));
   });
+
+  // ---- Odmowa modelu (09.10) — tekst odmowy nie może wrócić jako tytuł ----
+  const SATISFYER = "Satisfyer Pro 2 masażer łechtaczki bezdotykowy wibrator";
+  const warn = console.warn;
+  console.warn = () => {};
+  await test("odmowa: stop_reason refusal → 422 model_refusal, bez tytułu w odpowiedzi", async () => {
+    calls = [];
+    replyText = () => "I can't help with that.";
+    replyStop = () => "refusal";
+    const { status, body } = await optimize({ title: SATISFYER, model: "claude-haiku-5-5" });
+    assert.strictEqual(status, 422);
+    assert.strictEqual(body.code, "model_refusal");
+    assert.strictEqual(body.title, undefined);
+    assert.ok(body.error.includes("Sonnet"), "komunikat podpowiada inny model");
+    assert.strictEqual(calls.length, 1);
+  });
+  await test("odmowa: stop_reason refusal z PUSTĄ treścią → też model_refusal (nie „brak tekstu”)", async () => {
+    calls = [];
+    replyText = () => "";
+    replyStop = () => "refusal";
+    const { status, body } = await optimize({ title: SATISFYER, model: "claude-haiku-5-5" });
+    assert.strictEqual(status, 422);
+    assert.strictEqual(body.code, "model_refusal");
+  });
+  await test("odmowa prozą przy stop_reason end_turn (PL i EN) → model_refusal", async () => {
+    replyStop = () => "end_turn";
+    for (const text of [
+      "Przepraszam, ale nie mogę pomóc w optymalizacji tego tytułu.",
+      "I’m sorry, but I can’t assist with this request.",
+      "Nie jestem w stanie przygotować tego tytułu.",
+    ]) {
+      calls = [];
+      replyText = () => text;
+      const { status, body } = await optimize({ title: SATISFYER, model: "claude-haiku-5-5" });
+      assert.strictEqual(status, 422, text);
+      assert.strictEqual(body.code, "model_refusal", text);
+    }
+  });
+  await test("odmowa przy SKRACANIU → zostaje pierwszy (za długi) tytuł, bez błędu", async () => {
+    calls = [];
+    replyText = (n) => (n === 1 ? T84 : "I can't help with that.");
+    replyStop = (n) => (n === 1 ? "end_turn" : "refusal");
+    const { status, body } = await optimize({ title: "Maybelline pomadka 130", model: "claude-haiku-5-5" });
+    assert.strictEqual(status, 200);
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(body.title, T84);
+  });
+  await test("zwykły tytuł erotyczny bez odmowy → przechodzi (brak fałszywego alarmu)", async () => {
+    calls = [];
+    replyText = () => "Satisfyer Pro 2 bezdotykowy masażer łechtaczki wibrator USB wodoodporny";
+    replyStop = () => "end_turn";
+    const { status, body } = await optimize({ title: SATISFYER, model: "claude-haiku-5-5" });
+    assert.strictEqual(status, 200);
+    assert.ok(body.title.startsWith("Satisfyer"));
+  });
+  console.warn = warn;
 
   global.fetch = realFetch;
   console.log(`\nZaliczone: ${passed}`);

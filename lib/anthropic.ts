@@ -115,7 +115,14 @@ export async function optimizeTitle({
           `typ produktu i parametry z oryginału, nie dodawaj nowych słów. Zwróć wyłącznie tytuł.`,
       },
     );
-    const shorter = await requestTitle(apiKey, { ...base, messages });
+    let shorter: string;
+    try {
+      shorter = await requestTitle(apiKey, { ...base, messages });
+    } catch (err) {
+      // Odmowa przy skracaniu nie kasuje tytułu, który już mamy — UI oznaczy go jako „ponad limit”.
+      if (err instanceof AnthropicError && err.code === "model_refusal") break;
+      throw err;
+    }
     // Bierzemy krótszą wersję tylko, gdy nadal jest sensownym tytułem (twarde minimum Allegro).
     if (countChars(shorter) >= TITLE_MIN_LENGTH && countChars(shorter) < length) result = shorter;
     else break;
@@ -282,7 +289,44 @@ export async function assertAllowedTitleModel(requested: string): Promise<string
   );
 }
 
+const REFUSAL_MESSAGE =
+  "Model odmówił optymalizacji tego tytułu (zasady bezpieczeństwa modelu). Spróbuj innym modelem, np. Claude Sonnet, albo popraw tytuł ręcznie.";
+
+/**
+ * Odmowa podana prozą zamiast tytułu. Igły muszą być frazami, których w tytule
+ * oferty nie ma — fałszywy alarm daje tylko błąd wiersza, przeoczenie dałoby
+ * tekst odmowy jako tytuł do zapisu w Allegro.
+ */
+export function looksLikeTitleRefusal(text: string): boolean {
+  const t = text.toLowerCase().replace(/[’`]/g, "'");
+  return [
+    "nie mogę",
+    "nie moge",
+    "nie jestem w stanie",
+    "odmawiam",
+    "przepraszam",
+    "i can't",
+    "i cannot",
+    "i'm unable",
+    "i am unable",
+    "i'm sorry",
+    "unable to assist",
+    "unable to help",
+    "acceptable use",
+  ].some((needle) => t.includes(needle));
+}
+
+/**
+ * 🔴 Odmowa NIE MOŻE wrócić jako tytuł (09.10): Haiku 5.5 ma klasyfikatory bezpieczeństwa
+ * bez serwerowego fallbacku, a asortyment ma erotykę (Satisfyer, DORCEL). Wcześniej tekst
+ * odmowy trafiał do tabeli jako „gotowy” tytuł. Teraz to błąd tej oferty (`model_refusal`).
+ */
 function extractTitle(data: unknown): string {
+  const stopReason = (data as { stop_reason?: unknown })?.stop_reason;
+  if (stopReason === "refusal") {
+    console.warn("[optimize] model odmówił (stop_reason: refusal)");
+    throw new AnthropicError(REFUSAL_MESSAGE, 422, "model_refusal");
+  }
   const parts = (data as { content?: unknown })?.content;
   const content = Array.isArray(parts) ? parts : [];
   const text = content
@@ -299,6 +343,10 @@ function extractTitle(data: unknown): string {
 
   if (!text) {
     throw new AnthropicError("Model nie zwrócił tekstu.", 502, "empty_response");
+  }
+  if (looksLikeTitleRefusal(text)) {
+    console.warn("[optimize] model odmówił (treść odmowy zamiast tytułu)");
+    throw new AnthropicError(REFUSAL_MESSAGE, 422, "model_refusal");
   }
 
   const firstLine =

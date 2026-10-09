@@ -12,16 +12,39 @@ Do wycofania (od najnowszego): `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, be
 
 ---
 
-## ▶▶ STAN NA 09.10 — modele Haiku 5.5 + odmowa w tytułach + „Co nowego” + ikona WDROŻONE (`dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB`)
+## ▶▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 09.10 skończyła się DOKŁADNIE tutaj)
 
-✅ **09.10 wdrożone** zgodnie ze zleceniem z 08.10 (kroki B niżej wykonane w całości; `dpl_85qg…`), potem E1
-(odmowa modelu w tytułach, `dpl_37Zc…`), potem okno „Co nowego” (`dpl_3QpZ…`), potem ikona (`dpl_4rC5…`). **NIE wdrażać ponownie.**
-Przy KAŻDYM kolejnym wdrożeniu zmiany widocznej dla użytkownika: wpis w `config/changelog.ts` (zasada domu nr 12).
-Następna czynność: czekać na użytkownika — przeładowanie strony, skan DrogeriaPrymulka (pkt C), odczyt logów (pkt D;
-doszła linia `[optimize] model odmówił`); pozostałe propozycje z pkt E (2–5) — tylko za zgodą.
-Bloki A–F zostają jako opis zakresu, przepis wdrożenia i lista ryzyk.
+**Nic nie czeka na wdrożenie.** Produkcja = `a684adb` (kod) = `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB`; HEAD różni się tylko
+dokumentacją; drzewo czyste; `.env.local` na miejscu; `.env.development.local` usunięty; `.data/` = `settings.json`;
+port 3000 wolny. **NIE wdrażać ponownie bez nowej zmiany i nowej zgody.**
 
-### A. Co czeka na wdrożenie (szczegóły i liczby — blok „2026-10-08 — modele” niżej)
+### Sesja 09.10 — co zrobiono (4 wdrożenia, każde za osobną zgodą, każde potwierdzone logami builda + aliasem + `/` 307, `/login` 200)
+| # | `dpl_` | Commit | Co | Szczegóły |
+|---|---|---|---|---|
+| 1 | `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` | `1d730ef` | Haiku 5.5 domyślny we wszystkich płatnych funkcjach + strażnik 75 znaków w tytułach (zakres z 08.10, przepis B niżej) | blok „2026-10-08 — modele”, tabela A |
+| 2 | `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` | `5a455f3` | **odmowa modelu w tytułach** = błąd oferty (422 `model_refusal`, „spróbuj Sonnet”), nie tytuł; `stop_reason: "refusal"` + proza odmowy PL/EN (`looksLikeTitleRefusal` w `lib/anthropic.ts`); odmowa przy skracaniu zostawia pierwszy tytuł; log `[optimize] model odmówił` | pkt E1; test `optimize-route` 10 → 15 |
+| 3 | `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` | `d2ca231` | **okno „Co nowego”** — prośba użytkownika: „żeby osoby inne również widziały jakie są zmiany”. Przycisk ✨ obok koła zębatego (koło zostało w prawym górnym rogu), historia 25 wpisów od 15.06 w `config/changelog.ts`, kropka = wpisy nad ostatnio obejrzanym `id` (`localStorage` `op_changelog_seen`; pierwsza wizyta = tylko wpisy z najświeższego dnia), pieczątki „nowe”, `note` = uwaga do zrobienia | `components/changelog-dialog.tsx`, `components/header-actions.tsx`, test `tests/changelog.test.js` (10, dopisany do README i `tests/tsconfig.json`), **zasada domu nr 12**; `/` 163 → 168 kB |
+| 4 | `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` | `a684adb` | **własna ikona** (pomarańczowy dokument z listkiem, PNG 512 px od użytkownika) → `app/favicon.ico` 16–256 px (PNG w ICO, złożone przez System.Drawing w PowerShell — brak Pillow/ImageMagick; skrypt był w scratchpadzie). `/favicon.ico` 200 bez logowania, bajt w bajt = repo | wybrane `favicon.ico`, bo `middleware.ts` (chroniony) przepuszcza TYLKO ten plik — `app/icon.png`/`apple-icon.png` dostałyby 307 na `/login` |
+
+Sprawdzone w przeglądarce (izolacja: puste Upstash, bez hasła, posprzątane): okno „Co nowego” w motywie ciemnym
+i jasnym, 375 px (naprawione rozpychanie okna długimi nazwami obszarów — `min-w-0` + zawijanie pieczątek), konsola
+czysta; ikona na `/login` w 16/32/48/64 px. Testy przed każdym wdrożeniem: czysta logika (+`changelog`) + serwerowe
+148 + `dedup-regression`, `tsc`, lint, czysty build — zielone.
+
+### Co dalej (czekać na użytkownika; nic nie robić bez prośby)
+1. Użytkownik: F5 / Ctrl+F5 (stara ikona, nowy JS), w tytułach raz wybrać „Claude Haiku 5.5 (najtańszy)”, jeśli
+   przeglądarka pamięta stary model (`op_model`).
+2. Nadal otwarte od 07.10: **zakładka 08 → skan DrogeriaPrymulka BEZ trybu dokładnego, „Włącz płatne funkcje”
+   wyłączone** → użytkownik podaje „Do oceny modelem” + widełki (pkt C niżej). Logi — pkt D (doszło `[optimize] model odmówił`).
+3. Propozycje E2–E5 (jakość Haiku 5.5, etap 4 miniatur, Batch API, pomiar modeli) — tylko za zgodą.
+4. 🔴 **Każde kolejne wdrożenie zmiany widocznej dla użytkownika = wpis NA GÓRZE `config/changelog.ts`** (zasada nr 12),
+   język dla użytkownika, bez plików/commitów; test `changelog` pilnuje kolejności dat i unikalności `id`.
+Pułapki tej sesji: `curl -o /tmp/…` przy `MSYS_NO_PATHCONV=1` pisze w złe miejsce (0 B) — zapisuj do scratchpada;
+po commicie Edit/Write zgłasza „plik zmienił się na dysku” — to tylko CRLF od gita (`git status` czysty).
+
+Bloki A–F niżej = zakres i przepis wdrożenia z 08.10 (wykonany 09.10 jako wdrożenie nr 1) + lista ryzyk — nadal aktualne jako przepis.
+
+### A. Zakres z 08.10 (WDROŻONY 09.10 — `dpl_85qg…`; szczegóły i liczby — blok „2026-10-08 — modele” niżej)
 | Commit | Co |
 |---|---|
 | `8760fbb` | Haiku 5.5 / Sonnet 5.5 / Opus 5.5 na listach modeli; `thinkingParams()` + `thinkingAlwaysOn()` w `config/models.ts` podpięte we WSZYSTKICH wywołaniach Anthropic (tytuły, opisy AI, pełny ruleset 04, infografiki 04, miniatury 08); cennik i warstwy w `lib/image-cost.ts`; domyślny Haiku 5.5 w **opisach AI** i **miniaturach** (`config/allegro-image-rules.json`) |

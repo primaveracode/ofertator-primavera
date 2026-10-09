@@ -241,7 +241,7 @@ widok zmiany oznaczy osobno („galeria zawiera zdjęcia karty produktu”).
 **Uwaga:** zdjęcie bywa też w OPISIE (osobne pole). Etap 3 dostanie opcję „podmień także w opisie” (mechanizm
 `replaceDescriptionImage` już istnieje), domyślnie wyłączoną.
 
-## 4c. ETAP 1 — indeks ofert (zrobiony 2026-10-09, NIEWDROŻONY)
+## 4c. ETAP 1 — indeks ofert (WDROŻONY 2026-10-09: `75b466f` = `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m`)
 
 ### Co powstało
 | Plik | Rola |
@@ -275,12 +275,15 @@ widok zmiany oznaczy osobno („galeria zawiera zdjęcia karty produktu”).
   do końca, 375 px bez przewijania w poziomie, serwer bez błędów. Pliki testowe usunięte.
 - Pełne testy (czysta logika + serwerowe + regresja Duplikatów), `tsc`, lint, czysty build (`/` 169 kB) — zielone.
 
-### Do wdrożenia (za osobną zgodą)
-1. **`CRON_SECRET` w zmiennych Vercel (production)** — bez niego cron odpowiada 503 i nic nie robi (bezpieczne, ale
-   indeks nie dociąga zmian w nocy). Wartość: losowy ciąg, np. `openssl rand -hex 32`.
-2. Po wdrożeniu: zakładka 09 → „Zbuduj / dokończ indeks” (zostawić kartę otwartą ~1,5 h przy ~50 tys. ofert; można
+### Wdrożenie (09.10, zgoda użytkownika „Tak, dodaj oraz wdrażaj”)
+- `CRON_SECRET` dodany do Vercel (Production, zaszyfrowany; losowe 32 bajty hex — wartość nigdzie nie wypisana).
+- Logi builda: prebuild ORT, `Compiled successfully`, trasy `/api/cron/ean-index`, `/api/ean-index/{status,sync}`,
+  `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; wdrożenie ma `crons: /api/cron/ean-index 15 2 * * *`.
+- `/` 307, `/login` 200 („Dziewięć narzędzi”, „Zmiana zdjęć po EAN”), `/api/ean-index/status` 401 „Wymagane logowanie”
+  (bramka), `/api/cron/ean-index` 401 „Brak dostępu.” (trasa sama — sekret ustawiony, bez niego byłoby 503).
+- Następny krok użytkownika: zakładka 09 → „Zbuduj / dokończ indeks” (zostawić kartę otwartą ~1,5 h przy ~50 tys. ofert; można
    przerwać i wznowić). Logi: `[ean-index] cron` (raz na dobę).
-3. Wpis w `config/changelog.ts` (zasada domu nr 12).
+- Wpis w `config/changelog.ts`: `2026-10-09-ean-indeks`.
 
 ## 5. Instrukcja obsługi i wyniki testu
 (uzupełniane w kolejnych etapach)

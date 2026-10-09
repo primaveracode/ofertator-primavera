@@ -412,7 +412,7 @@ tests/
   optimize-route.test.js    ← 10 scenariuszy trasy optymalizacji tytułów (limity wejścia, strażnik 75 znaków, Haiku 5.5)
   dedup-regression.test.js  ← regresja wyników Duplikatów (migawka)
   ean-index.test.js         ← 73 testy: rekord oferty, odcisk galerii, porównanie z listą, zdarzenia, GTIN
-  ean-index-sync.test.js    ← 14 scenariuszy synchronizacji indeksu EAN, tras i crona (atrapa Allegro)
+  ean-index-sync.test.js    ← 16 scenariuszy synchronizacji indeksu EAN, tras, crona, zapisu hurtowego (atrapa Allegro)
   ean-search.test.js        ← 60 testów: numer/link oferty, dopasowania, linia, grupy, filtry
   ean-index-search.test.js  ← 14 scenariuszy wyszukiwania na 2 kontach (atrapa Allegro z właścicielem oferty)
   fixtures/thumbnails/      ← 59 zdjęć testowych (piksele s80 + manifest z etykietami)
@@ -428,7 +428,7 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1633 testami w 22 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1635 testami w 22 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 
@@ -438,7 +438,7 @@ Czysta logika (1462 testy):
 npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (171 scenariuszy + regresja):
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (173 scenariusze + regresja):
 
 ```bash
 npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js

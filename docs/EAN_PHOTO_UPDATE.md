@@ -336,5 +336,58 @@ Zgłoszenie użytkownika: budowa od 15:30, o 16:14 TagoMago dopiero 30%.
   Region bazy Upstash nieznany (założona na upstash.com, zmienna „sensitive”) — przy 2 s na krok nie ma to znaczenia.
 - Powrót do USA w razie potrzeby: usunąć `regions` z `vercel.json` i wdrożyć.
 
+## 6. ETAP 3 — PLAN (do zrobienia od razu po `/clear`, prośba użytkownika 09.10)
+
+Zakres ze zlecenia: widok zmiany zdjęć dla wybranego EAN-u (z wyniku po ofercie ALBO z grupy linii) — porównanie,
+4 tryby, białe tło, wybór ofert, podgląd „przed → po”, bramka „jedno zdjęcie główne = jeden EAN”.
+🔴 **Etap 3 NIC nie zapisuje w Allegro** (publikacja, upload, kopie, „Cofnij”, historia = etap 4). Pliki i wyniki
+obróbki żyją tylko w pamięci przeglądarki (jak w zakładce 08, decyzja 11.8-6 A).
+
+### 6.1 Kroki wykonawcze
+1. **Czysta logika `lib/ean-photo-plan.ts`** (+ `tests/ean-photo-plan.test.js`, dopisać do `tests/tsconfig.json`):
+   - `planGallery(current: string[], change, newRefs)` → nowa lista zdjęć dla 4 trybów:
+     `replace-main` (pozycja 1), `replace-at` (wskazana pozycja / wskazane zdjęcie po `imageId`), `insert-at`
+     (pozycja, reszta przesunięta), `replace-all` (nowy zestaw w kolejności wgrania);
+   - walidacja: min. 1 zdjęcie, limit galerii (16 konto firmowe / 10 zwykłe — **łącznie ze zdjęciami karty produktu**
+     `catImgs`), brak duplikatów, pozycja w zakresie, oferta, której galeria to same zdjęcia karty → pomiń;
+   - „przed → po”: które pozycje się zmieniają (do podglądu i podsumowania „zmienisz X ofert na Y kontach”);
+   - bramka EAN: `mainPhotoConflicts(assignments)` — to samo zdjęcie główne (SHA-256 pliku) przypisane do RÓŻNYCH EAN-ów
+     → wymaga dodatkowego potwierdzenia (zasada bezpieczeństwa ze zlecenia).
+2. **Odczyt na żywo przed podglądem** — nowa trasa tylko-odczyt, np. `POST /api/ean-photos/prepare { refs }` (≤ 60, jak
+   `refresh`): dla każdej oferty `GET /sale/product-offers/{id}` (aktualna galeria `images`, `catImgs`, status,
+   `productId`) + **`trustedContent` karty produktu** (`GET /sale/products/{productId}`, pamięć per produkt):
+   `paths` zawiera `images` → oferta „zablokowana przez kartę produktu” (bez checkboxa, z wyjaśnieniem), 403 katalogu →
+   „niepewne”. Indeks NIGDY nie jest źródłem prawdy dla zmiany (§2.6, §4.2).
+3. **UI `components/ean-photo-editor.tsx`** (otwierany przyciskiem „Zmień zdjęcia” — dziś wyłączony w
+   `components/ean-search-panel.tsx`, w wyniku po ofercie i w każdej grupie linii):
+   - przeciągnij i upuść / wybór plików (kilka naraz; JPEG/PNG/WEBP, sprawdzenie wymiarów: dłuższy bok ≥ 500 px,
+     ≤ 26 Mpx — jak `ALLEGRO_IMAGE_TYPES` i walidacja w zakładce 04);
+   - wybór trybu (4) + pozycji/zdjęcia do podmiany (kliknięcie kafla w galerii);
+   - **„Białe tło”**: Worker `lib/thumbnail-fix-worker.ts` (`FixJob.url` = `URL.createObjectURL(plik)` — worker robi
+     `fetch(url)`, `blob:` działa), podgląd przed/po + wynik kontroli jakości (`qc.passed`, ostrzeżenia); model IS-Net
+     tylko za zgodą (~205 MB, jak w zakładce 08); użyty wynik = `ProcessedImage.blob` (JPEG 95);
+   - lista ofert z checkboxami: **domyślnie zaznaczone wszystkie z tym samym EAN-em**, „prawdopodobne” NIEzaznaczone,
+     zablokowane/zakończone bez checkboxa;
+   - podgląd per oferta „przed → po” (miniatury galerii, zmienione pozycje wyróżnione) + podsumowanie;
+   - przycisk „Opublikuj” WYŁĄCZONY z dopiskiem „etap 4”.
+4. Testy, `tsc`, lint, build, sprawdzenie w przeglądarce w izolacji (atrapa: `scratchpad` sesji 09.10 nie przetrwa —
+   wzór atrapy 2 kont w §4d; atrapa musi obsłużyć `GET /sale/products/{id}` z `trustedContent` — dopisać opcję w
+   `tests/helpers/allegro-mock.js`), wpis `config/changelog.ts`, wdrożenie TYLKO za zgodą.
+
+### 6.2 Pytania do użytkownika (zadać na starcie jako A/B z rekomendacją — nie blokują pracy nad 6.1.1)
+1. Podmiana zdjęcia głównego: stare zdjęcie główne **A** znika z galerii / **B** zostaje na końcu galerii
+   (rekomendacja: A — BOK przysyła AKTUALNE zdjęcie, stare jest nieaktualne; w zakładce 08 było P-4 „oryginał zostaje”,
+   ale tam chodziło o tło, nie o nieaktualny produkt).
+2. Zdjęcie w OPISIE (osobne pole, np. oferta 14000639513 ma tam kopię zdjęcia): opcja „podmień też w opisie”
+   **A** w etapie 4, domyślnie wyłączona / **B** pominąć (rekomendacja A; mechanizm `replaceDescriptionImage` istnieje).
+3. Białe tło: **A** tylko na żądanie (przełącznik) / **B** automatycznie, gdy wykrywacz z zakładki 08 uzna tło za niebiałe
+   (rekomendacja: A + podpowiedź „tło nie jest białe” z `lib/thumbnail-heuristics.ts`).
+
+### 6.3 Ryzyka do pamiętania
+- `trustedContent` czytamy z KARTY produktu (`GET /sale/products/{id}`), nie z oferty; uprawnienia katalogu mogą dać 403.
+- Limit 16 liczy zdjęcia karty produktu doklejone do galerii (`catImgs`).
+- Etap 4: `patchOfferImages` potwierdza ZBIÓR, nie kolejność (`orderMatches`) — przy zmianie kolejności trzeba sprawdzać
+  kolejność wprost (`docs/THUMBNAIL_FIX.md` §7); upload osobno na każde konto (§2.4).
+
 ## 5. Instrukcja obsługi i wyniki testu
 (uzupełniane w kolejnych etapach)

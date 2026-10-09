@@ -1,40 +1,68 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-09** (wdrożenie modeli Haiku 5.5, strażnika 75 znaków, rozpoznawania odmowy w tytułach, okna „Co nowego” i własnej ikony).
-Produkcja: **`a684adb` (kod) = `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB`** (09.10, ikona `app/favicon.ico` 16–256 px; logi builda: prebuild ORT,
-`Compiled successfully`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200 z `<link rel="icon" href="/favicon.ico">`,
-`/favicon.ico` 200 bez logowania, bajt w bajt = plik z repo). Ikona jest poza bramką hasła dzięki matcherowi `middleware.ts` — `app/icon.png` byłby blokowany (307 na `/login`).
-HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo robocze czyste.
-Przed wdrożeniami 09.10: testy czystej logiki (+`changelog` 10) + serwerowe 148 (`optimize-route` 15) + `dedup-regression`, `tsc`, lint, czysty build (`/` 168 kB po oknie „Co nowego”, wcześniej 163) — zielone.
-Do wycofania (od najnowszego): `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, bez ikony), `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` (`5a455f3`, bez okna „Co nowego”), `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`, Haiku 5.5 bez rozpoznawania odmowy), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
-`dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
+Ostatnia aktualizacja: **2026-10-09, druga sesja** („Zmiana zdjęć po EAN” — zakładka 09: etapy 0–2 + szybka budowa indeksu, region fra1).
+Produkcja: **`bb6861f` (kod) = `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr`, funkcje w regionie fra1** (logi builda: prebuild ORT, `Compiled successfully`,
+trasy `/api/ean-index/{status,sync,lookup,search,refresh}` i `/api/cron/ean-index`, `Build Completed`, `Deployment completed`; alias = ten sam
+`dpl_`; cron `15 2 * * *`; `/` 307, `/login` 200, `/api/cron/ean-index` 401 „Brak dostępu.” = sekret ustawiony). HEAD różni się od produkcji
+WYŁĄCZNIE dokumentacją. Drzewo robocze czyste.
+Do wycofania (od najnowszego): `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
+`dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` (`a684adb`, sprzed zakładki 09), `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, bez ikony), `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` (`5a455f3`), `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`),
+`dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`).
 
 ---
 
-## ▶▶▶ NAJNOWSZE (09.10, druga sesja): „Zmiana zdjęć po EAN” — zakładka 09, etap 1 WDROŻONY
+## ▶▶▶ PO `/clear` — ZACZNIJ OD RAZU ETAP 3 „Zmiany zdjęć po EAN” (polecenie użytkownika 09.10: „po clear chcę, żebyś od razu robił etap 3”)
 
-**Produkcja = `bb6861f` (kod) = `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr`, region funkcji fra1** (logi builda OK, alias = ten sam `dpl_`,
-cron `15 2 * * *`, `CRON_SECRET` w Vercel; `/api/cron/ean-index` → 401 „Brak dostępu.”). Do wycofania (od najnowszego):
-`dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, iad1, wolna budowa), `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` (`a684adb`).
+**Nie pytaj „od czego zacząć” — rób etap 3.** Przeczytaj najpierw W CAŁOŚCI `docs/EAN_PHOTO_UPDATE.md` (źródło prawdy:
+ustalenia API ze źródłami §2, decyzje §4.6, krok 0b §4b, etapy 1–2 §4c–4e, **plan etapu 3 §6**). Kolejność: §6.1 krok 1
+(czysta logika + testy) od razu; pytania §6.2 zadaj na starcie jako listę A/B z rekomendacją (nie blokują kroku 1).
+Etap 3 NIC nie zapisuje w Allegro. Po etapie: testy, `tsc`, lint, build, przeglądarka w izolacji, pokaż wyniki;
+wdrożenie TYLKO za zgodą (z wpisem w `config/changelog.ts`, zasada domu nr 12).
 
-Zlecenie użytkownika (BOK przysyła link + zdjęcie → podmiana na WSZYSTKICH kontach po EAN), etapy 0–5.
-**Źródło prawdy: `docs/EAN_PHOTO_UPDATE.md`** (ustalenia API ze źródłami, decyzje 4.6, krok 0b, etap 1 §4c).
-- Etap 0 ✅: Allegro NIE wyszukuje ofert po EAN/ID produktu → własny indeks; `offer-events` tylko 24 h i tylko
-  ACTIVE/ACTIVATING; karta produktu z `trustedContent.paths` ∋ `images` BLOKUJE zdjęcia oferty (od 07.2025);
-  współdzielenie adresu zdjęcia między kontami nieudokumentowane → upload osobno na każde konto.
-- Decyzje użytkownika: indeks w Upstash; zakres ACTIVE+ACTIVATING+INACTIVE; kopia = lista adresów;
-  **plan Vercel = Hobby** (cron 1×/dobę) → wariant hybrydowy (budowa z przeglądarki + cron nocny + przyrost co 15 min przy otwartej zakładce).
-- Krok 0b ✅ (oferta 14000639513, TagoMago, EAN 5901571043661): API `images` = to, co widzi klient; zdjęć karty brak; w opisie kopia zdjęcia.
-- Etap 1 ✅ lokalnie: `lib/{offer-gtin,ean-index,ean-index-store,ean-index-sync}.ts`, trasy `ean-index/{status,sync}`,
-  `cron/ean-index` (+ wyjątek w `middleware.ts`, `vercel.json`), `storage.tryLock`, `components/ean-photos.tsx`, testy
-  `ean-index` 73 + `ean-index-sync` 14; całość testów, `tsc`, lint, build zielone (`/` 169 kB).
-- Etap 2 ✅ WDROŻONY (§4d): `lib/{ean-search,ean-index-search}.ts`, trasy `ean-index/{lookup,search,refresh}`,
-  `components/ean-search-panel.tsx`, testy `ean-search` 60 + `ean-index-search` 14; całość zielona.
-- Wolna budowa (§4e): zapis hurtem + fra1 + równoległość 12 → ~60–70 ofert/s (było kilka); log `[ean-index] krok`.
-- **Następne:** użytkownik kończy budowę indeksu, testuje wyszukiwanie (14000639513, „Essence Poutline”) → etap 3 (wyszukiwanie po ofercie/linku i po linii). Etap 5 — EAN testowy wskaże użytkownik.
+### Zlecenie (zakładka 09 „Zmiana zdjęć po EAN”) — etapy i stan
+BOK przysyła link do aukcji + aktualne zdjęcie z magazynu → podmiana zdjęć we WSZYSTKICH ofertach z tym EAN-em na
+WSZYSTKICH kontach, bez przelogowywania. Żadna zmiana na żywej ofercie bez potwierdzenia użytkownika.
 
-## ▶▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 09.10 skończyła się DOKŁADNIE tutaj)
+| Etap | Stan |
+|---|---|
+| 0 rozpoznanie | ✅ §2–4. Allegro NIE wyszukuje ofert po EAN/ID produktu (lista `GET /sale/offers` bez EAN-u) → własny indeks; `offer-events` tylko 24 h i tylko ACTIVE/ACTIVATING; **karta produktu z `trustedContent.paths` ∋ `images` BLOKUJE zdjęcia oferty** (od 07.2025); współdzielenie adresu zdjęcia między kontami nieudokumentowane → upload osobno na każde konto |
+| 0b widoczność | ✅ oferta 14000639513 (TagoMago, EAN 5901571043661): API `images` = to, co widzi klient; zdjęć karty brak; w OPISIE kopia zdjęcia |
+| 1 indeks | ✅ WDROŻONY. Upstash: `ean-idx.state.{konto}`, 64 kubełki `ean-idx.b.{konto}.{k}`, rekordy `ean-idx.o.{konto}.{oferta}`. Synchronizacja krokami (lista → odczyt → zdarzenia 24 h → rolowanie), budowa z przeglądarki, cron 1×/dobę (plan Hobby), przyrost co 15 min przy otwartej zakładce |
+| 2 wyszukiwanie | ✅ WDROŻONY. Po numerze/linku (świeży odczyt źródła, ten sam EAN = pewne, karta/sygnatura bez EAN-u = „prawdopodobne” osobno, zestawy zdjęć A/B) i po linii (grupy po EAN, filtry). `Zmień zdjęcia (etap 3)` = przycisk wyłączony w `components/ean-search-panel.tsx` |
+| 3 zmiana zdjęć (bez zapisu) | ⏳ **NASTĘPNY — plan §6** |
+| 4 publikacja, kopia, „Cofnij”, historia | ⏳ |
+| 5 test na EAN wskazanym przez użytkownika (≥ 2 konta) + „Essence Poutline” | ⏳ |
+
+**Decyzje użytkownika (09.10):** indeks w Upstash (A); zakres ACTIVE+ACTIVATING+INACTIVE (A); kopia = lista adresów (A);
+plan Vercel = **Hobby** → wariant hybrydowy synchronizacji; region funkcji **fra1** („najwyżej wrócimy” — powrót: usunąć
+`regions` z `vercel.json`). `CRON_SECRET` dodany do Vercel (Production, wartość nigdzie nie zapisana).
+
+**Wolna budowa (naprawione, §4e):** v1 robiła ~100 zapytań do Upstash na 24 oferty + region iad1 → godziny. Teraz zapis
+hurtem (bufor 8 s / 400 ofert, stan dopiero po zapisie bufora), równoległość 12, fra1: **~60–70 ofert/s** zmierzone na
+produkcji (TagoMago ~21,4 tys. ofert: 1632/1872/1488/1487 na krok 25 s; Allegro ~24 s, magazyn ~2 s; bez 429).
+O 16:30 budowa TagoMago trwała (kolejka 6847) — stanu kolejnych kont jeszcze nie znamy; logi: `vercel logs … --json` →
+`[ean-index] krok` (uwaga: docierają z opóźnieniem ~1 min).
+
+**Pliki funkcji:** `lib/{offer-gtin,ean-index,ean-search}.ts` (CZYSTE, w `tests/tsconfig.json`),
+`lib/{ean-index-store,ean-index-sync,ean-index-search}.ts`, `lib/storage.ts` (+`tryLock`, `deleteKeys`),
+`app/api/ean-index/{status,sync,lookup,search,refresh}`, `app/api/cron/ean-index` (+ wyjątek `/api/cron/` w `middleware.ts`),
+`vercel.json` (fra1 + cron), `components/{ean-photos,ean-search-panel}.tsx`. Testy: `ean-index` 73, `ean-search` 60,
+`ean-index-sync` 16, `ean-index-search` 14 (atrapa: opcje `listFiltersAndPages`, `maxListPage`, `offerEvents`, pole `token` =
+właściciel oferty, `external.id` w pełnej ofercie). Łącznie w repo **1635 testów w 22 plikach + regresja** (README → „Testy”).
+
+**Pułapki tej sesji (nie powtarzać):**
+- Skrypt `node -e`/heredoc z regexem w szablonie gubi `\` (`/^Bearer\s+/` zapisał się jako `Bearers+`) — regexy edytuj narzędziem Edit.
+- Pliki repo mają CRLF — zamiany tekstu skryptem normalizuj `\r\n` → `\n` i z powrotem, inaczej nie trafiają.
+- `\b` w JS nie zna polskich liter („Odcień”) — granica słowa przez `(?!\p{L})` z flagą `u`.
+- Klik z JS w panelu podglądu przed hydracją nie działa (pierwsze wejście trwa ~10 s kompilacji) — sprawdzaj klucze `__react*`;
+  `form_input` po `ref` do pól React; przycisk z `aria-expanded` w nagłówku to menu, nie grupa.
+- Konsola panelu kumuluje wpisy z całej sesji — po poprawce sprawdzaj DOM/sieć, nie samą listę błędów.
+- `vercel env pull` NIE odda zmiennych „sensitive” (Upstash) — region bazy nieznany; nie próbować ponownie.
+- `vercel api` w Git Bash wymaga `MSYS_NO_PATHCONV=1` (inaczej ścieżka `/v2/…` zamienia się w ścieżkę Windows).
+- Środowisko po sesji: `.env.development.local` i atrapy w `.data/` usunięte (`.data/` = `settings.json`), port 3000 wolny.
+
+## ▶▶ (historia: pierwsza sesja 09.10) PO `/clear` — OD CZEGO ZACZĄĆ
 
 **Nic nie czeka na wdrożenie.** Produkcja = `a684adb` (kod) = `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB`; HEAD różni się tylko
 dokumentacją; drzewo czyste; `.env.local` na miejscu; `.env.development.local` usunięty; `.data/` = `settings.json`;

@@ -285,7 +285,7 @@ widok zmiany oznaczy osobno („galeria zawiera zdjęcia karty produktu”).
    przerwać i wznowić). Logi: `[ean-index] cron` (raz na dobę).
 - Wpis w `config/changelog.ts`: `2026-10-09-ean-indeks`.
 
-## 4d. ETAP 2 — wyszukiwanie (zrobiony 2026-10-09, NIEWDROŻONY)
+## 4d. ETAP 2 — wyszukiwanie (WDROŻONY 2026-10-09: `bb6861f` = `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr`, region fra1)
 
 ### Co powstało
 | Plik | Rola |
@@ -319,6 +319,22 @@ widok zmiany oznaczy osobno („galeria zawiera zdjęcia karty produktu”).
   filtry; „Odśwież z Allegro”; 404 dla obcego numeru; 375 px bez przewijania w poziomie. Znaleziony i naprawiony
   `<div>` (pieczątka) w `<p>`. Pliki testowe usunięte.
 - Pełne testy, `tsc`, lint, czysty build (`/` 169 kB) — zielone.
+
+## 4e. Wolna budowa indeksu na produkcji — przyczyna i poprawka (09.10, w tym samym wdrożeniu)
+
+Zgłoszenie użytkownika: budowa od 15:30, o 16:14 TagoMago dopiero 30%.
+- **Przyczyna 1 (błąd kodu):** `applyIndexChanges` po KAŻDEJ porcji 24 ofert brał blokadę i robił odczyt + zapis
+  OSOBNO dla każdego dotkniętego kubełka (~100 sekwencyjnych zapytań do Upstash na 24 oferty, kubełki coraz większe).
+- **Przyczyna 2:** funkcje w regionie **iad1** (USA) — każdy odczyt oferty z Allegro przez Atlantyk.
+- **Przyczyna 3:** równoległość 6.
+- **Poprawka:** bufor zmian w kroku, zapis hurtem co 8 s / 400 ofert (MGET dotkniętych kubełków + pipeline SET
+  w porcjach < 700 kB, bez blokad kubełków — wystarcza blokada konta `ean-idx.sync.{konto}`), stan zapisywany dopiero
+  po zapisie bufora (awaria nie gubi ofert — test 15), równoległość 12 / porcje 48, `storage.deleteKeys`,
+  `vercel.json` `regions: ["fra1"]` (decyzja użytkownika: „zmień region, najwyżej wrócimy”), log `[ean-index] krok`.
+- **Pomiar na produkcji po wdrożeniu (konto TagoMago, ~21,4 tys. ofert):** 1632 / 1872 / 1488 / 1487 ofert na krok
+  25 s (≈ 60–70 ofert/s), z czego Allegro ~23,5–24 s, magazyn ~1,5–2 s; bez 429. Kroki co ~27 s.
+  Region bazy Upstash nieznany (założona na upstash.com, zmienna „sensitive”) — przy 2 s na krok nie ma to znaczenia.
+- Powrót do USA w razie potrzeby: usunąć `regions` z `vercel.json` i wdrożyć.
 
 ## 5. Instrukcja obsługi i wyniki testu
 (uzupełniane w kolejnych etapach)

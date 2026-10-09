@@ -14,8 +14,9 @@ Do wycofania (od najnowszego): `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, be
 
 ## ▶▶▶ NAJNOWSZE (09.10, druga sesja): „Zmiana zdjęć po EAN” — zakładka 09, etap 1 WDROŻONY
 
-**Produkcja = `75b466f` (kod) = `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m`** (logi builda OK, alias = ten sam `dpl_`, cron `15 2 * * *`
-zarejestrowany, `CRON_SECRET` w Vercel; `/api/cron/ean-index` → 401 „Brak dostępu.”). Do wycofania: `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` (`a684adb`).
+**Produkcja = `bb6861f` (kod) = `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr`, region funkcji fra1** (logi builda OK, alias = ten sam `dpl_`,
+cron `15 2 * * *`, `CRON_SECRET` w Vercel; `/api/cron/ean-index` → 401 „Brak dostępu.”). Do wycofania (od najnowszego):
+`dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, iad1, wolna budowa), `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` (`a684adb`).
 
 Zlecenie użytkownika (BOK przysyła link + zdjęcie → podmiana na WSZYSTKICH kontach po EAN), etapy 0–5.
 **Źródło prawdy: `docs/EAN_PHOTO_UPDATE.md`** (ustalenia API ze źródłami, decyzje 4.6, krok 0b, etap 1 §4c).
@@ -28,10 +29,10 @@ Zlecenie użytkownika (BOK przysyła link + zdjęcie → podmiana na WSZYSTKICH 
 - Etap 1 ✅ lokalnie: `lib/{offer-gtin,ean-index,ean-index-store,ean-index-sync}.ts`, trasy `ean-index/{status,sync}`,
   `cron/ean-index` (+ wyjątek w `middleware.ts`, `vercel.json`), `storage.tryLock`, `components/ean-photos.tsx`, testy
   `ean-index` 73 + `ean-index-sync` 14; całość testów, `tsc`, lint, build zielone (`/` 169 kB).
-- Etap 2 ✅ lokalnie, NIEWDROŻONY (§4d): `lib/{ean-search,ean-index-search}.ts`, trasy `ean-index/{lookup,search,refresh}`,
+- Etap 2 ✅ WDROŻONY (§4d): `lib/{ean-search,ean-index-search}.ts`, trasy `ean-index/{lookup,search,refresh}`,
   `components/ean-search-panel.tsx`, testy `ean-search` 60 + `ean-index-search` 14; całość zielona.
-- **Następne:** wdrożenie etapu 2 (za zgodą, z wpisem `config/changelog.ts`); użytkownik buduje indeks na produkcji
-  (zakładka 09, ~1,5 h; logi `[ean-index] cron` po 04:15 PL) → etap 3 (wyszukiwanie po ofercie/linku i po linii). Etap 5 — EAN testowy wskaże użytkownik.
+- Wolna budowa (§4e): zapis hurtem + fra1 + równoległość 12 → ~60–70 ofert/s (było kilka); log `[ean-index] krok`.
+- **Następne:** użytkownik kończy budowę indeksu, testuje wyszukiwanie (14000639513, „Essence Poutline”) → etap 3 (wyszukiwanie po ofercie/linku i po linii). Etap 5 — EAN testowy wskaże użytkownik.
 
 ## ▶▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 09.10 skończyła się DOKŁADNIE tutaj)
 

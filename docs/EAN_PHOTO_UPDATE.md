@@ -1,0 +1,286 @@
+# Zmiana zdjęć po EAN — wszystkie konta Allegro
+
+Stan: **ETAP 0 (rozpoznanie) — 2026-10-09.** Kod aplikacji NIE był zmieniany.
+Zlecenie: wkleić numer/link oferty albo frazę linii („Essence Poutline”) → zobaczyć wszystkie
+oferty z tym EAN-em na wszystkich kontach → wgrać nowe zdjęcie i podmienić je jednym przebiegiem,
+z podglądem, kopią, „Cofnij” i historią. Żadna zmiana na żywej ofercie bez potwierdzenia użytkownika.
+
+Legenda pewności: ✅ sprawdzone w kodzie repo · 📗 sprawdzone w dokumentacji/specyfikacji Allegro
+(źródło podane) · 🟡 wniosek / informacja nieoficjalna · ❓ nieudokumentowane — do sprawdzenia na żywo.
+
+Specyfikacja OpenAPI czytana 2026-10-09: `https://developer.allegro.pl/swagger.yaml`.
+
+---
+
+## 1. Jak ofertator trzyma konta i tokeny (✅ kod)
+
+| Element | Ustalenie |
+|---|---|
+| Magazyn kont | `lib/token-store.ts` → klucz `allegro-accounts` w `lib/storage.ts` (Upstash Redis na produkcji, `.data/` lokalnie). Rekord: `id` (z JWT), `label`, `env`, `accessToken`, `refreshToken`, `expiresAt`. Tokeny nigdy nie wychodzą do przeglądarki. |
+| Logowanie | OAuth2 authorization code z `state` i `prompt=confirm` (`buildAuthorizeUrl`). Zakres uprawnień ustawiony w panelu Allegro Developer (aplikacja nie wysyła `scope`). |
+| Odświeżanie | `getValidTokenForAccount` odświeża minutę przed wygaśnięciem (`EXPIRY_MARGIN_MS`); `refreshActiveTokens` działa pod blokadą per konto + podwójne sprawdzenie (refresh token Allegro jest jednorazowy — inaczej `invalid_grant`). |
+| Wywołania | `allegroFetchByToken` (wewnętrzny) i eksport `allegroFetchForAccount(accountId, path, init)` — ponawia 429 z `Retry-After`, 5xx tylko dla GET, `cache: "no-store"`. **Nowy kod korzysta wyłącznie z tych eksportów** (zasada domu nr 3). |
+| Operacje między kontami | `getAccountById(id, env)` — każdy zapis jawnie wskazuje konto; `activeId` jest wspólny dla całej aplikacji, więc nowa funkcja NIE może na nim polegać (ta sama zasada co w zakładce 08). |
+
+### Endpointy Allegro, z których aplikacja już korzysta (✅ kod)
+
+| Endpoint | Gdzie | Po co |
+|---|---|---|
+| `GET /sale/offers` | `listOffersForAccount` | lista ofert konta (filtr `name`, `publication.status`, `offer.id`), `primaryImage`, `external.id`, statystyki |
+| `GET /sale/product-offers/{id}` | `getOfferImages`, `lib/dedup-fetch.ts`, `lib/thumbnail-scan.ts`, `lib/offer-description.ts` | pełna oferta: `images`, `productSet`, `parameters`, opis |
+| `GET /sale/product-offers/{id}/parts?include=stock` | kopia stanów przed HARD_END | |
+| `PATCH /sale/product-offers/{id}` | `patchOfferImages`, `patchOfferName`, `patchOfferDescription` | zapis pojedynczych pól |
+| `GET /sale/product-offers/{id}/operations/{opId}` | `getOperationStatus` | status zapisu 202 |
+| `POST /sale/images` (binarnie na `upload.allegro.pl`) | `uploadOfferImageBinary` | podmiana zdjęcia plikiem, bloki |
+| `POST /sale/images` (JSON `{url}`) | `uploadImageByToken` (wewn.) | kopiowanie ofert między kontami, ponowne wgranie przy przywracaniu |
+| `GET /sale/products?phrase=EAN&mode=GTIN`, `GET /sale/products/{id}` | `lookupCatalog` (`lib/thumbnail-scan.ts`) | karta produktu po EAN |
+| `GET /sale/categories/{id}` | `categoryPath` | rozpoznanie Erotyki |
+| `PUT /sale/offer-publication-commands`, `…/offer-quantity-change-commands` + `/tasks` | `runOfferCommand` | END/ACTIVATE/ilości |
+| `GET /sale/shipping-rates`, `/sale/return-policies`, `/sale/implied-warranties`, `/sale/warranties` | kopiowanie | ustawienia konta |
+
+---
+
+## 2. Ustalenia z API Allegro
+
+### 2.1 Skąd EAN oferty — 📗
+- Parametr **`225693`** (EAN/GTIN; ISBN 245669, ISSN 245673) — news „Parametr GTIN w ofertach oraz produktach”.
+- W `GET /sale/product-offers/{id}` siedzi głównie w **`productSet[].product.parameters`** (parametry produktu
+  z `options.isGTIN`), czasem w `parameters` oferty. Stare pole `ean` jest tylko do odczytu (usunięte z zapisu 2021).
+- ✅ Kod już to umie: `lib/dedup-fetch.ts` (`GTIN_PARAMETER_IDS`, `isGtinParameter`, wielowartościowy GTIN,
+  `product.idType === "GTIN"`). **Reużywamy tej logiki, nie piszemy drugiej.**
+
+### 2.2 Wyszukiwanie ofert konta po EAN / ID produktu — 📗 **NIE DA SIĘ bezpośrednio**
+- `GET /sale/offers` ma filtry: `offer.id`, `name`, `external.id` (do 100), `publication.status`, `category.id`,
+  `product.id.empty` (tylko „czy ma produkt”), ceny, format sprzedaży i inne — **brak filtra po EAN i po ID produktu**.
+  Odpowiedź (`OfferListingDto`) **nie zawiera** `productSet`, ID produktu ani EAN-u.
+- Nie ma listy `GET /sale/product-offers`; `/parts` zwraca tylko `stock` i `price`.
+- `GET /sale/products?phrase=<EAN>&mode=GTIN` zwraca **produkty z katalogu** (nie nasze oferty).
+
+**Wniosek:** jedyna droga do „wszystkie oferty z tym EAN-em na wszystkich kontach” to **własny indeks**:
+1 × `GET /sale/product-offers/{id}` na każdą ofertę (przy ~50 tys. ofert ≈ 50 tys. żądań przy pełnej synchronizacji).
+Twoje założenie z etapu 1 jest więc trafne — bez indeksu każde wyszukanie trwałoby kilkadziesiąt minut.
+
+Pomocniczo: `external.id` (sygnatura) JEST filtrem listy — fallback „po sygnaturze” da się zrobić na żywo, bez indeksu.
+
+### 2.3 Synchronizacja przyrostowa — 📗 `GET /sale/offer-events`, ale z dwoma haczykami
+- Typy: `OFFER_ACTIVATED`, **`OFFER_CHANGED`** („description or photos” — zdjęcia się liczą), `OFFER_ENDED`,
+  `OFFER_STOCK_CHANGED`, `OFFER_PRICE_CHANGED`, `OFFER_ARCHIVED`, … Parametry: `from` (ID ostatniego zdarzenia), `limit` ≤ 1000, `type[]`.
+- 🔴 **Zdarzenia tylko z ostatnich 24 godzin.** Jeśli synchronizacja nie ruszy przez dobę, kursor przepada → trzeba pełnej.
+- 🔴 **Tylko oferty ACTIVE i ACTIVATING.** Zmiany w szkicach (INACTIVE) i zakończonych (ENDED) nie dają zdarzeń
+  (wyjątek `OFFER_ARCHIVED`). Dla nich: okresowa pełna synchronizacja albo pomijanie ich w indeksie.
+- Jedna zmiana może dać kilka zdarzeń (deduplikujemy po ID oferty).
+
+### 2.4 Upload zdjęć `POST /sale/images` — 📗 / ❓
+- 📗 Dwa warianty: plik binarny (`image/jpeg|png|webp`) na **`upload.allegro.pl`** albo JSON `{url}` („podaj link,
+  pobierzemy zdjęcie”). Odpowiedź `{location, expiresAt}`; `expiresAt` = „usuniemy plik, jeśli nie użyjesz go w ofercie”.
+  Błędy 413 / 415 / 422.
+- ❓ **Czy adres zdjęcia wgranego na konto A można wpisać w ofertę konta B — dokumentacja milczy.**
+  Allegro „rozpoznaje zdjęcia, które są już w jego bazie” (news o AI Act z 13.07.2026), ale o własności nic nie mówi.
+  ✅ Ofertator przy kopiowaniu ofert i tak wgrywa zdjęcia ponownie na konto docelowe (to działa na produkcji).
+- **Propozycja (bez zgadywania):** wgrywamy plik **osobno na każde konto** (bajty mamy w ręku, to kilka żądań).
+  Działa niezależnie od odpowiedzi na ❓, a koszt jest pomijalny. Współdzielenie adresu można ewentualnie
+  sprawdzić później jednym testem i przejść na nie, gdyby było potrzebne.
+
+### 2.5 Zmiana zdjęć oferty — 📗
+- `PATCH /sale/product-offers/{id}` z samym `{ "images": [...] }` — JSON Merge Patch (RFC 7396): pominięte pola
+  zostają nietknięte. `images` = tablica adresów (stringów), **zastępowana w całości** („wszystko albo nic”).
+- 202 = „przyjęte, nie skończone” → status przez `…/operations/{id}` (tutorial: „nie jest to gwarancja poprawnej
+  edycji”). ✅ `patchOfferImages` już robi PATCH + odczyt potwierdzający + drugą idempotentną próbę.
+- Limit galerii: konto zwykłe 10, firmowe **16 — łącznie ze zdjęciami z karty produktu** (`GallerySizeException`).
+
+### 2.6 🔴 CO WIDZI KLIENT przy ofercie powiązanej z kartą produktu — najważniejsze ryzyko
+1. 📗 **Karta produktu może ZABLOKOWAĆ zdjęcia oferty.** Od 21.07.2025 Allegro waliduje „zaufane wartości produktu”:
+   produkt ma `trustedContent.paths` (np. `images`, `description`, `name`) = „elementy, które muszą być zgodne
+   między produktem a ofertą”. News: „będziemy blokować edycję takich elementów jak opis, zdjęcia, kategoria i nazwa”.
+   → Dla takiej oferty PATCH `images` zostanie **odrzucony albo nadpisany zdjęciami produktu**. Musimy to wykrywać
+   PRZED zapisem (odczyt `GET /sale/products/{productId}` → `trustedContent.paths` zawiera `images`) i pokazywać
+   jako „zdjęcia zablokowane przez kartę produktu”, a nie jako błąd.
+2. 📗 Zdjęcia z karty są **dołączane do galerii oferty** i liczą się do limitu 16. Miniaturą na liście wyników jest
+   „zawsze zdjęcie ustawione jako pierwsze” (help.allegro.com, zasady zdjęć).
+3. ❓ **Kolejność „zdjęcia sprzedawcy vs zdjęcia karty” na stronie aukcji — nieudokumentowana.** Ekspert Allegro na
+   forum (nieoficjalnie): zdjęcia karty idą PO zdjęciach sprzedawcy. Ale ✅ nasza obserwacja z 06.10 (oferta
+   18982111806, `docs/THUMBNAIL_FIX.md` §13): panel sprzedawcy pokazywał usta jako miniaturę, a publiczna strona —
+   kolejność z karty produktu. **Sprzeczne → rozstrzygnąć pomiarem na żywej ofercie, zanim zbudujemy publikację.**
+4. 📗 Sprzedawca NIE edytuje zdjęć karty wprost. Jest `POST /sale/products/{productId}/change-proposals`
+   (propozycja zmiany, wymaga `images`, `name`, `category`, `parameters`; limit **100 propozycji/dzień** na
+   użytkownika; zatwierdza Allegro).
+
+**Konsekwencja dla projektu:** każdy EAN w widoku zmiany zdjęć dostaje „diagnozę widoczności” per oferta:
+- `edytowalne` — oferta bez produktu albo produkt bez blokady zdjęć → podmiana działa;
+- `zablokowane przez kartę` — `trustedContent` obejmuje `images` → pomijamy przy publikacji; jedyna droga to
+  propozycja zmiany karty (osobny, późniejszy krok — za zgodą);
+- `niepewne` — brak dostępu do katalogu (403) → publikujemy, ale weryfikacja po zapisie rozstrzyga.
+
+### 2.7 Limity zapytań — 📗
+- **9000 żądań/min na Client ID** (wspólne dla całej aplikacji i wszystkich kont!) — przekroczenie = blokada na minutę.
+- Na wybranych zasobach „leaky bucket” per użytkownik (spowolnienie, 429 przy zbyt wielu równoległych).
+- Pełna synchronizacja 50 tys. ofert przy spokojnym tempie ~10 żądań/s ≈ **1,5 godziny**; zostawia zapas dla
+  reszty aplikacji. Szybciej się da, ale nie warto ryzykować blokady pozostałych zakładek.
+
+---
+
+## 3. Co da się wykorzystać z istniejącego kodu (✅)
+
+| Potrzeba | Istniejący element | Ocena |
+|---|---|---|
+| EAN z oferty | `lib/dedup-fetch.ts` (`findGtinInParameters`, źródła EAN, wielowartościowy GTIN) | **reuse** — wydzielić czystą funkcję, bez zmiany zachowania Duplikatów |
+| Parsowanie linku / ID | `lib/parse-offer-ids.ts` (bierze ostatni ciąg ≥ 8 cyfr, odrzuca `1,23E+10`) | **reuse** |
+| Zapis zdjęć z potwierdzeniem | `patchOfferImages` (PATCH + odczyt + druga idempotentna próba, `confirmed`, `orderMatches`) | **reuse** — rdzeń publikacji |
+| Upload pliku | `uploadOfferImageBinary` (domena upload, 413/415/422) | **reuse** — raz na konto |
+| Kopia przed zmianą | `lib/image-backup-store.ts` (`image-backup.{konto}.{oferta}`, 10 kopii / 180 dni) | **reuse** — z powodem `ean-photo` |
+| Cofnięcie | `restoreOfferImagesFromBackup` + `lib/image-restore-plan.ts` (tryb próbny, ponowne wgranie spod adresu, gdy Allegro odrzuci stary) | **reuse** dla „Cofnij” per oferta i per operacja |
+| Białe tło | Worker `lib/thumbnail-fix-worker.ts` (wypełnienie bez modelu → IS-Net w przeglądarce, kontrola jakości „produkt piksel w piksel”, JPEG 95) | **reuse** — przyjmuje `url`; plik z dysku podamy jako `blob:` URL. Działa w przeglądarce, więc białe tło liczy się PRZED wysłaniem na serwer |
+| Karta produktu | `lookupCatalog` (`lib/thumbnail-scan.ts`) | **reuse** + nowy odczyt `trustedContent` |
+| Kolejka jobów | ❌ **nie istnieje**. „Joby” w module bloków to tylko raporty; masowe operacje dzieli przeglądarka (paczki, `AbortController`, ponowienia 429/5xx — `components/offer-blocks.tsx`, `offer-copy.tsx`) | wzorzec do skopiowania dla publikacji |
+| Praca w tle | ❌ brak workerów, brak Vercel Cron (`vercel.json` nie istnieje), trasy mają `maxDuration` 60–300 s | trzeba zdecydować (pkt 4.2) |
+| Baza danych | ❌ brak — tylko klucze Redis (limit żądania Upstash ~1 MB, dlatego ciężkie dane idą pod osobne klucze) | trzeba zdecydować (pkt 4.1) |
+| Wnioski z Duplikatów | `/sale/offers` bez EAN → 1 GET na ofertę; `cache: "no-store"` na każdym GET (Data Cache Next 14); wydajność listy: paginacja, `React.memo`, stan sesji (`lib/session-state.ts`), zakładka ładowana na żądanie | stosujemy od początku |
+
+---
+
+## 4. Plan i decyzje do podjęcia
+
+### 4.1 Indeks ofert — gdzie trzymać
+Szacunek: ~50 tys. ofert × (konto, ID, tytuł, status, EAN, sygnatura, ID produktu, marka, linia, odcień,
+lista zdjęć ~10 adresów) ≈ **30–45 MB**.
+
+- **A (rekomendacja): Upstash Redis, który już mamy** — bez nowej usługi.
+  - `ean-idx.offer.{konto}.{oferta}` — pełny rekord z listą zdjęć (czytany tylko dla wybranego EAN-u, `MGET`);
+  - `ean-idx.shard.{konto}.{n}` — zwarte wiersze do wyszukiwania (tytuł, EAN, marka, linia, odcisk listy zdjęć,
+    miniatura), porcje < 500 kB; wyszukiwanie linii czyta wszystkie porcje (~7–10 MB) i filtruje na serwerze,
+    z pamięcią w ciepłej funkcji;
+  - `ean-idx.ean.{EAN}` — lista `{konto, oferta}` → wyszukanie po EAN to 1–2 odczyty;
+  - `ean-idx.state.{konto}` — kursor `offer-events`, data pełnej synchronizacji, liczniki.
+  - Ryzyko: pojemność planu Upstash (do sprawdzenia w panelu) i czas wyszukiwania linii (1–3 s).
+- **B: Postgres (Neon z Vercel Marketplace)** — prawdziwa tabela, wyszukiwanie SQL, ale nowa usługa, nowe zmienne
+  środowiskowe, migracje i zależność w buildzie.
+
+### 4.2 Synchronizacja w tle — jak ją uruchamiać
+Zdarzenia Allegro żyją 24 h, więc przyrost musi ruszać **częściej niż raz na dobę**.
+- **A (rekomendacja): Vercel Cron** co 1–2 h (przyrost z `offer-events`) + pełna synchronizacja w nocy, porcjami
+  (każde wywołanie ≤ 300 s, kontynuuje od zapisanego miejsca). Wymaga: planu Vercel z częstszym cronem (Hobby = raz
+  na dobę), `CRON_SECRET` i **wyjątku w `middleware.ts`** dla jednej trasy cron (dziś bramka hasła odpowiada 401
+  na każde `/api/*` bez sesji). To zmiana w chronionym pliku — tylko za Twoją zgodą.
+- **B: synchronizacja napędzana przeglądarką** — gdy ktoś otworzy zakładkę, przeglądarka w tle woła małe porcje
+  synchronizacji (jak skan Duplikatów; strona się nie blokuje). Bez zmian w middleware, ale indeks świeży tylko
+  wtedy, gdy ktoś zajrzy; po dobie przerwy — pełna synchronizacja.
+- Zawsze: przycisk „odśwież ten EAN” + **odczyt na żywo z API każdej oferty tuż przed zmianą** (indeks nigdy nie
+  jest źródłem prawdy dla zapisu).
+
+### 4.3 Zakres indeksu
+- **A (rekomendacja):** ACTIVE + ACTIVATING (pokrywają je zdarzenia) + INACTIVE odświeżane pełną synchronizacją.
+  ENDED pomijane (nie są widoczne dla klienta; ~często dużo ich jest).
+- B: wszystkie statusy, także ENDED.
+
+### 4.4 Kopia „oryginalnych plików”
+- **A (rekomendacja):** kopia listy adresów (jak dziś) + przy cofnięciu, gdy Allegro odrzuci stary adres, ponowne
+  wgranie spod tego adresu (mechanizm już jest). Pliki na `allegroimg.com` zwykle pozostają dostępne.
+- B: dodatkowo kopia bajtów zdjęć w Vercel Blob (nowa usługa; ~kilkaset kB × zdjęcie × oferta).
+
+### 4.6 Decyzje użytkownika (2026-10-09)
+| Pkt | Decyzja |
+|---|---|
+| 4.1 Indeks | **A — Upstash Redis** |
+| 4.2 Synchronizacja | **A — Vercel Cron** (+ odczyt na żywo przed każdą zmianą) |
+| 4.3 Zakres | **A — ACTIVE + ACTIVATING + INACTIVE**, bez ENDED |
+| 4.4 Kopia | **A — lista adresów** + ponowne wgranie spod adresu przy cofaniu |
+
+🔴 **Ustalone po decyzji (odczyt `vercel api /v2/teams/…`): projekt jest na planie Hobby.** Cron na Hobby =
+**najwyżej 1 uruchomienie na dobę** (z dokładnością do godziny), jedno wywołanie ≤ 300 s. Skutki:
+- sam cron NIE utrzyma 24-godzinnego okna `offer-events` (doba + rozrzut godziny = luka),
+- pierwsza pełna budowa (~50 tys. GET-ów, ~1,5 h) nie zmieści się w wywołaniu crona.
+
+Wariant hybrydowy na Hobby (bez kosztów) — do potwierdzenia:
+1. **Pierwsza budowa indeksu z przeglądarki** (przycisk „Zbuduj indeks”, postęp, pauza i wznowienie od zapisanego
+   miejsca — jak skan całego konta w Duplikatach).
+2. **Cron 1×/dobę**: zdarzenia od kursora (gdy mieści się w 24 h) + tani przegląd list ofert wszystkich kont
+   (`GET /sale/offers` po 1000 — nowe/zniknięte oferty, zmiana statusu, zmiana `primaryImage`) + odświeżenie
+   najstarszych rekordów w budżecie czasu (~2–3 tys. ofert dziennie, cały indeks w ~3 tyg. nawet bez zdarzeń).
+3. **Ten sam krok przyrostowy z przeglądarki**, gdy zakładka jest otwarta (np. co 15 min) — w dni robocze
+   kursor zdarzeń nie wygasa.
+4. Przycisk „odśwież ten EAN” + odczyt na żywo każdej oferty przed zapisem.
+Alternatywa: plan Pro (cron co godzinę) — wtedy punkt 3 zbędny.
+
+✅ **Decyzja użytkownika (09.10): wariant hybrydowy na Hobby (pkt 1–4).** Krok 0b — oferta wskazana przez
+użytkownika (numer do podania).
+
+### 4.5 Etapy (każdy kończy się pokazaniem wyników; nic nie trafia do Allegro bez Twojego „OK”)
+| Etap | Zakres | Zapisy w Allegro |
+|---|---|---|
+| 0 | ten dokument | — |
+| **0b (nowy)** | **pomiar widoczności** na 1–2 Twoich ofertach z kartą produktu: `images` z API vs strona aukcji vs `trustedContent` karty. Rozstrzyga pkt 2.6.3 przed budową publikacji | — (tylko odczyt) |
+| 1 | indeks: czysta logika (EAN, marka/linia/odcień, odcisk galerii) + magazyn + trasy synchronizacji + status w UI | — |
+| 2 | wyszukiwanie po ofercie/linku (+ fallback ID produktu → sygnatura) i po linii (grupy po EAN, filtry) | — |
+| 3 | widok zmiany: porównanie, 4 tryby, białe tło (worker z zakładki 08), wybór ofert, podgląd „przed → po”, bramka „jedno zdjęcie główne = jeden EAN” | — |
+| 4 | publikacja: kopia, upload na każde konto, PATCH tylko `images`, odczyt potwierdzający (zdjęcia + „inne pola bez zmian”), kolejka w przeglądarce z live statusem, „Cofnij” per oferta / operacja, historia z notatką BOK | ✅ za potwierdzeniem w dialogu |
+| 5 | test na wskazanym przez Ciebie EAN-ie (≥ 2 konta), potem „Essence Poutline” | ✅ za Twoim „OK” |
+
+Zasady domu, które obowiązują od pierwszej linii: `dryRun !== false` na trasach zapisu, pułap + budżet czasu
+(odmowa całego żądania powyżej limitu), status „niepotwierdzone” zamiast fałszywego sukcesu, czysta logika w
+`tests/tsconfig.json` z testami, wpis w `config/changelog.ts` przy wdrożeniu, wdrożenie tylko za osobną zgodą.
+
+---
+
+## 4b. Krok 0b — pomiar widoczności (oferta 14000639513, 2026-10-09)
+
+Oferta wskazana przez użytkownika: „WIBO Lip Sensation błyszczyk do ust 6 5g”, sprzedawca „Oficjalny sklep
+Tagomago”, EAN **5901571043661**, powiązana z kartą produktu „Błyszczyk perłowy powiększające Wibo 5 ml”
+(`allegro.pl/produkt/…-446d809b-69e1-4db4-bfde-978a40a365aa`).
+
+| Źródło | Co pokazuje |
+|---|---|
+| Publiczna strona aukcji (`/oferta/14000639513`, galeria + JSON-LD) | **1 zdjęcie**: `112d07/4715ad094aedb4491fb61d72e190/WIBO-Lip-Sensation-blyszczyk-do-ust-6-5g` (nazwa pliku = tytuł OFERTY) |
+| Publiczna strona karty produktu (`/produkt/…`, JSON-LD) | **6 innych zdjęć** (`111f23/…`, `11f342/…`, `11533c/…`, `110477/…`, `1164aa/…`, `110fb0/…`), strona przekierowała na `?offerId=18786860172` — możliwe, że to zdjęcia wyróżnionej oferty innego sprzedawcy, nie samej karty |
+| API `GET /sale/product-offers/14000639513` — zakładka 04 na produkcji, zrzut użytkownika 09.10 | `images`: **1 zdjęcie** (ten sam błyszczyk, MINIATURA); sekcji „Z KATALOGU” **brak** (`productSet[].product.images` puste); w opisie 1 zdjęcie (ten sam kadr) |
+| `trustedContent` karty | ⏳ odczyt dołożony w etapie 3 (podgląd zmiany, per produkt, z pamięcią) |
+
+**Wniosek (potwierdzony):** dla tej oferty API `images` = dokładnie to, co widzi klient; zdjęcia karty nie są
+dołączane. Podmiana `images` będzie widoczna na aukcji (o ile karta nie blokuje zdjęć — `trustedContent`).
+Rozbieżność z ofertą 18982111806 (06.10) dotyczyła oferty, która MIAŁA zdjęcia karty w galerii — taki przypadek
+widok zmiany oznaczy osobno („galeria zawiera zdjęcia karty produktu”).
+**Uwaga:** zdjęcie bywa też w OPISIE (osobne pole). Etap 3 dostanie opcję „podmień także w opisie” (mechanizm
+`replaceDescriptionImage` już istnieje), domyślnie wyłączoną.
+
+## 4c. ETAP 1 — indeks ofert (zrobiony 2026-10-09, NIEWDROŻONY)
+
+### Co powstało
+| Plik | Rola |
+|---|---|
+| `lib/offer-gtin.ts` | CZYSTA: odczyt GTIN/EAN z surowej oferty — **wydzielony bez zmian** z `lib/dedup-fetch.ts` (ten reeksportuje nazwy; `dedup-end` 24/24 i `dedup-regression` zielone) |
+| `lib/ean-index.ts` | CZYSTA: `extractIndexRecord` (EAN z cyfrą kontrolną, ID produktu, sygnatura, marka/linia/odcień z parametrów, zdjęcia oferty, liczba zdjęć karty), `imageId` (stały identyfikator pliku allegroimg bez wariantu rozmiaru), `galleryFingerprint`, `diffListing`, `parseOfferEvents`/`offersFromEvents`, `pickStale`, `bucketOf` |
+| `lib/ean-index-store.ts` | magazyn: `ean-idx.state.{konto}`, `ean-idx.b.{konto}.{0…63}` (zwarte wiersze), `ean-idx.o.{konto}.{oferta}` (pełny rekord ze zdjęciami), `ean-idx.lp.{konto}.{n}` (strony listy w trakcie przeglądu, sprzątane) |
+| `lib/ean-index-sync.ts` | `syncAccountStep` (fazy new → list → fetch → idle, budżet czasu, zapis postępu, blokada „spróbuj zająć” per konto), `syncAllAccounts` (cron) |
+| `lib/storage.ts` | **dopisane** `tryLock` (nie czeka i nie wykonuje pracy przy zajętej blokadzie) |
+| `app/api/ean-index/status`, `…/sync`, `app/api/cron/ean-index` | stan; krok ≤ 25 s z przeglądarki; cron 270 s (sekret `CRON_SECRET`, bez niego 503) |
+| `middleware.ts` | wyjątek `/api/cron/*` od bramki hasła (trasa sama sprawdza sekret) |
+| `vercel.json` | cron `15 2 * * *` (UTC, raz na dobę — limit planu Hobby) |
+| `components/ean-photos.tsx` | zakładka **09**: stan kont, „Zbuduj / dokończ indeks”, „Przerwij”, „Przebuduj” konto, przyrost co 15 min przy otwartej zakładce; pętla w stanie sesji (zmiana zakładki jej nie przerywa) |
+
+### Zasady działania
+- Z Allegro WYŁĄCZNIE odczyt (`GET /sale/offers`, `GET /sale/product-offers/{id}`, `GET /sale/offer-events`) — test 13 pilnuje, że nie ma ani jednego PATCH/POST/PUT.
+- Pierwsza budowa: kursor zdarzeń ustawiany PRZED przeglądem listy (zmiany w trakcie budowy wyjdą w zdarzeniach).
+- Przegląd listy kończy się po `totalCount` (nie po „krótszej stronie”).
+- Odczyt: równoległość 6, porcje po 24; oferta, której nie da się odczytać 3 razy, wypada z kolejki z wpisem błędu (widocznym w UI); cała porcja nieudana → krok kończy się z komunikatem.
+- Przyrost: zdarzenia od kursora (pomija zmiany ceny/stanu/licytacje); kursor starszy niż 23 h → tani przegląd listy (nowe/zniknięte oferty, zmiana statusu, tytułu, miniatury, sygnatury); raz na 20 h rolowane odświeżenie do 2500 rekordów starszych niż 7 dni.
+- Zmiana kształtu rekordu (`EAN_INDEX_VERSION`) = pełna przebudowa.
+
+### Jak sprawdzono
+- `tests/ean-index.test.js` — **73** testy czystej logiki; `tests/ean-index-sync.test.js` — **14** scenariuszy na atrapie
+  (budowa po stronach, ENDED pomijane, zdarzenia CHANGED/ENDED, kursor > 23 h, brak zbędnych odczytów, 3 próby i błąd,
+  blokada zajęta, restart, trasy, cron 503/401/200, zero zapisów do Allegro, zmiana wersji).
+- Atrapa dostała opcjonalne (`listFiltersAndPages`) filtry statusów, stronicowanie i `offer-events`, a pełna oferta
+  — sygnaturę `external.id` (jak prawdziwe Allegro; bez tego indeks widział fałszywą zmianę przy każdym przeglądzie).
+- Przeglądarka, izolacja (puste Upstash, sandbox, 2 konta-atrapy, atrapa 1500 ofert z opóźnieniem 120 ms): budowa
+  obu kont → 2 × 1438 (1500 − 62 zakończone ✓), „Przerwij” w trakcie przebudowy (stary indeks dostępny), wznowienie
+  do końca, 375 px bez przewijania w poziomie, serwer bez błędów. Pliki testowe usunięte.
+- Pełne testy (czysta logika + serwerowe + regresja Duplikatów), `tsc`, lint, czysty build (`/` 169 kB) — zielone.
+
+### Do wdrożenia (za osobną zgodą)
+1. **`CRON_SECRET` w zmiennych Vercel (production)** — bez niego cron odpowiada 503 i nic nie robi (bezpieczne, ale
+   indeks nie dociąga zmian w nocy). Wartość: losowy ciąg, np. `openssl rand -hex 32`.
+2. Po wdrożeniu: zakładka 09 → „Zbuduj / dokończ indeks” (zostawić kartę otwartą ~1,5 h przy ~50 tys. ofert; można
+   przerwać i wznowić). Logi: `[ean-index] cron` (raz na dobę).
+3. Wpis w `config/changelog.ts` (zasada domu nr 12).
+
+## 5. Instrukcja obsługi i wyniki testu
+(uzupełniane w kolejnych etapach)

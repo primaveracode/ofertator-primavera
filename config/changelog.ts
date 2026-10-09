@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-09-ean-indeks",
+    date: "2026-10-09",
+    area: "09 · Zmiana zdjęć po EAN",
+    title: "Nowa zakładka: indeks ofert ze wszystkich kont",
+    items: [
+      "Pierwszy krok narzędzia do podmiany zdjęć po EAN na wszystkich kontach naraz. Allegro nie wyszukuje ofert po EAN, więc ofertator buduje własny spis ofert (aktywne i szkice) ze wszystkich zalogowanych kont.",
+      "Spis tylko czyta oferty — niczego w Allegro nie zmienia. Pierwsze zbudowanie trwa dłużej (przy ok. 50 tys. ofert ok. 1,5 h), można je przerwać i wznowić. Potem spis odświeża się sam: w nocy oraz co 15 minut, gdy zakładka jest otwarta.",
+      "Wyszukiwanie po numerze oferty i po linii produktów oraz sama zmiana zdjęć dojdą w kolejnych krokach.",
+    ],
+    note: "Przeładuj stronę (F5), wejdź w zakładkę 09 i kliknij „Zbuduj / dokończ indeks”. Zostaw kartę otwartą do końca budowy (można przejść do innej zakładki, byle nie zamykać karty).",
+  },
+  {
     id: "2026-10-09-ikona",
     date: "2026-10-09",
     area: "Cała aplikacja",

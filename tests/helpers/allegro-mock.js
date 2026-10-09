@@ -57,6 +57,8 @@ function offerPayload(spec) {
     // na realnym koncie 2026-09-16. Gdyby atrapa je tu podawała, test
     // dociągania statystyk przechodziłby z fałszywych powodów.
     stock: { available: 5 },
+    // Sygnatura sprzedawcy — prawdziwe Allegro zwraca ją też w pełnej ofercie.
+    ...(spec.externalId ? { external: { id: spec.externalId } } : {}),
     parameters: spec.ean
       ? [{ id: "225693", name: "EAN (GTIN)", values: [spec.ean], options: { isGTIN: true } }]
       : [],
@@ -94,6 +96,8 @@ async function startAllegroMock(options) {
     });
   }
   const command = options.command ?? {};
+  /** Zdarzenia ofert (`GET /sale/offer-events`), w kolejności. */
+  const offerEvents = [...(options.offerEvents ?? [])];
   const calls = [];
   /** Adresy, których nie da się wgrać ponownie (`POST /sale/images`). */
   const uploadFailUrls = new Set(options.uploadFailUrls ?? []);
@@ -139,9 +143,20 @@ async function startAllegroMock(options) {
       if (options.listUnavailable) {
         return send(500, { errors: [{ userMessage: "Lista ofert niedostępna." }] });
       }
-      const picked = (wanted.length ? wanted : [...offers.keys()])
+      let picked = (wanted.length ? wanted : [...offers.keys()])
         .map((id) => offers.get(String(id)))
         .filter(Boolean);
+      // Opcjonalnie (indeks „Zmiany zdjęć po EAN"): filtr statusów i stronicowanie
+      // jak w Allegro. Domyślnie wyłączone — starsze testy liczą na pełną listę.
+      let listTotal = picked.length;
+      if (options.listFiltersAndPages) {
+        const statuses = url.searchParams.getAll("publication.status");
+        if (statuses.length) picked = picked.filter((spec) => statuses.includes(spec.status ?? "ACTIVE"));
+        listTotal = picked.length;
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Math.min(Number(url.searchParams.get("limit") ?? 20), options.maxListPage ?? 1000);
+        picked = picked.slice(offset, offset + limit);
+      }
       return send(200, {
         offers: picked.map((spec) => ({
           id: spec.id,
@@ -161,7 +176,26 @@ async function startAllegroMock(options) {
           ...(spec.categoryId ? { category: { id: spec.categoryId } } : {}),
         })),
         count: picked.length,
-        totalCount: picked.length,
+        totalCount: listTotal,
+      });
+    }
+
+    // ---- GET /sale/offer-events ---- (zdarzenia od kursora `from`, options.offerEvents)
+    if (pathname === "/sale/offer-events" && req.method === "GET") {
+      const from = url.searchParams.get("from");
+      const limit = Number(url.searchParams.get("limit") ?? 100);
+      let start = 0;
+      if (from) {
+        const i = offerEvents.findIndex((e) => e.id === from);
+        start = i >= 0 ? i + 1 : 0;
+      }
+      return send(200, {
+        offerEvents: offerEvents.slice(start, start + limit).map((e) => ({
+          id: e.id,
+          type: e.type,
+          occurredAt: "2026-10-09T10:00:00.000Z",
+          offer: { id: e.offerId },
+        })),
       });
     }
 
@@ -403,6 +437,19 @@ async function startAllegroMock(options) {
     setDeadUrls: (id, urls) => {
       const spec = offers.get(String(id));
       if (spec) spec.deadUrls = [...urls];
+    },
+    /** Dokłada zdarzenie oferty (`GET /sale/offer-events`). */
+    pushEvent: (type, offerId) => {
+      offerEvents.push({ id: `ev-${offerEvents.length + 1}`, type, offerId: String(offerId) });
+    },
+    /** Dokłada albo podmienia ofertę „w Allegro". */
+    putOffer: (spec) => {
+      offers.set(String(spec.id), { ...spec, id: String(spec.id), status: spec.status ?? "ACTIVE" });
+    },
+    removeOffer: (id) => offers.delete(String(id)),
+    setOfferStatus: (id, status) => {
+      const spec = offers.get(String(id));
+      if (spec) spec.status = status;
     },
     /** Aktualny OPIS oferty (pole `description`). */
     offerDescription: (id) => offers.get(String(id))?.description,

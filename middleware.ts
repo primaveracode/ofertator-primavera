@@ -25,6 +25,12 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // Vercel Cron nie ma sesji — trasy `/api/cron/*` same sprawdzają nagłówek
+  // `Authorization: Bearer <CRON_SECRET>` i bez ustawionego sekretu odmawiają.
+  if (pathname.startsWith("/api/cron/")) {
+    return NextResponse.next();
+  }
+
   const token = req.cookies.get(AUTH_COOKIE)?.value;
   const expected = await hashToken(password);
   if (token && token === expected) {

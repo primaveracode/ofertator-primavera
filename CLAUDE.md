@@ -12,6 +12,22 @@ Do wycofania (od najnowszego): `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, be
 
 ---
 
+## ▶▶▶ NAJNOWSZE (09.10, druga sesja): „Zmiana zdjęć po EAN” — zakładka 09, etap 1 ZROBIONY, NIEWDROŻONY
+
+Zlecenie użytkownika (BOK przysyła link + zdjęcie → podmiana na WSZYSTKICH kontach po EAN), etapy 0–5.
+**Źródło prawdy: `docs/EAN_PHOTO_UPDATE.md`** (ustalenia API ze źródłami, decyzje 4.6, krok 0b, etap 1 §4c).
+- Etap 0 ✅: Allegro NIE wyszukuje ofert po EAN/ID produktu → własny indeks; `offer-events` tylko 24 h i tylko
+  ACTIVE/ACTIVATING; karta produktu z `trustedContent.paths` ∋ `images` BLOKUJE zdjęcia oferty (od 07.2025);
+  współdzielenie adresu zdjęcia między kontami nieudokumentowane → upload osobno na każde konto.
+- Decyzje użytkownika: indeks w Upstash; zakres ACTIVE+ACTIVATING+INACTIVE; kopia = lista adresów;
+  **plan Vercel = Hobby** (cron 1×/dobę) → wariant hybrydowy (budowa z przeglądarki + cron nocny + przyrost co 15 min przy otwartej zakładce).
+- Krok 0b ✅ (oferta 14000639513, TagoMago, EAN 5901571043661): API `images` = to, co widzi klient; zdjęć karty brak; w opisie kopia zdjęcia.
+- Etap 1 ✅ lokalnie: `lib/{offer-gtin,ean-index,ean-index-store,ean-index-sync}.ts`, trasy `ean-index/{status,sync}`,
+  `cron/ean-index` (+ wyjątek w `middleware.ts`, `vercel.json`), `storage.tryLock`, `components/ean-photos.tsx`, testy
+  `ean-index` 73 + `ean-index-sync` 14; całość testów, `tsc`, lint, build zielone (`/` 169 kB).
+- **Następne:** wdrożenie etapu 1 (za zgodą; wcześniej `CRON_SECRET` w Vercel + wpis `config/changelog.ts`) → użytkownik buduje
+  indeks na produkcji → etap 2 (wyszukiwanie po ofercie/linku i po linii). Etap 5 — EAN testowy wskaże użytkownik.
+
 ## ▶▶ PO `/clear` — OD CZEGO ZACZĄĆ (sesja 09.10 skończyła się DOKŁADNIE tutaj)
 
 **Nic nie czeka na wdrożenie.** Produkcja = `a684adb` (kod) = `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB`; HEAD różni się tylko

@@ -178,3 +178,44 @@ export async function withLock<T>(
     }
   }
 }
+
+/**
+ * Blokada „spróbuj zająć" — w odróżnieniu od `withLock` NIE czeka i NIE
+ * wykonuje pracy mimo zajętej blokady. Dla zadań, których dwie kopie naraz
+ * są szkodliwe (synchronizacja indeksu: cron i przeglądarka na tym samym
+ * koncie zdublowałyby zapytania do Allegro i nadpisały sobie stan).
+ * Zwraca funkcję zwalniającą albo `null`, gdy blokada jest zajęta.
+ */
+const localTryLocks = new Map<string, number>();
+
+export async function tryLock(
+  name: string,
+  ttlMs: number,
+): Promise<(() => Promise<void>) | null> {
+  if (!hasRedis) {
+    const now = Date.now();
+    const until = localTryLocks.get(name) ?? 0;
+    if (until > now) return null;
+    const mine = now + ttlMs;
+    localTryLocks.set(name, mine);
+    return async () => {
+      if (localTryLocks.get(name) === mine) localTryLocks.delete(name);
+    };
+  }
+  const redis = getRedis();
+  const key = REDIS_PREFIX + "lock:" + name;
+  const token = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const ok = await redis.set(key, token, { nx: true, px: ttlMs });
+  if (ok !== "OK") return null;
+  return async () => {
+    try {
+      await redis.eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+        [key],
+        [token],
+      );
+    } catch {
+      // Wygaśnie po TTL.
+    }
+  };
+}

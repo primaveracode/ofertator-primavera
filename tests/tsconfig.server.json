@@ -32,6 +32,10 @@
     "../app/api/thumbnails/classify/route.ts",
     "../app/api/thumbnails/catalog/route.ts",
     "../app/api/optimize/route.ts",
-    "../lib/description-ai.ts"
+    "../lib/description-ai.ts",
+    "../lib/ean-index-sync.ts",
+    "../app/api/ean-index/sync/route.ts",
+    "../app/api/ean-index/status/route.ts",
+    "../app/api/cron/ean-index/route.ts"
   ]
 }

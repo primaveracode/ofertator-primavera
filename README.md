@@ -4,7 +4,7 @@ Wewnętrzne narzędzie webowe do **zarządzania ofertami Allegro** — od tytuł
 i opisy aż po wykrywanie duplikatów. Część funkcji korzysta z **Anthropic API (Claude)**, część
 działa całkowicie offline i **nie generuje żadnych kosztów**.
 
-Aplikacja ma **osiem zakładek** (szczegóły niżej). Integracja z Allegro jest opcjonalna dla
+Aplikacja ma **dziewięć zakładek** (szczegóły niżej). Integracja z Allegro jest opcjonalna dla
 optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
 
 > 📌 **Pełny kontekst techniczny — decyzje, pułapki, koszty API, stan wdrożeń — jest w
@@ -44,6 +44,7 @@ optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
 | **Duplikaty ofert** | Grupuje oferty po EAN i pozwala **ręcznie** wygasić zbędne. Zero AI — wykrywanie to deterministyczny kod offline. | **0** |
 | **Dodatkowe akapity** | Dokleja jeden blok treści (zdjęcie + tekst albo sam komunikat) na początku lub końcu opisu wielu ofert naraz — i tak samo hurtowo go wycofuje. Reszta opisu nie jest ruszana ani przy dodawaniu, ani przy wycofywaniu. Zero AI. | **0** |
 | **Poprawa miniatur** | Szuka na wszystkich kontach ofert, których pierwsze zdjęcie łamie zasady Allegro (tło inne niż białe, sam efekt zamiast produktu, napisy) i przygotowuje propozycje poprawek z podglądem: zmiana kolejności (A), wymiana tła na białe w przeglądarce (B — bez modelu albo modelem IS-Net), zdjęcie z karty produktu Allegro (C). Etapy 1–2: nic nie zapisuje w Allegro. Opis: `docs/THUMBNAIL_FIX.md`. | Sito pikseli, galerie, wymiana tła, karty produktów: **0** (model tła pobierany raz, ~205 MB). Ocena modelem (po dialogu): ~$0,003 na ofertę (Haiku 4.5), kopie z innych kont z cache |
+| **Zmiana zdjęć po EAN** | Znajduje wszystkie oferty z tym samym EAN-em na wszystkich kontach i (kolejne etapy) podmienia w nich zdjęcia jednym przebiegiem. Allegro nie wyszukuje ofert po EAN, więc aplikacja buduje własny **indeks ofert** (aktywne i szkice): pierwsza budowa z przeglądarki, potem przyrost — cron raz na dobę i co 15 min przy otwartej zakładce. Etap 1: tylko indeks, wyłącznie odczyt z Allegro. Opis: `docs/EAN_PHOTO_UPDATE.md`. | **0** (tylko Allegro API) |
 
 > 💰 **Analiza zdjęć jest jedyną funkcją, która potrafi kosztować dużo** — płacisz za każde
 > zdjęcie, a oferta ma ich zwykle ~6. Powyżej 5 ofert aplikacja pokazuje dialog z szacowanym
@@ -143,7 +144,7 @@ Po skonfigurowaniu otwórz **Ustawienia** (ikona koła zębatego) w aplikacji i 
 
 ## Jak używać
 
-Poniżej opisana jest zakładka **Optymalizacja tytułów**. Pozostałe siedem zakładek ma
+Poniżej opisana jest zakładka **Optymalizacja tytułów**. Pozostałe osiem zakładek ma
 własne instrukcje wprost w interfejsie (opisy pól, dialogi potwierdzeń, kalkulator kosztu),
 a ich zasady działania i ograniczenia są udokumentowane w `CLAUDE.md`.
 
@@ -306,6 +307,10 @@ lib/
   thumbnail-segmentation.ts ← CZYSTA logika: opis modelu IS-Net (adres, SHA-256), wejście i wyjście
   image-resample.ts     ← CZYSTA logika: deterministyczne skalowanie obrazu i masek
   export-thumbnails.ts  ← eksport raportu (CSV/XLSX)
+  offer-gtin.ts         ← CZYSTA logika: kod GTIN/EAN z surowej oferty (wspólna dla Duplikatów i indeksu EAN)
+  ean-index.ts          ← CZYSTA logika indeksu EAN: rekord oferty, odcisk galerii, porównanie z listą, zdarzenia
+  ean-index-store.ts    ← magazyn indeksu EAN (kubełki wierszy, rekordy, stan synchronizacji)
+  ean-index-sync.ts     ← synchronizacja indeksu EAN krokami (lista ofert, odczyt, offer-events, rolowanie)
 
 app/
   layout.tsx, page.tsx, globals.css, login/page.tsx
@@ -342,10 +347,13 @@ app/
     thumbnails/galleries/       ← pełne galerie, Erotyka, EAN, produkt (odczyt, do 20 ofert)
     thumbnails/classify/        ← PŁATNA ocena galerii albo zdjęć karty produktu modelem (do 5 ofert, zakaz NIVEA)
     thumbnails/catalog/         ← karta produktu dla ścieżki C: powiązanie oferty albo wyszukanie po EAN (odczyt, do 10 ofert)
+    ean-index/status/           ← stan indeksu EAN na każdym koncie (odczyt magazynu)
+    ean-index/sync/             ← jeden krok synchronizacji indeksu konta (odczyt z Allegro, ≤ 25 s)
+    cron/ean-index/             ← Vercel Cron 1×/dobę (poza bramką hasła, wymaga CRON_SECRET)
 
 components/
   ui/…                      ← komponenty shadcn/ui + ui/section.tsx (wspólny układ sekcji)
-  main-tabs.tsx             ← osiem zakładek
+  main-tabs.tsx             ← dziewięć zakładek
   app-rail.tsx              ← boczna szyna nawigacji 01–08 (szuflada na wąskich ekranach)
   title-optimizer.tsx       ← Optymalizacja tytułów (orkiestracja)
   results-table.tsx         ← tabela wyników + licznik znaków
@@ -361,6 +369,7 @@ components/
   block-editor.tsx          ← edytor bloku z podglądem na żywo
   thumbnail-fix.tsx         ← Poprawa miniatur (skan, ocena modelem, poprawki A/B/C, raport)
   thumbnail-fix-parts.tsx   ← widok poprawki: obecna → nowa miniatura, kolejność, kontrola jakości
+  ean-photos.tsx            ← Zmiana zdjęć po EAN (etap 1: indeks ofert ze wszystkich kont)
   settings-provider.tsx     ← kontekst ustawień (model, klucz API, konta Allegro)
   settings-dialog.tsx       ← okno Ustawień (koło zębate)
   account-bar.tsx, header-actions.tsx, app-header.tsx
@@ -396,6 +405,8 @@ tests/
   thumbnail-routes.test.js  ← 39 scenariuszy tras „Poprawy miniatur” (atrapy Allegro i Anthropic, karta produktu)
   optimize-route.test.js    ← 10 scenariuszy trasy optymalizacji tytułów (limity wejścia, strażnik 75 znaków, Haiku 5.5)
   dedup-regression.test.js  ← regresja wyników Duplikatów (migawka)
+  ean-index.test.js         ← 73 testy: rekord oferty, odcisk galerii, porównanie z listą, zdarzenia, GTIN
+  ean-index-sync.test.js    ← 14 scenariuszy synchronizacji indeksu EAN, tras i crona (atrapa Allegro)
   fixtures/thumbnails/      ← 59 zdjęć testowych (piksele s80 + manifest z etykietami)
   helpers/                  ← atrapa API Allegro + izolowane środowisko serwera
   tsconfig.json, tsconfig.server.json ← dwie kompilacje: czysta logika / warstwa serwerowa
@@ -409,20 +420,20 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1472 testami w 18 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1559 testami w 20 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 
-Czysta logika (1329 testów):
+Czysta logika (1402 testy):
 
 ```bash
-npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (143 scenariuszy + regresja):
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (157 scenariuszy + regresja):
 
 ```bash
-npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js
 ```
 
 Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.

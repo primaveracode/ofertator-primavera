@@ -1,21 +1,22 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-09** (wdrożenie modeli Haiku 5.5 + strażnika 75 znaków w tytułach).
-Produkcja: **`1d730ef` (kod) = `dpl_85qg1sfZtEQcZDeGuM6adqpgradE`** (09.10; logi builda: prebuild ORT, `Compiled successfully`,
-`/api/optimize`, `/api/cleanup/analyze`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-**HEAD wyprzedza produkcję o 1 commit z KODEM — NIEWDROŻONE:** rozpoznawanie odmowy modelu w tytułach (pkt E1). Drzewo robocze czyste.
-Przed wdrożeniem 09.10: testy czystej logiki + serwerowe 143 + `dedup-regression`, `tsc`, lint, czysty build (`/` 163 kB) — zielone.
-Do wycofania (od najnowszego): `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
+Ostatnia aktualizacja: **2026-10-09** (wdrożenie modeli Haiku 5.5, strażnika 75 znaków i rozpoznawania odmowy w tytułach).
+Produkcja: **`5a455f3` (kod) = `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy`** (09.10, odmowa modelu w tytułach — pkt E1; logi builda: prebuild ORT,
+`Compiled successfully`, `/api/optimize`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo robocze czyste.
+Przed wdrożeniami 09.10: testy czystej logiki + serwerowe 148 (`optimize-route` 15) + `dedup-regression`, `tsc`, lint, czysty build (`/` 163 kB) — zielone.
+Do wycofania (od najnowszego): `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`, Haiku 5.5 bez rozpoznawania odmowy), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`, etap 2 z błędem skanu), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`, etap 1),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`, sprzed zakładki 08).
 
 ---
 
-## ▶▶ STAN NA 09.10 — modele Haiku 5.5 WDROŻONE (`dpl_85qg1sfZtEQcZDeGuM6adqpgradE`)
+## ▶▶ STAN NA 09.10 — modele Haiku 5.5 + odmowa w tytułach WDROŻONE (`dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy`)
 
-✅ **09.10 wdrożone** zgodnie ze zleceniem z 08.10 (kroki B niżej wykonane w całości). **NIE wdrażać ponownie.**
-Następna czynność: czekać na użytkownika — przeładowanie strony, skan DrogeriaPrymulka (pkt C), odczyt logów (pkt D);
-propozycje z pkt E (najpierw 🔴 `stop_reason: "refusal"` w tytułach) — tylko za zgodą.
+✅ **09.10 wdrożone** zgodnie ze zleceniem z 08.10 (kroki B niżej wykonane w całości; `dpl_85qg…`), potem E1
+(odmowa modelu w tytułach, `dpl_37Zc…`). **NIE wdrażać ponownie.**
+Następna czynność: czekać na użytkownika — przeładowanie strony, skan DrogeriaPrymulka (pkt C), odczyt logów (pkt D;
+doszła linia `[optimize] model odmówił`); pozostałe propozycje z pkt E (2–5) — tylko za zgodą.
 Bloki A–F zostają jako opis zakresu, przepis wdrożenia i lista ryzyk.
 
 ### A. Co czeka na wdrożenie (szczegóły i liczby — blok „2026-10-08 — modele” niżej)
@@ -64,7 +65,7 @@ Do tego `scripts/thumbnails/measure-models-5-5.js` (narzędzie pomiaru, nie czę
 - `[description-ai] Brak poprawnego JSON-a` — przy Haiku 5.5 w pomiarze nie wystąpiło.
 
 ### E. Otwarte / ryzyka (proponować użytkownikowi, nie robić bez prośby)
-1. ✅ **ZROBIONE 09.10 (zgoda „Tak”), NIEWDROŻONE** — odmowa modelu w tytułach. `extractTitle`
+1. ✅ **ZROBIONE I WDROŻONE 09.10** (`5a455f3` = `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy`) — odmowa modelu w tytułach. `extractTitle`
    (`lib/anthropic.ts`): `stop_reason: "refusal"` albo proza odmowy (`looksLikeTitleRefusal`, PL/EN) →
    `AnthropicError` 422 `model_refusal` („spróbuj innym modelem, np. Claude Sonnet”), UI pokazuje to jako błąd
    wiersza (bez zmian w kliencie). Odmowa przy SKRACANIU zostawia pierwszy tytuł (UI oznaczy „ponad limit”).

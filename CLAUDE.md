@@ -1,10 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-12** („Zmiana zdjęć po EAN” — etap 3 WDROŻONY: `9e22521` = `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`).
-Produkcja: **`9e22521` (kod) = `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`, fra1** (logi builda: prebuild ORT, `Compiled successfully`, trasa
-`/api/ean-photos/prepare`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200). HEAD różni się od
-produkcji WYŁĄCZNIE dokumentacją. Użytkownik zezwolił na `vercel deploy` (12.10) — każde wdrożenie i tak tylko za jego „wdrażaj”.
+Ostatnia aktualizacja: **2026-10-12** („Zmiana zdjęć po EAN” — etap 4 WDROŻONY: `786a8da` = `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`).
+Produkcja: **`786a8da` (kod) = `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`, fra1** (logi builda: prebuild ORT, `Compiled successfully`, trasy
+`/api/ean-photos/{apply,history,prepare,undo,upload}`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307,
+`/login` 200). HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Do wycofania jako pierwsze: `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`
+(`9e22521`, etap 3, bez publikacji). Użytkownik zezwolił na `vercel deploy` (12.10) — każde wdrożenie i tak tylko za jego „wdrażaj”.
 Poprzednia produkcja (do wycofania jako pierwsza): **`bb6861f` (kod) = `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr`, funkcje w regionie fra1** (logi builda: prebuild ORT, `Compiled successfully`,
 trasy `/api/ean-index/{status,sync,lookup,search,refresh}` i `/api/cron/ean-index`, `Build Completed`, `Deployment completed`; alias = ten sam
 `dpl_`; cron `15 2 * * *`; `/` 307, `/login` 200, `/api/cron/ean-index` 401 „Brak dostępu.” = sekret ustawiony). HEAD różni się od produkcji
@@ -15,11 +16,10 @@ Do wycofania (od najnowszego): `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, et
 
 ---
 
-## ▶▶▶▶▶ STAN 12.10 (popołudnie) — etap 4 (publikacja, historia, „Cofnij”) ZROBIONY, NIEWDROŻONY — czeka na zgodę
+## ▶▶▶▶▶ STAN 12.10 (popołudnie) — etap 4 (publikacja, historia, „Cofnij”) WDROŻONY (`dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`)
 
 `docs/EAN_PHOTO_UPDATE.md` **§4g** (przebieg, zmiany, testy 50 + 16, przeglądarka). Pierwszy kod zakładki 09, który ZAPISUJE w Allegro.
-Wdrożenie tylko za „wdrażaj” użytkownika (przepis B; `vercel deploy` dozwolony w uprawnieniach od 12.10). Wpis „Co nowego”
-`2026-10-12-ean-publikacja` już jest (przy wdrożeniu innego dnia — poprawić datę). Po wdrożeniu: prośba o test na JEDNEJ ofercie,
+Wdrożony 12.10 za „Wdrażaj.” użytkownika. Wpis „Co nowego” `2026-10-12-ean-publikacja`. Następnie: test użytkownika na JEDNEJ ofercie,
 logi `vercel logs … --json` → `[cleanup] PATCH images`, `[ean-photos] inne pola`. Potem etap 5 (test na EAN użytkownika, ≥ 2 konta).
 
 ## ▶▶▶▶ (historia) STAN 12.10 — etap 3 WDROŻONY (`dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`)
@@ -47,7 +47,7 @@ WSZYSTKICH kontach, bez przelogowywania. Żadna zmiana na żywej ofercie bez pot
 | 1 indeks | ✅ WDROŻONY. Upstash: `ean-idx.state.{konto}`, 64 kubełki `ean-idx.b.{konto}.{k}`, rekordy `ean-idx.o.{konto}.{oferta}`. Synchronizacja krokami (lista → odczyt → zdarzenia 24 h → rolowanie), budowa z przeglądarki, cron 1×/dobę (plan Hobby), przyrost co 15 min przy otwartej zakładce |
 | 2 wyszukiwanie | ✅ WDROŻONY. Po numerze/linku (świeży odczyt źródła, ten sam EAN = pewne, karta/sygnatura bez EAN-u = „prawdopodobne” osobno, zestawy zdjęć A/B) i po linii (grupy po EAN, filtry). Przyciski „Zmień zdjęcia” (wynik + grupy) od etapu 3 |
 | 3 zmiana zdjęć (bez zapisu) | ✅ WDROŻONY 12.10 (`9e22521` = `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`) — §4f. `lib/ean-photo-plan.ts`, `lib/ean-photo-prepare.ts`, `POST /api/ean-photos/prepare`, `components/ean-photo-editor.tsx` (krok 3) |
-| 4 publikacja, kopia, „Cofnij”, historia | ✅ ZROBIONY 12.10, ⏳ niewdrożony — §4g. `lib/ean-photo-{publish,apply,history}.ts`, trasy `ean-photos/{upload,apply,undo,history}`, `components/ean-photo-history.tsx` (krok 4) |
+| 4 publikacja, kopia, „Cofnij”, historia | ✅ WDROŻONY 12.10 (`786a8da` = `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`) — §4g. `lib/ean-photo-{publish,apply,history}.ts`, trasy `ean-photos/{upload,apply,undo,history}`, `components/ean-photo-history.tsx` (krok 4) |
 | 5 test na EAN wskazanym przez użytkownika (≥ 2 konta) + „Essence Poutline” | ⏳ |
 
 **Decyzje użytkownika (09.10):** indeks w Upstash (A); zakres ACTIVE+ACTIVATING+INACTIVE (A); kopia = lista adresów (A);

@@ -377,7 +377,7 @@ przebieg crona niewidoczny w `vercel logs --since`.)
 - `uncertain` (403 katalogu) są zaznaczane — rozstrzyga odczyt potwierdzający po PATCH; `patchOfferImages` potwierdza ZBIÓR, kolejność sprawdzać wprost.
 - Plan liczony na odczycie sprzed publikacji — przed PATCH ponowny odczyt i porównanie `before` (ktoś mógł zmienić galerię).
 
-## 4g. ETAP 4 — publikacja, kopia, „Cofnij”, historia (ZROBIONY 2026-10-12; wdrożenie — patrz CLAUDE.md)
+## 4g. ETAP 4 — publikacja, kopia, „Cofnij”, historia (WDROŻONY 2026-10-12: `786a8da` = `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`)
 
 ### Przebieg (klient → serwer)
 1. „Opublikuj” (krok 3) — aktywne, gdy są zaznaczone oferty z poprawnym planem, pliki gotowe, odczyt skończony, a konflikt

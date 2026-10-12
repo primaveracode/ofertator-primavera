@@ -1,28 +1,93 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-12** („Zmiana zdjęć po EAN” — etap 4 WDROŻONY: `786a8da` = `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`).
-Produkcja: **`786a8da` (kod) = `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`, fra1** (logi builda: prebuild ORT, `Compiled successfully`, trasy
-`/api/ean-photos/{apply,history,prepare,undo,upload}`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307,
-`/login` 200). HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Do wycofania jako pierwsze: `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`
-(`9e22521`, etap 3, bez publikacji). Użytkownik zezwolił na `vercel deploy` (12.10) — każde wdrożenie i tak tylko za jego „wdrażaj”.
-Poprzednia produkcja (do wycofania jako pierwsza): **`bb6861f` (kod) = `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr`, funkcje w regionie fra1** (logi builda: prebuild ORT, `Compiled successfully`,
-trasy `/api/ean-index/{status,sync,lookup,search,refresh}` i `/api/cron/ean-index`, `Build Completed`, `Deployment completed`; alias = ten sam
-`dpl_`; cron `15 2 * * *`; `/` 307, `/login` 200, `/api/cron/ean-index` 401 „Brak dostępu.” = sekret ustawiony). HEAD różni się od produkcji
-WYŁĄCZNIE dokumentacją (stan 09.10).
-Do wycofania (od najnowszego): `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
+Ostatnia aktualizacja: **2026-10-12, wieczór** (zakładka 09 „Zmiana zdjęć po EAN”: etapy 3–4 + poprawka weryfikacji; podsumowanie przed `/clear`).
+Produkcja: **`100f847` (kod) = `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF`, fra1** (12.10 ~13:36 UTC; logi builda: prebuild ORT, `Compiled successfully`, trasy
+`/api/ean-photos/{apply,history,prepare,undo,upload}`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo czyste. Wpisy „Co nowego” do tego wdrożenia: `2026-10-12-ean-publikacja-poprawka`.
+Do wycofania (od najnowszego): `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
+`dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
+`dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
 `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` (`a684adb`, sprzed zakładki 09), `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, bez ikony), `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` (`5a455f3`), `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`).
 
 ---
 
-## ▶▶▶▶▶ STAN 12.10 (popołudnie) — etap 4 (publikacja, historia, „Cofnij”) WDROŻONY (`dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`)
+## ▶▶▶▶▶▶ PO `/clear` — CZYTAJ NAJPIERW (stan na koniec sesji 12.10)
 
-`docs/EAN_PHOTO_UPDATE.md` **§4g** (przebieg, zmiany, testy 50 + 16, przeglądarka). Pierwszy kod zakładki 09, który ZAPISUJE w Allegro.
-Wdrożony 12.10 za „Wdrażaj.” użytkownika. Wpis „Co nowego” `2026-10-12-ean-publikacja`. Pierwsza publikacja (3 oferty, 3 konta):
-zapis OK, raport fałszywie „niepotwierdzone” (plik był już w bazie Allegro) → poprawka §4h (porównanie po pliku, ostrzeżenie
-o duplikacie, log z listami adresów) — ZROBIONA, czeka na zgodę na wdrożenie (wpis `2026-10-12-ean-publikacja-poprawka`). Dalej:
-logi `vercel logs … --json` → `[cleanup] PATCH images`, `[ean-photos] inne pola`. Potem etap 5 (test na EAN użytkownika, ≥ 2 konta).
+**Nic nie rób bez prośby użytkownika.** Zakładka 09 „Zmiana zdjęć po EAN” jest KOMPLETNA (etapy 0–4 na produkcji).
+Zostaje **etap 5** (test na żywych ofertach — robi UŻYTKOWNIK, agent czyta logi). Źródło prawdy funkcji:
+`docs/EAN_PHOTO_UPDATE.md` (§2 ustalenia API, §4c–4e etapy 1–2, **§4f etap 3, §4g etap 4, §4h pierwsza publikacja i poprawka**).
+
+### Co zakładka 09 robi dziś (od strony użytkownika)
+1. **Krok 1 — indeks** wszystkich ofert (ACTIVE/ACTIVATING/INACTIVE) ze wszystkich kont w Upstash (61 972 oferty, 4/4 konta
+   na 12.10: TagoMago, DrogeriaPrymulka, SMA-Kenvue, Perfumeria). Cron 02:15 UTC + przyrost co 15 min przy otwartej zakładce.
+2. **Krok 2 — wyszukiwanie**: numer/link oferty → wszystkie oferty z tym EAN-em; albo linia produktów → grupy po EAN.
+   „Zmień zdjęcia” przy wyniku i w każdej rozwiniętej grupie.
+3. **Krok 3 — zmiana**: odczyt na żywo (`POST /api/ean-photos/prepare`), pliki z dysku, „Białe tło” (Worker z zakładki 08),
+   4 tryby (nowe główne — stare znika; podmiana wskazanego pliku; wstawienie; cała galeria), podgląd przed → po, blokada
+   karty produktu (`trustedContent` ∋ `images`), bramka „jedno zdjęcie główne = jeden EAN”, **ostrzeżenie, gdy nowy plik
+   jest już w galerii którejś z ofert** (pHash), „Opublikuj” → dialog (notatka BOK, opcja „podmień też w opisie”, od 25 ofert
+   wpisanie liczby) → wgranie pliku osobno na KAŻDE konto → zapis paczkami po 5 → status przy ofercie, „Przerwij”.
+4. **Krok 4 — historia**: operacje z notatką, wynik per oferta, miniatury przed → po, „Cofnij” per oferta / cała operacja
+   (odmowa, gdy galerię zmieniono po publikacji).
+
+### Mapa kodu zakładki 09 (wszystko nowe w 09–12.10)
+| Warstwa | Pliki |
+|---|---|
+| CZYSTA logika (w `tests/tsconfig.json`) | `lib/offer-gtin.ts`, `lib/ean-index.ts`, `lib/ean-search.ts`, `lib/ean-photo-plan.ts` (tryby, `planGallery`, `diffGallery`, `trustedPaths`, `offerEligibility`, `mainPhotoConflicts`), `lib/ean-photo-publish.ts` (`verifyGallery`, `resolveTarget`, `descriptionPairs`, `offerFingerprint`, `undoCheck`) |
+| Serwer | `lib/ean-index-{store,sync,search}.ts`, `lib/ean-photo-prepare.ts`, `lib/ean-photo-apply.ts` (JEDYNY zapis do Allegro w zakładce: zapis + „Cofnij”), `lib/ean-photo-history.ts` (klucze `ean-photo-ops`, `ean-photo-op.{id}`) |
+| Trasy | `app/api/ean-index/{status,sync,lookup,search,refresh}`, `app/api/cron/ean-index`, `app/api/ean-photos/{prepare,upload,apply,undo,history}` (zapisujące: `upload`, `apply`, `undo` — wszystkie `dryRun` domyślny, ≤ 10 ofert / 1 plik ≤ 4 MB, budżet 250 s) |
+| UI | `components/ean-photos.tsx` (karty 1–4), `components/ean-search-panel.tsx`, `components/ean-photo-editor.tsx`, `components/ean-photo-history.tsx` |
+| Testy | `ean-index` 73, `ean-search` 60, `ean-photo-plan` 117, `ean-photo-publish` 63 (czyste); `ean-index-sync` 16, `ean-index-search` 14, `ean-photo-prepare` 10, `ean-photo-apply` 18 (atrapa 2 kont). Łącznie w repo **1843 w 26 plikach + regresja** (README → „Testy”) |
+| Zmiany poza nowymi plikami | `lib/allegro.ts`: `uploadBase` korzysta z `ALLEGRO_API_BASE_OVERRIDE` (tylko sandbox + localhost); `lib/ean-index-search.ts`: eksport `patchIndex`; `types/index.ts`: `ImageBackupEntry.reason` += `"ean-photo"`; atrapa `tests/helpers/allegro-mock.js`: `trustedPaths` produktu, wgrywanie binarne (`binaryUploads()`, `uploadBinaryFail`), tryby PATCH `reorder`/`slug`/`extra` (`extraImage`) |
+
+### Decyzje użytkownika (nie pytać ponownie)
+- 09.10: indeks w Upstash; zakres ACTIVE+ACTIVATING+INACTIVE; kopia = lista adresów; Vercel **Hobby** (cron 1×/dobę → wariant hybrydowy);
+  region funkcji **fra1** (powrót: usunąć `regions` z `vercel.json`); `CRON_SECRET` w Vercel (Production).
+- 12.10 (§6.2): stare zdjęcie główne przy podmianie **znika** (A); podmiana w opisie = **opcja w dialogu, domyślnie wyłączona** (A);
+  białe tło **na żądanie + podpowiedź** (A).
+- 12.10: poprawka §4h wdrożona jako `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (zgoda: „Zanim wdrożysz, zrób pełne podsumowanie…”).
+- 12.10: użytkownik **zezwolił na `vercel deploy`** w uprawnieniach; każde wdrożenie nadal tylko za jego „wdrażaj” (jego „wdrażaj” =
+  „dokończ, przetestuj, wdroż”; prośba o podsumowanie przed `/clear` też zawierała zgodę: „Zanim wdrożysz…”).
+
+### Pierwsza publikacja na produkcji (12.10, przed poprawką) — §4h
+EAN OLIVIA GARDEN Healthy Hair Ionic Paddle Large Brush, tryb „Nowe zdjęcie główne”: Perfumeria **18991775324**, DrogeriaPrymulka
+**18708073773**, TagoMago **18991526642**. Miniatury zmieniły się na wszystkich 3 kontach; raport — 3 × fałszywe „niepotwierdzone”
+(logi: Perfumeria i TagoMago `wyslano 2, poZapisie 3`, Prymulka `3/3` z innymi adresami + `otherChanged: opis`).
+Przyczyna wg użytkownika: „nowe” zdjęcie wziął **z galerii** (plik był już w bazie Allegro → Allegro dołożyło kopię / zmieniło adres).
+Poprawka `100f847` (§4h): `verifyGallery` po identyfikatorze pliku (`exact` / `extra` = „zmieniono” z ostrzeżeniem / `mismatch`),
+log `[ean-photos] galeria po zapisie inna niż wysłana` z PEŁNYMI listami adresów (`przed`, `wyslano`, `poZapisie`), ostrzeżenie
+o duplikacie w kroku 3. **Otwarte:**
+- ❓ w Prymulce 18708073773 zmienił się OPIS bez naszego udziału — zapytać użytkownika, czy opis jest w porządku; jeśli nie,
+  przywrócenie z kopii opisu (`description-backup-store`, zakładka 05 „Przywróć poprzednie opisy” — ⚠️ ta trasa nie ma trybu próbnego);
+- Perfumeria i TagoMago mają teraz o 1 zdjęcie więcej (prawdopodobnie kopia) — decyzja użytkownika: zostawić albo „Cofnij” w kroku 4
+  i ponowna publikacja z nowym plikiem (te pozycje historii mają status `pending`, a `canUndo` je dopuszcza).
+
+### ▶ Następny krok (etap 5) — gdy użytkownik napisze, że testuje
+1. Prośba: F5; w kroku 3 nowy plik z magazynu/dostawcy (NIE z galerii — krok 3 sam ostrzeże), **jedna oferta**, potem 2 konta.
+2. Zaraz po jego publikacji (logi Hobby trzymają ~1 h):
+   `vercel logs https://ofertator-primavera.vercel.app --since 1h --json` → `[ean-photos] galeria po zapisie inna niż wysłana`
+   (listy adresów rozstrzygają, co robi Allegro), `[ean-photos] inne pola oferty zmieniły się`, `[cleanup] PATCH images`.
+3. Potem „Essence Poutline” (linia, kilka grup) — wg zlecenia.
+4. ❓ Nadal niesprawdzone na żywo: oferta z kartą blokującą zdjęcia (`trustedContent` — kształt pola z dokumentacji, odczyt defensywny),
+   „Cofnij” na produkcji, podmiana w opisie na produkcji.
+
+### Pułapki tej sesji (nie powtarzać)
+- `python` nie istnieje na tej maszynie — edycje skryptem: `node` + plik zapisany narzędziem Write (heredoc w Bashu znów
+  wywalił się na ~120 liniach: „unexpected EOF”). Pliki repo bywają LF albo CRLF — skrypty normalizują `\r\n` i przywracają.
+- `https://developer.allegro.pl/swagger.yaml` zwraca dziś stronę 404 (HTML z kodem 200) — specyfikacji tam nie ma.
+- Claude in Chrome nie był połączony — dane za bramką hasła (np. `/api/ean-photos/history?id=…`) agent zobaczy tylko, jeśli
+  użytkownik wklei je sam albo połączy rozszerzenie.
+- `vercel logs --since 72h` nic nie zwraca (Hobby: ~1 h retencji) — cron widać pośrednio: `[ean-index] krok` z `zdarzenia > 0`
+  i `lista 0` = kursor świeży = cron działa.
+- W panelu podglądu zamknięty dialog Radix zostaje w DOM (`data-state="closed"`) — szukaj `[role=dialog][data-state=open]`.
+- Atrapa do przeglądarki leżała w scratchpadzie (znika) — wzór: `tests/helpers/allegro-mock.js` + nadpisanie `http.Server.prototype.listen`
+  na stały port 4480, oferty z `tests/fixtures/thumbnails/manifest.json`, `.env.development.local` z `ALLEGRO_API_BASE_OVERRIDE=http://127.0.0.1:4480`,
+  `.data/allegro-accounts.json` z kontami `tok-a`/`tok-b`, indeks budowany `POST /api/ean-index/sync`. Po teście: usunąć oba pliki i `.data/ean-*`, `.data/image-backup.*`.
+- Środowisko na koniec sesji: `.env.local` na miejscu, `.data/` = `settings.json`, brak `.env.development.local`, port 3000 wolny.
+
+## ▶▶▶▶▶ (historia) STAN 12.10 popołudnie — etap 4 WDROŻONY (`dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`), poprawka §4h — patrz blok wyżej
 
 ## ▶▶▶▶ (historia) STAN 12.10 — etap 3 WDROŻONY (`dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`)
 

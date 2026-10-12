@@ -428,7 +428,7 @@ przebieg crona niewidoczny w `vercel logs --since`.)
 - zachowanie oferty z kartą `trustedContent` ∋ `images` (oznaczamy jako zablokowane — czy Allegro odrzuca, czy nadpisuje),
 - kolejność po zapisie (czy Allegro nie przestawia zdjęć karty przed nasze) — raport pokaże „niepotwierdzone”.
 
-## 4h. Pierwsza publikacja na produkcji (12.10) — fałszywe „niepotwierdzone” i poprawka
+## 4h. Pierwsza publikacja na produkcji (12.10) — fałszywe „niepotwierdzone” i poprawka (WDROŻONA: `100f847` = `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF`)
 
 **Przebieg:** EAN OLIVIA GARDEN Healthy Hair Ionic Paddle Large Brush, 3 oferty na 3 kontach (Perfumeria 18991775324,
 DrogeriaPrymulka 18708073773, TagoMago 18991526642), tryb „Nowe zdjęcie główne”. Użytkownik: miniatura zmieniła się na każdym

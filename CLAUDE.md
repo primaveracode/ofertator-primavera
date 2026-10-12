@@ -1,25 +1,25 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-12** („Zmiana zdjęć po EAN” — etap 3 ZROBIONY, commit `9e22521`, **NIEWDROŻONY**: `vercel deploy --prod`
-zablokował filtr uprawnień trybu auto; użytkownik musi zezwolić albo wdrożyć sam — przepis B niżej).
-Produkcja: **`bb6861f` (kod) = `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr`, funkcje w regionie fra1** (logi builda: prebuild ORT, `Compiled successfully`,
+Ostatnia aktualizacja: **2026-10-12** („Zmiana zdjęć po EAN” — etap 3 WDROŻONY: `9e22521` = `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`).
+Produkcja: **`9e22521` (kod) = `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`, fra1** (logi builda: prebuild ORT, `Compiled successfully`, trasa
+`/api/ean-photos/prepare`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200). HEAD różni się od
+produkcji WYŁĄCZNIE dokumentacją. Użytkownik zezwolił na `vercel deploy` (12.10) — każde wdrożenie i tak tylko za jego „wdrażaj”.
+Poprzednia produkcja (do wycofania jako pierwsza): **`bb6861f` (kod) = `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr`, funkcje w regionie fra1** (logi builda: prebuild ORT, `Compiled successfully`,
 trasy `/api/ean-index/{status,sync,lookup,search,refresh}` i `/api/cron/ean-index`, `Build Completed`, `Deployment completed`; alias = ten sam
 `dpl_`; cron `15 2 * * *`; `/` 307, `/login` 200, `/api/cron/ean-index` 401 „Brak dostępu.” = sekret ustawiony). HEAD różni się od produkcji
-WYŁĄCZNIE dokumentacją. ⚠️ Od 12.10: HEAD = `9e22521` (etap 3) + dokumentacja — kod NIE jest na produkcji.
+WYŁĄCZNIE dokumentacją (stan 09.10).
 Do wycofania (od najnowszego): `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
 `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` (`a684adb`, sprzed zakładki 09), `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, bez ikony), `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` (`5a455f3`), `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`).
 
 ---
 
-## ▶▶▶▶ STAN 12.10 — etap 3 zrobiony, czeka na WDROŻENIE
+## ▶▶▶▶ STAN 12.10 — etap 3 WDROŻONY (`dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`); następny: etap 4 (publikacja)
 
 Użytkownik napisał „Wdrażaj etap 3” (= zgoda na wdrożenie, preferencja nr 4/8 w pamięci). Etap 3 zrobiony i sprawdzony
-(`docs/EAN_PHOTO_UPDATE.md` **§4f**: decyzje 6.2 = A/A/A, pliki, testy 117 + 10, przeglądarka w izolacji). `vercel deploy --prod`
-zablokował filtr uprawnień — **nic nie wysłano**. Dalej: wdrożenie przepisem B (po zezwoleniu), potwierdzenie logami
-(trasa `/api/ean-photos/prepare` w `Route (app)`), aktualizacja nagłówka (produkcja = nowy `dpl_`, `9e22521`), commit dokumentacji.
-Potem **etap 4** (publikacja) — uwagi z etapu 3 na końcu §4f. Wpis „Co nowego” `2026-10-12-ean-zmiana-podglad` już jest.
+(`docs/EAN_PHOTO_UPDATE.md` **§4f**: decyzje 6.2 = A/A/A, pliki, testy 117 + 10, przeglądarka w izolacji). Wdrożony 12.10 po zezwoleniu
+użytkownika (pierwsza próba zablokowana filtrem uprawnień). Użytkownik: F5, krok 3 zakładki 09. Następny: **etap 4** (publikacja) — uwagi z etapu 3 na końcu §4f. Wpis „Co nowego” `2026-10-12-ean-zmiana-podglad` już jest.
 
 ## ▶▶▶ (historia 09.10) PO `/clear` — ZACZNIJ OD RAZU ETAP 3 „Zmiany zdjęć po EAN”
 
@@ -39,7 +39,7 @@ WSZYSTKICH kontach, bez przelogowywania. Żadna zmiana na żywej ofercie bez pot
 | 0b widoczność | ✅ oferta 14000639513 (TagoMago, EAN 5901571043661): API `images` = to, co widzi klient; zdjęć karty brak; w OPISIE kopia zdjęcia |
 | 1 indeks | ✅ WDROŻONY. Upstash: `ean-idx.state.{konto}`, 64 kubełki `ean-idx.b.{konto}.{k}`, rekordy `ean-idx.o.{konto}.{oferta}`. Synchronizacja krokami (lista → odczyt → zdarzenia 24 h → rolowanie), budowa z przeglądarki, cron 1×/dobę (plan Hobby), przyrost co 15 min przy otwartej zakładce |
 | 2 wyszukiwanie | ✅ WDROŻONY. Po numerze/linku (świeży odczyt źródła, ten sam EAN = pewne, karta/sygnatura bez EAN-u = „prawdopodobne” osobno, zestawy zdjęć A/B) i po linii (grupy po EAN, filtry). Przyciski „Zmień zdjęcia” (wynik + grupy) od etapu 3 |
-| 3 zmiana zdjęć (bez zapisu) | ✅ ZROBIONY 12.10 (`9e22521`), ⏳ niewdrożony — §4f. `lib/ean-photo-plan.ts`, `lib/ean-photo-prepare.ts`, `POST /api/ean-photos/prepare`, `components/ean-photo-editor.tsx` (krok 3) |
+| 3 zmiana zdjęć (bez zapisu) | ✅ WDROŻONY 12.10 (`9e22521` = `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`) — §4f. `lib/ean-photo-plan.ts`, `lib/ean-photo-prepare.ts`, `POST /api/ean-photos/prepare`, `components/ean-photo-editor.tsx` (krok 3) |
 | 4 publikacja, kopia, „Cofnij”, historia | ⏳ |
 | 5 test na EAN wskazanym przez użytkownika (≥ 2 konta) + „Essence Poutline” | ⏳ |
 

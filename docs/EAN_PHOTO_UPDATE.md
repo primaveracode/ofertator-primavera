@@ -336,7 +336,7 @@ Zgłoszenie użytkownika: budowa od 15:30, o 16:14 TagoMago dopiero 30%.
   Region bazy Upstash nieznany (założona na upstash.com, zmienna „sensitive”) — przy 2 s na krok nie ma to znaczenia.
 - Powrót do USA w razie potrzeby: usunąć `regions` z `vercel.json` i wdrożyć.
 
-## 4f. ETAP 3 — widok zmiany (ZROBIONY 2026-10-12: `9e22521`; wdrożenie — patrz CLAUDE.md)
+## 4f. ETAP 3 — widok zmiany (WDROŻONY 2026-10-12: `9e22521` = `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`)
 
 Przed etapem sprawdzono etapy 1–2 na produkcji (12.10): indeks 61 972 ofert, 4/4 konta gotowe; log `[ean-index] krok`
 o 10:48 czytał zdarzenia od kursora (`zdarzenia` > 0, `lista` 0) — kursor był świeży, czyli cron 02:15 działa; testy

@@ -71,6 +71,67 @@ export function sameGallerySet(a: readonly string[], b: readonly string[]): bool
   return x.every((v, i) => v === y[i]);
 }
 
+// ---- Weryfikacja galerii po zapisie -------------------------------------------------------
+
+export interface GalleryVerdict {
+  /**
+   * `exact`    — te same zdjęcia w tej samej kolejności (po identyfikatorach plików),
+   * `extra`    — nasze zdjęcia są, w naszej kolejności i z naszą miniaturą, ale Allegro
+   *              DOŁOŻYŁO inne (12.10 na produkcji: wgrany plik był już w bazie Allegro),
+   * `mismatch` — brakuje któregoś z naszych zdjęć, inna miniatura albo inna kolejność.
+   */
+  kind: "exact" | "extra" | "mismatch";
+  /** W ofercie, a nie wysłaliśmy (adresy z odczytu). */
+  extra: string[];
+  /** Wysłaliśmy, a w ofercie ich nie ma (adresy z wysyłki). */
+  missing: string[];
+  mainOk: boolean;
+  orderOk: boolean;
+}
+
+/**
+ * Porównanie galerii WYSŁANEJ z ODCZYTANĄ po zapisie — po identyfikatorach
+ * plików (`imageId`), nie po pełnych adresach: Allegro potrafi zwrócić ten sam
+ * plik pod adresem z inną końcówką (nazwą), co dawało fałszywe „niepotwierdzone”.
+ */
+export function verifyGallery(sent: readonly string[], actual: readonly string[]): GalleryVerdict {
+  const key = (u: string) => imageId(u) ?? u;
+  const pool = new Map<string, number>();
+  for (const u of actual) pool.set(key(u), (pool.get(key(u)) ?? 0) + 1);
+  const missing: string[] = [];
+  for (const u of sent) {
+    const k = key(u);
+    const n = pool.get(k) ?? 0;
+    if (n > 0) pool.set(k, n - 1);
+    else missing.push(u);
+  }
+  const want = new Map<string, number>();
+  for (const u of sent) want.set(key(u), (want.get(key(u)) ?? 0) + 1);
+  const extra: string[] = [];
+  for (const u of actual) {
+    const k = key(u);
+    const n = want.get(k) ?? 0;
+    if (n > 0) want.set(k, n - 1);
+    else extra.push(u);
+  }
+  const sentKeys = sent.map(key);
+  const ours = new Set(sentKeys);
+  const actualOurs = actual.map(key).filter((k) => ours.has(k));
+  // Kolejność naszych zdjęć: pierwsze wystąpienia w odczycie w tej samej kolejności co wysłane.
+  const seen = new Set<string>();
+  const firstOccur = actualOurs.filter((k) => (seen.has(k) ? false : (seen.add(k), true)));
+  const sentUnique = sentKeys.filter((k, i) => sentKeys.indexOf(k) === i);
+  const orderOk = missing.length === 0 && firstOccur.length === sentUnique.length && firstOccur.every((k, i) => k === sentUnique[i]);
+  const mainOk = actual.length > 0 && sent.length > 0 && key(actual[0]) === key(sent[0]);
+  const kind =
+    missing.length === 0 && extra.length === 0 && orderOk && actual.length === sent.length
+      ? "exact"
+      : missing.length === 0 && orderOk && mainOk
+        ? "extra"
+        : "mismatch";
+  return { kind, extra, missing, mainOk, orderOk };
+}
+
 // ---- Zdjęcie w opisie --------------------------------------------------------------------
 
 export interface DescriptionPair {

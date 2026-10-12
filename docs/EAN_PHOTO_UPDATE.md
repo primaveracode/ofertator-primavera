@@ -428,6 +428,29 @@ przebieg crona niewidoczny w `vercel logs --since`.)
 - zachowanie oferty z kartą `trustedContent` ∋ `images` (oznaczamy jako zablokowane — czy Allegro odrzuca, czy nadpisuje),
 - kolejność po zapisie (czy Allegro nie przestawia zdjęć karty przed nasze) — raport pokaże „niepotwierdzone”.
 
+## 4h. Pierwsza publikacja na produkcji (12.10) — fałszywe „niepotwierdzone” i poprawka
+
+**Przebieg:** EAN OLIVIA GARDEN Healthy Hair Ionic Paddle Large Brush, 3 oferty na 3 kontach (Perfumeria 18991775324,
+DrogeriaPrymulka 18708073773, TagoMago 18991526642), tryb „Nowe zdjęcie główne”. Użytkownik: miniatura zmieniła się na każdym
+koncie. Raport: 3 × „niepotwierdzone”. Logi `[cleanup] PATCH images bez potwierdzenia`: Perfumeria i TagoMago `wyslano: 2,
+poZapisie: 3`, Prymulka `wyslano: 3, poZapisie: 3` (zbiór adresów różny); Prymulka dodatkowo `otherChanged: opis`.
+**Przyczyna (wg użytkownika):** „nowe” zdjęcie było wzięte z galerii — plik był już w bazie Allegro. Allegro rozpoznało go
+i ułożyło galerię po swojemu (dołożona kopia / inny adres), a `patchOfferImages` porównuje pełne adresy co do znaku.
+Dokładnych adresów nie mamy (logi nie miały list; historia ma, ale bez logowania agent jej nie przeczyta) — od tej poprawki
+log `[ean-photos] galeria po zapisie inna niż wysłana` zawiera listy `przed` / `wyslano` / `poZapisie`.
+❓ Zmiana OPISU w Prymulce bez naszego udziału (opcja opisu nie była użyta przy niepotwierdzonej galerii) — przyczyna nieznana;
+następnym razem log pokaże, czy się powtarza.
+
+**Poprawka:**
+- `verifyGallery` (`lib/ean-photo-publish.ts`, czysta): porównanie po `imageId` — `exact` / `extra` (nasze zdjęcia są, miniatura
+  i kolejność nasze, Allegro coś dołożyło → „zmieniono” z ostrzeżeniem i liczbą dołożonych) / `mismatch` (brak naszego, inna
+  miniatura, inna kolejność → „niepotwierdzone” z konkretnym powodem). `applyOfferPhotos` ocenia wynik tą funkcją, nie
+  `outcome.confirmed` (`patchOfferImages` bez zmian).
+- Krok 3: ostrzeżenie, gdy nowy plik to zdjęcie z galerii którejś z ofert (pHash miniatur `s80`, ≤ 6 bitów z 64, do 300 zdjęć,
+  pamięć w sesji) — „Allegro może dołożyć kopię zamiast potraktować je jak nowe”.
+- Atrapa: tryby PATCH `slug` i `extra` (`extraImage`); testy: `ean-photo-publish` 63 (+13), `ean-photo-apply` 18 (+2,
+  w tym „Cofnij” po dołożonym zdjęciu).
+
 ## 6. ETAP 3 — PLAN (✅ ZROBIONY 12.10 — wynik w §4f; zostawione jako historia)
 
 Zakres ze zlecenia: widok zmiany zdjęć dla wybranego EAN-u (z wyniku po ofercie ALBO z grupy linii) — porównanie,

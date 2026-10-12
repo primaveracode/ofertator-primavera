@@ -51,6 +51,30 @@ check("zbiór: inna kolejność", pub.sameGallerySet(G, [u(2), u(1), u(3)]), tru
 check("zbiór: wariant rozmiaru to to samo zdjęcie", pub.sameGallerySet([u(1)], [u(1).replace("/original/", "/s512/")]), true);
 check("zbiór: inna liczba", pub.sameGallerySet(G, [u(1), u(2)]), false);
 
+// ---- weryfikacja po zapisie (po identyfikatorze pliku) -----------------------------------------------
+const slug = (url) => `${url}/Olivia-Garden-szczotka`;
+const vg = (s, a) => pub.verifyGallery(s, a);
+check("weryfikacja: identyczne → exact", vg(G, G).kind, "exact");
+check("weryfikacja: Allegro dokleiło nazwę pliku do adresu → nadal exact", vg([NEW_A, u(2)], [slug(NEW_A), u(2)]).kind, "exact");
+check("weryfikacja: wariant rozmiaru → exact", vg([u(1)], [u(1).replace("/original/", "/s512/")]).kind, "exact");
+{
+  const v = vg([NEW_A, u(2)], [NEW_A, u(2), u(3)]);
+  check("weryfikacja: Allegro dołożyło zdjęcie na końcu → extra", v.kind, "extra");
+  check("weryfikacja: extra wskazuje dołożone", v.extra, [u(3)]);
+  check("weryfikacja: nic nie brakuje", v.missing, []);
+}
+check("weryfikacja: dołożone w środku, nasza kolejność zachowana → extra", vg([NEW_A, u(2)], [NEW_A, u(3), u(2)]).kind, "extra");
+{
+  // 12.10: wgrany plik był już w bazie Allegro → ten sam plik dwa razy w galerii
+  const v = vg([NEW_A, u(2)], [NEW_A, u(2), slug(NEW_A)]);
+  check("weryfikacja: duplikat naszego zdjęcia → extra (jedna kopia nadmiarowa)", [v.kind, v.extra.length], ["extra", 1]);
+}
+check("weryfikacja: inna miniatura → mismatch", vg([NEW_A, u(2)], [u(3), NEW_A, u(2)]).kind, "mismatch");
+check("weryfikacja: brak naszego zdjęcia → mismatch", vg([NEW_A, u(2)], [NEW_A, u(3)]).kind, "mismatch");
+check("weryfikacja: brak — wskazany", vg([NEW_A, u(2)], [NEW_A, u(3)]).missing, [u(2)]);
+check("weryfikacja: zamieniona kolejność naszych → mismatch", vg([NEW_A, u(2), u(3)], [NEW_A, u(3), u(2)]).kind, "mismatch");
+check("weryfikacja: pusta galeria → mismatch", vg([NEW_A], []).kind, "mismatch");
+
 // ---- opis -------------------------------------------------------------------------------------------
 {
   const p = plan.planGallery(G, { mode: "replace-main" }, [{ sha256: "a" }], O);

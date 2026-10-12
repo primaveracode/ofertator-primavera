@@ -39,7 +39,9 @@ const http = require("node:http");
  *   "drop-applied" — zapis wykonany, połączenie zerwane bez odpowiedzi,
  *   "drop"         — połączenie zerwane, bez zapisu,
  *   "422"          — odmowa walidacji, bez zapisu,
- *   "reorder"      — zapis wykonany, ale w innej kolejności (pierwsze zdjęcie na koniec)
+ *   "reorder"      — zapis wykonany, ale w innej kolejności (pierwsze zdjęcie na koniec),
+ *   "slug"         — zapis wykonany, wgrane pliki wracają z doklejoną nazwą (inny adres),
+ *   "extra"        — zapis wykonany, Allegro dokłada zdjęcie spoza wysyłki (`extraImage`)
  * @property {number} [delayReads]
  * @property {string[]} [deadUrls]        adresy, których Allegro NIE przyjmie w PATCH-u (422)
  */
@@ -298,6 +300,16 @@ async function startAllegroMock(options) {
             spec.pendingImages = next;
             spec.pendingReadsLeft = spec.delayReads ?? 1;
             return send(202, {});
+          }
+          if (mode === "slug") {
+            // Zapis wykonany, ale Allegro oddaje wgrane pliki z doklejoną nazwą (inny adres, ten sam plik).
+            spec.images = next.map((u) => (u.endsWith("/nowe") ? `${u}/Nazwa-z-tytulu` : u));
+            return send(200, offerPayload(spec));
+          }
+          if (mode === "extra") {
+            // Zapis wykonany, ale Allegro dołożyło zdjęcie, którego nie wysłano (12.10: plik był już w jego bazie).
+            spec.images = [...next, spec.extraImage ?? "https://a.allegroimg.com/original/ee/ee99/dolozone"];
+            return send(200, offerPayload(spec));
           }
           if (mode === "reorder") {
             // Zapis wykonany, ale Allegro ułożyło zdjęcia w innej kolejności (pierwsze na koniec).

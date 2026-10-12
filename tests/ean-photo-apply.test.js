@@ -41,6 +41,8 @@ const offers = [
   { id: "80100000002", token: TB, name: "Garnier BB B2", ean: EAN, images: [OLD, img("bb", "04")] },
   { id: "70100000002", token: TA, name: "Garnier BB A2 (kolejność)", ean: EAN, images: [OLD, img("aa", "05")], patchScript: ["reorder", "reorder"] },
   { id: "70100000003", token: TA, name: "Garnier BB A3 (odmowa)", ean: EAN, images: [OLD, img("aa", "06")], patchScript: ["422"] },
+  { id: "70100000004", token: TA, name: "Garnier BB A4 (adres z nazwą)", ean: EAN, images: [OLD, img("aa", "07")], patchScript: ["slug", "slug"] },
+  { id: "70100000005", token: TA, name: "Garnier BB A5 (dołożone)", ean: EAN, images: [OLD, img("aa", "08")], patchScript: ["extra", "extra"], extraImage: OLD },
 ];
 
 (async () => {
@@ -185,7 +187,7 @@ const offers = [
       items: [{ accountId: A, offerId: "70100000002", expected: [OLD, img("aa", "05")], target: [urlA, img("aa", "05")] }],
     });
     assert.strictEqual(r.body.results[0].status, "pending");
-    assert.match(r.body.results[0].message, /kolejności/);
+    assert.match(r.body.results[0].message, /miniatura po zapisie jest inna/);
   });
 
   await test("8. odmowa Allegro (422) → błąd z komunikatem Allegro", async () => {
@@ -277,6 +279,34 @@ const offers = [
     const allowed = w.every((c) => c.path === "/sale/images" || (c.method === "PATCH" && /^\/sale\/product-offers\/\d+$/.test(c.path)));
     assert.ok(allowed, JSON.stringify(w));
     assert.strictEqual(w.filter((c) => c.method === "PATCH" && c.path.endsWith("80100000002")).length, 0);
+  });
+
+  await test("16. Allegro oddaje wgrany plik pod adresem z nazwą → „zmieniono” (porównanie po pliku, nie po adresie)", async () => {
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { ...OP, id: "op-test-0003" },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000004", expected: [OLD, img("aa", "07")], target: [urlA, img("aa", "07")] }],
+    });
+    const res = r.body.results[0];
+    assert.strictEqual(res.status, "ok", res.message);
+    assert.match(res.message, /potwierdzone odczytem/);
+    assert.deepStrictEqual(mock.offerImages("70100000004"), [`${urlA}/Nazwa-z-tytulu`, img("aa", "07")]);
+  });
+
+  await test("17. Allegro dołożyło zdjęcie (12.10: plik był już w jego bazie) → „zmieniono” z ostrzeżeniem, nie fałszywe „niepotwierdzone”", async () => {
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { ...OP, id: "op-test-0003" },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000005", expected: [OLD, img("aa", "08")], target: [urlA, img("aa", "08")] }],
+    });
+    const res = r.body.results[0];
+    assert.strictEqual(res.status, "ok", res.message);
+    assert.match(res.message, /dołożyło do galerii 1 zdj/);
+    assert.deepStrictEqual(res.actual, [urlA, img("aa", "08"), OLD]);
+    // „Cofnij” nadal działa (galeria = opublikowana wg odczytu).
+    const u = await post(undoRoute, "/api/ean-photos/undo", { opId: "op-test-0003", dryRun: false, items: [{ accountId: A, offerId: "70100000005" }] });
+    assert.strictEqual(u.body.results[0].undo.status, "ok", u.body.results[0].undo.message);
+    assert.deepStrictEqual(mock.offerImages("70100000005"), [OLD, img("aa", "08")]);
   });
 
   await mock.close();

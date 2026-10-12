@@ -36,6 +36,7 @@ import {
   offerFingerprint,
   sameGallery,
   undoCheck,
+  verifyGallery,
   type DescriptionReplacement,
   type OfferFingerprint,
 } from "@/lib/ean-photo-publish";
@@ -183,14 +184,37 @@ export async function applyOfferPhotos(it: ApplyItemInput, opts: { dryRun: boole
   } catch (err) {
     return { ...withBackup, message: err instanceof Error ? err.message : String(err) };
   }
-  const confirmed = outcome.confirmed && outcome.orderMatches !== false;
+  // Ocena PO IDENTYFIKATORACH PLIKÓW (`verifyGallery`), nie po pełnych adresach — 12.10 na
+  // produkcji Allegro oddało wgrany plik (który był już w jego bazie) pod innym adresem i dołożyło
+  // kopię, a porównanie adresów co do znaku meldowało „niepotwierdzone” przy udanym zapisie.
+  const verdict = outcome.actualImages ? verifyGallery(it.target, outcome.actualImages) : null;
+  const confirmed = verdict !== null && verdict.kind !== "mismatch";
+  if (!verdict || verdict.kind !== "exact") {
+    console.error("[ean-photos] galeria po zapisie inna niż wysłana", {
+      offerId: it.offerId,
+      konto: it.accountId,
+      ocena: verdict?.kind ?? "brak odczytu",
+      przed: pre.images,
+      wyslano: it.target,
+      poZapisie: outcome.actualImages,
+      patchStatus: outcome.patchStatus,
+    });
+  }
   let result: ApplyItemResult = {
     ...withBackup,
     actual: outcome.actualImages,
     status: confirmed ? "ok" : "pending",
-    message: confirmed
-      ? "Zdjęcia zmienione — potwierdzone odczytem z Allegro."
-      : outcome.note ?? "Allegro przyjęło zmianę, ale odczyt jej nie potwierdził.",
+    message: !verdict
+      ? outcome.note ?? "Allegro przyjęło zmianę, ale odczytu po zapisie nie udało się wykonać."
+      : verdict.kind === "exact"
+        ? "Zdjęcia zmienione — potwierdzone odczytem z Allegro."
+        : verdict.kind === "extra"
+          ? `Zdjęcia zmienione (miniatura i kolejność potwierdzone), ale Allegro dołożyło do galerii ${verdict.extra.length} zdj., których nie wysłaliśmy — zwykle to samo zdjęcie było już w bazie Allegro. Sprawdź galerię oferty.`
+          : !verdict.mainOk
+            ? "Allegro przyjęło zmianę, ale miniatura po zapisie jest inna niż wysłana — sprawdź ofertę."
+            : verdict.missing.length > 0
+              ? `Allegro przyjęło zmianę, ale po zapisie brakuje ${verdict.missing.length} z wysłanych zdjęć — sprawdź ofertę.`
+              : "Allegro przyjęło zmianę, ale ułożyło zdjęcia w innej kolejności niż wysłana — sprawdź ofertę.",
   };
 
   if (confirmed && it.description && it.description.length > 0) {

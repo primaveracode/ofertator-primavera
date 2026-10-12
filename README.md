@@ -429,8 +429,8 @@ tests/
   ean-index-search.test.js  ← 14 scenariuszy wyszukiwania na 2 kontach (atrapa Allegro z właścicielem oferty)
   ean-photo-plan.test.js    ← 117 testów: 4 tryby zmiany galerii, różnica „przed → po”, limit, karta produktu, bramka EAN
   ean-photo-prepare.test.js ← 10 scenariuszy odczytu przed podglądem (karta blokuje zdjęcia, 403 katalogu, limity, zero zapisów)
-  ean-photo-publish.test.js ← 50 testów: adresy na koncie, pary do opisu, odcisk pól, ocena cofnięcia, liczniki
-  ean-photo-apply.test.js   ← 16 scenariuszy publikacji i cofania na 2 kontach (wgranie, kolejność, opis, galeria zmieniona, historia)
+  ean-photo-publish.test.js ← 63 testy: weryfikacja galerii po pliku, adresy na koncie, pary do opisu, odcisk pól, ocena cofnięcia, liczniki
+  ean-photo-apply.test.js   ← 18 scenariuszy publikacji i cofania na 2 kontach (wgranie, kolejność, opis, galeria zmieniona, historia)
   fixtures/thumbnails/      ← 59 zdjęć testowych (piksele s80 + manifest z etykietami)
   helpers/                  ← atrapa API Allegro + izolowane środowisko serwera
   tsconfig.json, tsconfig.server.json ← dwie kompilacje: czysta logika / warstwa serwerowa
@@ -444,17 +444,17 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1828 testami w 26 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1843 testami w 26 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 
-Czysta logika (1629 testów):
+Czysta logika (1642 testy):
 
 ```bash
 npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (199 scenariuszy + regresja):
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (201 scenariuszy + regresja):
 
 ```bash
 npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js

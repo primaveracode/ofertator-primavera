@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-12-ean-publikacja-poprawka",
+    date: "2026-10-12",
+    area: "09 · Zmiana zdjęć po EAN",
+    title: "Poprawka: „niepotwierdzone” przy udanej zmianie zdjęć",
+    items: [
+      "Gdy Allegro zapisze zdjęcia pod nieco innym adresem albo dołoży do galerii zdjęcie, które już miało w swojej bazie, oferta nie jest już oznaczana jako „niepotwierdzone”. Jeśli miniatura i kolejność naszych zdjęć się zgadzają — „zmieniono”, z informacją, ile zdjęć Allegro dołożyło.",
+      "Krok 3 ostrzega, gdy wgrywane „nowe” zdjęcie jest już w galerii którejś z ofert (np. zapisane wcześniej z Allegro) — wtedy Allegro może dołożyć jego kopię zamiast potraktować je jak nowe.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-12-ean-publikacja",
     date: "2026-10-12",
     area: "09 · Zmiana zdjęć po EAN",

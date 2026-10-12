@@ -90,6 +90,7 @@ import type { ProbableReason } from "@/lib/ean-search";
 import { HEURISTICS_CONFIG, MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
 import type { FixJob, FixWorkerOut, ProcessedImage } from "@/lib/thumbnail-fix-worker";
 import { BACKGROUND_LABEL, analyzeBackground, type BackgroundClass } from "@/lib/thumbnail-heuristics";
+import { hammingDistance, perceptualHash } from "@/lib/image-phash";
 import { ENGINE_LABEL } from "@/lib/thumbnail-process";
 import { QC_LABEL } from "@/lib/thumbnail-qc";
 import { ORT_WASM_BYTES, SEGMENTATION_MODEL } from "@/lib/thumbnail-segmentation";
@@ -187,6 +188,43 @@ function backgroundOf(bitmap: ImageBitmap): BackgroundClass | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * pHash zdjęcia spod adresu (`blob:` albo allegroimg — serwer zdjęć Allegro ma CORS *).
+ * `null` przy błędzie — ostrzeżenie o duplikacie jest pomocą, nie bramką.
+ */
+async function phashOf(url: string): Promise<string | null> {
+  try {
+    const blob = await (await fetch(url)).blob();
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const size = fitSide(bitmap.width, bitmap.height, 256);
+      const canvas = document.createElement("canvas");
+      canvas.width = size.width;
+      canvas.height = size.height;
+      const g = canvas.getContext("2d", { willReadFrequently: true });
+      if (!g) return null;
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, size.width, size.height);
+      g.drawImage(bitmap, 0, 0, size.width, size.height);
+      return perceptualHash(g.getImageData(0, 0, size.width, size.height));
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** Ile bitów różnicy pHash (z 64) uznajemy za „to samo zdjęcie”. */
+const SAME_PHOTO_BITS = 6;
+/** Ile różnych zdjęć galerii porównujemy najwyżej (miniatury s80, po kilka kB). */
+const DUPE_SCAN_MAX = 300;
+
+interface DupeInfo {
+  offers: number;
+  example: string;
 }
 
 async function readNewFile(file: File): Promise<NewFile> {
@@ -751,6 +789,58 @@ export function EanPhotoEditor() {
     startWhite(f, false);
   };
 
+  // ---- nowe zdjęcie = zdjęcie, które już jest w galerii? (12.10: Allegro dołożyło wtedy kopię) ----------
+  const phashRef = useSessionRef<Map<string, string | null>>("ean.editor.phash", new Map());
+  const [dupes, setDupes] = React.useState<Record<string, DupeInfo>>({});
+  const fileSig = files.map((f) => `${f.id}:${f.useWhite ? 1 : 0}`).join("|");
+  React.useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const cache = phashRef.current;
+      const galleryIds = new Map<string, string>(); // imageId → adres
+      for (const live of Object.values(prepared)) {
+        for (const u of live.readState === "ok" ? live.images : []) {
+          const id = imageId(u);
+          if (id && !galleryIds.has(id) && galleryIds.size < DUPE_SCAN_MAX) galleryIds.set(id, u);
+        }
+      }
+      if (files.length === 0 || galleryIds.size === 0) {
+        if (!cancelled) setDupes({});
+        return;
+      }
+      for (const [id, u] of galleryIds) {
+        if (cancelled) return;
+        if (!cache.has(`g:${id}`)) cache.set(`g:${id}`, await phashOf(allegroThumbnailUrl(u) ?? u));
+      }
+      const out: Record<string, DupeInfo> = {};
+      for (const f of files) {
+        const key = `f:${f.sha256}`;
+        if (!cache.has(key)) cache.set(key, await phashOf(f.url));
+        const h = cache.get(key);
+        if (!h) continue;
+        const same = new Set<string>();
+        for (const [id] of galleryIds) {
+          const g = cache.get(`g:${id}`);
+          if (g && hammingDistance(g, h) <= SAME_PHOTO_BITS) same.add(id);
+        }
+        if (same.size === 0) continue;
+        const hits = Object.values(prepared).filter(
+          (live) => live.readState === "ok" && live.images.some((u) => same.has(imageId(u) ?? "")),
+        );
+        if (hits.length > 0) {
+          const ex = hits[0];
+          const pos = ex.images.findIndex((u) => same.has(imageId(u) ?? "")) + 1;
+          out[f.id] = { offers: hits.length, example: `${ex.accountLabel}, oferta ${ex.offerId}, pozycja ${pos}` };
+        }
+      }
+      if (!cancelled) setDupes(out);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileSig, prepared, phashRef]);
+
   // ---- plan --------------------------------------------------------------------------------------------
   const newImages: NewImage[] = React.useMemo(() => files.map((f) => ({ sha256: effective(f).sha256 })), [files]);
   const newUrls = React.useMemo(() => files.map((f) => effective(f).url), [files]);
@@ -1160,6 +1250,13 @@ export function EanPhotoEditor() {
                           {n}
                         </div>
                       ))}
+                      {dupes[f.id] && (
+                        <div className="text-warning-ink">
+                          To zdjęcie już jest w galerii {dupes[f.id].offers === 1 ? "1 oferty" : `${dupes[f.id].offers} ofert`} (np. {dupes[f.id].example}).
+                          Allegro rozpoznaje zdjęcia, które ma już w bazie, i może dołożyć jego kopię do galerii zamiast traktować je jak nowe.
+                          Jeśli to ma być nowe zdjęcie produktu, użyj pliku od dostawcy / z magazynu.
+                        </div>
+                      )}
                       {f.check.ok && notWhite && !eff.white && f.white?.state !== "working" && (
                         <div className={i === mainFileIdx ? "text-warning-ink" : "text-muted-foreground"}>
                           {i === mainFileIdx

@@ -19,7 +19,9 @@ Do wycofania (od najnowszego): `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, et
 ## ▶▶▶▶▶ STAN 12.10 (popołudnie) — etap 4 (publikacja, historia, „Cofnij”) WDROŻONY (`dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey`)
 
 `docs/EAN_PHOTO_UPDATE.md` **§4g** (przebieg, zmiany, testy 50 + 16, przeglądarka). Pierwszy kod zakładki 09, który ZAPISUJE w Allegro.
-Wdrożony 12.10 za „Wdrażaj.” użytkownika. Wpis „Co nowego” `2026-10-12-ean-publikacja`. Następnie: test użytkownika na JEDNEJ ofercie,
+Wdrożony 12.10 za „Wdrażaj.” użytkownika. Wpis „Co nowego” `2026-10-12-ean-publikacja`. Pierwsza publikacja (3 oferty, 3 konta):
+zapis OK, raport fałszywie „niepotwierdzone” (plik był już w bazie Allegro) → poprawka §4h (porównanie po pliku, ostrzeżenie
+o duplikacie, log z listami adresów) — ZROBIONA, czeka na zgodę na wdrożenie (wpis `2026-10-12-ean-publikacja-poprawka`). Dalej:
 logi `vercel logs … --json` → `[cleanup] PATCH images`, `[ean-photos] inne pola`. Potem etap 5 (test na EAN użytkownika, ≥ 2 konta).
 
 ## ▶▶▶▶ (historia) STAN 12.10 — etap 3 WDROŻONY (`dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`)

@@ -163,7 +163,9 @@ export function getAllegroConfig(): AllegroConfig {
   const uploadBase =
     env === "production"
       ? "https://upload.allegro.pl"
-      : "https://upload.allegro.pl.allegrosandbox.pl";
+      : // Ta sama atrapa co dla API (tylko sandbox + adres lokalny) — bez tego
+        // wgrywania plików nie da się sprawdzić na atrapie (etap 4 zakładki 09).
+        resolveSandboxApiOverride() ?? "https://upload.allegro.pl.allegrosandbox.pl";
   return {
     clientId,
     clientSecret,

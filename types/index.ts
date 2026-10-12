@@ -592,10 +592,10 @@ export interface ImageBackupEntry {
    * Po jakiej operacji powstała kopia. Od tego zależy SPOSÓB przywrócenia:
    *  - `remove` — do obecnej galerii WRACAJĄ usunięte zdjęcia, na swoje dawne
    *    pozycje; zdjęcia dodane po kopii zostają,
-   *  - `replace`, `before-restore`, brak pola (stare kopie) — galeria wraca
-   *    DOKŁADNIE do listy z kopii.
+   *  - `replace`, `before-restore`, `ean-photo` (zakładka 09), brak pola (stare
+   *    kopie) — galeria wraca DOKŁADNIE do listy z kopii.
    */
-  reason?: "remove" | "replace" | "before-restore";
+  reason?: "remove" | "replace" | "before-restore" | "ean-photo";
 }
 
 export interface ImageBackupsResponse {

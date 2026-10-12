@@ -10,8 +10,12 @@
  *  - 4 tryby zmiany (`lib/ean-photo-plan.ts`), podgląd „przed → po" per oferta,
  *    podsumowanie i bramka „jedno zdjęcie główne = jeden EAN".
  *
- * 🔴 NIC nie trafia do Allegro: pliki i wyniki obróbki żyją tylko w pamięci tej
- * karty przeglądarki (jak w zakładce 08). Publikacja to etap 4.
+ * Pliki i wyniki obróbki żyją tylko w pamięci tej karty przeglądarki (jak w
+ * zakładce 08). ETAP 4 — „Opublikuj" (po dialogu): pliki wgrywane osobno na
+ * każde konto tuż przed zapisem jego ofert, zapis paczkami po 5 przez
+ * `POST /api/ean-photos/apply` (serwer czyta ofertę jeszcze raz, robi kopię,
+ * potwierdza zapis odczytem), status przy każdej ofercie, „Przerwij".
+ * Brak odpowiedzi serwera = „niepotwierdzone", nigdy sukces ani błąd.
  */
 import * as React from "react";
 import { toast } from "sonner";
@@ -44,6 +48,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Stat, StatGrid, SubPanel } from "@/components/ui/section";
 import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
@@ -69,7 +74,18 @@ import {
   type GalleryPlan,
   type NewImage,
   type PhotoMode,
+  UPLOAD_TYPES,
 } from "@/lib/ean-photo-plan";
+import {
+  PUBLISH_STATUS_LABEL,
+  TYPED_CONFIRM_FROM,
+  UPLOAD_MAX_BYTES,
+  UPLOAD_MAX_SIDE,
+  descriptionPairs,
+  fitSide,
+  resolveTarget,
+  type PublishStatus,
+} from "@/lib/ean-photo-publish";
 import type { ProbableReason } from "@/lib/ean-search";
 import { HEURISTICS_CONFIG, MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
 import type { FixJob, FixWorkerOut, ProcessedImage } from "@/lib/thumbnail-fix-worker";
@@ -221,6 +237,11 @@ function plOffersAcc(n: number): string {
   return n === 1 ? "1 ofertę" : plOffersN(n);
 }
 
+/** miejscownik: „w 1 ofercie / 2 ofertach / 5 ofertach" */
+function plOffersLoc(n: number): string {
+  return n === 1 ? "1 ofercie" : `${n} ofertach`;
+}
+
 function plAccountsLoc(n: number): string {
   return n === 1 ? "1 koncie" : `${n} kontach`;
 }
@@ -234,6 +255,71 @@ const ELIGIBILITY_BADGE: Record<Eligibility, "success" | "warning" | "destructiv
   gone: "secondary",
   error: "destructive",
 };
+
+// ---- Publikacja (etap 4) ----------------------------------------------------------------------------
+
+interface RunItem {
+  status: PublishStatus | "running";
+  message: string;
+  description?: string;
+  otherChanged?: string[];
+}
+
+interface RunState {
+  opId: string;
+  running: boolean;
+  total: number;
+  done: number;
+  items: Record<string, RunItem>;
+}
+
+const RUN_BADGE: Record<RunItem["status"], "success" | "warning" | "destructive" | "secondary" | "foil"> = {
+  running: "foil",
+  ok: "success",
+  pending: "warning",
+  stale: "warning",
+  error: "destructive",
+  skipped: "secondary",
+  "dry-run": "secondary",
+};
+
+/** Ile ofert w jednym żądaniu zapisu (serwer przyjmuje do 10; mniejsze paczki = żywszy postęp). */
+const APPLY_CHUNK = 5;
+
+const DESCRIPTION_LABEL: Record<string, string> = {
+  ok: "podmieniono też zdjęcie w opisie (potwierdzone).",
+  pending: "zmiana zdjęcia w opisie niepotwierdzona — sprawdź opis.",
+  error: "nie udało się podmienić zdjęcia w opisie.",
+};
+
+/** Bajty pliku do wysłania: wersja z białym tłem albo oryginał; za duży → zmniejszenie do 2560 px (JPEG 92). */
+async function uploadBlob(f: NewFile): Promise<Blob> {
+  let blob: Blob =
+    f.useWhite && f.white?.state === "ok" && f.white.blob ? f.white.blob : await (await fetch(f.url)).blob();
+  if (blob.size <= UPLOAD_MAX_BYTES && (UPLOAD_TYPES as readonly string[]).includes(blob.type)) return blob;
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const size = fitSide(bitmap.width, bitmap.height, UPLOAD_MAX_SIDE);
+    const canvas = document.createElement("canvas");
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const g = canvas.getContext("2d");
+    if (!g) throw new Error("brak kontekstu 2D");
+    g.fillStyle = "#fff"; // przezroczystość PNG → biel (JPEG nie ma kanału alfa)
+    g.fillRect(0, 0, size.width, size.height);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(bitmap, 0, 0, size.width, size.height);
+    blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("nie udało się zakodować JPEG"))), "image/jpeg", 0.92),
+    );
+  } finally {
+    bitmap.close();
+  }
+  if (blob.size > UPLOAD_MAX_BYTES) {
+    throw new Error(`„${f.name}” nawet po zmniejszeniu ma ${fmtKb(blob.size)} — za dużo (limit ${fmtKb(UPLOAD_MAX_BYTES)}).`);
+  }
+  return blob;
+}
 
 // ---- Kafel zdjęcia ---------------------------------------------------------------------------------
 
@@ -295,6 +381,8 @@ interface RowData {
   live: PreparedOffer | null;
   eligibility: Eligibility | null;
   plan: GalleryPlan | null;
+  /** Wynik publikacji w tej sesji (etap 4). */
+  run: RunItem | null;
 }
 
 const OfferRow = React.memo(function OfferRow({
@@ -312,7 +400,7 @@ const OfferRow = React.memo(function OfferRow({
   targetId: string | null;
   onPickTarget: (id: string) => void;
 }) {
-  const { offer, live, eligibility, plan } = row;
+  const { offer, live, eligibility, plan, run } = row;
   const selectable = eligibility !== null && isSelectable(eligibility);
   const changed = new Set(plan?.ok ? plan.changedPositions : []);
   return (
@@ -348,15 +436,23 @@ const OfferRow = React.memo(function OfferRow({
                 {offer.reason === "signature" ? "prawdopodobny — ta sama sygnatura" : "prawdopodobny — ta sama karta"}
               </Badge>
             )}
+            {run && <Badge variant={RUN_BADGE[run.status]}>{run.status === "running" ? "zapisywanie…" : PUBLISH_STATUS_LABEL[run.status]}</Badge>}
             {live?.readState === "ok" && live.ean && offer.ean && live.ean !== offer.ean && (
               <Badge variant="destructive">EAN w Allegro: {live.ean}</Badge>
             )}
           </div>
           <div className="line-clamp-1 text-foreground/85">{live?.title || offer.title}</div>
+          {run && run.status !== "running" && run.message && (
+            <div className={`text-[12px] ${run.status === "ok" ? "text-success-ink" : run.status === "error" ? "text-destructive-ink" : "text-warning-ink"}`}>
+              {run.message}
+              {run.description && ` Opis: ${run.description}`}
+              {run.otherChanged && run.otherChanged.length > 0 && ` Uwaga: w trakcie zmieniły się też inne pola oferty (${run.otherChanged.join(", ")}) — sprawdź ofertę.`}
+            </div>
+          )}
           {live?.readState !== "ok" && live?.message && <div className="text-[12px] text-destructive-ink">{live.message}</div>}
           {eligibility === "blocked" && live?.trustNote && <div className="text-[12px] text-destructive-ink">{live.trustNote}</div>}
           {eligibility === "uncertain" && live?.trustNote && (
-            <div className="text-[12px] text-warning-ink">{live.trustNote} Zapis w etapie 4 sprawdzi wynik odczytem.</div>
+            <div className="text-[12px] text-warning-ink">{live.trustNote} Po zapisie odczyt pokaże, czy zmiana weszła.</div>
           )}
           {live?.readState === "ok" && live.catImgs > 0 && (
             <div className="text-[12px] text-muted-foreground">
@@ -440,6 +536,14 @@ export function EanPhotoEditor() {
   const [dragOver, setDragOver] = React.useState(false);
   const abortRef = useSessionRef<AbortController | null>("ean.editor.abort", null);
   const workerRef = useSessionRef<Worker | null>("ean.editor.worker", null);
+  // ---- publikacja (etap 4) ----
+  const [run, setRun] = useSessionState<RunState | null>("ean.editor.run", null);
+  const [publishOpen, setPublishOpen] = React.useState(false);
+  const [bokNote, setBokNote] = useSessionState("ean.editor.note", "");
+  const [withDescription, setWithDescription] = useSessionState("ean.editor.withDesc", false);
+  const [typed, setTyped] = React.useState("");
+  const publishAbortRef = useSessionRef<AbortController | null>("ean.editor.publishAbort", null);
+  const [, setHistoryVersion] = useSessionState("ean.history.version", 0);
   const fileInput = React.useRef<HTMLInputElement>(null);
 
   // ---- odczyt na żywo --------------------------------------------------------------------------
@@ -455,6 +559,9 @@ export function EanPhotoEditor() {
         setSelected([]);
         setConflictAck(false);
         setShown(ROWS_PAGE);
+        // Wyniki publikacji dotyczą poprzedniego celu — nowy cel zaczyna od czystej karty
+        // (trwająca publikacja i tak pisze tylko do swojej operacji, patrz `opId`).
+        setRun((prev) => (prev?.running ? prev : null));
       }
       const refs = t.offers.map((o) => ({ accountId: o.accountId, offerId: o.offerId }));
       setProgress({ done: 0, total: refs.length });
@@ -503,7 +610,7 @@ export function EanPhotoEditor() {
         }
       }
     },
-    [abortRef, setConflictAck, setPrepError, setPrepared, setPreparedFor, setProgress, setSelected, setShown],
+    [abortRef, setConflictAck, setPrepError, setPrepared, setPreparedFor, setProgress, setRun, setSelected, setShown],
   );
 
   React.useEffect(() => {
@@ -670,9 +777,13 @@ export function EanPhotoEditor() {
         live && eligibility && isSelectable(eligibility) && files.length > 0 && filesOk
           ? planGallery(live.images, change, newImages, { maxImages: MAX_OFFER_IMAGES, catalogImages: live.catImgs })
           : null;
-      return { key, offer, live, eligibility, plan };
+      return { key, offer, live, eligibility, plan, run: null };
     });
   }, [target, prepared, change, newImages, files.length, filesOk]);
+  const viewRows: RowData[] = React.useMemo(
+    () => (run ? rows.map((r) => ({ ...r, run: run.items[r.key] ?? null })) : rows),
+    [rows, run],
+  );
 
   const selectedSet = React.useMemo(() => new Set(selected), [selected]);
   const summary = React.useMemo(
@@ -742,6 +853,196 @@ export function EanPhotoEditor() {
   const selectableRows = rows.filter((r) => r.eligibility && isSelectable(r.eligibility));
   const loading = progress !== null;
 
+  // ---- publikacja (etap 4) -------------------------------------------------------------------------
+  const toPublish = viewRows.filter((r) => selectedSet.has(r.key) && r.plan?.ok);
+  const descAvailable = mode === "replace-main" || mode === "replace-at";
+  const publishBlocker = run?.running
+    ? "Publikacja trwa."
+    : loading
+      ? "Trwa odczyt ofert z Allegro."
+      : fileProblem
+        ? fileProblem
+        : toPublish.length === 0
+          ? "Zaznacz oferty do zmiany."
+          : conflicts.length > 0 && !conflictAck
+            ? "Potwierdź ostrzeżenie o zdjęciu głównym dla różnych EAN-ów."
+            : null;
+  const publishAccounts = [...new Set(toPublish.map((r) => r.offer.accountId))].map((id) => ({
+    label: toPublish.find((r) => r.offer.accountId === id)?.offer.accountLabel ?? id,
+    n: toPublish.filter((r) => r.offer.accountId === id).length,
+  }));
+  const needsTyped = toPublish.length >= TYPED_CONFIRM_FROM;
+
+  /** Wgranie jednego pliku na konto; ponowienie przy braku odpowiedzi / 429 / 5xx (sierota wygaśnie sama). */
+  const uploadOne = async (accountId: string, blob: Blob): Promise<string> => {
+    let last = "";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const res = await fetch(`/api/ean-photos/upload?accountId=${encodeURIComponent(accountId)}&dryRun=false`, {
+          method: "POST",
+          headers: { "Content-Type": blob.type || "image/jpeg" },
+          body: blob,
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && typeof body?.url === "string") return body.url;
+        last = body?.error ?? `HTTP ${res.status}`;
+        if (res.status !== 429 && res.status < 500) break;
+      } catch (err) {
+        last = err instanceof Error ? err.message : String(err);
+      }
+      await new Promise((r) => setTimeout(r, 1500 * attempt));
+    }
+    throw new Error(last || "nieznany błąd");
+  };
+
+  const publish = async () => {
+    const list = toPublish.slice();
+    const t = target;
+    const opId = `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const modeNow = mode;
+    const useDesc = withDescription && (modeNow === "replace-main" || modeNow === "replace-at");
+    const meta = { id: opId, note: bokNote.trim(), ean: t.ean, title: t.title, mode: PHOTO_MODE_LABEL[modeNow], files: files.map((f) => f.name) };
+    const ac = new AbortController();
+    publishAbortRef.current = ac;
+    const final: Record<string, RunItem> = {};
+    setRun({ opId, running: true, total: list.length, done: 0, items: Object.fromEntries(list.map((r) => [r.key, { status: "running", message: "" }])) });
+    const update = (patch: Record<string, RunItem>) => {
+      Object.assign(final, patch);
+      setRun((prev) =>
+        prev && prev.opId === opId
+          ? { ...prev, items: { ...prev.items, ...patch }, done: prev.done + Object.keys(patch).length }
+          : prev,
+      );
+    };
+    const markAll = (rs: RowData[], item: RunItem) => update(Object.fromEntries(rs.map((r) => [r.key, item])));
+
+    let blobs: Blob[] = [];
+    try {
+      blobs = await Promise.all(files.map((f) => uploadBlob(f)));
+    } catch (err) {
+      markAll(list, { status: "error", message: `Nie udało się przygotować pliku: ${err instanceof Error ? err.message : String(err)}` });
+      list.length = 0;
+    }
+
+    const byAccount = new Map<string, RowData[]>();
+    for (const r of list) byAccount.set(r.offer.accountId, [...(byAccount.get(r.offer.accountId) ?? []), r]);
+
+    for (const [accountId, accRows] of byAccount) {
+      const label = accRows[0].offer.accountLabel;
+      if (ac.signal.aborted) {
+        markAll(accRows, { status: "skipped", message: "Przerwano — nie podjęto próby." });
+        continue;
+      }
+      // Wgrywamy na TO konto tuż przed zapisem jego ofert (Allegro kasuje niewykorzystany plik).
+      const used = new Set<number>();
+      for (const r of accRows) for (const e of r.plan?.after ?? []) {
+        const n = newTokenIndex(e);
+        if (n !== null) used.add(n);
+      }
+      const urls: string[] = [];
+      let uploadError: string | null = null;
+      for (const i of [...used].sort((a, b) => a - b)) {
+        try {
+          urls[i] = await uploadOne(accountId, blobs[i]);
+        } catch (err) {
+          uploadError = `Nie udało się wgrać zdjęcia N${i + 1} na konto ${label}: ${err instanceof Error ? err.message : String(err)}`;
+          break;
+        }
+      }
+      if (uploadError) {
+        markAll(accRows, { status: "error", message: `${uploadError} — oferty tego konta bez zmian.` });
+        continue;
+      }
+
+      for (let i = 0; i < accRows.length; i += APPLY_CHUNK) {
+        const chunk = accRows.slice(i, i + APPLY_CHUNK);
+        if (ac.signal.aborted) {
+          markAll(chunk, { status: "skipped", message: "Przerwano — nie podjęto próby." });
+          continue;
+        }
+        const ready: RowData[] = [];
+        const payload = [];
+        for (const r of chunk) {
+          const plan = r.plan as GalleryPlan;
+          const resolved = resolveTarget(plan.after, urls);
+          if (!resolved.ok) {
+            update({ [r.key]: { status: "error", message: "Brak adresu nowego zdjęcia na tym koncie — nic nie zapisano." } });
+            continue;
+          }
+          ready.push(r);
+          payload.push({
+            accountId,
+            offerId: r.offer.offerId,
+            expected: plan.before,
+            target: resolved.images,
+            description: useDesc
+              ? descriptionPairs(plan, modeNow)
+                  .filter((p) => urls[p.newIndex])
+                  .map((p) => ({ oldId: p.oldId, newUrl: urls[p.newIndex] }))
+              : [],
+          });
+        }
+        if (payload.length === 0) continue;
+        try {
+          // Bez sygnału przerwania: zapis, który już wyszedł, musi wrócić z wynikiem.
+          const res = await fetch("/api/ean-photos/apply", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ op: meta, dryRun: false, items: payload }),
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok || !body) {
+            // 4xx = serwer odmówił CAŁEGO żądania przed zapisem; 5xx/brak treści = nie wiadomo.
+            const unknown = res.status >= 500 || !body;
+            markAll(ready, {
+              status: unknown ? "pending" : "error",
+              message: unknown
+                ? `Serwer nie odpowiedział poprawnie (HTTP ${res.status}) — nie wiadomo, czy zapis przeszedł. Odśwież z Allegro i sprawdź galerię.`
+                : body?.error ?? `HTTP ${res.status}`,
+            });
+            continue;
+          }
+          const patch: Record<string, RunItem> = {};
+          for (const x of body.results as Array<{
+            accountId: string;
+            offerId: string;
+            status: PublishStatus;
+            message: string;
+            description?: { status: string };
+            otherChanged?: string[];
+          }>) {
+            patch[`${x.accountId}:${x.offerId}`] = {
+              status: x.status,
+              message: x.message,
+              description: x.description ? DESCRIPTION_LABEL[x.description.status] : undefined,
+              otherChanged: x.otherChanged,
+            };
+          }
+          update(patch);
+          if (body.historyError) toast.warning(body.historyError);
+        } catch {
+          markAll(ready, {
+            status: "pending",
+            message: "Brak odpowiedzi serwera — nie wiadomo, czy zapis przeszedł. Odśwież z Allegro i sprawdź galerię.",
+          });
+        }
+      }
+    }
+
+    setRun((prev) => (prev && prev.opId === opId ? { ...prev, running: false } : prev));
+    publishAbortRef.current = null;
+    const vals = Object.values(final);
+    const n = (s: RunItem["status"]) => vals.filter((v) => v.status === s).length;
+    const okKeys = Object.entries(final).filter(([, v]) => v.status === "ok").map(([k]) => k);
+    // Zmienione oferty odznaczamy — drugi przebieg nie może po cichu powtórzyć zmiany.
+    setSelected((prev) => prev.filter((k) => !okKeys.includes(k)));
+    setHistoryVersion((v) => v + 1);
+    const msg = `Zmieniono ${n("ok")} z ${vals.length}.${n("pending") ? ` NIEPOTWIERDZONE: ${n("pending")}.` : ""}${n("stale") ? ` Galeria zmieniła się od podglądu: ${n("stale")}.` : ""}${n("error") ? ` Błędy: ${n("error")}.` : ""}${n("skipped") ? ` Nie podjęto próby: ${n("skipped")}.` : ""}`;
+    if (n("ok") === vals.length) toast.success(msg);
+    else toast.warning(msg);
+    void runPrepare(t, true);
+  };
+
   return (
     <div className="space-y-5">
       {/* ---------------- nagłówek ---------------- */}
@@ -761,6 +1062,7 @@ export function EanPhotoEditor() {
           <Button
             variant="outline"
             size="sm"
+            disabled={run?.running}
             onClick={() => {
               abortRef.current?.abort();
               setTarget(null);
@@ -991,8 +1293,8 @@ export function EanPhotoEditor() {
       {counts.uncertain > 0 && (
         <p className="flex items-start gap-2 rounded-[10px] border border-warning/35 bg-warning/10 px-3 py-2 text-[12.5px] text-warning-ink">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          {plOffersN(counts.uncertain)}: nie udało się sprawdzić, czy karta produktu blokuje zdjęcia. Zostają zaznaczone — w etapie 4
-          odczyt po zapisie pokaże, czy zmiana weszła.
+          {plOffersN(counts.uncertain)}: nie udało się sprawdzić, czy karta produktu blokuje zdjęcia. Zostają zaznaczone — odczyt po
+          zapisie pokaże, czy zmiana weszła.
         </p>
       )}
 
@@ -1029,7 +1331,7 @@ export function EanPhotoEditor() {
 
       {/* ---------------- oferty ---------------- */}
       <div className="space-y-2">
-        {rows.slice(0, shown).map((r) => (
+        {viewRows.slice(0, shown).map((r) => (
           <OfferRow
             key={r.key}
             row={r}
@@ -1048,16 +1350,118 @@ export function EanPhotoEditor() {
       </div>
 
       {/* ---------------- publikacja (etap 4) ---------------- */}
-      <div className="flex flex-wrap items-center gap-3 border-t border-hairline/50 pt-4">
-        <Button disabled title="Publikacja to etap 4 — jeszcze niedostępna">
-          <Send /> Opublikuj {summary.offers > 0 ? `(${summary.offers})` : ""} — etap 4
-        </Button>
-        <span className="text-[12.5px] text-muted-foreground">
-          {summary.offers > 0
-            ? `Zmienisz ${plOffersAcc(summary.offers)} na ${plAccountsLoc(summary.accounts)}. Publikacja (kopia, wgranie na każde konto, odczyt potwierdzający, „Cofnij”) dojdzie w etapie 4 — teraz nic nie trafia do Allegro.`
-            : "Publikacja (etap 4) jeszcze niedostępna — teraz nic nie trafia do Allegro."}
-        </span>
+      <div className="space-y-3 border-t border-hairline/50 pt-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            disabled={publishBlocker !== null}
+            title={publishBlocker ?? undefined}
+            onClick={() => {
+              setTyped("");
+              setPublishOpen(true);
+            }}
+          >
+            <Send /> Opublikuj {toPublish.length > 0 ? `(${toPublish.length})` : ""}
+          </Button>
+          {run?.running && (
+            <Button variant="outline" onClick={() => publishAbortRef.current?.abort()}>
+              <X /> Przerwij
+            </Button>
+          )}
+          <span className="text-[12.5px] text-muted-foreground">
+            {publishBlocker && !run?.running
+              ? publishBlocker
+              : `Zmienisz ${plOffersAcc(toPublish.length)} na ${plAccountsLoc(publishAccounts.length)}. Przed zmianą każda oferta jest czytana jeszcze raz, a jej galeria zapisywana w kopii („Cofnij” w historii niżej).`}
+          </span>
+        </div>
+        {run && (
+          <div className="space-y-1.5">
+            <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
+              <div
+                className="h-full bg-champagne transition-all"
+                style={{ width: `${run.total ? Math.round((run.done / run.total) * 100) : 0}%` }}
+              />
+            </div>
+            <p className="text-[12.5px] text-muted-foreground">
+              {run.running ? "Publikacja: " : "Ostatnia publikacja: "}
+              {run.done} / {run.total} · zmieniono {Object.values(run.items).filter((v) => v.status === "ok").length}
+              {(() => {
+                const p = Object.values(run.items).filter((v) => v.status === "pending").length;
+                const bad = Object.values(run.items).filter((v) => v.status === "error" || v.status === "stale").length;
+                return `${p ? ` · niepotwierdzone ${p}` : ""}${bad ? ` · błędy i zmienione galerie ${bad}` : ""}`;
+              })()}
+            </p>
+          </div>
+        )}
       </div>
+
+      {/* ---------------- potwierdzenie publikacji ---------------- */}
+      <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Opublikować zmianę zdjęć w {plOffersLoc(toPublish.length)}?</DialogTitle>
+            <DialogDescription>
+              To jest zapis na żywych ofertach Allegro. Nowe zdjęcia zostaną wgrane osobno na każde konto, a w każdej
+              ofercie przed zmianą zapisze się kopia galerii — z historii niżej da się to cofnąć.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-[13px]">
+            <ul className="space-y-1">
+              <li>
+                Tryb: <strong>{PHOTO_MODE_LABEL[mode]}</strong> · nowych zdjęć: {files.length}
+              </li>
+              <li>
+                Oferty: {publishAccounts.map((a) => `${a.label} (${a.n})`).join(", ")}
+              </li>
+              <li>
+                Miniatura zmieni się w {summary.mainChanged} · zdjęć zniknie z galerii: {summary.removedImages}
+              </li>
+              {conflicts.length > 0 && <li className="text-destructive-ink">Potwierdzono: to samo zdjęcie główne dla różnych EAN-ów.</li>}
+            </ul>
+            <div className="space-y-1.5">
+              <Label htmlFor="ean-bok-note">Notatka do historii (np. zgłoszenie BOK) — opcjonalnie</Label>
+              <Textarea
+                id="ean-bok-note"
+                value={bokNote}
+                onChange={(e) => setBokNote(e.target.value)}
+                rows={2}
+                maxLength={500}
+                placeholder="np. BOK #1234 — nowe opakowanie od dostawcy"
+              />
+            </div>
+            {descAvailable ? (
+              <label className="flex cursor-pointer items-start gap-2">
+                <Checkbox checked={withDescription} onCheckedChange={(v) => setWithDescription(v === true)} className="mt-0.5" />
+                <span>
+                  Podmień też to zdjęcie w <strong>opisie</strong> ofert, gdzie jest jego kopia (tylko obrazy z tym samym plikiem;
+                  tekst opisu zostaje nietknięty).
+                </span>
+              </label>
+            ) : (
+              <p className="text-[12px] text-muted-foreground">Opis ofert zostaje bez zmian (podmiana w opisie działa przy nowym zdjęciu głównym i podmianie wskazanego zdjęcia).</p>
+            )}
+            {needsTyped && (
+              <div className="space-y-1.5">
+                <Label htmlFor="ean-typed">Wpisz liczbę ofert ({toPublish.length}), żeby potwierdzić</Label>
+                <Input id="ean-typed" value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="numeric" className="w-28" autoComplete="off" />
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPublishOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              disabled={publishBlocker !== null || (needsTyped && typed.trim() !== String(toPublish.length))}
+              onClick={() => {
+                setPublishOpen(false);
+                void publish();
+              }}
+            >
+              <Send /> Opublikuj {plOffersAcc(toPublish.length)}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ---------------- zgoda na model ---------------- */}
       <Dialog open={consentFor !== null} onOpenChange={(open) => !open && setConsentFor(null)}>

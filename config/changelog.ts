@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-12-ean-publikacja",
+    date: "2026-10-12",
+    area: "09 · Zmiana zdjęć po EAN",
+    title: "Publikacja zmiany zdjęć na wszystkich kontach, historia i „Cofnij”",
+    items: [
+      "Przycisk „Opublikuj” w kroku 3 zapisuje nowe zdjęcia w zaznaczonych ofertach na wszystkich kontach naraz. Przed zapisem pokazuje podsumowanie (konta, liczba ofert, ile miniatur się zmieni); przy 25 i więcej ofertach trzeba wpisać ich liczbę.",
+      "Zdjęcie jest wgrywane osobno na każde konto. Przed zmianą ofertator czyta każdą ofertę jeszcze raz — jeśli ktoś w międzyczasie zmienił jej galerię, oferta jest pomijana z komunikatem, a nie nadpisywana.",
+      "Przy każdej ofercie widać wynik: „zmieniono” (potwierdzone odczytem z Allegro), „niepotwierdzone”, „galeria się zmieniła” albo błąd z opisem. Można przerwać w trakcie.",
+      "Opcjonalnie to samo zdjęcie podmieni się też w opisie oferty (tylko obrazy z tym samym plikiem; tekst opisu zostaje nietknięty).",
+      "Nowy krok 4 „Historia zmian”: każda publikacja z notatką (np. numer zgłoszenia BOK), wynikiem dla każdej oferty i galerią przed → po. „Cofnij” przywraca galerię sprzed zmiany — dla jednej oferty albo całej operacji. Jeśli ktoś zmienił zdjęcia po publikacji, cofnięcie pominie tę ofertę, żeby nie skasować jego pracy.",
+    ],
+    note: "To zapis na żywych ofertach — zacznij od jednej oferty (odznacz resztę) i sprawdź ją na Allegro. Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-12-ean-zmiana-podglad",
     date: "2026-10-12",
     area: "09 · Zmiana zdjęć po EAN",

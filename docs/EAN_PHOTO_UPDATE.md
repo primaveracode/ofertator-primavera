@@ -377,6 +377,57 @@ przebieg crona niewidoczny w `vercel logs --since`.)
 - `uncertain` (403 katalogu) są zaznaczane — rozstrzyga odczyt potwierdzający po PATCH; `patchOfferImages` potwierdza ZBIÓR, kolejność sprawdzać wprost.
 - Plan liczony na odczycie sprzed publikacji — przed PATCH ponowny odczyt i porównanie `before` (ktoś mógł zmienić galerię).
 
+## 4g. ETAP 4 — publikacja, kopia, „Cofnij”, historia (ZROBIONY 2026-10-12; wdrożenie — patrz CLAUDE.md)
+
+### Przebieg (klient → serwer)
+1. „Opublikuj” (krok 3) — aktywne, gdy są zaznaczone oferty z poprawnym planem, pliki gotowe, odczyt skończony, a konflikt
+   „zdjęcie główne dla różnych EAN-ów” potwierdzony. Dialog: tryb, konta (liczby), ile miniatur się zmieni / ile zdjęć zniknie,
+   notatka BOK (≤ 500 zn.), opcja „podmień też w opisie” (tylko `replace-main`/`replace-at`, domyślnie wyłączona — decyzja 6.2-2 A),
+   od 25 ofert wpisanie liczby ofert (`TYPED_CONFIRM_FROM`).
+2. Pliki: wersja z białym tłem albo oryginał; > 4 MB albo zły typ → przeglądarka koduje JPEG 92 z dłuższym bokiem ≤ 2560 px
+   (limit ciała funkcji Vercel 4,5 MB). Za duży nawet po tym → wszystkie oferty „błąd”, nic nie wysłano.
+3. Per konto: `POST /api/ean-photos/upload?accountId&dryRun=false` (bajty; `uploadOfferImageBinary` → upload.allegro.pl) dla
+   KAŻDEGO nowego pliku użytego w planach tego konta, tuż przed zapisem jego ofert (Allegro kasuje niewykorzystany plik).
+   Ponowienie przy braku odpowiedzi/429/5xx (3 próby). Nieudane wgranie → oferty tego konta „błąd”, pozostałe konta lecą dalej.
+4. `POST /api/ean-photos/apply` paczkami po 5 (serwer ≤ 10, budżet 250 s): `resolveTarget` zamienia `new:N` na adresy TEGO konta.
+   Serwer (`lib/ean-photo-apply.ts`): walidacja (adresy tylko `https://*.allegroimg.com`, bez duplikatów, ≥ 1) → świeży odczyt →
+   galeria ≠ `expected` (plan z podglądu) → `stale`, nic nie zapisano → `dryRun` → kopia `image-backup` (powód `ean-photo`; bez
+   kopii brak zapisu) → `patchOfferImages` → `ok` tylko gdy zbiór I kolejność zgodne (inaczej `pending`) → opis (gdy zaznaczono:
+   `descriptionReplacements` po `imageId`, `replaceDescriptionImage` na każdej pozycji, odczyt potwierdzający; porażka opisu NIE
+   unieważnia galerii) → odczyt końcowy: `offerFingerprint` (tytuł, cena, format, kategoria, parametry, opis; bez stanu i statusu)
+   → `otherChanged` → `patchIndex` → wynik do historii (`ean-photo-op.{id}` + `ean-photo-ops`).
+5. Klient: 4xx z trasy = odmowa całego żądania przed zapisem → „błąd”; 5xx/brak odpowiedzi = „niepotwierdzone” (nie wiadomo).
+   „Przerwij” zatrzymuje kolejne paczki/konta (bez przerywania żądania w locie). Po końcu: toast z licznikami, zmienione oferty
+   ODZNACZONE (drugi przebieg nie powtórzy zmiany po cichu), odświeżenie odczytu, odświeżenie historii.
+6. Krok 4 „Historia zmian” (`components/ean-photo-history.tsx`): operacje (data, tytuł, tryb, liczniki), szczegóły: notatka, pliki,
+   każda oferta z wynikiem, komunikatem, opisem, „inne pola”, miniaturami przed → po. „Cofnij” (oferta) / „Cofnij całą operację”
+   po dialogu → `POST /api/ean-photos/undo` (≤ 10/żądanie): `undoCheck` — galeria = opublikowana (zbiór) → `restoreOfferImagesFromBackup`
+   z kopią tej operacji (dokładnie do listy sprzed zmiany, z ponownym wgraniem spod adresu, gdy Allegro odrzuci stary) + cofnięcie
+   opisu tylko na pozycjach, gdzie nadal jest nasze zdjęcie; galeria zmieniona później → `stale`, nic nie robimy; już jak przed →
+   pominięte. Wynik zapisywany w pozycji (`undo`).
+
+### Zmiany poza nowymi plikami
+- `lib/allegro.ts` `getAllegroConfig`: `uploadBase` też korzysta z `ALLEGRO_API_BASE_OVERRIDE` (TYLKO sandbox + adres lokalny —
+  produkcja nie wchodzi w tę gałąź), żeby wgrywanie dało się sprawdzić na atrapie.
+- `types/index.ts`: `ImageBackupEntry.reason` += `"ean-photo"` (przywracanie traktuje jak `replace` — dokładnie do kopii).
+- Atrapa: wgrywanie binarne (`binaryUploads()` z tokenem konta, `uploadBinaryFail`), tryb PATCH `reorder`.
+
+### Jak sprawdzono
+- `tests/ean-photo-publish.test.js` — **50**; `tests/ean-photo-apply.test.js` — **16** scenariuszy (2 konta: dryRun wgrania, 415/400/413,
+  osobny adres na każde konto; dryRun zapisu bez historii; zapis z opisem — galeria, opis, tekst nietknięty, kopia `ean-photo`, historia
+  z notatką; indeks dogonił; `stale` bez zapisu i bez kopii; `reorder` → `pending`; 422 → błąd; walidacja adresów/duplikatów/pustej
+  galerii/konta, 11 ofert → 400; historia; cofnięcie próbne; „Cofnij” galerii i opisu + drugi raz pominięte; cofnięcie po późniejszej
+  zmianie → `stale` bez zapisu; zapisy wyłącznie `/sale/images` i PATCH ofert).
+- Przeglądarka (izolacja, atrapa 2 kont, prawdziwe zdjęcia allegroimg): dialog (konta, liczniki, notatka, opis), publikacja 3 ofert na
+  2 kontach → 3/3 „zmieniono”, w ofercie konta B podmienione zdjęcie w opisie, zmienione oferty odznaczone; historia z notatką;
+  „Cofnij” jednej oferty (galeria + opis) i całej operacji → „cofnięto 3”; 375 px bez przewijania w poziomie; serwer bez błędów.
+- Pełne testy (czysta logika 1629, serwerowe 199 + regresja), `tsc`, lint, czysty build (`/` 170 kB).
+
+### Niesprawdzone na żywym Allegro (pierwsza publikacja = test; zacząć od JEDNEJ oferty)
+- czy adres pliku wgranego binarnie na konto przyjmuje PATCH `images` tego konta (na produkcji to samo robi podmiana w zakładce 04 — działa),
+- zachowanie oferty z kartą `trustedContent` ∋ `images` (oznaczamy jako zablokowane — czy Allegro odrzuca, czy nadpisuje),
+- kolejność po zapisie (czy Allegro nie przestawia zdjęć karty przed nasze) — raport pokaże „niepotwierdzone”.
+
 ## 6. ETAP 3 — PLAN (✅ ZROBIONY 12.10 — wynik w §4f; zostawione jako historia)
 
 Zakres ze zlecenia: widok zmiany zdjęć dla wybranego EAN-u (z wyniku po ofercie ALBO z grupy linii) — porównanie,

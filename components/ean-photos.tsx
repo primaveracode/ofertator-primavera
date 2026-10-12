@@ -5,9 +5,8 @@
  *
  * Krok 1: indeks ofert ze wszystkich kont (stan, budowa z przeglądarki,
  * przyrost). Krok 2: wyszukiwanie (`components/ean-search-panel.tsx`). Krok 3:
- * zmiana zdjęć bez zapisu (`components/ean-photo-editor.tsx`, etap 3).
- * Publikacja (etap 4) dochodzi kolejno — plan:
- * docs/EAN_PHOTO_UPDATE.md.
+ * zmiana zdjęć i publikacja (`components/ean-photo-editor.tsx`, etapy 3–4). Krok 4:
+ * historia i „Cofnij" (`components/ean-photo-history.tsx`). Plan: docs/EAN_PHOTO_UPDATE.md.
  *
  * Budowa indeksu idzie z PRZEGLĄDARKI: pętla wywołań `POST /api/ean-index/sync`
  * (jeden krok ≤ 25 s na konto), bo plan Vercel Hobby pozwala na cron tylko raz
@@ -19,6 +18,7 @@ import { toast } from "sonner";
 import { Loader2, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
 
 import { EDITOR_ANCHOR_ID, EanPhotoEditor } from "@/components/ean-photo-editor";
+import { EanPhotoHistory } from "@/components/ean-photo-history";
 import { EanSearchPanel } from "@/components/ean-search-panel";
 
 import { Badge } from "@/components/ui/badge";
@@ -419,14 +419,32 @@ export function EanPhotos() {
             description={
               <>
                 Oferty z wybranym EAN-em czytane na żywo z Allegro, nowe zdjęcia z dysku (opcjonalnie z białym tłem),
-                tryb zmiany i podgląd „przed → po” dla każdej oferty. Ten krok niczego nie zapisuje w Allegro —
-                publikacja z kopią i „Cofnij” dojdzie w etapie 4.
+                tryb zmiany i podgląd „przed → po” dla każdej oferty. „Opublikuj” zapisuje zmianę w Allegro dopiero po
+                potwierdzeniu — z kopią galerii każdej oferty i odczytem potwierdzającym.
               </>
             }
           />
         </CardHeader>
         <CardContent>
           <EanPhotoEditor />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <PanelHeader
+            step="4"
+            title="Historia zmian"
+            description={
+              <>
+                Każda publikacja z notatką, wynikiem dla każdej oferty i galerią przed → po. „Cofnij” przywraca galerię
+                sprzed zmiany (z kopii) — dla jednej oferty albo całej operacji.
+              </>
+            }
+          />
+        </CardHeader>
+        <CardContent>
+          <EanPhotoHistory />
         </CardContent>
       </Card>
     </div>

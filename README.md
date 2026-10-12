@@ -315,6 +315,9 @@ lib/
   ean-index-search.ts   ← wyszukiwanie w indeksie: właściciel oferty, świeży odczyt, pamięć kubełków, odświeżanie
   ean-photo-plan.ts     ← CZYSTA logika zmiany zdjęć: 4 tryby, plan galerii „przed → po”, limit 16, karta produktu, bramka EAN
   ean-photo-prepare.ts  ← świeży odczyt ofert przed podglądem zmiany (galeria, status, blokada karty produktu)
+  ean-photo-publish.ts  ← CZYSTA logika publikacji: adresy nowych zdjęć na koncie, pary do opisu, odcisk pól, ocena cofnięcia
+  ean-photo-apply.ts    ← ZAPIS zdjęć (kopia, PATCH z potwierdzeniem, opis, „inne pola bez zmian”) i „Cofnij”
+  ean-photo-history.ts  ← historia operacji zmiany zdjęć (notatka BOK, wyniki, cofnięcia)
 
 app/
   layout.tsx, page.tsx, globals.css, login/page.tsx
@@ -358,6 +361,10 @@ app/
     ean-index/search/           ← linia produktów → grupy po EAN (odczyt magazynu)
     ean-index/refresh/          ← świeży odczyt wskazanych ofert i poprawka indeksu (do 60)
     ean-photos/prepare/         ← zmiana zdjęć (etap 3): odczyt galerii i karty produktu przed podglądem (do 60, tylko odczyt)
+    ean-photos/upload/          ← wgranie pliku na JEDNO konto (≤ 4 MB, dryRun domyślny)
+    ean-photos/apply/           ← zapis galerii w ofertach (≤ 10, dryRun domyślny, kopia + odczyt potwierdzający, historia)
+    ean-photos/undo/            ← „Cofnij” z historii (≤ 10, dryRun domyślny, odmowa przy późniejszej zmianie galerii)
+    ean-photos/history/         ← lista operacji i szczegóły (odczyt magazynu)
 
 components/
   ui/…                      ← komponenty shadcn/ui + ui/section.tsx (wspólny układ sekcji)
@@ -379,7 +386,8 @@ components/
   thumbnail-fix-parts.tsx   ← widok poprawki: obecna → nowa miniatura, kolejność, kontrola jakości
   ean-photos.tsx            ← Zmiana zdjęć po EAN (indeks ofert ze wszystkich kont)
   ean-search-panel.tsx      ← Zmiana zdjęć po EAN — wyszukiwanie po ofercie/linku i po linii
-  ean-photo-editor.tsx      ← Zmiana zdjęć po EAN — krok 3: nowe zdjęcia, białe tło, tryby, podgląd „przed → po” (bez zapisu)
+  ean-photo-editor.tsx      ← Zmiana zdjęć po EAN — krok 3: nowe zdjęcia, białe tło, tryby, podgląd „przed → po”, publikacja
+  ean-photo-history.tsx     ← Zmiana zdjęć po EAN — krok 4: historia operacji i „Cofnij”
   settings-provider.tsx     ← kontekst ustawień (model, klucz API, konta Allegro)
   settings-dialog.tsx       ← okno Ustawień (koło zębate)
   account-bar.tsx, header-actions.tsx, app-header.tsx
@@ -421,6 +429,8 @@ tests/
   ean-index-search.test.js  ← 14 scenariuszy wyszukiwania na 2 kontach (atrapa Allegro z właścicielem oferty)
   ean-photo-plan.test.js    ← 117 testów: 4 tryby zmiany galerii, różnica „przed → po”, limit, karta produktu, bramka EAN
   ean-photo-prepare.test.js ← 10 scenariuszy odczytu przed podglądem (karta blokuje zdjęcia, 403 katalogu, limity, zero zapisów)
+  ean-photo-publish.test.js ← 50 testów: adresy na koncie, pary do opisu, odcisk pól, ocena cofnięcia, liczniki
+  ean-photo-apply.test.js   ← 16 scenariuszy publikacji i cofania na 2 kontach (wgranie, kolejność, opis, galeria zmieniona, historia)
   fixtures/thumbnails/      ← 59 zdjęć testowych (piksele s80 + manifest z etykietami)
   helpers/                  ← atrapa API Allegro + izolowane środowisko serwera
   tsconfig.json, tsconfig.server.json ← dwie kompilacje: czysta logika / warstwa serwerowa
@@ -434,20 +444,20 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1762 testami w 24 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1828 testami w 26 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 
-Czysta logika (1579 testów):
+Czysta logika (1629 testów):
 
 ```bash
-npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (183 scenariusze + regresja):
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (199 scenariuszy + regresja):
 
 ```bash
-npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js
 ```
 
 Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.

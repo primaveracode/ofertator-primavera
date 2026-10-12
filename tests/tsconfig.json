@@ -49,6 +49,7 @@
     "../lib/offer-gtin.ts",
     "../lib/ean-index.ts",
     "../lib/ean-search.ts",
-    "../lib/ean-photo-plan.ts"
+    "../lib/ean-photo-plan.ts",
+    "../lib/ean-photo-publish.ts"
   ]
 }

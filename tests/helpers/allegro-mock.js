@@ -38,7 +38,8 @@ const http = require("node:http");
  *   "503"          — 503 bez zapisu,
  *   "drop-applied" — zapis wykonany, połączenie zerwane bez odpowiedzi,
  *   "drop"         — połączenie zerwane, bez zapisu,
- *   "422"          — odmowa walidacji, bez zapisu
+ *   "422"          — odmowa walidacji, bez zapisu,
+ *   "reorder"      — zapis wykonany, ale w innej kolejności (pierwsze zdjęcie na koniec)
  * @property {number} [delayReads]
  * @property {string[]} [deadUrls]        adresy, których Allegro NIE przyjmie w PATCH-u (422)
  */
@@ -102,6 +103,8 @@ async function startAllegroMock(options) {
   /** Adresy, których nie da się wgrać ponownie (`POST /sale/images`). */
   const uploadFailUrls = new Set(options.uploadFailUrls ?? []);
   let uploadCounter = 0;
+  /** Pliki wgrane binarnie: { token, bytes, type, location }. */
+  const binaryUploads = [];
   let rateLimitLeft = options.rateLimitFirstN ?? 0;
   let serverErrorLeft = options.serverErrorFirstN ?? 0;
   /** commandId → lista ID ofert w poleceniu */
@@ -296,6 +299,11 @@ async function startAllegroMock(options) {
             spec.pendingReadsLeft = spec.delayReads ?? 1;
             return send(202, {});
           }
+          if (mode === "reorder") {
+            // Zapis wykonany, ale Allegro ułożyło zdjęcia w innej kolejności (pierwsze na koniec).
+            spec.images = [...next.slice(1), next[0]];
+            return send(200, offerPayload(spec));
+          }
           spec.images = next;
           if (mode === "503-applied") {
             return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
@@ -313,6 +321,24 @@ async function startAllegroMock(options) {
 
     // ---- POST /sale/images (wgranie zdjęcia spod adresu) ----
     if (pathname === "/sale/images" && req.method === "POST") {
+      // Wariant BINARNY (plik z dysku, domena upload): zapamiętujemy, na które konto (token) poszedł plik.
+      const ctype = String(req.headers["content-type"] ?? "");
+      if (ctype.startsWith("image/")) {
+        const chunks = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          const bytes = Buffer.concat(chunks).length;
+          if (options.uploadBinaryFail) {
+            return send(422, { errors: [{ userMessage: "Serwer zdjęć odrzucił plik." }] });
+          }
+          uploadCounter++;
+          const hex = uploadCounter.toString(16);
+          const location = `https://a.allegroimg.com/original/ab${hex}/cd${hex}/nowe`;
+          binaryUploads.push({ token: bearer, bytes, type: ctype, location });
+          send(201, { location, expiresAt: "2026-12-31T00:00:00Z" });
+        });
+        return;
+      }
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", () => {
@@ -463,6 +489,8 @@ async function startAllegroMock(options) {
       const spec = offers.get(String(id));
       if (spec) spec.status = status;
     },
+    /** Pliki wgrane binarnie (`POST /sale/images` z Content-Type image/*). */
+    binaryUploads: () => [...binaryUploads],
     /** Aktualny OPIS oferty (pole `description`). */
     offerDescription: (id) => offers.get(String(id))?.description,
     countCalls: (methodAndPathFragment) =>

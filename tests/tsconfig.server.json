@@ -41,6 +41,11 @@
     "../app/api/ean-index/search/route.ts",
     "../app/api/ean-index/refresh/route.ts",
     "../lib/ean-photo-prepare.ts",
-    "../app/api/ean-photos/prepare/route.ts"
+    "../app/api/ean-photos/prepare/route.ts",
+    "../lib/ean-photo-apply.ts",
+    "../app/api/ean-photos/upload/route.ts",
+    "../app/api/ean-photos/apply/route.ts",
+    "../app/api/ean-photos/undo/route.ts",
+    "../app/api/ean-photos/history/route.ts"
   ]
 }

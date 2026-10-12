@@ -15,7 +15,14 @@ Do wycofania (od najnowszego): `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, et
 
 ---
 
-## ▶▶▶▶ STAN 12.10 — etap 3 WDROŻONY (`dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`); następny: etap 4 (publikacja)
+## ▶▶▶▶▶ STAN 12.10 (popołudnie) — etap 4 (publikacja, historia, „Cofnij”) ZROBIONY, NIEWDROŻONY — czeka na zgodę
+
+`docs/EAN_PHOTO_UPDATE.md` **§4g** (przebieg, zmiany, testy 50 + 16, przeglądarka). Pierwszy kod zakładki 09, który ZAPISUJE w Allegro.
+Wdrożenie tylko za „wdrażaj” użytkownika (przepis B; `vercel deploy` dozwolony w uprawnieniach od 12.10). Wpis „Co nowego”
+`2026-10-12-ean-publikacja` już jest (przy wdrożeniu innego dnia — poprawić datę). Po wdrożeniu: prośba o test na JEDNEJ ofercie,
+logi `vercel logs … --json` → `[cleanup] PATCH images`, `[ean-photos] inne pola`. Potem etap 5 (test na EAN użytkownika, ≥ 2 konta).
+
+## ▶▶▶▶ (historia) STAN 12.10 — etap 3 WDROŻONY (`dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`)
 
 Użytkownik napisał „Wdrażaj etap 3” (= zgoda na wdrożenie, preferencja nr 4/8 w pamięci). Etap 3 zrobiony i sprawdzony
 (`docs/EAN_PHOTO_UPDATE.md` **§4f**: decyzje 6.2 = A/A/A, pliki, testy 117 + 10, przeglądarka w izolacji). Wdrożony 12.10 po zezwoleniu
@@ -40,7 +47,7 @@ WSZYSTKICH kontach, bez przelogowywania. Żadna zmiana na żywej ofercie bez pot
 | 1 indeks | ✅ WDROŻONY. Upstash: `ean-idx.state.{konto}`, 64 kubełki `ean-idx.b.{konto}.{k}`, rekordy `ean-idx.o.{konto}.{oferta}`. Synchronizacja krokami (lista → odczyt → zdarzenia 24 h → rolowanie), budowa z przeglądarki, cron 1×/dobę (plan Hobby), przyrost co 15 min przy otwartej zakładce |
 | 2 wyszukiwanie | ✅ WDROŻONY. Po numerze/linku (świeży odczyt źródła, ten sam EAN = pewne, karta/sygnatura bez EAN-u = „prawdopodobne” osobno, zestawy zdjęć A/B) i po linii (grupy po EAN, filtry). Przyciski „Zmień zdjęcia” (wynik + grupy) od etapu 3 |
 | 3 zmiana zdjęć (bez zapisu) | ✅ WDROŻONY 12.10 (`9e22521` = `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ`) — §4f. `lib/ean-photo-plan.ts`, `lib/ean-photo-prepare.ts`, `POST /api/ean-photos/prepare`, `components/ean-photo-editor.tsx` (krok 3) |
-| 4 publikacja, kopia, „Cofnij”, historia | ⏳ |
+| 4 publikacja, kopia, „Cofnij”, historia | ✅ ZROBIONY 12.10, ⏳ niewdrożony — §4g. `lib/ean-photo-{publish,apply,history}.ts`, trasy `ean-photos/{upload,apply,undo,history}`, `components/ean-photo-history.tsx` (krok 4) |
 | 5 test na EAN wskazanym przez użytkownika (≥ 2 konta) + „Essence Poutline” | ⏳ |
 
 **Decyzje użytkownika (09.10):** indeks w Upstash (A); zakres ACTIVE+ACTIVATING+INACTIVE (A); kopia = lista adresów (A);

@@ -4,8 +4,9 @@
  * Zakładka 09 — „Zmiana zdjęć po EAN".
  *
  * Krok 1: indeks ofert ze wszystkich kont (stan, budowa z przeglądarki,
- * przyrost). Krok 2: wyszukiwanie (`components/ean-search-panel.tsx`).
- * Zmiana zdjęć (etap 3) i publikacja (etap 4) dochodzą kolejno — plan:
+ * przyrost). Krok 2: wyszukiwanie (`components/ean-search-panel.tsx`). Krok 3:
+ * zmiana zdjęć bez zapisu (`components/ean-photo-editor.tsx`, etap 3).
+ * Publikacja (etap 4) dochodzi kolejno — plan:
  * docs/EAN_PHOTO_UPDATE.md.
  *
  * Budowa indeksu idzie z PRZEGLĄDARKI: pętla wywołań `POST /api/ean-index/sync`
@@ -17,6 +18,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { Loader2, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
 
+import { EDITOR_ANCHOR_ID, EanPhotoEditor } from "@/components/ean-photo-editor";
 import { EanSearchPanel } from "@/components/ean-search-panel";
 
 import { Badge } from "@/components/ui/badge";
@@ -406,6 +408,25 @@ export function EanPhotos() {
         </CardHeader>
         <CardContent>
           <EanSearchPanel />
+        </CardContent>
+      </Card>
+
+      <Card id={EDITOR_ANCHOR_ID} className="scroll-mt-4">
+        <CardHeader>
+          <PanelHeader
+            step="3"
+            title="Zmiana zdjęć"
+            description={
+              <>
+                Oferty z wybranym EAN-em czytane na żywo z Allegro, nowe zdjęcia z dysku (opcjonalnie z białym tłem),
+                tryb zmiany i podgląd „przed → po” dla każdej oferty. Ten krok niczego nie zapisuje w Allegro —
+                publikacja z kopią i „Cofnij” dojdzie w etapie 4.
+              </>
+            }
+          />
+        </CardHeader>
+        <CardContent>
+          <EanPhotoEditor />
         </CardContent>
       </Card>
     </div>

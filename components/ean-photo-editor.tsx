@@ -1,0 +1,1104 @@
+"use client";
+
+/**
+ * Zakładka 09, krok 3 — „Zmiana zdjęć po EAN": widok zmiany (ETAP 3).
+ *
+ *  - oferty z wyniku wyszukiwania (po ofercie albo grupa linii) czytane NA ŻYWO
+ *    (`POST /api/ean-photos/prepare`) — galeria, status, blokada karty produktu,
+ *  - nowe zdjęcia z dysku (walidacja typu i wymiarów, podpowiedź „tło nie jest
+ *    białe", na żądanie „Białe tło" w Workerze z zakładki 08),
+ *  - 4 tryby zmiany (`lib/ean-photo-plan.ts`), podgląd „przed → po" per oferta,
+ *    podsumowanie i bramka „jedno zdjęcie główne = jeden EAN".
+ *
+ * 🔴 NIC nie trafia do Allegro: pliki i wyniki obróbki żyją tylko w pamięci tej
+ * karty przeglądarki (jak w zakładce 08). Publikacja to etap 4.
+ */
+import * as React from "react";
+import { toast } from "sonner";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  Cpu,
+  ExternalLink,
+  ImagePlus,
+  Images,
+  Loader2,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Stat, StatGrid, SubPanel } from "@/components/ui/section";
+import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
+import { imageId } from "@/lib/ean-index";
+import type { PreparedOffer } from "@/lib/ean-photo-prepare";
+import {
+  ELIGIBILITY_LABEL,
+  PHOTO_MODES,
+  PHOTO_MODE_LABEL,
+  PHOTO_MODE_NOTE,
+  checkUploadFile,
+  defaultSelected,
+  isSelectable,
+  mainPhotoConflicts,
+  newImagesRange,
+  newMainSha,
+  newTokenIndex,
+  offerEligibility,
+  planGallery,
+  summarizePlans,
+  type Eligibility,
+  type FileCheck,
+  type GalleryPlan,
+  type NewImage,
+  type PhotoMode,
+} from "@/lib/ean-photo-plan";
+import type { ProbableReason } from "@/lib/ean-search";
+import { HEURISTICS_CONFIG, MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
+import type { FixJob, FixWorkerOut, ProcessedImage } from "@/lib/thumbnail-fix-worker";
+import { BACKGROUND_LABEL, analyzeBackground, type BackgroundClass } from "@/lib/thumbnail-heuristics";
+import { ENGINE_LABEL } from "@/lib/thumbnail-process";
+import { QC_LABEL } from "@/lib/thumbnail-qc";
+import { ORT_WASM_BYTES, SEGMENTATION_MODEL } from "@/lib/thumbnail-segmentation";
+import { useSessionRef, useSessionState } from "@/lib/session-state";
+
+// ---- Cel edytora (ustawiany przez panel wyszukiwania) -------------------------------------------
+
+export interface EditorOffer {
+  accountId: string;
+  accountLabel: string;
+  offerId: string;
+  /** `same` = ten sam poprawny EAN; `probable` = bez EAN-u, dopasowanie po karcie/sygnaturze. */
+  match: "same" | "probable";
+  reason?: ProbableReason;
+  ean: string | null;
+  title: string;
+}
+
+export interface EditorTarget {
+  /** Unikalny dla każdego otwarcia (nowe otwarcie = nowy odczyt i nowe zaznaczenie). */
+  id: string;
+  title: string;
+  ean: string | null;
+  offers: EditorOffer[];
+}
+
+export const EDITOR_TARGET_KEY = "ean.editor.target";
+export const EDITOR_ANCHOR_ID = "ean-photo-editor";
+
+const PREPARE_CHUNK = 60;
+const ROWS_PAGE = 40;
+const MODEL_DOWNLOAD_MB = Math.round((SEGMENTATION_MODEL.bytes + ORT_WASM_BYTES) / 1_000_000);
+
+// ---- Nowe zdjęcia --------------------------------------------------------------------------------
+
+interface WhiteResult {
+  state: "working" | "ok" | "failed";
+  url?: string;
+  blob?: Blob;
+  sha256?: string;
+  width?: number;
+  height?: number;
+  engine?: string;
+  warnings?: string[];
+  error?: string;
+  /** Wynik byłby lepszy z modelem segmentacji, a ten nie jest włączony. */
+  modelWanted?: boolean;
+  ms?: number;
+}
+
+interface NewFile {
+  id: string;
+  name: string;
+  type: string;
+  width: number;
+  height: number;
+  bytes: number;
+  sha256: string;
+  url: string;
+  check: FileCheck;
+  bg: BackgroundClass | null;
+  /** Użyć wersji z białym tłem (gdy obróbka się udała). */
+  useWhite: boolean;
+  white: WhiteResult | null;
+}
+
+/** Plik, który pójdzie do ofert: wersja z białym tłem albo oryginał. */
+function effective(f: NewFile): { url: string; sha256: string; width: number; height: number; white: boolean } {
+  if (f.useWhite && f.white?.state === "ok" && f.white.url && f.white.sha256) {
+    return { url: f.white.url, sha256: f.white.sha256, width: f.white.width ?? f.width, height: f.white.height ?? f.height, white: true };
+  }
+  return { url: f.url, sha256: f.sha256, width: f.width, height: f.height, white: false };
+}
+
+async function sha256Hex(buf: ArrayBuffer): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Klasa tła na małym podglądzie (128 px — tak skalibrowano wykrywacz z zakładki 08). */
+function backgroundOf(bitmap: ImageBitmap): BackgroundClass | null {
+  try {
+    const scale = 128 / Math.max(bitmap.width, bitmap.height);
+    const w = Math.max(1, Math.round(bitmap.width * Math.min(1, scale)));
+    const h = Math.max(1, Math.round(bitmap.height * Math.min(1, scale)));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const g = canvas.getContext("2d", { willReadFrequently: true });
+    if (!g) return null;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(bitmap, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h);
+    return analyzeBackground({ data: d.data, width: w, height: h }, HEURISTICS_CONFIG).bgClass;
+  } catch {
+    return null;
+  }
+}
+
+async function readNewFile(file: File): Promise<NewFile> {
+  const buf = await file.arrayBuffer();
+  const sha256 = await sha256Hex(buf);
+  let width = 0;
+  let height = 0;
+  let bg: BackgroundClass | null = null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    width = bitmap.width;
+    height = bitmap.height;
+    bg = backgroundOf(bitmap);
+    bitmap.close();
+  } catch {
+    // wymiary 0 → walidacja zgłosi błąd
+  }
+  return {
+    id: `${sha256.slice(0, 12)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: file.name,
+    type: file.type,
+    width,
+    height,
+    bytes: file.size,
+    sha256,
+    url: URL.createObjectURL(file),
+    check: checkUploadFile(file.type, width, height),
+    bg,
+    useWhite: false,
+    white: null,
+  };
+}
+
+function fmtKb(bytes: number): string {
+  return bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.round(bytes / 1000)} kB`;
+}
+
+function plOffersN(n: number): string {
+  const last = n % 10;
+  const last2 = n % 100;
+  if (n === 1) return "1 oferta";
+  if (last >= 2 && last <= 4 && (last2 < 12 || last2 > 14)) return `${n} oferty`;
+  return `${n} ofert`;
+}
+
+function plOffersAcc(n: number): string {
+  // biernik: „zmienisz 1 ofertę / 2 oferty / 5 ofert"
+  return n === 1 ? "1 ofertę" : plOffersN(n);
+}
+
+function plAccountsLoc(n: number): string {
+  return n === 1 ? "1 koncie" : `${n} kontach`;
+}
+
+const ELIGIBILITY_BADGE: Record<Eligibility, "success" | "warning" | "destructive" | "secondary"> = {
+  editable: "success",
+  uncertain: "warning",
+  blocked: "destructive",
+  ended: "secondary",
+  "catalog-only": "secondary",
+  gone: "secondary",
+  error: "destructive",
+};
+
+// ---- Kafel zdjęcia ---------------------------------------------------------------------------------
+
+function Tile({
+  src,
+  size,
+  ring,
+  label,
+  onClick,
+  title,
+}: {
+  src: string | null;
+  size: number;
+  ring?: "new" | "moved" | "target" | null;
+  label?: string;
+  onClick?: () => void;
+  title?: string;
+}) {
+  const [failed, setFailed] = React.useState(false);
+  const ringCls =
+    ring === "new"
+      ? "ring-2 ring-champagne"
+      : ring === "target"
+        ? "ring-2 ring-destructive"
+        : ring === "moved"
+          ? "ring-1 ring-warning"
+          : "ring-1 ring-hairline/70";
+  const body = (
+    <span
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white ${ringCls}`}
+      style={{ width: size, height: size }}
+    >
+      {src && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setFailed(true)} />
+      ) : (
+        <span className="text-[9px] text-neutral-500">brak</span>
+      )}
+      {label && (
+        <span className="absolute left-0 top-0 rounded-br-[5px] bg-black/60 px-1 text-[9px] leading-[14px] text-white">{label}</span>
+      )}
+    </span>
+  );
+  if (!onClick) return <span title={title}>{body}</span>;
+  return (
+    <button type="button" onClick={onClick} title={title} className="rounded-[7px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-champagne">
+      {body}
+    </button>
+  );
+}
+
+const thumb = (url: string) => allegroThumbnailUrl(url) ?? url;
+
+// ---- Wiersz oferty -----------------------------------------------------------------------------------
+
+interface RowData {
+  key: string;
+  offer: EditorOffer;
+  live: PreparedOffer | null;
+  eligibility: Eligibility | null;
+  plan: GalleryPlan | null;
+}
+
+const OfferRow = React.memo(function OfferRow({
+  row,
+  selected,
+  onToggle,
+  newUrls,
+  targetId,
+  onPickTarget,
+}: {
+  row: RowData;
+  selected: boolean;
+  onToggle: (key: string) => void;
+  newUrls: string[];
+  targetId: string | null;
+  onPickTarget: (id: string) => void;
+}) {
+  const { offer, live, eligibility, plan } = row;
+  const selectable = eligibility !== null && isSelectable(eligibility);
+  const changed = new Set(plan?.ok ? plan.changedPositions : []);
+  return (
+    <div className="inset-surface rounded-[12px] px-3 py-3">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        <div className="pt-0.5">
+          {selectable ? (
+            <Checkbox checked={selected} onCheckedChange={() => onToggle(row.key)} aria-label={`Zaznacz ofertę ${offer.offerId}`} />
+          ) : (
+            <span className="inline-block h-[18px] w-[18px]" aria-hidden />
+          )}
+        </div>
+        <div className="min-w-0 flex-1 space-y-1 text-[13px]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-medium text-foreground">{offer.accountLabel}</span>
+            <a
+              href={`https://allegro.pl/oferta/${offer.offerId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="num inline-flex items-center gap-1 text-[12px] text-champagne-ink hover:underline"
+            >
+              {offer.offerId} <ExternalLink className="h-3 w-3" />
+            </a>
+            {eligibility ? (
+              <Badge variant={ELIGIBILITY_BADGE[eligibility]}>{ELIGIBILITY_LABEL[eligibility]}</Badge>
+            ) : (
+              <Badge variant="secondary">
+                <Loader2 className="mr-1 h-3 w-3 animate-spin" /> odczyt
+              </Badge>
+            )}
+            {offer.match === "probable" && (
+              <Badge variant="warning">
+                {offer.reason === "signature" ? "prawdopodobny — ta sama sygnatura" : "prawdopodobny — ta sama karta"}
+              </Badge>
+            )}
+            {live?.readState === "ok" && live.ean && offer.ean && live.ean !== offer.ean && (
+              <Badge variant="destructive">EAN w Allegro: {live.ean}</Badge>
+            )}
+          </div>
+          <div className="line-clamp-1 text-foreground/85">{live?.title || offer.title}</div>
+          {live?.readState !== "ok" && live?.message && <div className="text-[12px] text-destructive-ink">{live.message}</div>}
+          {eligibility === "blocked" && live?.trustNote && <div className="text-[12px] text-destructive-ink">{live.trustNote}</div>}
+          {eligibility === "uncertain" && live?.trustNote && (
+            <div className="text-[12px] text-warning-ink">{live.trustNote} Zapis w etapie 4 sprawdzi wynik odczytem.</div>
+          )}
+          {live?.readState === "ok" && live.catImgs > 0 && (
+            <div className="text-[12px] text-muted-foreground">
+              + {live.catImgs} zdj. z karty produktu (liczą się do limitu {MAX_OFFER_IMAGES}, nie da się ich zmienić z oferty)
+            </div>
+          )}
+        </div>
+      </div>
+
+      {live?.readState === "ok" && live.images.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 pl-[30px]">
+          <div className="flex flex-wrap gap-1.5" aria-label="Galeria przed zmianą">
+            {live.images.map((u, i) => {
+              const id = imageId(u);
+              const isTarget = !!targetId && id === targetId;
+              const removed = !!plan?.ok && plan.removed.includes(u);
+              return (
+                <span key={`${u}#${i}`} className={removed ? "opacity-45" : undefined}>
+                  <Tile
+                    src={thumb(u)}
+                    size={44}
+                    label={String(i + 1)}
+                    ring={isTarget ? "target" : null}
+                    title={removed ? "To zdjęcie zniknie z galerii" : "Kliknij, żeby wskazać to zdjęcie do podmiany"}
+                    onClick={id ? () => onPickTarget(id) : undefined}
+                  />
+                </span>
+              );
+            })}
+          </div>
+          {plan && selectable && (
+            <>
+              <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              {plan.ok ? (
+                <div className="flex flex-wrap gap-1.5" aria-label="Galeria po zmianie">
+                  {plan.after.map((e, i) => {
+                    const n = newTokenIndex(e);
+                    const slot = plan.slots[i];
+                    return (
+                      <Tile
+                        key={`${e}#${i}`}
+                        src={n !== null ? newUrls[n] ?? null : thumb(e)}
+                        size={44}
+                        label={String(i + 1)}
+                        ring={n !== null ? "new" : changed.has(i + 1) && slot?.kind === "moved" ? "moved" : null}
+                        title={n !== null ? `Nowe zdjęcie ${n + 1}` : slot?.kind === "moved" ? `Przesunięte z pozycji ${slot.from}` : undefined}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <span className="text-[12px] text-destructive-ink">{plan.issues.map((x) => x.message).join(" ")}</span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+// ---- Edytor ------------------------------------------------------------------------------------------
+
+export function EanPhotoEditor() {
+  const [target, setTarget] = useSessionState<EditorTarget | null>(EDITOR_TARGET_KEY, null);
+  const [preparedFor, setPreparedFor] = useSessionState<string | null>("ean.editor.preparedFor", null);
+  const [prepared, setPrepared] = useSessionState<Record<string, PreparedOffer>>("ean.editor.prepared", {});
+  const [progress, setProgress] = useSessionState<{ done: number; total: number } | null>("ean.editor.progress", null);
+  const [prepError, setPrepError] = useSessionState<string | null>("ean.editor.error", null);
+  const [selected, setSelected] = useSessionState<string[]>("ean.editor.selected", []);
+  const [files, setFiles] = useSessionState<NewFile[]>("ean.editor.files", []);
+  const [mode, setMode] = useSessionState<PhotoMode>("ean.editor.mode", "replace-main");
+  const [position, setPosition] = useSessionState("ean.editor.position", "1");
+  const [targetImageId, setTargetImageId] = useSessionState<string | null>("ean.editor.targetImage", null);
+  const [conflictAck, setConflictAck] = useSessionState("ean.editor.conflictAck", false);
+  const [shown, setShown] = useSessionState("ean.editor.shown", ROWS_PAGE);
+  const [allowModel, setAllowModel] = useSessionState("ean.editor.allowModel", false);
+  const [modelCached, setModelCached] = useSessionState<boolean | null>("ean.editor.modelCached", null);
+  const [modelProgress, setModelProgress] = useSessionState<{ loaded: number; total: number } | null>("ean.editor.modelProgress", null);
+  const [consentFor, setConsentFor] = React.useState<string | null>(null);
+  const [dragOver, setDragOver] = React.useState(false);
+  const abortRef = useSessionRef<AbortController | null>("ean.editor.abort", null);
+  const workerRef = useSessionRef<Worker | null>("ean.editor.worker", null);
+  const fileInput = React.useRef<HTMLInputElement>(null);
+
+  // ---- odczyt na żywo --------------------------------------------------------------------------
+  const runPrepare = React.useCallback(
+    async (t: EditorTarget, keepSelection: boolean) => {
+      abortRef.current?.abort();
+      const ac = new AbortController();
+      abortRef.current = ac;
+      setPrepError(null);
+      setPreparedFor(t.id);
+      if (!keepSelection) {
+        setPrepared({});
+        setSelected([]);
+        setConflictAck(false);
+        setShown(ROWS_PAGE);
+      }
+      const refs = t.offers.map((o) => ({ accountId: o.accountId, offerId: o.offerId }));
+      setProgress({ done: 0, total: refs.length });
+      const fresh: Record<string, PreparedOffer> = {};
+      try {
+        for (let i = 0; i < refs.length; i += PREPARE_CHUNK) {
+          const res = await fetch("/api/ean-photos/prepare", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refs: refs.slice(i, i + PREPARE_CHUNK) }),
+            signal: ac.signal,
+          });
+          const body = await res.json();
+          if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+          for (const o of body.offers as PreparedOffer[]) fresh[`${o.accountId}:${o.offerId}`] = o;
+          setPrepared((prev) => ({ ...(keepSelection ? prev : {}), ...fresh }));
+          setProgress({ done: Math.min(refs.length, i + PREPARE_CHUNK), total: refs.length });
+        }
+        if (!keepSelection) {
+          const sel: string[] = [];
+          for (const o of t.offers) {
+            const key = `${o.accountId}:${o.offerId}`;
+            const live = fresh[key];
+            if (!live) continue;
+            const el = offerEligibility({ readState: live.readState, status: live.status, imageCount: live.images.length, trust: live.trust });
+            if (defaultSelected(o.match, el)) sel.push(key);
+          }
+          setSelected(sel);
+        } else {
+          // Po odświeżeniu odznaczamy tylko oferty, których już nie da się zmienić.
+          setSelected((prev) =>
+            prev.filter((key) => {
+              const live = fresh[key];
+              if (!live) return true;
+              return isSelectable(offerEligibility({ readState: live.readState, status: live.status, imageCount: live.images.length, trust: live.trust }));
+            }),
+          );
+        }
+      } catch (err) {
+        if (ac.signal.aborted) return;
+        setPrepError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (abortRef.current === ac) {
+          abortRef.current = null;
+          setProgress(null);
+        }
+      }
+    },
+    [abortRef, setConflictAck, setPrepError, setPrepared, setPreparedFor, setProgress, setSelected, setShown],
+  );
+
+  React.useEffect(() => {
+    if (target && preparedFor !== target.id) void runPrepare(target, false);
+  }, [target, preparedFor, runPrepare]);
+
+  // ---- pliki -----------------------------------------------------------------------------------
+  const addFiles = async (list: FileList | File[]) => {
+    const arr = Array.from(list);
+    if (arr.length === 0) return;
+    const read = await Promise.all(arr.map((f) => readNewFile(f)));
+    const known = new Set(files.map((f) => f.sha256));
+    const fresh: NewFile[] = [];
+    for (const f of read) {
+      if (known.has(f.sha256)) {
+        URL.revokeObjectURL(f.url);
+        toast.message(`„${f.name}” jest już na liście — pominięto.`);
+        continue;
+      }
+      known.add(f.sha256);
+      fresh.push(f);
+    }
+    if (fresh.length) setFiles((prev) => [...prev, ...fresh]);
+  };
+
+  const removeFile = (id: string) => {
+    setFiles((prev) => {
+      const f = prev.find((x) => x.id === id);
+      if (f) {
+        URL.revokeObjectURL(f.url);
+        if (f.white?.url) URL.revokeObjectURL(f.white.url);
+      }
+      return prev.filter((x) => x.id !== id);
+    });
+  };
+
+  const moveFile = (id: string, dir: -1 | 1) => {
+    setFiles((prev) => {
+      const i = prev.findIndex((x) => x.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= prev.length) return prev;
+      const next = prev.slice();
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  };
+
+  const patchFile = React.useCallback(
+    (id: string, patch: Partial<NewFile>) => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f))),
+    [setFiles],
+  );
+
+  // ---- białe tło (Worker z zakładki 08) ----------------------------------------------------------------
+  const getWorker = React.useCallback((): Worker => {
+    if (!workerRef.current) {
+      const worker = new Worker(new URL("../lib/thumbnail-fix-worker.ts", import.meta.url));
+      worker.onmessage = async (event: MessageEvent<FixWorkerOut>) => {
+        const msg = event.data;
+        if (msg.type === "model-progress") {
+          setModelProgress({ loaded: msg.loaded, total: msg.total });
+          if (msg.loaded >= msg.total) setModelCached(true);
+          return;
+        }
+        if (msg.type === "model-status") {
+          setModelCached(msg.cached);
+          return;
+        }
+        if (msg.type !== "processed") return;
+        const fileId = msg.id.split("#")[0];
+        const trimDot = (t: string) => t.trim().replace(/\.+$/, "");
+        if (!msg.ok) {
+          patchFile(fileId, {
+            useWhite: false,
+            white: { state: "failed", error: trimDot(msg.error), modelWanted: /model/i.test(msg.error) },
+          });
+          return;
+        }
+        const r: ProcessedImage = msg.result;
+        const failures = [...r.qc.failures, ...r.encoded.failures];
+        if (!r.qc.passed || r.encoded.failures.length > 0) {
+          patchFile(fileId, {
+            useWhite: false,
+            white: {
+              state: "failed",
+              url: URL.createObjectURL(r.blob),
+              engine: ENGINE_LABEL[r.engine],
+              error:
+                (failures.length ? failures.map((f) => QC_LABEL[f.code as keyof typeof QC_LABEL] ?? f.message).join(", ") : "kontrola jakości nie przeszła") +
+                (r.modelSkipped ? ` — ${trimDot(r.modelSkipped)}` : ""),
+              modelWanted: !!r.modelSkipped,
+              ms: r.ms,
+            },
+          });
+          return;
+        }
+        const sha = await sha256Hex(await r.blob.arrayBuffer());
+        patchFile(fileId, {
+          useWhite: true,
+          white: {
+            state: "ok",
+            url: URL.createObjectURL(r.blob),
+            blob: r.blob,
+            sha256: sha,
+            width: r.width,
+            height: r.height,
+            engine: ENGINE_LABEL[r.engine],
+            warnings: r.qc.warnings.map((w) => QC_LABEL[w.code as keyof typeof QC_LABEL] ?? w.message),
+            ms: r.ms,
+          },
+        });
+      };
+      workerRef.current = worker;
+      worker.postMessage({ type: "model-status" });
+    }
+    return workerRef.current;
+  }, [patchFile, setModelCached, setModelProgress, workerRef]);
+
+  const startWhite = (f: NewFile, withModel: boolean) => {
+    if (f.white?.url) URL.revokeObjectURL(f.white.url);
+    patchFile(f.id, { white: { state: "working" } });
+    const job: FixJob = {
+      id: `${f.id}#${Date.now()}`,
+      url: f.url,
+      engine: "auto",
+      allowModel: withModel || allowModel || modelCached === true,
+      candidateHasOverlay: false,
+    };
+    getWorker().postMessage({ type: "process", job });
+  };
+
+  /** Tło niejednolite wymaga modelu — pytamy o zgodę (jednorazowe pobranie). */
+  const requestWhite = (f: NewFile) => {
+    const needsModel = f.bg === "mixed" || f.white?.modelWanted === true;
+    if (needsModel && !allowModel && modelCached !== true) {
+      setConsentFor(f.id);
+      return;
+    }
+    startWhite(f, false);
+  };
+
+  // ---- plan --------------------------------------------------------------------------------------------
+  const newImages: NewImage[] = React.useMemo(() => files.map((f) => ({ sha256: effective(f).sha256 })), [files]);
+  const newUrls = React.useMemo(() => files.map((f) => effective(f).url), [files]);
+  const filesOk = files.every((f) => f.check.ok) && !files.some((f) => f.white?.state === "working");
+  const posNum = Number(position);
+  const change = React.useMemo(
+    () => ({
+      mode,
+      position: mode === "replace-at" || mode === "insert-at" ? posNum : null,
+      targetImageId: mode === "replace-at" ? targetImageId : null,
+    }),
+    [mode, posNum, targetImageId],
+  );
+
+  const rows: RowData[] = React.useMemo(() => {
+    if (!target) return [];
+    return target.offers.map((offer) => {
+      const key = `${offer.accountId}:${offer.offerId}`;
+      const live = prepared[key] ?? null;
+      const eligibility = live
+        ? offerEligibility({ readState: live.readState, status: live.status, imageCount: live.images.length, trust: live.trust })
+        : null;
+      const plan =
+        live && eligibility && isSelectable(eligibility) && files.length > 0 && filesOk
+          ? planGallery(live.images, change, newImages, { maxImages: MAX_OFFER_IMAGES, catalogImages: live.catImgs })
+          : null;
+      return { key, offer, live, eligibility, plan };
+    });
+  }, [target, prepared, change, newImages, files.length, filesOk]);
+
+  const selectedSet = React.useMemo(() => new Set(selected), [selected]);
+  const summary = React.useMemo(
+    () => summarizePlans(rows.map((r) => ({ accountId: r.offer.accountId, selected: selectedSet.has(r.key), plan: r.plan }))),
+    [rows, selectedSet],
+  );
+  const conflicts = React.useMemo(
+    () =>
+      mainPhotoConflicts(
+        rows
+          .filter((r) => selectedSet.has(r.key) && r.plan?.ok)
+          .map((r) => ({
+            key: r.key,
+            ean: (r.live?.readState === "ok" ? r.live.ean : null) ?? r.offer.ean,
+            mainSha: r.plan ? newMainSha(r.plan, newImages) : null,
+          })),
+      ),
+    [rows, selectedSet, newImages],
+  );
+  const conflictSig = conflicts.map((c) => `${c.sha}:${c.keys.join(",")}`).join("|");
+  React.useEffect(() => {
+    setConflictAck(false);
+  }, [conflictSig, setConflictAck]);
+
+  const counts = React.useMemo(() => {
+    const c: Record<Eligibility, number> = { editable: 0, uncertain: 0, blocked: 0, ended: 0, "catalog-only": 0, gone: 0, error: 0 };
+    for (const r of rows) if (r.eligibility) c[r.eligibility]++;
+    return c;
+  }, [rows]);
+
+  const toggle = React.useCallback(
+    (key: string) => setSelected((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key])),
+    [setSelected],
+  );
+  const pickTarget = React.useCallback(
+    (id: string) => {
+      setTargetImageId(id);
+      setMode("replace-at");
+    },
+    [setMode, setTargetImageId],
+  );
+
+  const range = newImagesRange(mode);
+  const fileProblem =
+    files.length === 0
+      ? "Dodaj nowe zdjęcie."
+      : range.max !== null && files.length > range.max
+        ? `Tryb „${PHOTO_MODE_LABEL[mode]}” przyjmuje jedno zdjęcie — wgrano ${files.length}.`
+        : !files.every((f) => f.check.ok)
+          ? "Usuń pliki z błędami."
+          : files.some((f) => f.white?.state === "working")
+            ? "Trwa obróbka tła…"
+            : null;
+
+  // Pierwsze nowe zdjęcie trafi na miniaturę — wtedy podpowiedź o tle jest najważniejsza.
+  const mainFileIdx = mode === "replace-main" || mode === "replace-all" || (mode === "insert-at" && posNum === 1) ? 0 : -1;
+
+  if (!target) {
+    return (
+      <p className="text-[13px] text-muted-foreground">
+        Wyszukaj ofertę albo linię w kroku 2 i kliknij „Zmień zdjęcia” — tu pojawią się oferty z tym EAN-em, ich aktualne
+        galerie (odczytane na żywo z Allegro) i podgląd zmiany. Ten krok niczego nie zapisuje w Allegro.
+      </p>
+    );
+  }
+
+  const selectableRows = rows.filter((r) => r.eligibility && isSelectable(r.eligibility));
+  const loading = progress !== null;
+
+  return (
+    <div className="space-y-5">
+      {/* ---------------- nagłówek ---------------- */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <p className="text-[14px] font-medium text-foreground">{target.title}</p>
+          <p className="text-[12.5px] text-muted-foreground">
+            {plOffersN(target.offers.length)} · kont: {new Set(target.offers.map((o) => o.accountId)).size}
+            {target.offers.some((o) => o.match === "probable") &&
+              ` · w tym ${target.offers.filter((o) => o.match === "probable").length} „prawdopodobnych” (niezaznaczone)`}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => void runPrepare(target, true)} disabled={loading}>
+            {loading ? <Loader2 className="animate-spin" /> : <RefreshCw />} Odśwież z Allegro
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              abortRef.current?.abort();
+              setTarget(null);
+              setPreparedFor(null);
+            }}
+          >
+            <X /> Zamknij
+          </Button>
+        </div>
+      </div>
+
+      {loading && progress && (
+        <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" /> Odczyt ofert na żywo z Allegro: {progress.done} / {progress.total}
+        </p>
+      )}
+      {prepError && (
+        <p className="rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-ink" role="alert">
+          Odczyt nie powiódł się: {prepError}
+        </p>
+      )}
+
+      {/* ---------------- nowe zdjęcia ---------------- */}
+      <SubPanel title="Nowe zdjęcia" icon={ImagePlus} hint="tylko w pamięci tej karty">
+        <div className="space-y-3 p-4">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              void addFiles(e.dataTransfer.files);
+            }}
+            className={`flex flex-col items-center justify-center gap-2 rounded-[12px] border border-dashed px-4 py-6 text-center text-[13px] transition-colors ${
+              dragOver ? "border-champagne bg-champagne/10" : "border-hairline"
+            }`}
+          >
+            <ImagePlus className="h-6 w-6 text-muted-foreground" aria-hidden />
+            <span className="text-muted-foreground">Przeciągnij tu zdjęcia (JPEG, PNG, WEBP; min. 500 px na dłuższym boku)</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
+              Wybierz pliki…
+            </Button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </div>
+
+          {files.length > 0 && (
+            <ol className="space-y-2">
+              {files.map((f, i) => {
+                const eff = effective(f);
+                const notWhite = f.bg !== null && f.bg !== "white";
+                return (
+                  <li key={f.id} className="flex flex-wrap items-start gap-3 rounded-[10px] border border-hairline/60 p-2.5">
+                    <div className="flex items-center gap-2">
+                      <Tile src={f.url} size={64} label={`N${i + 1}`} title="Oryginał" />
+                      {f.white && (
+                        <>
+                          <ArrowRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+                          {f.white.state === "working" ? (
+                            <span className="flex h-16 w-16 items-center justify-center rounded-[7px] ring-1 ring-hairline/70">
+                              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                            </span>
+                          ) : (
+                            <Tile src={f.white.url ?? null} size={64} ring={f.white.state === "ok" ? "new" : "target"} title="Wersja z białym tłem" />
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1 text-[12.5px]">
+                      <div className="truncate font-medium text-foreground">{f.name}</div>
+                      <div className="text-muted-foreground">
+                        {f.width}×{f.height} px · {fmtKb(f.bytes)}
+                        {f.bg && ` · tło: ${BACKGROUND_LABEL[f.bg]}`}
+                        {eff.white && " · użyta wersja z białym tłem"}
+                      </div>
+                      {f.check.errors.map((e) => (
+                        <div key={e} className="text-destructive-ink">
+                          {e}
+                        </div>
+                      ))}
+                      {f.check.notes.map((n) => (
+                        <div key={n} className="text-muted-foreground">
+                          {n}
+                        </div>
+                      ))}
+                      {f.check.ok && notWhite && !eff.white && f.white?.state !== "working" && (
+                        <div className={i === mainFileIdx ? "text-warning-ink" : "text-muted-foreground"}>
+                          {i === mainFileIdx
+                            ? "To zdjęcie będzie miniaturą, a jego tło nie jest czysto białe (Allegro wymaga RGB 255 na miniaturze). Użyj „Białe tło”."
+                            : "Tło nie jest czysto białe — na miniaturze Allegro wymaga bieli; w dalszej galerii to dozwolone."}
+                        </div>
+                      )}
+                      {f.white?.state === "failed" && (
+                        <div className="text-destructive-ink">
+                          Białe tło nie wyszło{f.white.engine ? ` (${f.white.engine})` : ""}: {f.white.error}. Zostaje oryginał.
+                        </div>
+                      )}
+                      {f.white?.state === "ok" && (
+                        <div className="text-success-ink">
+                          Białe tło: kontrola jakości przeszła ({f.white.engine}
+                          {f.white.ms ? `, ${(f.white.ms / 1000).toFixed(1)} s` : ""}).
+                          {f.white.warnings && f.white.warnings.length > 0 && (
+                            <span className="text-warning-ink"> Uwagi: {f.white.warnings.join(", ")}.</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {f.check.ok && f.white?.state === "ok" && (
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[12px]">
+                          <Checkbox checked={f.useWhite} onCheckedChange={(v) => patchFile(f.id, { useWhite: v === true })} />
+                          użyj białego tła
+                        </label>
+                      )}
+                      {f.check.ok && (!f.white || f.white.state === "failed") && (
+                        <Button type="button" size="sm" variant={notWhite ? "default" : "outline"} onClick={() => requestWhite(f)}>
+                          <Sparkles /> {f.white?.modelWanted && !allowModel && modelCached !== true ? "Białe tło z modelem…" : "Białe tło"}
+                        </Button>
+                      )}
+                      <Button type="button" size="sm" variant="ghost" onClick={() => moveFile(f.id, -1)} disabled={i === 0} aria-label="Przesuń wyżej">
+                        <ArrowUp />
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => moveFile(f.id, 1)} disabled={i === files.length - 1} aria-label="Przesuń niżej">
+                        <ArrowDown />
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => removeFile(f.id)} aria-label="Usuń zdjęcie z listy">
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {modelProgress && modelProgress.loaded < modelProgress.total && (
+            <p className="flex items-center gap-2 text-[12px] text-muted-foreground">
+              <Cpu className="h-3.5 w-3.5" /> Pobieranie modelu: {Math.round(modelProgress.loaded / 1_000_000)} z{" "}
+              {Math.round(modelProgress.total / 1_000_000)} MB
+            </p>
+          )}
+          <p className="text-[11.5px] text-muted-foreground">
+            „Białe tło” liczy się na tym komputerze (koszt 0 zł): produkt piksel w piksel jak w oryginale, tło dokładnie białe,
+            kwadrat. Bez modeli generatywnych. Sceny i cienie wymagają modelu segmentacji (jednorazowo ok. {MODEL_DOWNLOAD_MB} MB).
+          </p>
+        </div>
+      </SubPanel>
+
+      {/* ---------------- tryb ---------------- */}
+      <SubPanel title="Co zrobić z galerią" icon={Images}>
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tryb zmiany">
+            {PHOTO_MODES.map((m) => (
+              <Button key={m} type="button" size="sm" role="radio" aria-checked={mode === m} variant={mode === m ? "default" : "outline"} onClick={() => setMode(m)}>
+                {PHOTO_MODE_LABEL[m]}
+              </Button>
+            ))}
+          </div>
+          <p className="text-[12.5px] text-muted-foreground">{PHOTO_MODE_NOTE[mode]}</p>
+          {(mode === "replace-at" || mode === "insert-at") && (
+            <div className="flex flex-wrap items-center gap-3 text-[13px]">
+              <Label htmlFor="ean-pos">Pozycja</Label>
+              <Input
+                id="ean-pos"
+                type="number"
+                min={1}
+                max={MAX_OFFER_IMAGES}
+                value={position}
+                onChange={(e) => setPosition(e.target.value)}
+                className="w-20"
+                disabled={mode === "replace-at" && !!targetImageId}
+              />
+              {mode === "replace-at" && targetImageId && (
+                <span className="flex items-center gap-2">
+                  <span className="text-muted-foreground">Wskazane zdjęcie:</span>
+                  <Tile src={`https://a.allegroimg.com/s128/${targetImageId}`} size={40} ring="target" />
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setTargetImageId(null)}>
+                    <X /> użyj pozycji
+                  </Button>
+                </span>
+              )}
+              {mode === "replace-at" && !targetImageId && (
+                <span className="text-[12px] text-muted-foreground">albo kliknij zdjęcie w galerii którejś oferty niżej</span>
+              )}
+              {mode === "insert-at" && (
+                <span className="text-[12px] text-muted-foreground">
+                  oferty z krótszą galerią (bez takiej pozycji) zostaną pominięte z komunikatem
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </SubPanel>
+
+      {/* ---------------- podsumowanie ---------------- */}
+      <StatGrid>
+        <Stat label="Do zmiany" value={summary.offers} tone="foil" hint={`zaznaczone, na ${plAccountsLoc(summary.accounts)}`} />
+        <Stat label="Miniatura się zmieni" value={summary.mainChanged} />
+        <Stat label="Zdjęć zniknie" value={summary.removedImages} tone={summary.removedImages > 0 ? "warning" : "default"} />
+        <Stat
+          label="Pominięte"
+          value={counts.blocked + counts.ended + counts["catalog-only"] + counts.gone + counts.error + summary.withIssues}
+          tone="warning"
+          hint={[
+            counts.blocked ? `zablokowane przez kartę: ${counts.blocked}` : null,
+            counts.ended ? `zakończone: ${counts.ended}` : null,
+            counts["catalog-only"] ? `tylko karta: ${counts["catalog-only"]}` : null,
+            counts.gone + counts.error ? `błąd/brak: ${counts.gone + counts.error}` : null,
+            summary.withIssues ? `problem w planie: ${summary.withIssues}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || "brak"}
+        />
+      </StatGrid>
+
+      {fileProblem && <p className="text-[13px] text-muted-foreground">{fileProblem} Podgląd „po” pojawi się, gdy zdjęcia będą gotowe.</p>}
+      {counts.uncertain > 0 && (
+        <p className="flex items-start gap-2 rounded-[10px] border border-warning/35 bg-warning/10 px-3 py-2 text-[12.5px] text-warning-ink">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          {plOffersN(counts.uncertain)}: nie udało się sprawdzić, czy karta produktu blokuje zdjęcia. Zostają zaznaczone — w etapie 4
+          odczyt po zapisie pokaże, czy zmiana weszła.
+        </p>
+      )}
+
+      {conflicts.length > 0 && (
+        <div className="space-y-2 rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2.5 text-[12.5px] text-destructive-ink" role="alert">
+          <p className="flex items-start gap-2 font-medium">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            To samo nowe zdjęcie główne trafiłoby do ofert z RÓŻNYMI EAN-ami (
+            {conflicts.flatMap((c) => c.eans).map((e) => e ?? "bez EAN-u").join(", ")}) — różne warianty dostałyby jedną miniaturę.
+          </p>
+          <label className="flex cursor-pointer items-center gap-2 text-foreground">
+            <Checkbox checked={conflictAck} onCheckedChange={(v) => setConflictAck(v === true)} />
+            Rozumiem — to ten sam produkt, zdjęcie główne jest właściwe dla wszystkich zaznaczonych ofert
+          </label>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setSelected(selectableRows.filter((r) => r.offer.match === "same").map((r) => r.key))}
+          disabled={loading}
+        >
+          Zaznacz wszystkie z tym EAN-em
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setSelected([])}>
+          Odznacz wszystkie
+        </Button>
+        <span className="text-[12px] text-muted-foreground">
+          zaznaczono {selected.length} z {selectableRows.length} możliwych do zmiany
+        </span>
+      </div>
+
+      {/* ---------------- oferty ---------------- */}
+      <div className="space-y-2">
+        {rows.slice(0, shown).map((r) => (
+          <OfferRow
+            key={r.key}
+            row={r}
+            selected={selectedSet.has(r.key)}
+            onToggle={toggle}
+            newUrls={newUrls}
+            targetId={mode === "replace-at" ? targetImageId : null}
+            onPickTarget={pickTarget}
+          />
+        ))}
+        {rows.length > shown && (
+          <Button variant="outline" onClick={() => setShown(shown + ROWS_PAGE)}>
+            Pokaż kolejne {Math.min(ROWS_PAGE, rows.length - shown)} (z {rows.length - shown})
+          </Button>
+        )}
+      </div>
+
+      {/* ---------------- publikacja (etap 4) ---------------- */}
+      <div className="flex flex-wrap items-center gap-3 border-t border-hairline/50 pt-4">
+        <Button disabled title="Publikacja to etap 4 — jeszcze niedostępna">
+          <Send /> Opublikuj {summary.offers > 0 ? `(${summary.offers})` : ""} — etap 4
+        </Button>
+        <span className="text-[12.5px] text-muted-foreground">
+          {summary.offers > 0
+            ? `Zmienisz ${plOffersAcc(summary.offers)} na ${plAccountsLoc(summary.accounts)}. Publikacja (kopia, wgranie na każde konto, odczyt potwierdzający, „Cofnij”) dojdzie w etapie 4 — teraz nic nie trafia do Allegro.`
+            : "Publikacja (etap 4) jeszcze niedostępna — teraz nic nie trafia do Allegro."}
+        </span>
+      </div>
+
+      {/* ---------------- zgoda na model ---------------- */}
+      <Dialog open={consentFor !== null} onOpenChange={(open) => !open && setConsentFor(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Włączyć model segmentacji w przeglądarce?</DialogTitle>
+            <DialogDescription>
+              Tło tego zdjęcia jest niejednolite (scena, cień, gradient) — białe tło wymaga modelu {SEGMENTATION_MODEL.label}
+              (licencja {SEGMENTATION_MODEL.license}). Przy pierwszym użyciu przeglądarka pobierze jednorazowo ok.{" "}
+              {MODEL_DOWNLOAD_MB} MB, potem działa z pamięci przeglądarki.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            <li>Koszt: 0 zł — obróbka na tym komputerze, zdjęcia nie trafiają do zewnętrznych usług.</li>
+            <li>Model wyznacza wyłącznie maskę produktu — niczego nie dorysowuje.</li>
+            <li>Plik jest sprawdzany sumą SHA-256 przed użyciem.</li>
+          </ul>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                const f = files.find((x) => x.id === consentFor);
+                setConsentFor(null);
+                if (f) startWhite(f, false); // spróbuj bez modelu — kontrola jakości powie, czy wyszło
+              }}
+            >
+              Spróbuj bez modelu
+            </Button>
+            <Button
+              onClick={() => {
+                const f = files.find((x) => x.id === consentFor);
+                setAllowModel(true);
+                setConsentFor(null);
+                if (f) startWhite(f, true);
+              }}
+            >
+              <Cpu /> Włącz model i obrób
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

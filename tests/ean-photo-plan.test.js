@@ -1,0 +1,246 @@
+/*
+ * Testy czystej logiki planu zmiany zdjęć — „Zmiana zdjęć po EAN", etap 3
+ * (`lib/ean-photo-plan.ts`).
+ *
+ * Uruchomienie:
+ *   npx tsc -p tests/tsconfig.json && node tests/ean-photo-plan.test.js
+ */
+const path = require("path");
+const fs = require("fs");
+const Module = require("module");
+const originalResolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  const mapped = request.startsWith("@/") ? path.join(__dirname, "out", request.slice(2)) : request;
+  return originalResolve.call(this, mapped, ...rest);
+};
+const p = require(path.join(__dirname, "out", "lib", "ean-photo-plan.js"));
+
+let pass = 0;
+const failures = [];
+function check(name, actual, expected) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a === e) pass++;
+  else failures.push(`${name}\n   oczekiwano: ${e}\n   otrzymano:  ${a}`);
+}
+
+const H = "https://a.allegroimg.com/original";
+const u = (n) => `${H}/1${n}/a${n}0${n}/Zdjecie-${n}`;
+const G = [u(1), u(2), u(3)];
+const N1 = [{ sha256: "s1" }];
+const N2 = [{ sha256: "s1" }, { sha256: "s2" }];
+const O = { maxImages: 16 };
+const codes = (plan) => plan.issues.map((i) => i.code);
+
+// ---- znaczniki ---------------------------------------------------------------------------------
+check("znacznik: new:0", p.newToken(0), "new:0");
+check("znacznik: rozpoznany", p.isNewToken("new:3"), true);
+check("znacznik: adres to nie znacznik", p.isNewToken(u(1)), false);
+check("znacznik: indeks", p.newTokenIndex("new:12"), 12);
+check("znacznik: indeks adresu = null", p.newTokenIndex(u(1)), null);
+check("znacznik: zły indeks = null", p.newTokenIndex("new:x"), null);
+check("zakres: replace-main 1..1", p.newImagesRange("replace-main"), { min: 1, max: 1 });
+check("zakres: replace-all 1..∞", p.newImagesRange("replace-all"), { min: 1, max: null });
+check("tryby: cztery, każdy z etykietą i opisem", p.PHOTO_MODES.every((m) => p.PHOTO_MODE_LABEL[m] && p.PHOTO_MODE_NOTE[m]), true);
+
+// ---- replace-main (decyzja 1 A: stare główne znika) --------------------------------------------------
+{
+  const plan = p.planGallery(G, { mode: "replace-main" }, N1, O);
+  check("główne: ok", plan.ok, true);
+  check("główne: nowe na 1., reszta bez zmian", plan.after, ["new:0", u(2), u(3)]);
+  check("główne: stare główne znika", plan.removed, [u(1)]);
+  check("główne: zmieniona tylko pozycja 1", plan.changedPositions, [1]);
+  check("główne: miniatura się zmienia", plan.mainChanged, true);
+  check("główne: sloty", plan.slots.map((s) => s.kind), ["new", "kept", "kept"]);
+  check("główne: before = kopia wejścia", plan.before, G);
+}
+check("główne: jedno zdjęcie w galerii → nowe zastępuje", p.planGallery([u(1)], { mode: "replace-main" }, N1, O).after, ["new:0"]);
+check("główne: dwa nowe pliki → odmowa", codes(p.planGallery(G, { mode: "replace-main" }, N2, O)), ["too_many_new"]);
+check("główne: brak nowego pliku → odmowa", codes(p.planGallery(G, { mode: "replace-main" }, [], O)), ["no_new_images"]);
+check("główne: odmowa zostawia galerię nietkniętą", p.planGallery(G, { mode: "replace-main" }, [], O).after, G);
+check("główne: odmowa nie ma zmian", p.planGallery(G, { mode: "replace-main" }, [], O).changedPositions, []);
+
+// ---- replace-at ------------------------------------------------------------------------------------
+{
+  const plan = p.planGallery(G, { mode: "replace-at", position: 2 }, N1, O);
+  check("pozycja: ok", plan.ok, true);
+  check("pozycja: 2. zastąpione", plan.after, [u(1), "new:0", u(3)]);
+  check("pozycja: usunięte stare 2.", plan.removed, [u(2)]);
+  check("pozycja: miniatura bez zmian", plan.mainChanged, false);
+  check("pozycja: zmiana na 2", plan.changedPositions, [2]);
+}
+{
+  // Ta sama fotka w innej kolejności i innym wariancie rozmiaru — podmieniamy PLIK, nie pozycję.
+  const other = [u(3), u(2).replace("/original/", "/s512/"), u(1)];
+  const plan = p.planGallery(other, { mode: "replace-at", targetImageId: "12/a202", position: 1 }, N1, O);
+  check("wskazane zdjęcie: znalezione po identyfikatorze, mimo innej pozycji i wariantu", plan.after, [u(3), "new:0", u(1)]);
+  check("wskazane zdjęcie: identyfikator ma pierwszeństwo przed pozycją", plan.changedPositions, [2]);
+}
+check("wskazane zdjęcie: brak w ofercie → odmowa", codes(p.planGallery(G, { mode: "replace-at", targetImageId: "99/zz" }, N1, O)), ["target_missing"]);
+check("pozycja: 0 → odmowa", codes(p.planGallery(G, { mode: "replace-at", position: 0 }, N1, O)), ["bad_position"]);
+check("pozycja: za galerią → odmowa", codes(p.planGallery(G, { mode: "replace-at", position: 4 }, N1, O)), ["bad_position"]);
+check("pozycja: brak → odmowa", codes(p.planGallery(G, { mode: "replace-at" }, N1, O)), ["bad_position"]);
+check("pozycja: ułamek → odmowa", codes(p.planGallery(G, { mode: "replace-at", position: 1.5 }, N1, O)), ["bad_position"]);
+check("pozycja: komunikat podaje liczbę zdjęć", /3 zdjęć/.test(p.planGallery(G, { mode: "replace-at", position: 9 }, N1, O).issues[0].message), true);
+
+// ---- insert-at -------------------------------------------------------------------------------------
+{
+  const plan = p.planGallery(G, { mode: "insert-at", position: 2 }, N2, O);
+  check("wstaw: dwa nowe na 2., reszta przesunięta", plan.after, [u(1), "new:0", "new:1", u(2), u(3)]);
+  check("wstaw: nic nie znika", plan.removed, []);
+  check("wstaw: sloty", plan.slots.map((s) => s.kind), ["kept", "new", "new", "moved", "moved"]);
+  check("wstaw: skąd przesunięte", plan.slots.map((s) => s.from), [1, null, null, 2, 3]);
+  check("wstaw: zmienione pozycje", plan.changedPositions, [2, 3, 4, 5]);
+  check("wstaw: miniatura bez zmian", plan.mainChanged, false);
+}
+check("wstaw: na koniec (pozycja n+1)", p.planGallery(G, { mode: "insert-at", position: 4 }, N1, O).after, [...G, "new:0"]);
+check("wstaw: na początek = nowa miniatura, stara zostaje", p.planGallery(G, { mode: "insert-at", position: 1 }, N1, O).after, ["new:0", ...G]);
+check("wstaw: na początek → mainChanged", p.planGallery(G, { mode: "insert-at", position: 1 }, N1, O).mainChanged, true);
+check("wstaw: n+2 → odmowa", codes(p.planGallery(G, { mode: "insert-at", position: 5 }, N1, O)), ["bad_position"]);
+
+// ---- replace-all -----------------------------------------------------------------------------------
+{
+  const plan = p.planGallery(G, { mode: "replace-all" }, N2, O);
+  check("cała galeria: nowy zestaw w kolejności wgrania", plan.after, ["new:0", "new:1"]);
+  check("cała galeria: wszystkie stare znikają", plan.removed, G);
+  check("cała galeria: miniatura się zmienia", plan.mainChanged, true);
+}
+check("cała galeria: bez plików → odmowa", codes(p.planGallery(G, { mode: "replace-all" }, [], O)), ["no_new_images"]);
+
+// ---- walidacje wspólne ---------------------------------------------------------------------------------
+check("oferta bez własnych zdjęć → pomijana (tylko karta)", codes(p.planGallery([], { mode: "replace-main" }, N1, O)), ["catalog_only"]);
+check("puste wpisy w galerii są ignorowane", codes(p.planGallery(["", "  "], { mode: "replace-main" }, N1, O)), ["catalog_only"]);
+check("ten sam plik dwa razy → odmowa", codes(p.planGallery(G, { mode: "replace-all" }, [{ sha256: "x" }, { sha256: "x" }], O)), ["duplicate_new"]);
+{
+  const g15 = Array.from({ length: 15 }, (_, i) => `${H}/aa/${i}x/f`);
+  check("limit: 15 + 1 wstawione = 16 → ok", p.planGallery(g15, { mode: "insert-at", position: 16 }, N1, O).ok, true);
+  check("limit: 15 + 2 = 17 → odmowa", codes(p.planGallery(g15, { mode: "insert-at", position: 1 }, N2, O)), ["over_limit"]);
+  check("limit: zdjęcia karty produktu się liczą", codes(p.planGallery(g15, { mode: "insert-at", position: 1 }, N1, { maxImages: 16, catalogImages: 1 })), ["over_limit"]);
+  const msg = p.planGallery(g15, { mode: "insert-at", position: 1 }, N1, { maxImages: 16, catalogImages: 1 }).issues[0].message;
+  check("limit: komunikat rozbija liczbę na ofertę i kartę", /16 zdjęć \+ 1 z karty produktu = 17/.test(msg), true);
+  check("limit: podmiana nie zwiększa galerii (16 z kartą = ok)", p.planGallery(g15, { mode: "replace-main" }, N1, { maxImages: 16, catalogImages: 1 }).ok, true);
+  check("limit: konto zwykłe 10", codes(p.planGallery(g15.slice(0, 10), { mode: "insert-at", position: 1 }, N1, { maxImages: 10 })), ["over_limit"]);
+  check("limit: przy przekroczeniu after nadal pokazany (do podglądu)", p.planGallery(g15, { mode: "insert-at", position: 1 }, N2, O).after.length, 17);
+}
+
+// ---- diffGallery ------------------------------------------------------------------------------------------
+{
+  const d = p.diffGallery(G, G);
+  check("diff: bez zmian", d.changedPositions, []);
+  check("diff: bez zmian — miniatura", d.mainChanged, false);
+  check("diff: wariant rozmiaru to to samo zdjęcie", p.diffGallery(G, [u(1).replace("/original/", "/s1440/"), u(2), u(3)]).changedPositions, []);
+  const swap = p.diffGallery(G, [u(2), u(1), u(3)]);
+  check("diff: zamiana miejsc = przesunięte", swap.slots.map((s) => s.kind), ["moved", "moved", "kept"]);
+  check("diff: zamiana miejsc nic nie usuwa", swap.removed, []);
+  const dup = p.diffGallery([u(1), u(1), u(2)], [u(1), u(2)]);
+  check("diff: duplikat — znika jeden egzemplarz", dup.removed, [u(1)]);
+  check("diff: duplikat — pierwszy zostaje na miejscu", dup.slots.map((s) => s.kind), ["kept", "moved"]);
+  check("diff: pusta galeria po = zmiana miniatury", p.diffGallery(G, []).mainChanged, true);
+  check("diff: adres spoza allegroimg porównywany bez query", p.diffGallery(["https://x.pl/a.jpg?v=1"], ["https://x.pl/a.jpg?v=2"]).changedPositions, []);
+}
+
+// ---- trustedContent karty produktu ------------------------------------------------------------------------
+check("trusted: brak pola → null", p.trustedPaths({ id: "P1" }), null);
+check("trusted: null → null", p.trustedPaths({ trustedContent: null }), null);
+check("trusted: paths jako napisy", p.trustedPaths({ trustedContent: { paths: ["images", "name"] } }), ["images", "name"]);
+check("trusted: paths jako obiekty", p.trustedPaths({ trustedContent: { paths: [{ path: "description" }, { name: "images" }] } }), ["description", "images"]);
+check("trusted: tablica wprost", p.trustedPaths({ trustedContent: ["category"] }), ["category"]);
+check("trusted: pole bez paths → pusta lista", p.trustedPaths({ trustedContent: {} }), []);
+check("trusted: images blokuje", p.trustBlocksImages(["name", "images"]), true);
+check("trusted: /images blokuje", p.trustBlocksImages(["/images"]), true);
+check("trusted: images[0] blokuje", p.trustBlocksImages(["images[0]"]), true);
+check("trusted: images.url blokuje", p.trustBlocksImages(["images.url"]), true);
+check("trusted: IMAGES (wielkość liter) blokuje", p.trustBlocksImages(["IMAGES"]), true);
+check("trusted: imagesAlt nie blokuje", p.trustBlocksImages(["imagesAlt"]), false);
+check("trusted: opis nie blokuje zdjęć", p.trustBlocksImages(["description", "name"]), false);
+check("trusted: null nie blokuje", p.trustBlocksImages(null), false);
+
+// ---- kwalifikacja oferty -------------------------------------------------------------------------------------
+const el = (f) => p.offerEligibility(f);
+check("kwal.: aktywna bez karty → do zmiany", el({ readState: "ok", status: "ACTIVE", imageCount: 3, trust: "none" }), "editable");
+check("kwal.: karta bez blokady → do zmiany", el({ readState: "ok", status: "ACTIVE", imageCount: 3, trust: "free" }), "editable");
+check("kwal.: szkic → do zmiany", el({ readState: "ok", status: "INACTIVE", imageCount: 1, trust: "none" }), "editable");
+check("kwal.: karta blokuje zdjęcia", el({ readState: "ok", status: "ACTIVE", imageCount: 3, trust: "blocked" }), "blocked");
+check("kwal.: brak dostępu do katalogu → niepewne", el({ readState: "ok", status: "ACTIVE", imageCount: 3, trust: "unknown" }), "uncertain");
+check("kwal.: zakończona", el({ readState: "ok", status: "ENDED", imageCount: 3, trust: "none" }), "ended");
+check("kwal.: zakończona ważniejsza niż blokada", el({ readState: "ok", status: "ENDED", imageCount: 3, trust: "blocked" }), "ended");
+check("kwal.: same zdjęcia karty", el({ readState: "ok", status: "ACTIVE", imageCount: 0, trust: "free" }), "catalog-only");
+check("kwal.: zniknęła", el({ readState: "gone" }), "gone");
+check("kwal.: błąd odczytu", el({ readState: "error" }), "error");
+check("kwal.: każda ma etykietę", ["editable", "uncertain", "blocked", "ended", "catalog-only", "gone", "error"].every((e) => p.ELIGIBILITY_LABEL[e]), true);
+check("zaznaczalne: tylko do zmiany i niepewne", ["editable", "uncertain", "blocked", "ended", "catalog-only", "gone", "error"].map(p.isSelectable), [true, true, false, false, false, false, false]);
+check("domyślnie: ten sam EAN, do zmiany → zaznaczone", p.defaultSelected("same", "editable"), true);
+check("domyślnie: ten sam EAN, niepewne → zaznaczone", p.defaultSelected("same", "uncertain"), true);
+check("domyślnie: ten sam EAN, zablokowane → nie", p.defaultSelected("same", "blocked"), false);
+check("domyślnie: prawdopodobne → NIGDY", p.defaultSelected("probable", "editable"), false);
+
+// ---- bramka „jedno zdjęcie główne = jeden EAN" ------------------------------------------------------------------
+check("bramka: ten sam EAN, to samo zdjęcie → bez konfliktu", p.mainPhotoConflicts([
+  { key: "a", ean: "5901571043661", mainSha: "x" },
+  { key: "b", ean: "5901571043661", mainSha: "x" },
+]), []);
+check("bramka: UPC-12 i EAN-13 tego samego produktu → bez konfliktu", p.mainPhotoConflicts([
+  { key: "a", ean: "012345678905", mainSha: "x" },
+  { key: "b", ean: "0012345678905", mainSha: "x" },
+]), []);
+{
+  const c = p.mainPhotoConflicts([
+    { key: "a", ean: "5901571043661", mainSha: "x" },
+    { key: "b", ean: "5900000000008", mainSha: "x" },
+    { key: "c", ean: "5900000000008", mainSha: "y" },
+  ]);
+  check("bramka: różne EAN-y, to samo zdjęcie → konflikt", c.length, 1);
+  check("bramka: konflikt wskazuje oferty", c[0].keys, ["a", "b"]);
+  check("bramka: konflikt wskazuje EAN-y", c[0].eans, ["5901571043661", "5900000000008"]);
+}
+check("bramka: oferta bez EAN-u z tym samym zdjęciem → konflikt", p.mainPhotoConflicts([
+  { key: "a", ean: "5901571043661", mainSha: "x" },
+  { key: "b", ean: null, mainSha: "x" },
+])[0].eans, ["5901571043661", null]);
+check("bramka: miniatura bez zmian (null) się nie liczy", p.mainPhotoConflicts([
+  { key: "a", ean: "5901571043661", mainSha: null },
+  { key: "b", ean: "5900000000008", mainSha: null },
+]), []);
+{
+  const plan = p.planGallery(G, { mode: "replace-main" }, N1, O);
+  check("sha głównego: replace-main", p.newMainSha(plan, N1), "s1");
+  check("sha głównego: wstawienie dalej → null", p.newMainSha(p.planGallery(G, { mode: "insert-at", position: 2 }, N1, O), N1), null);
+  check("sha głównego: plan z błędem → null", p.newMainSha(p.planGallery(G, { mode: "replace-main" }, N2, O), N2), null);
+}
+
+// ---- podsumowanie -------------------------------------------------------------------------------------------------
+{
+  const ok = p.planGallery(G, { mode: "replace-main" }, N1, O);
+  const bad = p.planGallery(G, { mode: "replace-at", position: 9 }, N1, O);
+  const ins = p.planGallery(G, { mode: "insert-at", position: 2 }, N1, O);
+  const s = p.summarizePlans([
+    { accountId: "A", selected: true, plan: ok },
+    { accountId: "B", selected: true, plan: ok },
+    { accountId: "B", selected: true, plan: ins },
+    { accountId: "C", selected: true, plan: bad },
+    { accountId: "D", selected: false, plan: ok },
+    { accountId: "E", selected: true, plan: null },
+  ]);
+  check("podsumowanie (plan null = jeszcze nie policzony, nie problem)", s, { offers: 3, accounts: 2, withIssues: 1, mainChanged: 2, removedImages: 2 });
+}
+
+// ---- plik ------------------------------------------------------------------------------------------------------------
+check("plik: JPEG 1000×1000 ok", p.checkUploadFile("image/jpeg", 1000, 1000).ok, true);
+check("plik: GIF odrzucony", p.checkUploadFile("image/gif", 1000, 1000).ok, false);
+check("plik: 499 px odrzucony", p.checkUploadFile("image/png", 499, 300).ok, false);
+check("plik: 500 px na dłuższym boku ok", p.checkUploadFile("image/png", 300, 500).ok, true);
+check("plik: 27 Mpx odrzucony", p.checkUploadFile("image/webp", 6000, 4500).ok, false);
+check("plik: wymiary 0 odrzucone", p.checkUploadFile("image/jpeg", 0, 0).ok, false);
+check("plik: > 2560 px — uwaga o skalowaniu", p.checkUploadFile("image/jpeg", 3000, 2000).notes.length, 1);
+
+// ---- czystość ----------------------------------------------------------------------------------------------------------
+const compiled = fs.readFileSync(path.join(__dirname, "out", "lib", "ean-photo-plan.js"), "utf8");
+check("ean-photo-plan: bez fetch", /\bfetch\(/.test(compiled), false);
+check("ean-photo-plan: bez Allegro/magazynu/AI", /lib\/(allegro|storage|anthropic|ean-index-store|ean-index-search)/.test(compiled), false);
+
+if (failures.length) {
+  console.error(failures.join("\n"));
+  console.error(`\n${pass} OK, ${failures.length} NIE PRZESZŁO`);
+  process.exit(1);
+}
+console.log(`ean-photo-plan: ${pass} testów OK`);

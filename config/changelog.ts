@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-12-ean-zmiana-podglad",
+    date: "2026-10-12",
+    area: "09 · Zmiana zdjęć po EAN",
+    title: "Zmiana zdjęć: nowe zdjęcia, tryby i podgląd „przed → po” (jeszcze bez publikacji)",
+    items: [
+      "Przy wyniku wyszukiwania i w każdej grupie linii jest przycisk „Zmień zdjęcia”. Otwiera krok 3: oferty z tym EAN-em są czytane na żywo z Allegro (aktualna galeria, status).",
+      "Dodaj nowe zdjęcia z dysku (przeciągnij albo wybierz) i wybierz tryb: nowe zdjęcie główne (stare główne znika), podmiana wskazanego zdjęcia (kliknij je w galerii), wstawienie na pozycję albo zastąpienie całej galerii.",
+      "Przy każdej ofercie widać galerię przed i po zmianie. Oferty, których karta produktu Allegro blokuje zdjęcia, oraz oferty bez własnych zdjęć są oznaczone i pominięte. Oferty „prawdopodobnie ten sam produkt” nie są zaznaczane automatycznie.",
+      "„Białe tło” robi wersję z czystą bielą na tym komputerze (koszt 0 zł); gdy tło zdjęcia nie jest białe, ofertator podpowie to przy miniaturze.",
+      "Gdy to samo zdjęcie główne trafiłoby do ofert z różnymi EAN-ami, pojawi się ostrzeżenie do potwierdzenia.",
+    ],
+    note: "Na razie nic nie trafia do Allegro — przycisk „Opublikuj” zostanie włączony w kolejnym kroku (z kopią i „Cofnij”). Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-09-ean-wyszukiwanie",
     date: "2026-10-09",
     area: "09 · Zmiana zdjęć po EAN",

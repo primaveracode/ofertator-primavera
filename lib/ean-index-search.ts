@@ -126,7 +126,7 @@ async function readLive(accountId: string, offerId: string): Promise<LiveRead> {
  * konta nie trwa (ta sama blokada co krok synchronizacji). Zajęte = pomijamy:
  * synchronizacja i tak te oferty dogoni.
  */
-async function patchIndex(accountId: string, upserts: EanIndexRecord[], removals: string[]): Promise<void> {
+export async function patchIndex(accountId: string, upserts: EanIndexRecord[], removals: string[]): Promise<void> {
   if (upserts.length === 0 && removals.length === 0) return;
   const release = await tryLock(`ean-idx.sync.${accountId}`, 30_000);
   if (!release) return;

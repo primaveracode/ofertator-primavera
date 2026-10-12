@@ -219,7 +219,13 @@ async function startAllegroMock(options) {
       if (options.productsForbidden) return send(403, { errors: [{ userMessage: "Brak uprawnień do katalogu." }] });
       const p = (options.products ?? {})[productMatch[1]];
       if (!p) return send(404, { errors: [{ userMessage: "Nie znaleziono produktu." }] });
-      return send(200, { id: productMatch[1], name: p.name, images: (p.images ?? []).map((u) => ({ url: u })) });
+      return send(200, {
+        id: productMatch[1],
+        name: p.name,
+        images: (p.images ?? []).map((u) => ({ url: u })),
+        // „Zaufane wartości" karty (od 07.2025): `trustedPaths: ["images", …]` → karta blokuje zdjęcia oferty.
+        ...(p.trustedPaths ? { trustedContent: { paths: p.trustedPaths } } : {}),
+      });
     }
 
     // ---- GET /sale/categories/{id} ---- (drzewo kategorii: options.categories)

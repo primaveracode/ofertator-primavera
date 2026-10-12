@@ -13,6 +13,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { AlertTriangle, ExternalLink, Images, Layers, Loader2, RefreshCw, Search } from "lucide-react";
 
+import { EDITOR_ANCHOR_ID, EDITOR_TARGET_KEY, type EditorOffer, type EditorTarget } from "@/components/ean-photo-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -71,6 +72,15 @@ const STATUS_LABEL: Record<string, string> = {
 const STATUS_FILTERS = ["ACTIVE", "ACTIVATING", "INACTIVE"] as const;
 const GROUPS_PAGE = 30;
 const REFRESH_CHUNK = 60;
+
+function toEditorOffer(o: IndexedOffer, match: EditorOffer["match"], reason?: ProbableReason): EditorOffer {
+  return { accountId: o.accountId, accountLabel: o.accountLabel, offerId: o.id, match, reason, ean: o.ean, title: o.t };
+}
+
+/** Przewija do kroku 3 po otwarciu edytora (render kroku 3 następuje po zmianie stanu). */
+function scrollToEditor() {
+  requestAnimationFrame(() => document.getElementById(EDITOR_ANCHOR_ID)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+}
 
 function fmtNum(n: number): string {
   return n.toLocaleString("pl-PL");
@@ -208,6 +218,40 @@ export function EanSearchPanel() {
   const [onlyMixed, setOnlyMixed] = useSessionState("ean.search.mixed", false);
   const [openGroups, setOpenGroups] = useSessionState<string[]>("ean.search.open", []);
   const [shown, setShown] = useSessionState("ean.search.shown", GROUPS_PAGE);
+  const [, setEditorTarget] = useSessionState<EditorTarget | null>(EDITOR_TARGET_KEY, null);
+
+  /** „Zmień zdjęcia" z wyniku po ofercie: ten sam EAN zaznaczony, „prawdopodobne" osobno. */
+  const editLookup = () => {
+    if (!lookup) return;
+    const src = lookup.source;
+    const same = lookup.matchBy === "ean" ? lookup.same : [src];
+    setEditorTarget({
+      id: `lookup:${src.accountId}:${src.id}:${Date.now()}`,
+      title: lookup.matchBy === "ean" ? `EAN ${src.ean} — ${src.t}` : `Oferta ${src.id} (bez EAN-u) — ${src.t}`,
+      ean: lookup.matchBy === "ean" ? src.ean : null,
+      offers: [
+        ...same.map((o) => toEditorOffer(o, "same")),
+        ...lookup.probable.map((o) => toEditorOffer(o, "probable", o.reason)),
+      ],
+    });
+    scrollToEditor();
+  };
+
+  /** „Zmień zdjęcia" z grupy linii: grupa po EAN-ie = „ten sam"; bez EAN-u = wszystko do ręcznej decyzji. */
+  const editGroup = React.useCallback(
+    (g: LineGroup) => {
+      setEditorTarget({
+        id: `group:${g.key}:${Date.now()}`,
+        title: g.kind === "ean" ? `EAN ${g.ean} — ${g.label}` : `Bez EAN-u — ${g.label}`,
+        ean: g.kind === "ean" ? g.ean : null,
+        offers: g.offers.map((o) =>
+          toEditorOffer(o, g.kind === "ean" ? "same" : "probable", g.kind === "product" ? "product" : undefined),
+        ),
+      });
+      scrollToEditor();
+    },
+    [setEditorTarget],
+  );
 
   const runLookup = async () => {
     setBusy("lookup");
@@ -417,8 +461,8 @@ export function EanSearchPanel() {
                 <Button variant="outline" size="sm" onClick={() => void refreshLookup()} disabled={busy !== null}>
                   {busy === "refresh" ? <Loader2 className="animate-spin" /> : <RefreshCw />} Odśwież z Allegro
                 </Button>
-                <Button size="sm" disabled title="Etap 3 — w przygotowaniu">
-                  <Images /> Zmień zdjęcia (etap 3)
+                <Button size="sm" onClick={editLookup} disabled={busy !== null}>
+                  <Images /> Zmień zdjęcia
                 </Button>
                 <span className="text-[12px] text-muted-foreground">
                   Lista pochodzi z indeksu; „Odśwież” czyta te oferty na żywo z Allegro.
@@ -429,10 +473,15 @@ export function EanSearchPanel() {
           )}
 
           {lookup.matchBy === "none" && (
-            <p className="text-[13px] text-muted-foreground">
-              Ta oferta nie ma poprawnego EAN-u, więc nie da się pewnie wskazać innych ofert tego produktu.
-              {lookup.probable.length === 0 && " Nie znaleziono też ofert z tą samą kartą produktu ani sygnaturą."}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[13px] text-muted-foreground">
+                Ta oferta nie ma poprawnego EAN-u, więc nie da się pewnie wskazać innych ofert tego produktu.
+                {lookup.probable.length === 0 && " Nie znaleziono też ofert z tą samą kartą produktu ani sygnaturą."}
+              </p>
+              <Button size="sm" variant="outline" onClick={editLookup} disabled={busy !== null}>
+                <Images /> Zmień zdjęcia tej oferty
+              </Button>
+            </div>
           )}
 
           {lookup.probable.length > 0 && (
@@ -502,6 +551,7 @@ export function EanSearchPanel() {
                       group={g}
                       open={openGroups.includes(g.key)}
                       onToggle={toggleGroup}
+                      onEdit={editGroup}
                     />
                   ))}
                   {filtered.length > shown && (
@@ -519,7 +569,17 @@ export function EanSearchPanel() {
   );
 }
 
-const GroupRow = React.memo(function GroupRow({ group: g, open, onToggle }: { group: LineGroup; open: boolean; onToggle: (key: string) => void }) {
+const GroupRow = React.memo(function GroupRow({
+  group: g,
+  open,
+  onToggle,
+  onEdit,
+}: {
+  group: LineGroup;
+  open: boolean;
+  onToggle: (key: string) => void;
+  onEdit: (g: LineGroup) => void;
+}) {
   return (
     <div className="inset-surface overflow-hidden rounded-[12px]">
       <button
@@ -539,7 +599,15 @@ const GroupRow = React.memo(function GroupRow({ group: g, open, onToggle }: { gr
         {g.kind !== "ean" && <Badge variant="warning">sprawdź</Badge>}
       </button>
       {open && (
-        <div className="border-t border-hairline/40 p-3">
+        <div className="space-y-3 border-t border-hairline/40 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => onEdit(g)}>
+              <Images /> Zmień zdjęcia w tej grupie
+            </Button>
+            {g.kind !== "ean" && (
+              <span className="text-[12px] text-warning-ink">bez EAN-u — oferty nie zostaną zaznaczone automatycznie</span>
+            )}
+          </div>
           <OffersTable offers={g.offers} sets={g.sets} />
         </div>
       )}

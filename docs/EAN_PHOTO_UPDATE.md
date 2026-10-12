@@ -336,7 +336,48 @@ Zgłoszenie użytkownika: budowa od 15:30, o 16:14 TagoMago dopiero 30%.
   Region bazy Upstash nieznany (założona na upstash.com, zmienna „sensitive”) — przy 2 s na krok nie ma to znaczenia.
 - Powrót do USA w razie potrzeby: usunąć `regions` z `vercel.json` i wdrożyć.
 
-## 6. ETAP 3 — PLAN (do zrobienia od razu po `/clear`, prośba użytkownika 09.10)
+## 4f. ETAP 3 — widok zmiany (ZROBIONY 2026-10-12: `9e22521`; wdrożenie — patrz CLAUDE.md)
+
+Przed etapem sprawdzono etapy 1–2 na produkcji (12.10): indeks 61 972 ofert, 4/4 konta gotowe; log `[ean-index] krok`
+o 10:48 czytał zdarzenia od kursora (`zdarzenia` > 0, `lista` 0) — kursor był świeży, czyli cron 02:15 działa; testy
+`ean-index` 73, `ean-search` 60, `ean-index-sync` 16, `ean-index-search` 14 zielone. (Logi Hobby trzymają ~1 h — sam
+przebieg crona niewidoczny w `vercel logs --since`.)
+
+### Decyzje użytkownika (12.10, pytania §6.2)
+| Pkt | Decyzja |
+|---|---|
+| 1. Stare zdjęcie główne przy podmianie | **A — znika z galerii** (`replace-main`) |
+| 2. Zdjęcie w opisie | **A — opcja w etapie 4, domyślnie wyłączona** (`replaceDescriptionImage`) |
+| 3. Białe tło | **A — na żądanie + podpowiedź**, gdy wykrywacz z zakładki 08 uzna tło za niebiałe |
+
+### Co powstało
+| Plik | Rola |
+|---|---|
+| `lib/ean-photo-plan.ts` | CZYSTA: tryby `replace-main` / `replace-at` (po `imageId` wskazanego kafla — ten sam PLIK w ofertach o różnej kolejności; inaczej pozycja) / `insert-at` / `replace-all`; nowe zdjęcia jako znaczniki `new:N` (adres powstanie w etapie 4 osobno na każdym koncie); `diffGallery` (kept/moved/new, removed, po `imageId`, krotności); limit 16 łącznie z `catImgs`; `trustedPaths`/`trustBlocksImages` (defensywnie: napisy albo obiekty `path`/`name`); `offerEligibility` (gone → error → ended → catalog-only → blocked → uncertain → editable); `defaultSelected` (prawdopodobne nigdy); `mainPhotoConflicts` (to samo nowe główne dla różnych EAN-ów albo oferty bez EAN-u); `summarizePlans`; `checkUploadFile` (JPEG/PNG/WEBP, ≥ 500 px, ≤ 26 Mpx) |
+| `lib/ean-photo-prepare.ts` + `POST /api/ean-photos/prepare` | ≤ 60 ofert, TYLKO odczyt: `GET /sale/product-offers/{id}` + `GET /sale/products/{pid}` raz na kartę (pamięć 10 min w ciepłej funkcji; `trustedContent` z wpisu `productSet` oferty, gdy jest — bez żądania); 403 katalogu/404/błąd → `unknown` („niesprawdzone”); 404 oferty → `gone`, 403 → błąd; poprawka indeksu przez `patchIndex` (wyeksportowane z `lib/ean-index-search.ts`) |
+| `components/ean-photo-editor.tsx` | krok 3 zakładki 09 (karta `#ean-photo-editor`): cel w stanie sesji `ean.editor.target` ustawiany przyciskami „Zmień zdjęcia” (wynik po ofercie; bez EAN-u — sama oferta + prawdopodobne; każda otwarta grupa linii — grupa bez EAN-u = wszystko „prawdopodobne”); odczyt na żywo paczkami po 60; pliki z dysku (SHA-256, wymiary, klasa tła z `analyzeBackground` na 128 px); „Białe tło” = Worker `lib/thumbnail-fix-worker.ts` z `url: blob:` (działa), wynik użyty tylko gdy QC + kontrola pliku przeszły, tło niejednolite albo wynik „model pominięty” → dialog zgody na model; tryby, kliknięcie kafla = `replace-at`; wiersze ofert (40 na stronę, `React.memo`) z galerią przed → po; podsumowanie; bramka EAN z potwierdzeniem; „Opublikuj — etap 4” wyłączone |
+| `tests/helpers/allegro-mock.js` | produkt z `trustedPaths` → `trustedContent: { paths }` |
+
+### Jak sprawdzono
+- `tests/ean-photo-plan.test.js` — **117**; `tests/ean-photo-prepare.test.js` — **10** scenariuszy (2 konta: karta blokuje
+  zdjęcia / tylko nazwę / bez karty, karta czytana raz i z pamięci, zakończona, tylko karta, 403 katalogu → niesprawdzone,
+  404/403 oferty, poprawka indeksu, 61 ofert → 400 bez żądań, obce konto/duplikat/zły numer pominięte, zero PATCH/POST/PUT).
+- Przeglądarka, izolacja (puste Upstash, sandbox, atrapa 2 kont z prawdziwymi zdjęciami allegroimg, port 4480): wynik po
+  ofercie → krok 3, 6 ofert, kwalifikacja (blokada karty, „tylko karta”, prawdopodobny niezaznaczony), zaznaczono 3 z 4;
+  `replace-main` (3 oferty, 2 konta, 3 zdjęcia znikną); 2 pliki w `replace-main` → odmowa z komunikatem; `insert-at` 1 →
+  oferta z 15 zdjęciami „17 > 16”; kliknięcie kafla → ten sam plik na pozycji 1 / 2 / 2 w trzech ofertach; prawdopodobna
+  zaznaczona → konflikt EAN z potwierdzeniem; białe tło (tło 236 → wypełnienie, 0,3 s, QC ok, podgląd „po” z wersją białą);
+  zdjęcie z cieniem → „nie wyszło … model pominięty”; zmiana zakładki zachowuje stan; 375 px bez przewijania w poziomie;
+  konsola i serwer bez błędów; w sieci tylko `POST /api/ean-photos/prepare`.
+- Pełne testy (czysta logika 1579, serwerowe 183 + regresja), `tsc`, lint, czysty build (`/` 170 kB) — zielone.
+
+### Etap 4 — na co uważać (z etapu 3)
+- Pliki i wyniki białego tła żyją tylko w pamięci karty (`ean.editor.files`, Blob + `blob:` URL) — publikacja w tej samej sesji.
+- Bramka EAN: `conflictAck` w stanie sesji — etap 4 MUSI go wymagać przed publikacją, gdy `mainPhotoConflicts` niepuste.
+- `uncertain` (403 katalogu) są zaznaczane — rozstrzyga odczyt potwierdzający po PATCH; `patchOfferImages` potwierdza ZBIÓR, kolejność sprawdzać wprost.
+- Plan liczony na odczycie sprzed publikacji — przed PATCH ponowny odczyt i porównanie `before` (ktoś mógł zmienić galerię).
+
+## 6. ETAP 3 — PLAN (✅ ZROBIONY 12.10 — wynik w §4f; zostawione jako historia)
 
 Zakres ze zlecenia: widok zmiany zdjęć dla wybranego EAN-u (z wyniku po ofercie ALBO z grupy linii) — porównanie,
 4 tryby, białe tło, wybór ofert, podgląd „przed → po”, bramka „jedno zdjęcie główne = jeden EAN”.

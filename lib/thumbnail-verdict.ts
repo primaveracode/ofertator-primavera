@@ -68,7 +68,11 @@ export function sieveThumbnail(bg: BackgroundClass | null): "OK" | "CHECK" {
   return bg === "white" ? "OK" : "CHECK";
 }
 
-/** Typy, które wolno mieć na miniaturze (poza tłem i nakładkami). */
+/**
+ * Typy, które wolno mieć na miniaturze (poza tłem i nakładkami).
+ * 🔴 „back” (tył opakowania: skład, kod kreskowy) NIGDY — ani na miniaturze,
+ * ani jako kandydat ścieżek A/B (13.10: tył saszetki trafił na miniaturę).
+ */
 function typeAllowedOnThumbnail(ai: AiImageClass, erotica: boolean): boolean {
   if (ai.type === "packshot" || ai.type === "packaging_only") return true;
   // Allegro dopuszcza modelkę RAZEM z produktem — ale nie w Erotyce.
@@ -224,7 +228,7 @@ export function decideOffer(images: GalleryImageSignals[], opts: DecideOptions):
       lowConfidence: ai.confidence < minConfidence || images[best].bg === null,
       reasons: [
         thumbNote,
-        `Zdjęcie ${best + 1} to ${IMAGE_TYPE_LABEL[ai.type]} na białym tle — wystarczy przenieść je na 1. miejsce.`,
+        `Zdjęcie ${best + 1} (${IMAGE_TYPE_LABEL[ai.type]}) jest na białym tle — wystarczy przenieść je na 1. miejsce.`,
         ...failedNote,
       ],
     };
@@ -258,7 +262,7 @@ export function decideOffer(images: GalleryImageSignals[], opts: DecideOptions):
     const ai = img.ai as AiImageClass;
     const reasons = [
       thumbNote,
-      `Zdjęcie ${best + 1} to ${IMAGE_TYPE_LABEL[ai.type]}, tło: ${BACKGROUND_LABEL[img.bg as BackgroundClass]} — do wymiany tła na białe (etap 2).`,
+      `Zdjęcie ${best + 1} (${IMAGE_TYPE_LABEL[ai.type]}), tło: ${BACKGROUND_LABEL[img.bg as BackgroundClass]} — do wymiany tła na białe (etap 2).`,
     ];
     if (ai.has_text_or_logo_overlay) {
       reasons.push(

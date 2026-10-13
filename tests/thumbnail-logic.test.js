@@ -256,7 +256,7 @@ function halve(img) {
   check("małe litery w kodzie są przyjmowane", ct.parseClassifyAnswer('{"zdjecia":{"1":"p w 0 1 0 8"}}', 1).ok, true);
   checkTrue("błąd niesie podpowiedź do korekty", !!ct.parseClassifyAnswer('{"zdjecia":{}}', 1).retryHint);
 
-  for (const code of ["P W 0 1 0 9", "S S 0 0 0 8", "M C 1 ? 1 3", "O T 0 1 0 0", "X D 1 0 1 5", "L S 0 1 1 7", "I W 1 1 0 9"]) {
+  for (const code of ["P W 0 1 0 9", "S S 0 0 0 8", "M C 1 ? 1 3", "O T 0 1 0 0", "X D 1 0 1 5", "L S 0 1 1 7", "I W 1 1 0 9", "R W 0 1 0 9"]) {
     check(`kod „${code}” → ocena → kod`, ct.encodeImageClass(ct.parseImageCode(code)), code);
   }
 
@@ -298,6 +298,21 @@ const erotica = { erotica: true };
   d = vd.decideOffer([img(null)], plain);
   check("bez modelu: nieczytelna miniatura → DO_KLASYFIKACJI (nie OK)", d.state, "DO_KLASYFIKACJI");
   check("brak zdjęć → NIE_SPRAWDZONO", vd.decideOffer([], plain).state, "NIE_SPRAWDZONO");
+
+  // 13.10, DrogeriaPrymulka 18468013442 (szampon L’Oréal, saszetka): miniatura = front na
+  // scenie z napisem, zdjęcie 2 = TYŁ saszetki (skład, kod kreskowy). W kontrakcie v1 tył był
+  // „samym opakowaniem” i trafił na miniaturę jako „gotowe do akceptacji”.
+  check("kod R = tył opakowania", ct.parseImageCode("R S 0 1 0 9").type, "back");
+  checkTrue("prompt opisuje typ R (tył opakowania)", ct.buildClassifySystemPrompt().includes("R = TYŁ"));
+  checkTrue("klucz cache: kontrakt v2 (oceny v1 nie znały tyłu opakowania)", ct.classifyCacheSource({ phash: null, url: "u", title: "t", model: "m" }).startsWith("c2|"));
+  d = vd.decideOffer([img("mixed", "P S 1 1 0 9"), img("mixed", "R S 0 1 0 9")], plain);
+  checkTrue("tył opakowania NIGDY nie jest kandydatem na miniaturę", d.candidateIndex !== 1, JSON.stringify(d));
+  check("…kandydatem do obróbki zostaje front (miniatura), nie tył", [d.state, d.candidateIndex], ["DO_OBROBKI", 0]);
+  d = vd.decideOffer([img("mixed", "S S 0 0 0 9"), img("white", "R W 0 1 0 9")], plain);
+  checkTrue("tył na białym tle nie daje „złej kolejności”", d.state !== "ZLA_KOLEJNOSC", JSON.stringify(d));
+  d = vd.decideOffer([img("white", "R W 0 1 0 9"), img("white", "P W 0 1 0 9")], plain);
+  check("tył na miniaturze → nie OK, front przeniesiony na 1. miejsce", [d.state, d.candidateIndex], ["ZLA_KOLEJNOSC", 1]);
+  checkTrue("opis kandydata nie brzmi jak „to samo opakowanie”", !d.reasons.join(" ").includes(" to samo opakowanie"), d.reasons.join(" | "));
 
   // Oferta wzorcowa 18982111806: usta na 1. miejscu (przypadek ze zlecenia).
   const wzorzec = [

@@ -23,6 +23,8 @@ export type ImageType =
   | "model"
   | "infographic"
   | "packaging_only"
+  /** Tył (albo bok) opakowania: skład, instrukcja, kod kreskowy — NIGDY miniatura (13.10). */
+  | "back"
   | "other";
 
 export type AiBackground = "white" | "transparent" | "dark" | "colored" | "scene";
@@ -48,6 +50,7 @@ const TYPE_CODE: Record<string, ImageType> = {
   M: "model",
   I: "infographic",
   O: "packaging_only",
+  R: "back",
   X: "other",
 };
 const BG_CODE: Record<string, AiBackground> = {
@@ -58,8 +61,14 @@ const BG_CODE: Record<string, AiBackground> = {
   S: "scene",
 };
 
-/** Wersja kontraktu — wchodzi do klucza cache (zmiana promptu = nowe oceny). */
-export const CLASSIFY_CONTRACT_VERSION = 1;
+/**
+ * Wersja kontraktu — wchodzi do klucza cache (zmiana promptu = nowe oceny).
+ * 2 (13.10): typ R = tył opakowania. W v1 model nie odróżniał przodu od tyłu —
+ * tył saszetki (skład, kod kreskowy) wyszedł jako „samo opakowanie” i trafił na
+ * miniaturę jako „gotowe do akceptacji”. Oceny v1 nie niosą tej informacji,
+ * więc muszą zostać powtórzone.
+ */
+export const CLASSIFY_CONTRACT_VERSION = 2;
 
 /** Najwięcej zdjęć w jednym wywołaniu (Allegro: do 16 zdjęć w ofercie). */
 export const CLASSIFY_IMAGES_PER_CALL = 16;
@@ -71,12 +80,13 @@ export function buildClassifySystemPrompt(): string {
 Dla KAŻDEGO zdjęcia podaj kod z 6 pól oddzielonych spacją: TYP TŁO NAKŁADKA PRODUKT WIELE PEWNOŚĆ.
 
 TYP — co jest główną treścią zdjęcia:
-P = packshot: sam oferowany produkt, ewentualnie z jego oryginalnym opakowaniem, bez ludzi i bez części ciała,
+P = packshot: sam oferowany produkt widziany OD PRZODU (front z nazwą lub logo marki), ewentualnie z jego oryginalnym opakowaniem, bez ludzi i bez części ciała,
 S = próbka lub efekt: kolor na ustach, skórze, dłoni, paznokciach, rozmaz, swatch — produktu nie ma albo jest w tle,
 L = aranżacja / lifestyle: produkt w scenie, z rekwizytami, kwiatami, kompozycja na kolorowym tle,
 M = osoba: modelka, model, twarz, dłoń trzymająca produkt,
 I = infografika: plansza z napisami, cechami, ikonami, tabelą, wieloma podpisami,
-O = samo opakowanie bez produktu (pudełko, kartonik),
+O = samo opakowanie bez produktu (pudełko, kartonik) widziane OD PRZODU (front z nazwą lub logo),
+R = TYŁ albo bok produktu lub opakowania: widać głównie skład, instrukcję, drobny tekst, kod kreskowy, tabelę — bez frontu z nazwą; użyj R także wtedy, gdy front tego samego produktu jest na innym zdjęciu galerii,
 X = inne (samo logo, rysunek, zrzut ekranu).
 TŁO: W = białe lub bardzo jasne jednolite, T = przezroczyste (szachownica), D = ciemne jednolite, C = kolorowe jednolite albo gradient, S = scena, otoczenie.
 NAKŁADKA: 1 = na zdjęcie nałożono tekst, logo, ikonę, plakietkę, ramkę albo znak wodny POZA produktem i opakowaniem; 0 = brak, albo tekst jest tylko nadrukowany na produkcie lub opakowaniu (etykieta, nazwa, skład — to NIE jest nakładka).
@@ -138,7 +148,7 @@ function extractJsonObject(text: string): unknown | null {
   return null;
 }
 
-const CODE_RE = /^([PSLMIOX])\s+([WTDCS])\s+([01])\s+([01?])\s+([01])\s+([0-9])$/;
+const CODE_RE = /^([PSLMIORX])\s+([WTDCS])\s+([01])\s+([01?])\s+([01])\s+([0-9])$/;
 
 /** Jeden kod → ocena albo `null`, gdy kod łamie format. */
 export function parseImageCode(code: string): AiImageClass | null {
@@ -250,5 +260,6 @@ export const IMAGE_TYPE_LABEL: Record<ImageType, string> = {
   model: "osoba",
   infographic: "infografika",
   packaging_only: "samo opakowanie",
+  back: "tył opakowania",
   other: "inne",
 };

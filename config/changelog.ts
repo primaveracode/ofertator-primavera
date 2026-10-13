@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-13-miniatury-tyl-opakowania",
+    date: "2026-10-13",
+    area: "08 · Poprawa miniatur",
+    title: "Tył opakowania nie może już zostać miniaturą",
+    items: [
+      "Model rozróżnia teraz przód i tył produktu. Zdjęcie tyłu opakowania (skład, instrukcja, kod kreskowy) dostaje osobny typ „tył opakowania” i nigdy nie jest proponowane na miniaturę ani do wymiany tła.",
+      "Wcześniej tył saszetki potrafił trafić do poprawek jako „gotowe do akceptacji”. Na tym samym przykładzie (szampon L’Oréal Dream Long) model wskazuje teraz tył poprawnie, a jako miniaturę proponuje front na białym tle.",
+      "Opis kandydata brzmi jednoznacznie, np. „Zdjęcie 3 (packshot) jest na białym tle…” — zamiast mylącego „Zdjęcie 2 to samo opakowanie”.",
+    ],
+    note: "Wcześniejsze oceny modelu nie wiedziały nic o tyle opakowania, więc są nieważne — przy następnym „Oceń modelem…” oferty zostaną ocenione ponownie (płatnie; koszt pokaże okno przed startem). Przygotowanych wcześniej poprawek nie akceptuj — przeskanuj konto jeszcze raz.",
+  },
+  {
     id: "2026-10-13-wszystko-szybciej",
     date: "2026-10-13",
     area: "Wszystkie narzędzia",

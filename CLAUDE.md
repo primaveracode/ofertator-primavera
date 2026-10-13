@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-13** (zakładka 04 przyspieszona; diagnoza „dodatkowego zdjęcia” w zakładce 09).
-Produkcja: **`39003c0` (kod) = `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa`, fra1** (13.10 ~10:05 UTC; logi builda: prebuild ORT, `Compiled successfully`,
-`/api/cleanup/{analyze,remove}`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Wpis „Co nowego” do tego wdrożenia: `2026-10-13-analiza-szybciej`.
-Do wycofania (od najnowszego): `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-13, popołudnie** (przyspieszenie WSZYSTKICH narzędzi; zakładka 08: tył opakowania; Upstash ponad limit).
+Produkcja: **`a1f05c3` (kod) = `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb`, fra1** (13.10 ~14:54 UTC; logi builda: prebuild ORT, `Compiled successfully`,
+`/api/{allegro/save,dedup/offers,descriptions/apply,thumbnails/classify}`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Wpisy „Co nowego” do tego wdrożenia: `2026-10-13-miniatury-tyl-opakowania`, `2026-10-13-wszystko-szybciej`.
+Do wycofania (od najnowszego): `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -13,6 +13,43 @@ Do wycofania (od najnowszego): `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sp
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`).
 
 ---
+
+## ▶▶▶▶▶▶▶▶ SESJA 13.10 popołudnie — CZYTAJ NAJPIERW (nowsze niż blok niżej)
+
+### 1. Przyspieszenie WSZYSTKICH narzędzi — WDROŻONE (`e483e7b` + `a1f05c3` = `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb`)
+Ta sama przyczyna co w 04: pętle „jedna po drugiej” w przeglądarce i w trasach. Zmiany (wszystkie raporty sortowane wg kolejności żądania):
+- 01: `CONCURRENCY_LIMIT` 3 → 8; `/api/allegro/save` `SAVE_CONCURRENCY` 5; klient `SAVE_PARALLEL` 3 paczki (błąd krytyczny zatrzymuje niewysłane).
+- 02: `copyOffers` — pierwsza oferta sama (rozgrzewa `SettingsCache`), reszta `COPY_OFFER_CONCURRENCY` 3; klient `BATCH_SIZE` 5 → 10.
+- 03 / wspólny `runOfferCommand`: PUT-y wszystkich paczek po 1000 naraz (`COMMAND_PUT_CONCURRENCY` 4), potem czekanie naraz (ten sam budżet);
+  `STOCK_READ_CONCURRENCY` 6 → 16 (2000 ofert nie mieściło się w 30 s budżetu kopii stanów).
+- 05: podgląd `PREVIEW_PARALLEL` 8 / `_AI` 5 z buforem; apply/restore `ITEM_CONCURRENCY` 5, klient `APPLY_PARALLEL` 3.
+  🔴 `lib/description-backup-store.ts` PRZEPISANY: kopie per oferta `description-backup.{konto}.{oferta}` (5 na ofertę, 180 dni),
+  stary wspólny `description-backups` (300 opisów w JEDNYM kluczu, wspólna blokada) tylko do odczytu jako zapas; GET listy czyta tylko stary.
+- 06: klient `FETCH_PARALLEL` 3 porcje (składane w kolejności porcji — regresja identyczna), `DEDUP_FETCH_CONCURRENCY` 6 → 10.
+- 07: trasy apply/remove `OFFER_CONCURRENCY` 4 (klient dalej paczki po kolei — delikatna logika zatrzymania).
+- 08: classify `OFFER_CONCURRENCY` 5 w trasie, klient `CLASSIFY_PARALLEL` 2 → 4, `GALLERY_PARALLEL` 3 → 5, catalog 2 → 4.
+- 09: `applyOfferPhotosBatch` — KONTA równolegle (`ACCOUNT_CONCURRENCY` 4), oferty jednego konta po kolei (`patchIndex` = tryLock);
+  `READ_CONCURRENCY` prepare 6 → 10. 04: `/api/cleanup/images` 8 naraz.
+- Test `tests/speedup.test.js` (7): END 2500 ofert = 3 polecenia, opisy równolegle + kopie per oferta + stary magazyn, galerie w kolejności.
+  Przeglądarka (atrapy fetch, 0 USD): tytuły 40 w 4,2 s (max 8), zapis 3 paczki naraz, duplikaty 1000 w 2,5 s (kolejność OK), opisy 40 w 3,6 s.
+
+### 2. Zakładka 08 — tył opakowania (`a1f05c3`) — WDROŻONE
+Zgłoszenie: Prymulka 18468013442 (szampon L'Oréal, saszetka) — TYŁ saszetki dostał B „gotowe do akceptacji”. Kontrakt v1 nie znał
+przodu/tyłu (tył = „O samo opakowanie”, dozwolone na miniaturze). Teraz `lib/thumbnail-contract.ts` v2: typ **R = back** (tył/bok:
+skład, kod kreskowy), P/O tylko od przodu; `CLASSIFY_CONTRACT_VERSION` 2 → **wszystkie oceny v1 nieważne (ponowna, płatna ocena)**.
+Werdykt: „back” nigdy na miniaturze ani kandydatem A/B. Opis „Zdjęcie N (typ)…”. Żywy test Haiku 5.5 ×2: zdj. 2 = R, zdj. 3 = P W 0.
+Testy `thumbnail-logic` 317. Użytkownik: po F5 przeskanować konto jeszcze raz, starych poprawek nie akceptować.
+
+### 3. Otwarte (decyzje użytkownika)
+- 🔴 **Upstash Free PRZEKROCZONY** (13.10: 657 tys. / 500 tys. operacji, transfer 5/10 GB, 80/256 MB). Konto Upstash założone poza
+  Vercel (zmienne wpisane ręcznie ~czerwiec; `vercel integration list` pusto) — agent nie zna loginu. Rekomendacja: Pay as You Go
+  (0,20 $/100 tys., limit budżetu np. 5 $) + **opcja B** w kodzie (pamięć listy kont zamiast `readJson` przy KAŻDYM zapytaniu do Allegro
+  — `getAccountById` → GET Redis). Darmowej alternatywy drop-in brak (Redis Cloud 30 MB, Postgres = przepisanie `lib/storage.ts`).
+- **Etap 4 zakładki 08 (publikacja poprawek)** — NIE ZBUDOWANY; użytkownik pytał „jak to kliknąć”. Propozycja: reużyć infrastrukturę 09
+  (upload per konto, apply z kopią i `verifyGallery`, historia, „Cofnij”), najpierw ścieżka A (sama kolejność), potem B (plik z Workera,
+  tylko w sesji karty). Czeka na decyzję zakresu.
+- Zakładka 08: baner kosztu nie mówi, ile ofert dochodzi przez „Tryb dokładny” (użytkownik nie wiedział, skąd 59 tys. ofert / 15 $) — propozycja.
+- Zakładka 09: „Allegro dołożyło 1 zdj.” = stara miniatura wraca na koniec (karta produktu?) — bez decyzji.
 
 ## ▶▶▶▶▶▶▶ SESJA 13.10 — CZYTAJ NAJPIERW (nowsze niż blok niżej)
 

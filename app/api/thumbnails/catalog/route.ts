@@ -12,7 +12,7 @@ export const maxDuration = 60;
 /** Ofert na żądanie — klient dzieli dłuższe listy na paczki. */
 const MAX_OFFERS_PER_REQUEST = 10;
 /** Katalog Allegro ma osobny, niższy limit zapytań na użytkownika (429) — mała równoległość. */
-const CONCURRENCY = 2;
+const CONCURRENCY = 4;
 /** Budżet czasu pod `maxDuration = 60`. */
 const TIME_BUDGET_MS = 50_000;
 

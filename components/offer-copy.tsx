@@ -93,8 +93,10 @@ const ALL_TRUE: CopyOfferFields = {
  * Ile ofert leci w JEDNYM żądaniu. Serwer dopuszcza 20, ale jedna oferta to
  * GET + przeładowanie zdjęć + POST, więc mniejsza paczka daje płynniejszy
  * postęp i mniejsze ryzyko dobicia do limitu czasu trasy.
+ * Od 13.10 serwer kopiuje oferty z paczki po 3 naraz, więc paczka 10 trwa
+ * mniej więcej tyle, co dawniej 5 — a przebieg 30 ofert to 3 żądania zamiast 6.
  */
-const BATCH_SIZE = 5;
+const BATCH_SIZE = 10;
 const PAGE_SIZE = 50;
 
 /**

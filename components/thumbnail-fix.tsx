@@ -118,14 +118,15 @@ const LIST_PAGE = 1000;
 const MAX_LIST_PAGES = 100;
 /** Muszą zgadzać się z limitami tras API. */
 const GALLERY_BATCH = 20;
-const GALLERY_PARALLEL = 3;
+const GALLERY_PARALLEL = 5;
 const CLASSIFY_BATCH = 5;
-const CLASSIFY_PARALLEL = 2;
+/** 13.10: 2 → 4 (serwer ocenia oferty z paczki równolegle; koszt bez zmian). */
+const CLASSIFY_PARALLEL = 4;
 /** Tury oceny galerii (etapowanie): 1 — miniatura i zdjęcia z białym tłem, 2 — reszta; 3 — zapas na zmienioną ofertę. */
 const CLASSIFY_STAGES = 3;
 /** Karta produktu: limit trasy /api/thumbnails/catalog. */
 const CATALOG_BATCH = 10;
-const CATALOG_PARALLEL = 2;
+const CATALOG_PARALLEL = 4;
 /** Zadania pikseli wysyłane do wątku porcjami (patrz thumbnail-worker.ts — limit argumentów w wątku). */
 const WORKER_POST_CHUNK = 1000;
 /** Jednorazowe pobranie modelu segmentacji: plik modelu + silnik onnxruntime-web (WASM). */

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError, getConnectionStatus } from "@/lib/allegro";
+import { runWithConcurrency } from "@/lib/concurrency";
 import { removeBlockFromOffer } from "@/lib/content-blocks-apply";
 import {
   appendJobItems,
@@ -17,6 +18,9 @@ import type {
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+
+/** Ile ofert z jednego żądania przetwarzamy naraz (wcześniej jedna po drugiej). */
+const OFFER_CONCURRENCY = 4;
 
 const MAX_OFFERS_PER_REQUEST = 10;
 const TIME_BUDGET_MS = 250_000;
@@ -125,7 +129,8 @@ export async function POST(req: NextRequest) {
     const results: BlockOperationResult[] = [];
     const startedAt = Date.now();
 
-    for (const offerId of offerIds) {
+    // Równolegle (ewidencja zastosowań jest pod blokadą per blok, kopie opisu per oferta).
+    await runWithConcurrency(offerIds, OFFER_CONCURRENCY, async (offerId) => {
       if (Date.now() - startedAt > TIME_BUDGET_MS) {
         results.push({
           offerId,
@@ -134,7 +139,7 @@ export async function POST(req: NextRequest) {
           message:
             "Nie podjęto próby — wyczerpany limit czasu żądania. Uruchom wycofywanie ponownie dla pozostałych ofert.",
         });
-        continue;
+        return;
       }
       try {
         results.push(
@@ -157,8 +162,11 @@ export async function POST(req: NextRequest) {
               : "Nie udało się wycofać bloku z tej oferty.",
         });
       }
-    }
+    });
 
+    // Raport w kolejności z żądania (oferty kończą się w dowolnej kolejności).
+    const order = new Map(offerIds.map((x, i) => [x, i]));
+    results.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
     const jobId = String(body?.jobId ?? "").trim();
     if (jobId && !dryRun) {
       await appendJobItems(

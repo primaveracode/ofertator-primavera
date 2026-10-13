@@ -43,6 +43,10 @@ import {
 import { saveImageBackup } from "@/lib/image-backup-store";
 import { collectImageUrls, getOfferDescription, replaceDescriptionImage } from "@/lib/offer-description";
 import { listAccounts } from "@/lib/token-store";
+import { runWithConcurrency } from "@/lib/concurrency";
+
+/** Ile kont zapisujemy naraz w jednej paczce (oferty jednego konta — po kolei). */
+const ACCOUNT_CONCURRENCY = 4;
 
 export interface ApplyItemInput {
   accountId: string;
@@ -243,8 +247,22 @@ export async function applyOfferPhotosBatch(
   opts: { dryRun: boolean; deadline: number },
 ): Promise<ApplyItemResult[]> {
   const labelOf = await labels();
-  const out: ApplyItemResult[] = [];
-  for (const it of items) {
+  /*
+   * KONTA RÓWNOLEGLE, oferty jednego konta po kolei. Typowa publikacja to ten sam
+   * EAN na kilku kontach — wcześniej konta szły jedno po drugim. W obrębie konta
+   * zostajemy sekwencyjnie: każda oferta aktualizuje indeks konta pod blokadą
+   * „spróbuj zająć” (`patchIndex`), więc równoległe oferty jednego konta gubiłyby
+   * te aktualizacje. Wynik wraca w kolejności z żądania.
+   */
+  const slots: ApplyItemResult[][] = items.map(() => []);
+  const groups = new Map<string, number[]>();
+  items.forEach((it, i) => groups.set(it.accountId, [...(groups.get(it.accountId) ?? []), i]));
+  await runWithConcurrency([...groups.values()], ACCOUNT_CONCURRENCY, async (indexes) => {
+    for (const idx of indexes) await applyOne(items[idx], slots[idx]);
+  });
+  return slots.flat();
+
+  async function applyOne(it: ApplyItemInput, out: ApplyItemResult[]): Promise<void> {
     if (!labelOf.has(it.accountId)) {
       out.push({
         accountId: it.accountId,
@@ -260,7 +278,7 @@ export async function applyOfferPhotosBatch(
         at: Date.now(),
         dryRun: opts.dryRun,
       });
-      continue;
+      return;
     }
     if (Date.now() > opts.deadline) {
       out.push({
@@ -277,11 +295,10 @@ export async function applyOfferPhotosBatch(
         at: Date.now(),
         dryRun: opts.dryRun,
       });
-      continue;
+      return;
     }
     out.push(await applyOfferPhotos(it, { dryRun: opts.dryRun, label: labelOf.get(it.accountId) }));
   }
-  return out;
 }
 
 // ---- Cofnięcie ------------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { isAllowedVisionModel } from "@/config/models";
 import { AllegroError } from "@/lib/allegro";
+import { runWithConcurrency } from "@/lib/concurrency";
 import { analysisExclusionFor } from "@/lib/analysis-exclusions";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { classifyGallery, emptyUsage } from "@/lib/thumbnail-classify";
@@ -16,6 +17,9 @@ import type {
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+
+/** Ile ofert z jednego żądania przetwarzamy naraz (wcześniej jedna po drugiej). */
+const OFFER_CONCURRENCY = 5;
 
 /** Ofert na żądanie (UI wysyła paczki i pokazuje postęp oraz koszt). */
 const MAX_OFFERS_PER_REQUEST = 5;
@@ -105,24 +109,25 @@ export async function POST(req: NextRequest) {
   const total = emptyUsage();
   let costUsd = 0;
 
-  for (const { offerId, hashes, source, only } of offers) {
+  // Oferty z paczki oceniamy naraz (wcześniej jedna po drugiej) — koszt bez zmian.
+  await runWithConcurrency(offers, OFFER_CONCURRENCY, async ({ offerId, hashes, source, only }) => {
     if (Date.now() - startedAt > TIME_BUDGET_MS) {
       results.push({ offerId, ok: false, notAttempted: true, error: "Nie podjęto próby (limit czasu żądania)." });
-      continue;
+      return;
     }
     try {
       const data = await readOfferForThumbnails(accountId, offerId);
       const exclusion = analysisExclusionFor(data.title);
       if (exclusion) {
         results.push({ offerId, source, ok: true, excluded: exclusion.reason, title: data.title, images: [] });
-        continue;
+        return;
       }
       let images = data.images;
       if (source === "catalog") {
         const catalog = await lookupCatalog(accountId, data);
         if (catalog.status !== "found") {
           results.push({ offerId, source, ok: false, title: data.title, error: catalog.message });
-          continue;
+          return;
         }
         images = catalog.images;
       } else if (data.images.length === 0) {
@@ -134,7 +139,7 @@ export async function POST(req: NextRequest) {
             ? "Oferta nie ma własnych zdjęć — miniaturą jest zdjęcie z karty produktu."
             : "Oferta nie ma zdjęć.",
         });
-        continue;
+        return;
       }
       // Etapowanie: tylko wskazane zdjęcia (listę i tak ustala serwer — adres spoza
       // galerii nic nie da). Reszta wraca jako „skipped”, bez kosztu.
@@ -182,8 +187,11 @@ export async function POST(req: NextRequest) {
             : "Nieznany błąd klasyfikacji.",
       });
     }
-  }
+  });
 
+  // Raport w kolejności z żądania (oferty kończą się w dowolnej kolejności).
+  const order = new Map(offers.map((o) => o.offerId).map((x, i) => [x, i]));
+  results.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
   return NextResponse.json<ThumbnailClassifyResponse>({
     results,
     model,

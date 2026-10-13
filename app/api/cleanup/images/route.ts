@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError, getConnectionStatus, getOfferImages } from "@/lib/allegro";
+import { runWithConcurrency } from "@/lib/concurrency";
 import type {
   ApiErrorBody,
   OfferImagesRequest,
@@ -13,6 +14,8 @@ export const maxDuration = 60;
 
 /** Ile ofert na jedno żądanie (operacja jest darmowa, więc może być hurtem). */
 const MAX_OFFERS_PER_REQUEST = 20;
+/** Ile ofert z żądania czytamy naraz. */
+const READ_CONCURRENCY = 8;
 
 /**
  * POST /api/cleanup/images
@@ -65,9 +68,11 @@ export async function POST(req: NextRequest) {
     const offers: OfferImagesResponse["offers"] = [];
     const errors: PublicationErrorItem[] = [];
 
-    for (const offerId of offerIds) {
+    // Oferty czytamy równolegle (wcześniej jedna po drugiej); kolejność przywracamy niżej.
+    const account = accountId;
+    await runWithConcurrency(offerIds, READ_CONCURRENCY, async (offerId) => {
       try {
-        offers.push(await getOfferImages(accountId, offerId));
+        offers.push(await getOfferImages(account, offerId));
       } catch (err) {
         // Jedna niedostępna oferta nie może przerwać wczytywania pozostałych.
         errors.push({
@@ -78,7 +83,9 @@ export async function POST(req: NextRequest) {
               : "Nie udało się pobrać zdjęć tej oferty.",
         });
       }
-    }
+    });
+    const order = new Map(offerIds.map((id, i) => [id, i]));
+    offers.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
 
     return NextResponse.json<OfferImagesResponse>({ offers, errors });
   } catch (err) {

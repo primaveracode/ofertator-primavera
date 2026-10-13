@@ -22,7 +22,7 @@ import { listAccounts } from "@/lib/token-store";
 /** Ile ofert najwyżej w jednym żądaniu (klient dzieli większe listy). */
 export const PREPARE_MAX_OFFERS = 60;
 
-const READ_CONCURRENCY = 6;
+const READ_CONCURRENCY = 10;
 const PRODUCT_CONCURRENCY = 4;
 const READ_TIMEOUT_MS = 20_000;
 /** Pamięć kart produktu w ciepłej funkcji — ta sama karta dla wielu ofert i kolejnych podglądów. */

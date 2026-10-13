@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError, getConnectionStatus } from "@/lib/allegro";
+import { runWithConcurrency } from "@/lib/concurrency";
 import {
   applyOfferDescription,
   collectImageUrls,
@@ -18,6 +19,9 @@ import type {
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+
+/** Ile ofert z jednego żądania przetwarzamy naraz (wcześniej jedna po drugiej). */
+const ITEM_CONCURRENCY = 5;
 
 /** Ile ofert wolno zapisać w jednym żądaniu (UI dzieli na paczki i pokazuje progres). */
 const MAX_ITEMS_PER_REQUEST = 10;
@@ -85,11 +89,12 @@ export async function POST(req: NextRequest) {
 
     const results: DescriptionApplyResult[] = [];
 
-    for (const item of items) {
+    // Równolegle; każda oferta ma własną kopię opisu (klucz per oferta), raport sortujemy niżej.
+    await runWithConcurrency(items, ITEM_CONCURRENCY, async (item) => {
       try {
         if (dryRun) {
           results.push(await dryRunOne(accountId, item.offerId, item.description));
-          continue;
+          return;
         }
         const out = await applyOfferDescription({
           accountId,
@@ -121,7 +126,11 @@ export async function POST(req: NextRequest) {
               : "Nie udało się zapisać opisu oferty.",
         });
       }
-    }
+    });
+
+    // Raport w kolejności z żądania (oferty kończą się w dowolnej kolejności).
+    const order = new Map(items.map((it) => it.offerId).map((x, i) => [x, i]));
+    results.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
 
     return NextResponse.json<DescriptionApplyResponse>({ results, dryRun });
   } catch (err) {

@@ -1113,6 +1113,9 @@ function sanitizeProductSetForCreate(productSet: unknown): unknown {
 /** Ile obrazów jednej oferty przeładowujemy równolegle. */
 const COPY_IMAGE_CONCURRENCY = 4;
 
+/** Ile ofert z paczki kopiujemy naraz (każda ma jeszcze własne 4 uploady zdjęć). */
+const COPY_OFFER_CONCURRENCY = 3;
+
 /**
  * Przeładowuje obrazy galerii na konto docelowe, ZACHOWUJĄC kolejność.
  * Kolejność ma znaczenie: pozycja 1 to miniatura oferty.
@@ -1573,22 +1576,19 @@ export async function copyOffers(opts: {
   const startedAt = Date.now();
   const budget = opts.timeBudgetMs ?? Number.POSITIVE_INFINITY;
 
-  for (const [index, offerId] of ids.entries()) {
+  const copyOne = async (offerId: string): Promise<CopyOfferResultItem> => {
     if (Date.now() - startedAt > budget) {
       // Uczciwy raport częściowy zamiast żądania, które ginie w timeoucie.
-      for (const rest of ids.slice(index)) {
-        results.push({
-          offerId: rest,
-          ok: false,
-          status: "error",
-          copied: [],
-          skipped: [],
-          warnings: [],
-          message:
-            "Nie podjęto próby kopiowania (limit czasu żądania) — ponów dla tych ofert.",
-        });
-      }
-      break;
+      return {
+        offerId,
+        ok: false,
+        status: "error",
+        copied: [],
+        skipped: [],
+        warnings: [],
+        message:
+          "Nie podjęto próby kopiowania (limit czasu żądania) — ponów dla tych ofert.",
+      };
     }
 
     try {
@@ -1602,7 +1602,6 @@ export async function copyOffers(opts: {
         cache,
         dryRun: opts.dryRun,
       });
-      results.push(out.item);
       // Podsumowanie paczki: pierwsze ustalenie każdego typu (przy wymuszeniu
       // jest identyczne dla wszystkich ofert, przy dopasowaniu po nazwie może
       // się różnić — wtedy prawdę niesie raport per oferta).
@@ -1617,8 +1616,9 @@ export async function copyOffers(opts: {
           newOfferId: out.needsActivation,
         });
       }
+      return out.item;
     } catch (err) {
-      results.push({
+      return {
         offerId,
         ok: false,
         status: "error",
@@ -1629,9 +1629,18 @@ export async function copyOffers(opts: {
           err instanceof AllegroError
             ? err.message
             : "Nieoczekiwany błąd kopiowania tej oferty.",
-      });
+      };
     }
-  }
+  };
+
+  /*
+   * Pierwsza oferta idzie SAMA — wypełnia pamięć ustawień konta docelowego
+   * (cenniki, zwroty, rękojmie), żeby kolejne nie pobierały tych samych list
+   * równolegle. Reszta COPY_OFFER_CONCURRENCY naraz (wcześniej jedna po drugiej;
+   * każda kopia to GET + upload zdjęć + POST, kilka sekund).
+   */
+  results.push(await copyOne(ids[0]));
+  results.push(...(await runWithConcurrency(ids.slice(1), COPY_OFFER_CONCURRENCY, copyOne)));
 
   // Dobicie aktywacją — JEDNO zbiorcze polecenie dla wszystkich ofert, które
   // powstały nieaktywne, choć poproszono o publikację i nie ma błędów walidacji.
@@ -2512,6 +2521,8 @@ export async function restoreOfferImagesFromBackup(opts: {
 // ===================== WYŁĄCZANIE / WZNAWIANIE OFERT =====================
 
 const PUBLICATION_BATCH = 1000; // limit ofert na jedno polecenie publikacji
+/** Ile poleceń (paczek po 1000) wysyłamy i śledzimy naraz. */
+const COMMAND_PUT_CONCURRENCY = 4;
 
 /** Pobiera listę ofert konta (do modala „Wybierz z listy"). */
 export async function listOffersForAccount(
@@ -2752,7 +2763,13 @@ async function runOfferCommand(
   const startedAt = Date.now();
   const POLL_BUDGET_MS = 90_000;
 
-  for (const batch of batches) {
+  /*
+   * Paczki idą RÓWNOLEGLE (wcześniej: PUT → czekanie do 30 s → zadania → dopiero
+   * następna paczka, więc 2000 ofert czekało dwa razy). Najpierw wysyłamy
+   * wszystkie polecenia (PUT jest szybki), potem czekamy na nie naraz — wspólny
+   * budżet POLL_BUDGET_MS nie zmienia się. Rozliczenie per oferta bez zmian.
+   */
+  const sent = await runWithConcurrency(batches, COMMAND_PUT_CONCURRENCY, async (batch) => {
     const commandId = randomUUID();
     const putRes = await allegroFetchByToken(
       token,
@@ -2763,28 +2780,38 @@ async function runOfferCommand(
       },
     );
     if (!putRes.ok) {
-      const msg = await safeError(putRes);
-      failed += batch.length;
-      for (const id of batch) {
-        errors.push({ offerId: id, message: msg });
-        tasks.set(id, { offerId: id, status: "FAIL", message: msg });
-      }
-      continue;
+      return { batch, commandId, putError: await safeError(putRes) };
     }
+    return { batch, commandId, putError: null as string | null };
+  });
 
-    const remaining = POLL_BUDGET_MS - (Date.now() - startedAt);
-    if (remaining <= 0) {
-      pending += batch.length;
-      continue;
+  for (const { batch, putError } of sent) {
+    if (putError === null) continue;
+    failed += batch.length;
+    for (const id of batch) {
+      errors.push({ offerId: id, message: putError });
+      tasks.set(id, { offerId: id, status: "FAIL", message: putError });
     }
+  }
+
+  const accepted = sent.filter((x) => x.putError === null);
+  const settledBatches = await runWithConcurrency(accepted, COMMAND_PUT_CONCURRENCY, async ({ batch, commandId }) => {
+    const remaining = POLL_BUDGET_MS - (Date.now() - startedAt);
+    if (remaining <= 0) return { batch, taskResult: null as CommandTasksResult | null };
     await waitForCommand(token, resource, commandId, {
       maxMs: Math.min(30_000, remaining),
     });
-
     // 🔴 ZADANIA CZYTAMY ZAWSZE, nie tylko przy błędach. To one — a nie liczniki
     // zbiorcze — mówią, co stało się z KONKRETNĄ ofertą. Koszt: jedno żądanie
     // na paczkę (paczka to do 1000 ofert), czyli pomijalny.
-    const taskResult = await fetchCommandTasks(token, resource, commandId);
+    return { batch, taskResult: await fetchCommandTasks(token, resource, commandId) };
+  });
+
+  for (const { batch, taskResult } of settledBatches) {
+    if (!taskResult) {
+      pending += batch.length;
+      continue;
+    }
     for (const task of taskResult.tasks) {
       if (!tasks.has(task.offerId)) tasks.set(task.offerId, task);
     }
@@ -2846,7 +2873,12 @@ async function prepareOfferIds(
 
 // ---- Kopia stanów magazynowych (przed „twardym wyłączeniem") ----------------
 
-const STOCK_READ_CONCURRENCY = 6;
+/*
+ * Odczyt stanów idzie lekkim endpointem `/parts` (wyższy limit zapytań). Przy 6
+ * naraz 2000 ofert nie mieściło się w 30-sekundowym budżecie i część kopii
+ * przepadała; 16 naraz mieści.
+ */
+const STOCK_READ_CONCURRENCY = 16;
 /**
  * Budżet czasu na odczyt stanów PRZED zerowaniem.
  *

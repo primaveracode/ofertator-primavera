@@ -46,6 +46,13 @@
     "../app/api/ean-photos/upload/route.ts",
     "../app/api/ean-photos/apply/route.ts",
     "../app/api/ean-photos/undo/route.ts",
-    "../app/api/ean-photos/history/route.ts"
+    "../app/api/ean-photos/history/route.ts",
+    "../app/api/descriptions/apply/route.ts",
+    "../app/api/descriptions/restore/route.ts",
+    "../app/api/cleanup/images/route.ts",
+    "../app/api/allegro/save/route.ts",
+    "../app/api/allegro/copy/route.ts",
+    "../app/api/blocks/apply/route.ts",
+    "../app/api/blocks/remove/route.ts"
   ]
 }

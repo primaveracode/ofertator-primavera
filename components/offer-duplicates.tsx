@@ -26,6 +26,7 @@ import {
 
 import { useSettings } from "@/components/settings-provider";
 import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
+import { runWithConcurrency } from "@/lib/concurrency";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
 import {
   Card,
@@ -93,6 +94,8 @@ import type {
 
 /** Ile ID leci w jednym żądaniu — musi zgadzać się z limitem trasy API. */
 const FETCH_BATCH = 200;
+/** Ile porcji skanu pobieramy naraz (serwer w porcji czyta oferty równolegle). */
+const FETCH_PARALLEL = 3;
 /** Limit bezpieczeństwa wygaszeń na jedno uruchomienie (serwer wymusza to samo). */
 const MAX_PER_RUN = 20;
 
@@ -474,32 +477,36 @@ export function OfferDuplicates() {
     const collected: DedupOfferInput[] = [];
     const errors: PublicationErrorItem[] = [];
     let statsWarn: string | undefined;
+    /*
+     * FETCH_PARALLEL porcji naraz (wcześniej jedna po drugiej). Wyniki składamy
+     * w KOLEJNOŚCI porcji, żeby raport był identyczny jak przy skanie
+     * sekwencyjnym (kolejność wejścia rozstrzyga remisy w sortowaniu grup).
+     */
+    const batches: string[][] = [];
+    for (let i = 0; i < ids.length; i += FETCH_BATCH) batches.push(ids.slice(i, i + FETCH_BATCH));
+    const perBatch: DedupOfferInput[][] = batches.map(() => []);
+    const perBatchErrors: PublicationErrorItem[][] = batches.map(() => []);
+    let fetched = 0;
+    let firstError: Error | null = null;
+    const publish = () => {
+      collected.length = 0;
+      errors.length = 0;
+      for (const part of perBatch) collected.push(...part);
+      for (const part of perBatchErrors) errors.push(...part);
+      setOffers([...collected]);
+      setFetchErrors([...errors]);
+      setProgress({ done: fetched, total: ids.length });
+    };
     try {
-      for (let i = 0; i < ids.length; i += FETCH_BATCH) {
-        const batch = ids.slice(i, i + FETCH_BATCH);
-        const res = await fetch("/api/dedup/offers", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            accountId: activeId,
-            offerIds: batch,
-            includeDescription: scanDescription,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data?.error || "Błąd pobierania danych ofert.");
-        const r = data as DedupOffersResponse;
-        collected.push(...r.offers);
-        errors.push(...r.errors);
-        // 🔴 Brak danych handlowych MUSI być powiedziany wprost. Puste „—"
-        // przy sprzedaży wygląda identycznie jak „ta oferta nic nie sprzedała",
-        // a to dokładnie odwrotna informacja niż „nie wiem, ile sprzedała".
-        if (r.statsWarning) statsWarn = r.statsWarning;
-        setOffers([...collected]);
-        setFetchErrors([...errors]);
-        setProgress({ done: Math.min(i + batch.length, ids.length), total: ids.length });
-      }
+      await runWithConcurrency(batches, FETCH_PARALLEL, async (batch, index) => {
+        if (firstError || controller.signal.aborted) return;
+        try {
+          await fetchBatch(batch, index);
+        } catch (err) {
+          firstError = firstError ?? (err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+      if (firstError) throw firstError;
       toast.success(
         `Sprawdzono ${collected.length} ${plOffers(collected.length)}.` +
           (errors.length > 0 ? ` Nie udało się pobrać ${errors.length}.` : ""),
@@ -514,6 +521,32 @@ export function OfferDuplicates() {
     } finally {
       setScanning(false);
       abortRef.current = null;
+    }
+
+    async function fetchBatch(batch: string[], index: number) {
+      {
+        const res = await fetch("/api/dedup/offers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            accountId: activeId,
+            offerIds: batch,
+            includeDescription: scanDescription,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || "Błąd pobierania danych ofert.");
+        const r = data as DedupOffersResponse;
+        perBatch[index] = r.offers;
+        perBatchErrors[index] = r.errors;
+        fetched += batch.length;
+        // 🔴 Brak danych handlowych MUSI być powiedziany wprost. Puste „—"
+        // przy sprzedaży wygląda identycznie jak „ta oferta nic nie sprzedała",
+        // a to dokładnie odwrotna informacja niż „nie wiem, ile sprzedała".
+        if (r.statsWarning) statsWarn = r.statsWarning;
+        publish();
+      }
     }
   };
 

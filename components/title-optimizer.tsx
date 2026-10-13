@@ -67,7 +67,13 @@ import type {
   ResultRow,
 } from "@/types";
 
-const CONCURRENCY_LIMIT = 3;
+/*
+ * Ile tytułów optymalizujemy naraz (wcześniej 3). Limit 429 z Anthropic obsługuje
+ * każdy wiersz sam (odczekanie i ponowienie), więc wyższa liczba nie gubi tytułów.
+ */
+const CONCURRENCY_LIMIT = 8;
+/** Ile paczek zapisu tytułów wysyłamy naraz (serwer w paczce robi 5 równolegle). */
+const SAVE_PARALLEL = 3;
 const MAX_RATE_LIMIT_RETRIES = 6;
 const LS_PROMPT = "op_system_prompt";
 const LS_PROMPT_VERSION = "op_system_prompt_version";
@@ -439,9 +445,56 @@ export function TitleOptimizer() {
     let pendingTotal = 0;
     let failed = 0;
 
+    const batches: (typeof targets)[] = [];
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      batches.push(targets.slice(i, i + BATCH_SIZE));
+    }
+    /*
+     * SAVE_PARALLEL paczek naraz (serwer w każdej robi 5 ofert równolegle).
+     * Błąd krytyczny (konto, konfiguracja) zatrzymuje paczki jeszcze niewysłane;
+     * wysłane kończą się normalnie i mają własny raport.
+     */
+    let fatalError: Error | null = null;
+
     try {
-      for (let i = 0; i < targets.length; i += BATCH_SIZE) {
-        const batch = targets.slice(i, i + BATCH_SIZE);
+      await runWithConcurrency(batches, SAVE_PARALLEL, async (batch) => {
+        if (fatalError) return;
+        try {
+          await saveBatch(batch);
+        } catch (err) {
+          fatalError = fatalError ?? (err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+      if (fatalError) throw fatalError;
+
+      const parts = [`${saved} gotowych`];
+      if (pendingTotal) parts.push(`${pendingTotal} w toku`);
+      if (failed) parts.push(`${failed} z błędem`);
+      const summary = `Zapis na Allegro: ${parts.join(", ")}.`;
+      if (failed) toast.warning(summary);
+      else toast.success(summary);
+    } catch (err) {
+      // Błędem oznaczamy WYŁĄCZNIE oferty bez własnego statusu. Nadpisanie
+      // wszystkich kłamałoby o tych, które w poprzednich paczkach zapisały się
+      // na Allegro — dokładnie ten fałszywy komunikat był tu problemem.
+      targets
+        .filter((r) => !settled.has(r.key))
+        .forEach((r) =>
+          updateRow(r.key, {
+            allegroStatus: "error",
+            allegroMessage:
+              err instanceof Error ? err.message : "Nieznany błąd zapisu.",
+          }),
+        );
+      toast.error(
+        err instanceof Error ? err.message : "Nie udało się zapisać na Allegro.",
+      );
+    } finally {
+      setIsSaving(false);
+    }
+
+    async function saveBatch(batch: typeof targets) {
+      {
         const res = await fetch("/api/allegro/save", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -477,31 +530,6 @@ export function TitleOptimizer() {
           else failed++;
         });
       }
-
-      const parts = [`${saved} gotowych`];
-      if (pendingTotal) parts.push(`${pendingTotal} w toku`);
-      if (failed) parts.push(`${failed} z błędem`);
-      const summary = `Zapis na Allegro: ${parts.join(", ")}.`;
-      if (failed) toast.warning(summary);
-      else toast.success(summary);
-    } catch (err) {
-      // Błędem oznaczamy WYŁĄCZNIE oferty bez własnego statusu. Nadpisanie
-      // wszystkich kłamałoby o tych, które w poprzednich paczkach zapisały się
-      // na Allegro — dokładnie ten fałszywy komunikat był tu problemem.
-      targets
-        .filter((r) => !settled.has(r.key))
-        .forEach((r) =>
-          updateRow(r.key, {
-            allegroStatus: "error",
-            allegroMessage:
-              err instanceof Error ? err.message : "Nieznany błąd zapisu.",
-          }),
-        );
-      toast.error(
-        err instanceof Error ? err.message : "Nie udało się zapisać na Allegro.",
-      );
-    } finally {
-      setIsSaving(false);
     }
   };
 

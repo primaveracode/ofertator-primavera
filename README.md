@@ -420,6 +420,7 @@ tests/
   infographic-analysis.test.js ← 23 scenariusze trybu infografik i cache ocen per zdjęcie (atrapa API Anthropic)
   analyze-exclusion.test.js ← 4 scenariusze zakazu NIVEA na prawdziwej trasie
   cleanup-remove.test.js    ← 38 scenariuszy usuwania i przywracania zdjęć
+  speedup.test.js           ← 7 scenariuszy ścieżek równoległych (polecenia >1000 ofert, opisy, kopie opisów per oferta, galerie)
   thumbnail-routes.test.js  ← 39 scenariuszy tras „Poprawy miniatur” (atrapy Allegro i Anthropic, karta produktu)
   optimize-route.test.js    ← 10 scenariuszy trasy optymalizacji tytułów (limity wejścia, strażnik 75 znaków, Haiku 5.5)
   dedup-regression.test.js  ← regresja wyników Duplikatów (migawka)
@@ -444,7 +445,7 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1847 testami w 26 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1854 testami w 27 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 
@@ -457,7 +458,7 @@ npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node t
 Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (201 scenariuszy + regresja):
 
 ```bash
-npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js && node tests/speedup.test.js
 ```
 
 Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.

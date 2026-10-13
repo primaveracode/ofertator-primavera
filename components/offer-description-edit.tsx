@@ -84,6 +84,7 @@ import {
   plOffers,
   uniqueNonEmptyLines,
 } from "@/lib/parse-offer-ids";
+import { runWithConcurrency } from "@/lib/concurrency";
 import { cn } from "@/lib/utils";
 import type {
   DescriptionApplyResponse,
@@ -102,6 +103,11 @@ import type {
 const PAGE_SIZE = 100;
 /** Ile ofert zapisujemy w jednym żądaniu (serwer przyjmuje maks. 10). */
 const APPLY_CHUNK = 5;
+/** Ile paczek zapisu leci naraz. */
+const APPLY_PARALLEL = 3;
+/** Ile ofert przeliczamy naraz w podglądzie: bez AI (sam odczyt z Allegro) i z AI (płatne wywołanie). */
+const PREVIEW_PARALLEL = 8;
+const PREVIEW_PARALLEL_AI = 5;
 
 const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "ACTIVE", label: "Aktywne" },
@@ -543,52 +549,77 @@ export function OfferDescriptionEdit() {
     let input = 0;
     let output = 0;
 
-    try {
-      // Po jednej ofercie: dokładny progres, możliwość przerwania i — w trybie
-      // AI — kontrola kosztu w trakcie, a nie po fakcie.
-      for (let i = 0; i < validIds.length; i++) {
-        if (controller.signal.aborted) break;
-        const res = await fetch("/api/descriptions/preview", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            accountId: activeId,
-            offerIds: [validIds[i]],
-            mode,
-            operations,
-            instruction,
-            model,
-            protection: effectiveProtection,
-            normalizeUntouched,
-          }),
-          signal: controller.signal,
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          toast.error(data?.error || "Nie udało się przygotować podglądu.");
-          break;
+    /*
+     * Po jednej ofercie na żądanie (dokładny progres, przerwanie, w trybie AI
+     * kontrola kosztu w trakcie), ale KILKA żądań naraz — wcześniej szły ściśle
+     * jedno po drugim. Wyniki trafiają na ekran porcjami, nie po każdej ofercie.
+     */
+    const parallel = mode === "ai" ? PREVIEW_PARALLEL_AI : PREVIEW_PARALLEL;
+    let cursor = 0;
+    let done = 0;
+    let stopError: string | null = null;
+    let buffer: DescriptionPreviewItem[] = [];
+    const flush = () => {
+      const batch = buffer;
+      buffer = [];
+      setTokens({ input, output });
+      setProgress({ done, total: validIds.length });
+      if (batch.length === 0) return;
+      setItems((prev) => prev.concat(batch));
+      // Do zapisu zaznaczamy tylko oferty, które przeszły wszystkie kontrole.
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const item of batch) if (item.ok) next.add(item.offerId);
+        return next;
+      });
+    };
+    const worker = async () => {
+      while (!controller.signal.aborted && !stopError && cursor < validIds.length) {
+        const offerId = validIds[cursor++];
+        try {
+          const res = await fetch("/api/descriptions/preview", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              accountId: activeId,
+              offerIds: [offerId],
+              mode,
+              operations,
+              instruction,
+              model,
+              protection: effectiveProtection,
+              normalizeUntouched,
+            }),
+            signal: controller.signal,
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data) {
+            stopError = data?.error || "Nie udało się przygotować podglądu.";
+            return;
+          }
+          const r = data as DescriptionPreviewResponse;
+          input += r.inputTokens ?? 0;
+          output += r.outputTokens ?? 0;
+          buffer.push(...r.items);
+          done++;
+        } catch (err) {
+          if ((err as Error)?.name === "AbortError") return;
+          stopError = "Błąd połączenia w trakcie przygotowania podglądu.";
+          return;
         }
-        const r = data as DescriptionPreviewResponse;
-        input += r.inputTokens ?? 0;
-        output += r.outputTokens ?? 0;
-        setTokens({ input, output });
-        setItems((prev) => [...prev, ...r.items]);
-        // Do zapisu zaznaczamy tylko oferty, które przeszły wszystkie kontrole.
-        setSelected((prev) => {
-          const next = new Set(prev);
-          for (const item of r.items) if (item.ok) next.add(item.offerId);
-          return next;
-        });
-        setProgress({ done: i + 1, total: validIds.length });
       }
-    } catch (err) {
-      if ((err as Error)?.name !== "AbortError") {
-        toast.error("Błąd połączenia w trakcie przygotowania podglądu.");
-      }
+    };
+
+    const timer = setInterval(flush, 500);
+    try {
+      await Promise.all(Array.from({ length: parallel }, () => worker()));
     } finally {
+      clearInterval(timer);
+      flush();
       setPreviewing(false);
       abortRef.current = null;
     }
+    if (stopError) toast.error(stopError);
 
     if (controller.signal.aborted) toast.warning("Podgląd przerwany.");
   };
@@ -680,24 +711,32 @@ export function OfferDescriptionEdit() {
     setApplyResults(null);
     const collected: DescriptionApplyResult[] = [];
 
+    const chunks: (typeof payload)[] = [];
+    for (let i = 0; i < payload.length; i += APPLY_CHUNK) {
+      chunks.push(payload.slice(i, i + APPLY_CHUNK));
+    }
+
     try {
-      for (let i = 0; i < payload.length; i += APPLY_CHUNK) {
-        const chunk = payload.slice(i, i + APPLY_CHUNK);
+      // APPLY_PARALLEL paczek naraz (serwer w paczce robi 5 ofert równolegle).
+      let stop = false;
+      await runWithConcurrency(chunks, APPLY_PARALLEL, async (chunk) => {
+        if (stop) return;
         const res = await fetch("/api/descriptions/apply", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ accountId: activeId, items: chunk, dryRun }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          toast.error(data?.error || "Zapis nie powiódł się.");
-          break;
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) {
+          if (!stop) toast.error(data?.error || "Zapis nie powiódł się.");
+          stop = true;
+          return;
         }
         const r = data as DescriptionApplyResponse;
         collected.push(...r.results);
         setApplyResults([...collected]);
         setLastApplyWasDryRun(r.dryRun);
-      }
+      });
 
       const ok = collected.filter((r) => r.status === "ok").length;
       const skipped = collected.filter((r) => r.status === "skipped").length;

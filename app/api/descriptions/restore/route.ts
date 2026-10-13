@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError, getConnectionStatus } from "@/lib/allegro";
+import { runWithConcurrency } from "@/lib/concurrency";
 import { listDescriptionBackups } from "@/lib/description-backup-store";
 import { restoreOfferDescription } from "@/lib/offer-description";
 import type {
@@ -11,6 +12,9 @@ import type {
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+
+/** Ile ofert z jednego żądania przetwarzamy naraz (wcześniej jedna po drugiej). */
+const ITEM_CONCURRENCY = 5;
 
 /** GET /api/descriptions/restore?accountId= — lista kopii opisów (najnowsze pierwsze). */
 export async function GET(req: NextRequest) {
@@ -74,7 +78,8 @@ export async function POST(req: NextRequest) {
     }
 
     const results: DescriptionApplyResult[] = [];
-    for (const offerId of offerIds) {
+    // Równolegle — każda oferta to osobny odczyt kopii i osobny PATCH.
+    await runWithConcurrency(offerIds, ITEM_CONCURRENCY, async (offerId) => {
       try {
         const out = await restoreOfferDescription(accountId, offerId);
         results.push({
@@ -95,7 +100,11 @@ export async function POST(req: NextRequest) {
               : "Nie udało się przywrócić opisu.",
         });
       }
-    }
+    });
+
+    // Raport w kolejności z żądania (oferty kończą się w dowolnej kolejności).
+    const order = new Map(offerIds.map((x, i) => [x, i]));
+    results.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
 
     return NextResponse.json({ results, dryRun: false });
   } catch (err) {

@@ -33,8 +33,10 @@ import type {
  * Równoległość pobierania ofert. Zachowawczo — Allegro ponawia przy 429
  * (`allegroFetchByToken`), ale lepiej w limit nie wchodzić: przy skanie całego
  * konta jedno 30-sekundowe `Retry-After` kosztuje więcej niż spokojniejsze tempo.
+ * 13.10: 6 → 10 (przy 3 porcjach naraz z przeglądarki to ~30 odczytów w locie,
+ * wyraźnie poniżej limitu Allegro ~9000 zapytań/min na aplikację).
  */
-export const DEDUP_FETCH_CONCURRENCY = 6;
+export const DEDUP_FETCH_CONCURRENCY = 10;
 
 export {
   GTIN_PARAMETER_IDS,

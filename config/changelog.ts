@@ -24,6 +24,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-13-wszystko-szybciej",
+    date: "2026-10-13",
+    area: "Wszystkie narzędzia",
+    title: "Pozostałe narzędzia też działają kilka razy szybciej",
+    items: [
+      "01 · Tytuły: AI poprawia 8 tytułów naraz zamiast 3, a zapis w Allegro idzie kilkoma paczkami jednocześnie (w każdej po 5 ofert naraz).",
+      "02 · Kopiowanie: oferty z paczki kopiują się po 3 naraz; przebieg 30 ofert to 3 żądania zamiast 6.",
+      "03 · Wyłączanie: przy dużych listach (ponad 1000 ofert) wszystkie paczki są wysyłane i sprawdzane jednocześnie. Kopia stanów przed „Trwałym wyłączeniem” czyta stany szybciej, więc mniej ofert zostaje bez kopii.",
+      "05 · Opisy: podgląd liczy kilka ofert naraz (8 bez AI, 5 z AI), zapis i przywracanie też idą równolegle. Kopie opisów są teraz trzymane osobno dla każdej oferty — zapis jest szybszy, a duży przebieg nie wypycha kopii z tego samego przebiegu.",
+      "06 · Duplikaty: skan pobiera kilka porcji ofert jednocześnie — duże konto sprawdza się kilka razy szybciej. Wyniki są identyczne jak wcześniej.",
+      "07 · Dodatkowe akapity, 08 · Poprawa miniatur, 09 · Zmiana zdjęć po EAN: oferty w paczce (w 09 — konta) przetwarzane równolegle.",
+      "Koszty AI się nie zmieniają — te same wywołania, tylko w krótszym czasie. Wszystkie zabezpieczenia (tryb próbny, potwierdzanie odczytem z Allegro, kopie przed zmianą) działają jak wcześniej.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-13-analiza-szybciej",
     date: "2026-10-13",
     area: "04 · Analiza zaśmieconych ofert",

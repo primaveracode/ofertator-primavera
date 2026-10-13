@@ -1,17 +1,47 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-12, wieczór** (zakładka 09 „Zmiana zdjęć po EAN”: etapy 3–4 + poprawka weryfikacji; podsumowanie przed `/clear`).
-Produkcja: **`100f847` (kod) = `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF`, fra1** (12.10 ~13:36 UTC; logi builda: prebuild ORT, `Compiled successfully`, trasy
-`/api/ean-photos/{apply,history,prepare,undo,upload}`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Drzewo czyste. Wpisy „Co nowego” do tego wdrożenia: `2026-10-12-ean-publikacja-poprawka`.
-Do wycofania (od najnowszego): `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
+Ostatnia aktualizacja: **2026-10-13** (zakładka 04 przyspieszona; diagnoza „dodatkowego zdjęcia” w zakładce 09).
+Produkcja: **`39003c0` (kod) = `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa`, fra1** (13.10 ~10:05 UTC; logi builda: prebuild ORT, `Compiled successfully`,
+`/api/cleanup/{analyze,remove}`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Wpis „Co nowego” do tego wdrożenia: `2026-10-13-analiza-szybciej`.
+Do wycofania (od najnowszego): `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+`dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
 `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` (`a684adb`, sprzed zakładki 09), `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` (`d2ca231`, bez ikony), `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` (`5a455f3`), `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` (`1d730ef`), `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` (`83cdc48`), `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` (`e63b071`), `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` (`0563600`), `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` (`a723372`), `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` (`892c0e5`),
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`).
 
 ---
+
+## ▶▶▶▶▶▶▶ SESJA 13.10 — CZYTAJ NAJPIERW (nowsze niż blok niżej)
+
+### 1. Zakładka 04 przyspieszona — WDROŻONE (`39003c0` = `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa`)
+Zgłoszenie: „~5 godzin na 10 tys. ofert, tak samo wolno usuwa”. Przyczyny: (1) klient wołał `/api/cleanup/analyze` ŚCIŚLE po jednej
+ofercie (~1,8 s: GET Allegro + Haiku 5.5) → 10 tys. × 1,8 s ≈ 5 h; (2) po każdej ofercie `setResults([...prev, ...])` + render
+wszystkich wierszy (O(n²)); (3) usuwanie paczka po paczce, w trasie oferta po ofercie; (4) `patchOfferImages` przy galerii
+zmienionej przez Allegro „po swojemu” czekał 2,5 s + drugi PATCH + 2,5 s — nigdy nic to nie dawało (logi 12–13.10 `prob: 2`).
+Zmiany (`components/offer-cleanup.tsx`, `lib/image-analysis.ts`, `lib/allegro.ts`, trasy `cleanup/{analyze,remove}`):
+- analiza: pula „pracowników” `ANALYSIS_PARALLEL_START` 8 → `_MAX` 12, `_MIN` 2; serwer zwraca `rateLimited` (liczba 429 z Anthropic,
+  `TokenUsage.rateLimited`) → klient ×0,6; +1 po 20 spokojnych odpowiedziach; bufor wyników co `RESULTS_FLUSH_MS` 600;
+  4xx z danymi = koniec przebiegu (toast), 5xx/sieć = oferta `notChecked` i dalej; toast, gdy zwalniał;
+- lista wyników: `RESULTS_PAGE` 100 + „Pokaż kolejne / wszystkie” (reset przy zmianie filtra i nowym przebiegu);
+- usuwanie: `REMOVAL_PARALLEL` 4 paczki naraz (`runWithConcurrency`), trasa `TARGET_CONCURRENCY` 5 (raport sortowany wg żądania);
+- `patchOfferImages(…, before?)`: gdy odczyt ≠ wysłane i ≠ DOKŁADNIE (z kolejnością) stan sprzed → koniec od razu („niepotwierdzone”).
+  Podpięte: usuwanie, podmiana, `ean-photo-apply`. Przywracanie (`restoreOfferImages`) CELOWO BEZ — test 17 `ean-photo-apply` pokazał,
+  że tam druga próba bywa potrzebna. Log `[cleanup] PATCH images …` ma teraz realne `prob`.
+- Testy: `cleanup-remove` 38 (+2), `infographic-analysis` 23 (+2); łącznie 1847. Przeglądarka (atrapa fetch, 0 USD): 400 ofert × 1,2 s
+  = 70 s zamiast 480 s, max 12 równolegle, 429 → zwolnił i wrócił; podgląd usuwania 80 ofert 4 s zamiast 16 s, `dryRun` zachowany.
+- ⏳ Nieznany limit Anthropic konta produkcyjnego (Haiku 5.5). Po pierwszym przebiegu: `vercel logs … --json` → czy dużo 429
+  / „bez oceny”. Gdyby tak — obniżyć `ANALYSIS_PARALLEL_START/MAX`.
+
+### 2. Zakładka 09 — diagnoza „Allegro dołożyło 1 zdj.” (13.10, publikacja Johnson's Bedtime na 4 kontach)
+Logi z pełnymi listami: to NIE kopia nowego pliku — Allegro **zostawia STARĄ miniaturę i przesuwa ją na koniec** (przed [stara, B],
+wysłano [nowa, B], po zapisie [nowa, B, stara]). Hipoteza: zdjęcie z KARTY PRODUKTU (TagoMago i Prymulka mają identyczne adresy
+`11259c…`, `116483…`), ale w SMA-Kenvue i Perfumerii adresy są inne, a też wróciło — NIEPOTWIERDZONE. Komunikat w UI
+(„zwykle to samo zdjęcie było już w bazie”) jest mylący. Zaproponowano (bez decyzji): oznaczać w kroku 3 zdjęcia z karty
+(`/sale/products/{id}` i tak czytamy w `ean-photo-prepare`), poprawny komunikat, log. Użytkownik: „Jest w porządku, razie to zostawmy”
+(dotyczy też opisu Prymulki 18708073773 — OK, nie przywracać). Etap 5 „Essence Poutline” nadal przed nami.
 
 ## ▶▶▶▶▶▶ PO `/clear` — CZYTAJ NAJPIERW (stan na koniec sesji 12.10)
 

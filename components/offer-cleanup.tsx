@@ -80,6 +80,7 @@ import {
   INFOGRAPHIC_DEFAULT_MODEL,
   INFOGRAPHIC_IMAGE_PX,
 } from "@/lib/image-infographic";
+import { runWithConcurrency } from "@/lib/concurrency";
 import { CATEGORY_DEFINITIONS } from "@/lib/image-ruleset";
 import { cn } from "@/lib/utils";
 import type {
@@ -247,6 +248,34 @@ function plImages(n: number): string {
  */
 const REMOVAL_BATCH = 5;
 
+/*
+ * Ile paczek usuwania leci RÓWNOLEGLE. Wcześniej paczki szły jedna po drugiej,
+ * a każda oferta to GET + kopia + PATCH + odczyt (~1,5 s) — 2000 ofert to
+ * prawie godzina. Allegro dopuszcza ~9000 zapytań/min na aplikację; 4 paczki
+ * × 5 ofert (serwer robi je równolegle) to ułamek tego.
+ */
+const REMOVAL_PARALLEL = 4;
+
+/*
+ * Równoległość analizy. Wcześniej oferty szły ŚCIŚLE po jednej (~1,8 s każda:
+ * odczyt z Allegro + wywołanie modelu) — 10 tys. ofert ≈ 5 godzin.
+ * Startujemy od ANALYSIS_PARALLEL_START naraz; gdy Anthropic odpowie 429
+ * (limit zapytań konta), zwalniamy, a po serii spokojnych odpowiedzi znowu
+ * przyspieszamy, do ANALYSIS_PARALLEL_MAX. Koszt się NIE zmienia — te same
+ * zdjęcia, ta sama liczba wywołań, tylko krócej.
+ */
+const ANALYSIS_PARALLEL_START = 8;
+const ANALYSIS_PARALLEL_MAX = 12;
+const ANALYSIS_PARALLEL_MIN = 2;
+/** Po ilu odpowiedziach bez 429 dokładamy jedno równoległe zapytanie. */
+const ANALYSIS_CALM_TO_GROW = 20;
+/** Co ile ms wyniki trafiają na ekran (zamiast przerysowania po każdej ofercie). */
+const RESULTS_FLUSH_MS = 600;
+/** Ile ofert pokazuje lista wyników naraz (reszta pod „Pokaż kolejne"). */
+const RESULTS_PAGE = 100;
+
+const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 /** Zmiana galerii zrobiona w tej sesji — do „Przywróć zdjęcia sprzed zmian". */
 interface SessionChange {
   accountId: string;
@@ -354,6 +383,8 @@ export function OfferCleanup() {
     Map<string, Set<string>>
   >(new Map());
   const [filter, setFilter] = React.useState<ResultFilter>("all");
+  const [shownCount, setShownCount] = React.useState(RESULTS_PAGE);
+  React.useEffect(() => setShownCount(RESULTS_PAGE), [filter]);
   const [sortMode, setSortMode] = React.useState<SortMode>("flagged");
 
   // Usuwanie
@@ -673,6 +704,7 @@ export function OfferCleanup() {
     setExpanded(new Set());
     setProgress({ done: 0, total: ids.length });
     setStats({ analyzed: 0, cached: 0, failed: 0 });
+    setShownCount(RESULTS_PAGE);
     const mode: AnalysisMode = settings.mode ?? "full";
     setRunMode(mode);
     // Tryb infografik ma pokazać wyłącznie oferty z infografikami — reszta
@@ -682,65 +714,140 @@ export function OfferCleanup() {
     let analyzedTotal = 0;
     let cachedTotal = 0;
     let failedTotal = 0;
+    let done = 0;
+    let cursor = 0;
+    let parallel = Math.min(ANALYSIS_PARALLEL_START, ids.length);
+    let calm = 0;
+    let fatal: string | null = null;
+    let slowedDown = false;
 
-    try {
-      // Po jednej ofercie: dokładny progres i natychmiastowe przerwanie.
-      for (let i = 0; i < ids.length; i++) {
-        if (controller.signal.aborted) break;
-        const res = await fetch("/api/cleanup/analyze", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            accountId: activeId,
-            offerIds: [ids[i]],
-            settings,
-          }),
-          signal: controller.signal,
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          toast.error(data?.error || "Błąd analizy.");
-          break;
-        }
-        const r = data as AnalyzeImagesResponse;
-        analyzedTotal += r.analyzedImages;
-        cachedTotal += r.cachedImages;
-        failedTotal += r.failedImages ?? 0;
-        setStats({
-          analyzed: analyzedTotal,
-          cached: cachedTotal,
-          failed: failedTotal,
-        });
-
-        setResults((prev) => [...prev, ...r.results]);
-        /*
-         * 🔴 Zaznaczamy WYŁĄCZNIE potwierdzone naruszenia. Zdjęcia niepewne
-         * (UNCERTAIN) i te bez oceny trafiają na listę do obejrzenia, ale
-         * NIGDY nie są zaznaczone do usunięcia — usunięcie zdjęcia z oferty
-         * to zmiana na żywej ofercie, a niepewność nie jest podstawą.
-         */
-        setSelectedImages((prev) => {
-          const next = new Map(prev);
-          for (const offer of r.results) {
-            const violating = offer.images
-              .filter((im) => !im.skipped && im.verdict === "VIOLATION")
-              .map((im) => im.url);
-            if (violating.length) next.set(offer.offerId, new Set(violating));
+    /*
+     * Wyniki zbieramy w buforze i wypuszczamy na ekran co RESULTS_FLUSH_MS.
+     * Wcześniej KAŻDA oferta kopiowała całą listę wyników i przerysowywała
+     * wszystkie wiersze — przy tysiącach ofert sama przeglądarka zwalniała
+     * z każdą kolejną.
+     */
+    let buffer: OfferAnalysisResult[] = [];
+    const flush = () => {
+      const batch = buffer;
+      buffer = [];
+      setStats({ analyzed: analyzedTotal, cached: cachedTotal, failed: failedTotal });
+      setProgress({ done, total: ids.length });
+      if (batch.length === 0) return;
+      setResults((prev) => prev.concat(batch));
+      /*
+       * 🔴 Zaznaczamy WYŁĄCZNIE potwierdzone naruszenia. Zdjęcia niepewne
+       * (UNCERTAIN) i te bez oceny trafiają na listę do obejrzenia, ale
+       * NIGDY nie są zaznaczone do usunięcia — usunięcie zdjęcia z oferty
+       * to zmiana na żywej ofercie, a niepewność nie jest podstawą.
+       */
+      setSelectedImages((prev) => {
+        let next: Map<string, Set<string>> | null = null;
+        for (const offer of batch) {
+          const violating = offer.images
+            .filter((im) => !im.skipped && im.verdict === "VIOLATION")
+            .map((im) => im.url);
+          if (violating.length) {
+            next = next ?? new Map(prev);
+            next.set(offer.offerId, new Set(violating));
           }
-          return next;
-        });
-        setProgress({ done: i + 1, total: ids.length });
+        }
+        return next ?? prev;
+      });
+    };
+
+    /** Oferta, której nie udało się sprawdzić — widoczna przy każdym filtrze. */
+    const notChecked = (offerId: string, error: string): OfferAnalysisResult => ({
+      offerId,
+      name: "",
+      imageCount: 0,
+      violationCount: 0,
+      uncertainCount: 0,
+      failedCount: 0,
+      maxConfidence: 0,
+      images: [],
+      catalogOnly: false,
+      notChecked: true,
+      error,
+    });
+
+    const worker = async (slot: number): Promise<void> => {
+      while (!controller.signal.aborted && !fatal && cursor < ids.length) {
+        // Po 429 część „pracowników" odpoczywa, dopóki równoległość nie wróci.
+        if (slot >= parallel) {
+          await sleepMs(500);
+          continue;
+        }
+        const offerId = ids[cursor++];
+        try {
+          const res = await fetch("/api/cleanup/analyze", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ accountId: activeId, offerIds: [offerId], settings }),
+            signal: controller.signal,
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data) {
+            if (res.status >= 400 && res.status < 500 && data?.error) {
+              // Odmowa serwera (np. brak konta, zły model) dotyczy CAŁEGO
+              // przebiegu — powtarzanie jej 10 tys. razy nic nie da.
+              fatal = data.error as string;
+            } else {
+              // Awaria jednego wywołania (limit czasu funkcji, sieć) — oferta
+              // zostaje NIESPRAWDZONA i widoczna, przebieg idzie dalej.
+              buffer.push(
+                notChecked(
+                  offerId,
+                  `Serwer nie odpowiedział poprawnie (HTTP ${res.status}) — oferta nie została sprawdzona. Ponów ją osobno.`,
+                ),
+              );
+            }
+          } else {
+            const r = data as AnalyzeImagesResponse;
+            analyzedTotal += r.analyzedImages;
+            cachedTotal += r.cachedImages;
+            failedTotal += r.failedImages ?? 0;
+            buffer.push(...r.results);
+            if ((r.rateLimited ?? 0) > 0) {
+              parallel = Math.max(ANALYSIS_PARALLEL_MIN, Math.floor(parallel * 0.6));
+              calm = 0;
+              slowedDown = true;
+            } else if (++calm >= ANALYSIS_CALM_TO_GROW && parallel < ANALYSIS_PARALLEL_MAX) {
+              parallel++;
+              calm = 0;
+            }
+          }
+        } catch (err) {
+          if ((err as Error)?.name === "AbortError") return;
+          buffer.push(
+            notChecked(offerId, "Błąd połączenia — oferta nie została sprawdzona. Ponów ją osobno."),
+          );
+        }
+        done++;
       }
-    } catch (err) {
-      if ((err as Error)?.name !== "AbortError") {
-        toast.error("Błąd połączenia w trakcie analizy.");
-      }
+    };
+
+    const timer = setInterval(flush, RESULTS_FLUSH_MS);
+    try {
+      await Promise.all(
+        Array.from({ length: ANALYSIS_PARALLEL_MAX }, (_, slot) => worker(slot)),
+      );
     } finally {
+      clearInterval(timer);
+      flush();
       setAnalyzing(false);
       abortRef.current = null;
     }
 
-    if (controller.signal.aborted) toast.warning("Analiza przerwana.");
+    if (fatal) {
+      toast.error(fatal);
+    } else if (controller.signal.aborted) {
+      toast.warning("Analiza przerwana.");
+    } else if (slowedDown) {
+      toast.info(
+        "Anthropic ograniczał liczbę zapytań (limit konta API) — analiza sama zwolniła, wyniki są kompletne.",
+      );
+    }
   };
 
   const abortAnalysis = () => {
@@ -1233,9 +1340,18 @@ export function OfferCleanup() {
      */
     const all: ImageRemovalResult[] = [];
     setRemovalProgress({ done: 0, total: targets.length });
+    const batches: (typeof targets)[] = [];
+    for (let i = 0; i < targets.length; i += REMOVAL_BATCH) {
+      batches.push(targets.slice(i, i + REMOVAL_BATCH));
+    }
+    let doneOffers = 0;
     try {
-      for (let i = 0; i < targets.length; i += REMOVAL_BATCH) {
-        const batch = targets.slice(i, i + REMOVAL_BATCH);
+      /*
+       * REMOVAL_PARALLEL paczek naraz (wcześniej jedna po drugiej). Każda paczka
+       * to osobne żądanie z własnym raportem — awaria jednej nie rusza innych,
+       * a „Przerwij" zatrzymuje paczki jeszcze niewysłane.
+       */
+      await runWithConcurrency(batches, REMOVAL_PARALLEL, async (batch) => {
         if (stopRemovalRef.current) {
           all.push(
             ...batch.map((t) => ({
@@ -1245,7 +1361,7 @@ export function OfferCleanup() {
               message: "Nie podjęto próby — przebieg przerwany.",
             })),
           );
-          continue;
+          return;
         }
 
         let batchResults: ImageRemovalResult[];
@@ -1290,11 +1406,9 @@ export function OfferCleanup() {
         all.push(...batchResults);
         if (!wasDryRun) applyRemovalResults(batchResults);
         setRemovalResults([...all]);
-        setRemovalProgress({
-          done: Math.min(i + REMOVAL_BATCH, targets.length),
-          total: targets.length,
-        });
-      }
+        doneOffers += batch.length;
+        setRemovalProgress({ done: doneOffers, total: targets.length });
+      });
       setRemovalResults([...all]);
 
       const ok = all.filter((x) => x.status === "ok").length;
@@ -2045,7 +2159,7 @@ export function OfferCleanup() {
                   Brak ofert dla wybranego filtru.
                 </p>
               ) : (
-                visibleResults.map((offer) => {
+                visibleResults.slice(0, shownCount).map((offer) => {
                   const isOpen = expanded.has(offer.offerId);
                   const sel = selectedImages.get(offer.offerId);
                   return (
@@ -2407,6 +2521,28 @@ export function OfferCleanup() {
                 })
               )}
             </div>
+
+            {visibleResults.length > shownCount && (
+              <div className="flex flex-wrap items-center justify-center gap-3 text-sm text-muted-foreground">
+                <span>
+                  Pokazano {shownCount} z {visibleResults.length}.
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShownCount((n) => n + RESULTS_PAGE)}
+                >
+                  Pokaż kolejne {Math.min(RESULTS_PAGE, visibleResults.length - shownCount)}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShownCount(visibleResults.length)}
+                >
+                  Pokaż wszystkie
+                </Button>
+              </div>
+            )}
 
             {/* Pasek akcji usuwania — przyklejony, zostaje w kadrze przy długich listach */}
             <div className="sticky bottom-3 z-20 space-y-3 rounded-[12px] border border-champagne/25 bg-surface/92 p-4 shadow-panel backdrop-blur-xl">

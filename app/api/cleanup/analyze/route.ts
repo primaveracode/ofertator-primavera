@@ -111,6 +111,7 @@ export async function POST(req: NextRequest) {
     let analyzedImages = 0;
     let cachedImages = 0;
     let failedImages = 0;
+    let rateLimited = 0;
 
     const startedAt = Date.now();
 
@@ -202,10 +203,9 @@ export async function POST(req: NextRequest) {
           continue;
         }
 
-        const { images, analyzed, fromCache, failed } = await analyzeOfferImages(
-          info.images,
-          settings,
-        );
+        const { images, analyzed, fromCache, failed, rateLimited: limited } =
+          await analyzeOfferImages(info.images, settings);
+        rateLimited += limited ?? 0;
         analyzedImages += analyzed;
         cachedImages += fromCache;
         failedImages += failed;
@@ -280,6 +280,7 @@ export async function POST(req: NextRequest) {
       analyzedImages,
       cachedImages,
       failedImages,
+      rateLimited,
     });
   } catch (err) {
     if (err instanceof AllegroError || err instanceof AnthropicError) {

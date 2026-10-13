@@ -211,6 +211,37 @@ async function main() {
       assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
     }));
 
+  await test("Allegro zapisało PO SWOJEMU (usunięte zdjęcie wróciło na koniec): NIEPOTWIERDZONE od razu, bez czekania i drugiego zapisu", () =>
+    scenario([offer({ patchScript: ["extra", "extra"], extraImage: IMG(2) })], {}, async (mock) => {
+      const started = Date.now();
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "pending");
+      assert.deepStrictEqual(res.stillPresent, [IMG(2)]);
+      // 13.10: druga próba nigdy nic nie zmieniała, a kosztowała ~5 s na ofertę.
+      assert.strictEqual(mock.patchLog(OFFER).length, 1);
+      assert.ok(Date.now() - started < 2000, `trwało ${Date.now() - started} ms`);
+    }));
+
+  await test("paczka 5 ofert idzie równolegle, raport w kolejności z żądania", () => {
+    const ids = ["90000000001", "90000000002", "90000000003", "90000000004", "90000000005"];
+    return scenario(
+      ids.map((id) => ({ id, name: `Oferta ${id}`, images: GALLERY, patchScript: ["delayed"], delayReads: 1 })),
+      {},
+      async () => {
+        const started = Date.now();
+        const r = await remove({
+          dryRun: false,
+          targets: ids.map((offerId) => ({ offerId, removeUrls: [IMG(5)] })),
+        });
+        assert.deepStrictEqual(r.body.results.map((x) => x.offerId), ids);
+        assert.ok(r.body.results.every((x) => x.status === "ok"));
+        // Każda oferta czeka 2,5 s na zapis asynchroniczny — kolejno byłoby ≥ 12,5 s.
+        assert.ok(Date.now() - started < 8000, `trwało ${Date.now() - started} ms`);
+      },
+    );
+  });
+
   await test("zapis asynchroniczny (202, widoczny po chwili): ok po ponownym odczycie", () =>
     scenario([offer({ patchScript: ["delayed"], delayReads: 1 })], {}, async (mock) => {
       const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(5)] }] });

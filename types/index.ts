@@ -501,6 +501,8 @@ export interface AnalyzeImagesResponse {
   analyzedImages: number;
   cachedImages: number; // ile wyników pochodziło z cache
   failedImages?: number; // ile zdjęć nie udało się ocenić (BLAD)
+  /** Ile razy Anthropic odpowiedziało 429 — klient zmniejsza wtedy równoległość. */
+  rateLimited?: number;
 }
 
 /** Zdjęcia wskazane do usunięcia w jednej ofercie. */

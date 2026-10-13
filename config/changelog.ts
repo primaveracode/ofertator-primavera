@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-13-analiza-szybciej",
+    date: "2026-10-13",
+    area: "04 · Analiza zaśmieconych ofert",
+    title: "Analiza i usuwanie infografik kilka razy szybciej",
+    items: [
+      "Analiza sprawdza teraz do 12 ofert jednocześnie zamiast jednej po drugiej. Koszt się nie zmienia — te same zdjęcia, ta sama liczba wywołań modelu, tylko w krótszym czasie.",
+      "Gdy konto Anthropic zgłosi limit zapytań, analiza sama zwalnia, a potem wraca do pełnej prędkości. Wyniki są kompletne; na końcu pojawi się o tym informacja.",
+      "Pojedynczy błąd serwera nie przerywa już całej analizy — oferta trafia na listę jako „nie sprawdzono” z przyczyną, a reszta idzie dalej.",
+      "Usuwanie zdjęć idzie kilkoma paczkami naraz. Przy ofertach, w których Allegro po zapisie zostawia część zdjęć (np. z karty produktu), ofertator nie czeka już niepotrzebnie na drugą próbę — wynik „niepotwierdzone” pojawia się od razu.",
+      "Lista wyników pokazuje 100 ofert naraz (przycisk „Pokaż kolejne”), dzięki czemu strona nie zwalnia przy tysiącach ofert.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-12-ean-publikacja-poprawka",
     date: "2026-10-12",
     area: "09 · Zmiana zdjęć po EAN",

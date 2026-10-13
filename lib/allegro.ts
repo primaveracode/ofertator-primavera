@@ -1922,7 +1922,7 @@ export async function removeOfferImages(opts: {
     reason: "remove",
   });
 
-  const outcome = await patchOfferImages(opts.accountId, opts.offerId, keptUrls);
+  const outcome = await patchOfferImages(opts.accountId, opts.offerId, keptUrls, info.images);
 
   /*
    * Liczbę usuniętych zdjęć raportujemy z ODCZYTU PO ZAPISIE, a nie z własnego
@@ -1959,6 +1959,15 @@ export async function patchOfferImages(
   accountId: string,
   offerId: string,
   images: string[],
+  /**
+   * Galeria SPRZED zapisu (opcjonalnie). Gdy odczyt po zapisie różni się i od
+   * wysłanej listy, i od stanu sprzed — Allegro zapis już PRZETWORZYŁO, tylko po
+   * swojemu (np. zostawiło zdjęcie z karty produktu). Czekanie 2,5 s i drugi
+   * zapis niczego wtedy nie zmieniają (logi 12–13.10: zawsze `prob: 2` bez
+   * zmiany), a kosztowały ~5 s na ofertę — przerywamy od razu. Wynik nadal jest
+   * „niepotwierdzony"; zmienia się tylko czas.
+   */
+  before?: string[],
 ): Promise<ImagesPatchOutcome> {
   const cfg = getAllegroConfig();
   const account = await getAccountById(accountId, cfg.env);
@@ -1999,8 +2008,10 @@ export async function patchOfferImages(
   let actual: string[] | null = null;
   let confirmed = false;
   let lastFailure: { status: number; detail: string } | null = null;
+  let attempts = 0;
 
   for (let attempt = 1; attempt <= MAX_PATCH_ATTEMPTS; attempt++) {
+    attempts = attempt;
     let res: Response | null = null;
     try {
       res = await allegroFetchByToken(
@@ -2037,6 +2048,11 @@ export async function patchOfferImages(
     // Nieudany ODCZYT rzadko naprawia się powtórzeniem, a kosztuje czas
     // (ta sama zasada co w `verifyEnded` w lib/dedup-apply.ts).
     if (actual === null) break;
+
+    // Zapis przetworzony, ale inaczej niż wysłany — powtórka nic nie da.
+    // „Przetworzony" = galeria nie jest już DOKŁADNIE taka jak przed zapisem
+    // (także sama zmiana kolejności: usunięte zdjęcie, które wróciło na koniec).
+    if (!lastFailure && before && !sameImageOrder(actual, before)) break;
 
     if (!lastFailure) {
       // Zapis przyjęty, ale jeszcze niewidoczny (HTTP 202 bywa asynchroniczny).
@@ -2106,7 +2122,7 @@ export async function patchOfferImages(
         offerId,
         patchStatus,
         blad: failureText || undefined,
-        prob: MAX_PATCH_ATTEMPTS,
+        prob: attempts,
         wyslano: images.length,
         poZapisie: actual === null ? "brak odczytu" : actual.length,
         kolejnosc: orderMatches,
@@ -2316,7 +2332,7 @@ export async function replaceOfferImage(opts: {
     reason: "replace",
   });
 
-  const outcome = await patchOfferImages(opts.accountId, opts.offerId, images);
+  const outcome = await patchOfferImages(opts.accountId, opts.offerId, images, info.images);
   if (!outcome.confirmed) {
     throw new AllegroError(
       `Allegro przyjęło podmianę zdjęcia w ofercie ${info.offerId} (HTTP ${outcome.patchStatus}), ale odczyt po zapisie tego nie potwierdził. SPRAWDŹ ofertę przed ponowieniem — powtórka wgra plik drugi raz.`,

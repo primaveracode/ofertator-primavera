@@ -323,6 +323,11 @@ export interface TokenUsage {
   cacheReadTokens: number;
   uncachedInputTokens: number;
   outputTokens: number;
+  /**
+   * Ile razy Anthropic odpowiedziało 429 (limit zapytań) i trzeba było czekać.
+   * Klient zakładki 04 zmniejsza po tym liczbę równoległych zapytań.
+   */
+  rateLimited?: number;
 }
 
 interface BatchItem {
@@ -526,6 +531,7 @@ export async function callModel(
     }
 
     // 429 / 5xx — odczekaj (Retry-After, gdy jest) i ponów.
+    if (res.status === 429) usage.rateLimited = (usage.rateLimited ?? 0) + 1;
     if (RETRYABLE_STATUS.has(res.status) && attempt < MAX_RETRIES) {
       const retryAfter = Number(res.headers.get("retry-after"));
       const waitMs =
@@ -843,7 +849,13 @@ async function analyzeInfographicImages(
     });
   }
 
-  return { images: results, fromCache, analyzed, failed: failures };
+  return {
+    images: results,
+    fromCache,
+    analyzed,
+    failed: failures,
+    rateLimited: usage.rateLimited ?? 0,
+  };
 }
 
 // ---- Analiza oferty ---------------------------------------------------------
@@ -854,6 +866,8 @@ export interface AnalyzeBatchResult {
   analyzed: number;
   /** Zdjęcia BEZ oceny: ANALYSIS_FAILED + IMAGE_UNAVAILABLE. */
   failed: number;
+  /** Odpowiedzi 429 z Anthropic w trakcie tej analizy (sygnał do zwolnienia). */
+  rateLimited?: number;
 }
 
 /**
@@ -986,7 +1000,13 @@ export async function analyzeOfferImages(
     });
   }
 
-  return { images: results, fromCache, analyzed, failed: failures };
+  return {
+    images: results,
+    fromCache,
+    analyzed,
+    failed: failures,
+    rateLimited: usage.rateLimited ?? 0,
+  };
 }
 
 function toAnalyzedImage(

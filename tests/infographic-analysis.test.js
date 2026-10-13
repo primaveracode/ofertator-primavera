@@ -193,6 +193,20 @@ async function main() {
     assert.strictEqual(calls.length, 1);
   });
 
+  await test("429 (limit zapytań) → ponowienie, wynik kompletny, licznik rateLimited dla klienta", async () => {
+    responder = (_p, n) => (n === 1 ? apiError(429, "rate_limit_error") : okText('{"oceny":"CI"}'));
+    const r = await analyzeOfferImages(imgs(2), SETTINGS());
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(r.rateLimited, 1);
+    assert.deepStrictEqual(r.images.map((i) => i.verdict), ["CLEAN", "VIOLATION"]);
+  });
+
+  await test("bez 429 → rateLimited = 0", async () => {
+    responder = () => okText('{"oceny":"C"}');
+    const r = await analyzeOfferImages(imgs(1), SETTINGS());
+    assert.strictEqual(r.rateLimited, 0);
+  });
+
   await test("10 zdjęć = 2 wywołania (8 + 2)", async () => {
     responder = (p) => okText(`{"oceny":"${"C".repeat(imageUrls(p).length)}"}`);
     const r = await analyzeOfferImages(imgs(10), SETTINGS());

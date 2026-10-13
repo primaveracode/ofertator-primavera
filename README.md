@@ -417,9 +417,9 @@ tests/
   thumbnail-fix.test.js     ← 176 testów: maski, kompozycja, kontrola jakości, ścieżki A/B/C, model
   dedup-end.test.js         ← 24 scenariusze ścieżki zamykania ofert (atrapa API Allegro)
   blocks-gallery.test.js    ← 9 scenariuszy sprzątania galerii przy wycofaniu bloku (atrapa)
-  infographic-analysis.test.js ← 21 scenariuszy trybu infografik i cache ocen per zdjęcie (atrapa API Anthropic)
+  infographic-analysis.test.js ← 23 scenariusze trybu infografik i cache ocen per zdjęcie (atrapa API Anthropic)
   analyze-exclusion.test.js ← 4 scenariusze zakazu NIVEA na prawdziwej trasie
-  cleanup-remove.test.js    ← 36 scenariuszy usuwania i przywracania zdjęć
+  cleanup-remove.test.js    ← 38 scenariuszy usuwania i przywracania zdjęć
   thumbnail-routes.test.js  ← 39 scenariuszy tras „Poprawy miniatur” (atrapy Allegro i Anthropic, karta produktu)
   optimize-route.test.js    ← 10 scenariuszy trasy optymalizacji tytułów (limity wejścia, strażnik 75 znaków, Haiku 5.5)
   dedup-regression.test.js  ← regresja wyników Duplikatów (migawka)
@@ -444,7 +444,7 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1843 testami w 26 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1847 testami w 26 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 

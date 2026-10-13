@@ -180,7 +180,7 @@ export async function applyOfferPhotos(it: ApplyItemInput, opts: { dryRun: boole
 
   let outcome;
   try {
-    outcome = await patchOfferImages(it.accountId, it.offerId, it.target);
+    outcome = await patchOfferImages(it.accountId, it.offerId, it.target, pre.images);
   } catch (err) {
     return { ...withBackup, message: err instanceof Error ? err.message : String(err) };
   }

@@ -6,6 +6,7 @@ import {
   getOfferImages,
   removeOfferImages,
 } from "@/lib/allegro";
+import { runWithConcurrency } from "@/lib/concurrency";
 import type {
   ApiErrorBody,
   ImageRemovalResult,
@@ -35,6 +36,13 @@ const TIME_BUDGET_MS = 200_000;
  * dla ofert, w których zdjęcia już zniknęły.
  */
 const MAX_TARGETS_PER_REQUEST = 10;
+
+/*
+ * Oferty z jednego żądania przetwarzamy RÓWNOLEGLE (wcześniej jedna po drugiej).
+ * Każda ma osobną kopię (blokada per oferta) i osobny zapis w Allegro, więc nie
+ * wchodzą sobie w drogę; raport dalej jest per oferta.
+ */
+const TARGET_CONCURRENCY = 5;
 
 /**
  * POST /api/cleanup/remove
@@ -114,7 +122,7 @@ export async function POST(req: NextRequest) {
     const results: ImageRemovalResult[] = [];
     const startedAt = Date.now();
 
-    for (const target of targets) {
+    await runWithConcurrency(targets, TARGET_CONCURRENCY, async (target) => {
       if (Date.now() - startedAt > TIME_BUDGET_MS) {
         results.push({
           offerId: target.offerId,
@@ -123,7 +131,7 @@ export async function POST(req: NextRequest) {
           message:
             "Nie podjęto próby — wyczerpany limit czasu żądania. Uruchom usuwanie ponownie dla pozostałych ofert.",
         });
-        continue;
+        return;
       }
 
       try {
@@ -137,7 +145,7 @@ export async function POST(req: NextRequest) {
               removed: 0,
               message: "Zdjęcia z katalogu produktów — brak możliwości edycji.",
             });
-            continue;
+            return;
           }
           const toRemove = new Set(target.removeUrls);
           const kept = info.images.filter((u) => !toRemove.has(u));
@@ -155,7 +163,7 @@ export async function POST(req: NextRequest) {
               message:
                 "Wszystkie zdjęcia oznaczone — wymagana ręczna weryfikacja (oferta musi zachować co najmniej jedno zdjęcie).",
             });
-            continue;
+            return;
           }
           if (removesThumbnail && !target.allowThumbnailRemoval) {
             results.push({
@@ -165,7 +173,7 @@ export async function POST(req: NextRequest) {
               message:
                 "Zaznaczono miniaturę (pierwsze zdjęcie) — wymaga osobnego potwierdzenia.",
             });
-            continue;
+            return;
           }
           results.push({
             offerId: target.offerId,
@@ -179,7 +187,7 @@ export async function POST(req: NextRequest) {
                 ? ` ${notFound.length} z zaznaczonych zdjęć nie ma już w ofercie — zostaną pominięte.`
                 : ""),
           });
-          continue;
+          return;
         }
 
         const out = await removeOfferImages({
@@ -251,7 +259,11 @@ export async function POST(req: NextRequest) {
               : "Nie udało się zmienić zdjęć oferty.",
         });
       }
-    }
+    });
+
+    // Raport w kolejności z żądania (oferty kończą się w dowolnej kolejności).
+    const order = new Map(targets.map((t, i) => [t.offerId, i]));
+    results.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
 
     return NextResponse.json<RemoveImagesResponse>({ results, dryRun });
   } catch (err) {

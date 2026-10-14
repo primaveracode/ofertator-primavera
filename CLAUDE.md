@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-13, popołudnie** (przyspieszenie WSZYSTKICH narzędzi; zakładka 08: tył opakowania; Upstash ponad limit).
-Produkcja: **`a1f05c3` (kod) = `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb`, fra1** (13.10 ~14:54 UTC; logi builda: prebuild ORT, `Compiled successfully`,
-`/api/{allegro/save,dedup/offers,descriptions/apply,thumbnails/classify}`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Wpisy „Co nowego” do tego wdrożenia: `2026-10-13-miniatury-tyl-opakowania`, `2026-10-13-wszystko-szybciej`.
-Do wycofania (od najnowszego): `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-14** (zakładka 08: etap 4 — publikacja poprawek; mniej operacji Upstash).
+Produkcja: **`e859913` (kod) = `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd`, fra1** (14.10 ~09:15 UTC; logi builda: prebuild ORT, `Compiled successfully`,
+`/api/ean-photos/{apply,history,undo,upload}`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Wpis „Co nowego” do tego wdrożenia: `2026-10-14-miniatury-publikacja`.
+Do wycofania (od najnowszego): `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -13,6 +13,44 @@ Do wycofania (od najnowszego): `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, ty
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`).
 
 ---
+
+## ▶▶▶▶▶▶▶▶▶ SESJA 14.10 — CZYTAJ NAJPIERW (nowsze niż blok niżej)
+
+Użytkownik: „Wdrażaj zarówno poprawki miniatur na Allegro jak i zmniejszenie zużycia bazy Upstash”. Oba WDROŻONE
+(`2ba6f15` + `e859913` = `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd`).
+
+### 1. Mniej operacji Upstash (`2ba6f15`)
+- `lib/token-store.ts`: odczyty (`getAccountById`, `getActiveAccount`, `listAccounts`) z pamięci instancji 30 s — tylko gdy
+  `usesSharedStore()` (nowy eksport `lib/storage.ts`, = Upstash). Zapisy czytają bazę na świeżo pod blokadą i aktualizują pamięć.
+  🔴 `refreshActiveTokens` używa NOWEGO `getAccountByIdFresh` (zawsze z bazy) — refresh token nigdy z pamięci. Zwracane są kopie obiektów.
+- `lib/settings-store.ts`: klucz Anthropic z pamięci 60 s (zapis aktualizuje pamięć).
+- Test `tests/storage-cache.test.js` (9): atrapa Upstash REST (format `@upstash/redis` 1.38: POST `[cmd,…]`, `/pipeline`,
+  odpowiedzi base64) LICZY polecenia — 50 odczytów konta = 1 GET, 20 odczytów klucza = 1 GET, świeży odczyt zawsze GET.
+- ⏳ Faktyczny spadek zużycia zobaczy użytkownik w panelu Upstash. Upstash Free był 13.10 PRZEKROCZONY (657 tys./500 tys.) —
+  rekomendacja Pay as You Go z limitem budżetu nadal aktualna (decyzja i karta po stronie użytkownika).
+
+### 2. Zakładka 08 — ETAP 4 publikacja (`e859913`)
+Zapis idzie GOTOWĄ ścieżką zakładki 09 (trasy `/api/ean-photos/{upload,apply,undo,history}` bez zmian): świeży odczyt → `stale`
+gdy galeria ≠ skan, kopia (`image-backup`, reason `ean-photo`), PATCH tylko `images` (`patchOfferImages` z `before`),
+`verifyGallery` (zbiór + KOLEJNOŚĆ), `offerFingerprint` „inne pola bez zmian”, historia z „Cofnij”.
+- `lib/thumbnail-publish.ts` (CZYSTY, w `tests/tsconfig.json`): `publishBlock` (tylko READY; nie NIVEA; galeria; kolejność; ≤ 16;
+  bez duplikatów; B wymaga `processed.previewUrl`), `buildPublishItem` (`expected` = galeria ze skanu, `target` = `fix.order` z
+  `NEW_IMAGE` → adres na koncie), `uploadKey` (plik raz na konto), `publishSummary`, `newPublishOpId` (`miniatury-…`),
+  `THUMBNAIL_OP_MODE` = „Poprawa miniatur (zakładka 08)”, `DRY_RUN_PLACEHOLDER`.
+- `components/thumbnail-publish.tsx`: hook `useThumbnailPublish(offers, busy)` — zaznaczenie i wyniki w `useSessionState`
+  (`thumbnails:pub:*`), panel „Publikacja w Allegro (etap 4)”, dialog (ścieżki/konta/pliki, notatka, od 25 wpisanie liczby),
+  „Sprawdź bez zapisu” (apply `dryRun`, adres zastępczy, nic nie wgrywa), publikacja: bajty z `fetch(previewUrl)` (blob w karcie)
+  → upload na konto → apply paczkami po 5, 3 konta naraz; `revision` przeładowuje historię.
+- `components/thumbnail-fix.tsx`: pole „do publikacji” + pieczątka wyniku w `OfferCard` (memo uwzględnia nowe propsy), panel w raporcie,
+  karta 5 „Historia publikacji” (`<EanPhotoHistory key={pub.revision} />` — historia wspólna z 09).
+- Testy: `thumbnail-publish` 31; `ean-photo-apply` 20 (+2: ścieżka A ok z potwierdzoną kolejnością; Allegro przestawiło → nie sukces).
+  Łącznie **1896 w 29 plikach**. Przeglądarka: atrapa `scripts/thumbnails/ui-mock.js` (prawdziwe zdjęcia), żywy Haiku 5.5 (< 1 ct):
+  skan 12 → ocena 8 → przygotowanie → 4 gotowe (3×A, 1×B) → próba „można opublikować” → publikacja „opublikowano” ×4 →
+  galerie w atrapie zgodne (B: nowa na 1., oryginały zostały) → „Cofnij” jednej oferty przywrócił galerię. Konsola czysta.
+- ⏳ Niesprawdzone na żywo: pierwsza publikacja na koncie sklepu; ścieżka C (zdjęcie karty dodane do `images` — czy Allegro
+  pokaże podwójnie / liczy do limitu 16); rozmiar obrobionego JPEG > 4 MB (odmowa z komunikatem).
+- Po wdrożeniu użytkownik: F5 → skan → ocena (kontrakt v2) → „Przygotuj poprawki” → zaznaczyć → „Sprawdź bez zapisu” → „Opublikuj”.
+  Logi: `vercel logs … --json` → `[ean-photos] galeria po zapisie inna niż wysłana`, `[cleanup] PATCH images`.
 
 ## ▶▶▶▶▶▶▶▶ SESJA 13.10 popołudnie — CZYTAJ NAJPIERW (nowsze niż blok niżej)
 

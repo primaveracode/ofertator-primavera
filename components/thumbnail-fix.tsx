@@ -2,8 +2,8 @@
 
 /**
  * Zakładka 08 · Poprawa miniatur — ETAP 1: WYKRYWANIE (tylko odczyt)
- * i ETAP 2: PROPOZYCJE POPRAWEK z podglądem (ścieżki A/B/C). Nic nie jest
- * zapisywane w Allegro — publikacja z kolejką akceptacji to etap 4.
+ * i ETAP 2: PROPOZYCJE POPRAWEK z podglądem (ścieżki A/B/C), ETAP 4: publikacja
+ * zaznaczonych poprawek z kolejką akceptacji (components/thumbnail-publish.tsx).
  *
  * Kolejność metod od najtańszej (zlecenie użytkownika):
  *  1. lista aktywnych ofert każdego konta (`primaryImage` = miniatura) — 0 $,
@@ -43,7 +43,9 @@ import {
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
+import { EanPhotoHistory } from "@/components/ean-photo-history";
 import { FixSection } from "@/components/thumbnail-fix-parts";
+import { PUB_BADGE, pubLabel, useThumbnailPublish, type PubResult } from "@/components/thumbnail-publish";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -74,6 +76,7 @@ import { extractIdsFromPastedText, plOffers, uniqueNonEmptyLines } from "@/lib/p
 import { useSessionRef, useSessionState } from "@/lib/session-state";
 import { CLASSIFY_DEFAULT_MODEL, MAX_OFFER_IMAGES, RULES_VERIFIED_AT } from "@/lib/thumbnail-config";
 import { fixPathFor, type FixPath } from "@/lib/thumbnail-fix-plan";
+import { publishBlock } from "@/lib/thumbnail-publish";
 import type { FixJob, FixWorkerOut, ProcessedImage } from "@/lib/thumbnail-fix-worker";
 import type { EnginePreference } from "@/lib/thumbnail-process";
 import { ORT_WASM_BYTES, SEGMENTATION_MODEL } from "@/lib/thumbnail-segmentation";
@@ -703,6 +706,11 @@ export function ThumbnailFix() {
     if (filter === "PROBLEMS") return report.rows.filter((r) => PROBLEM_BUCKETS.includes(r.bucket));
     return report.rows.filter((r) => r.bucket === filter);
   }, [report, filter]);
+
+  // ---- Etap 4: publikacja (kolejka akceptacji) ----------------------------
+  const allOffers = React.useMemo(() => report.rows.map((r) => r.o), [report]);
+  const pub = useThumbnailPublish(allOffers, busy);
+  const hasFixes = report.rows.some((r) => r.o.fix);
 
   const count = (b: ReportBucket) => report.counts.get(b) ?? 0;
   const total = report.rows.length;
@@ -1575,8 +1583,9 @@ export function ThumbnailFix() {
               description={
                 <>
                   Propozycje z podglądem „obecna → nowa miniatura”.{" "}
-                  <strong className="text-foreground">Nic nie trafia do Allegro</strong> — publikacja i kolejka
-                  akceptacji to etap 4. Obrobione zdjęcia są tylko w tej sesji przeglądarki.
+                  Przygotowanie <strong className="text-foreground">niczego nie zmienia w Allegro</strong> — zapis
+                  dopiero po zaznaczeniu poprawek i „Opublikuj” w raporcie niżej. Obrobione zdjęcia są tylko w tej
+                  karcie przeglądarki: po odświeżeniu strony trzeba je przygotować ponownie.
                 </>
               }
             />
@@ -1704,6 +1713,7 @@ export function ThumbnailFix() {
             />
           </CardHeader>
           <CardContent className="space-y-4">
+            {hasFixes && pub.panel}
             <div className="flex flex-wrap gap-2" aria-label="Filtr raportu">
               <FilterChip active={filter === "PROBLEMS"} onClick={() => { setFilter("PROBLEMS"); setVisible(REPORT_PAGE); }}>
                 Do zajęcia się ({PROBLEM_BUCKETS.reduce((a, b) => a + count(b), 0)})
@@ -1737,6 +1747,11 @@ export function ThumbnailFix() {
                     }
                     busy={busy}
                     onPrepare={prepareOne}
+                    pubSelectable={publishBlock(r.o) === null && pub.results[r.o.key]?.status !== "ok"}
+                    pubSelected={pub.selected.has(r.o.key)}
+                    pubResult={pub.results[r.o.key]}
+                    pubLocked={pub.publishing}
+                    onTogglePub={pub.toggle}
                   />
                 ))}
               </div>
@@ -1749,6 +1764,22 @@ export function ThumbnailFix() {
                 </Button>
               </div>
             )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ---------------- Historia publikacji (wspólna z zakładką 09) ---------------- */}
+      {hasScan && hasFixes && (
+        <Card>
+          <CardHeader>
+            <PanelHeader
+              step="5"
+              title="Historia publikacji"
+              description="Każda publikacja z wynikiem dla oferty i galerią przed → po. „Cofnij” przywraca galerię sprzed zmiany (z kopii) — dla jednej oferty albo całej operacji. Historia jest wspólna z zakładką 09 „Zmiana zdjęć po EAN”."
+            />
+          </CardHeader>
+          <CardContent>
+            <EanPhotoHistory key={pub.revision} />
           </CardContent>
         </Card>
       )}
@@ -1944,6 +1975,11 @@ const OfferCard = React.memo(
     canPrepare,
     busy,
     onPrepare,
+    pubSelectable,
+    pubSelected,
+    pubResult,
+    pubLocked,
+    onTogglePub,
   }: {
     o: ScanOffer;
     bucket: ReportBucket;
@@ -1952,6 +1988,12 @@ const OfferCard = React.memo(
     canPrepare: boolean;
     busy: boolean;
     onPrepare: (o: ScanOffer) => void;
+    /** Etap 4: poprawkę wolno opublikować (gotowa, nieopublikowana). */
+    pubSelectable: boolean;
+    pubSelected: boolean;
+    pubResult?: PubResult;
+    pubLocked: boolean;
+    onTogglePub: (key: string) => void;
   }) {
     const images = o.gallery?.images ?? [];
     const cand = decision?.candidateIndex ?? null;
@@ -1970,6 +2012,18 @@ const OfferCard = React.memo(
           </div>
           <div className="min-w-0 flex-1 basis-60 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
+              {pubSelectable && (
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground">
+                  <Checkbox
+                    checked={pubSelected}
+                    disabled={pubLocked}
+                    onCheckedChange={() => onTogglePub(o.key)}
+                    aria-label="Zaznacz do publikacji"
+                  />
+                  do publikacji
+                </label>
+              )}
+              {pubResult && <Badge variant={PUB_BADGE[pubResult.status]}>{pubLabel(pubResult)}</Badge>}
               <Badge variant={BUCKET_BADGE[bucket]}>{BUCKET_LABEL[bucket]}</Badge>
               {o.fix && decision && <Badge variant="secondary">{STATE_LABEL[decision.state]}</Badge>}
               {decision?.lowConfidence && <Badge variant="warning">do ręcznej oceny</Badge>}
@@ -1989,6 +2043,12 @@ const OfferCard = React.memo(
             <p className="font-mono text-[11.5px] text-muted-foreground">{o.offerId}</p>
             {(o.excluded || o.error) && (
               <p className="text-xs text-muted-foreground">{o.excluded ?? o.error}</p>
+            )}
+            {pubResult?.message && pubResult.status !== "running" && (
+              <p className={`text-xs ${pubResult.status === "ok" || pubResult.status === "dry-run" ? "text-muted-foreground" : "text-warning-ink"}`}>
+                {pubResult.message}
+                {pubResult.otherChanged && pubResult.otherChanged.length > 0 && ` Zmieniły się też inne pola oferty: ${pubResult.otherChanged.join(", ")} — sprawdź ofertę.`}
+              </p>
             )}
             {decision && (
               <ul className="space-y-0.5 text-xs text-muted-foreground">
@@ -2034,6 +2094,11 @@ const OfferCard = React.memo(
     prev.bucket === next.bucket &&
     prev.canPrepare === next.canPrepare &&
     prev.busy === next.busy &&
-    prev.onPrepare === next.onPrepare,
+    prev.onPrepare === next.onPrepare &&
+    prev.pubSelectable === next.pubSelectable &&
+    prev.pubSelected === next.pubSelected &&
+    prev.pubResult === next.pubResult &&
+    prev.pubLocked === next.pubLocked &&
+    prev.onTogglePub === next.onTogglePub,
 );
 

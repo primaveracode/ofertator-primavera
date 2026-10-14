@@ -1,0 +1,137 @@
+/**
+ * Zakładka 08 · Poprawa miniatur — ETAP 4: publikacja poprawek. CZYSTY moduł
+ * (bez sieci): co wolno opublikować i jaką galerię wysłać.
+ *
+ * Sam zapis NIE jest tu nowy — idzie sprawdzoną na produkcji ścieżką zakładki 09
+ * (`/api/ean-photos/upload` + `/api/ean-photos/apply`): świeży odczyt oferty,
+ * odmowa przy galerii zmienionej od skanu (`stale`), kopia listy zdjęć, PATCH
+ * wyłącznie `images`, odczyt potwierdzający ZBIÓR i KOLEJNOŚĆ, kontrola „inne pola
+ * bez zmian”, wpis w historii z „Cofnij”. Ten moduł tylko składa dane wejściowe.
+ *
+ * Zasady (decyzje użytkownika z `docs/THUMBNAIL_FIX.md` §8 i §15.1):
+ *  - do publikacji trafia WYŁĄCZNIE poprawka „gotowe do akceptacji” (READY),
+ *    zaznaczona ręcznie — nic nie publikuje się samo,
+ *  - P-4 A: oryginał zostaje w galerii; kolejność liczy etap 2 (`fix.order`),
+ *  - P-3 A: bez oznaczenia „AI” (trasa wgrywania nie wysyła `isAiCoCreated`),
+ *  - zakaz NIVEA: oferta wykluczona nie ma poprawki i nie przejdzie.
+ */
+import { NEW_IMAGE, type FixPath } from "@/lib/thumbnail-fix-plan";
+import type { ScanOffer } from "@/lib/thumbnail-report";
+
+/** Allegro: najwięcej zdjęć w galerii oferty (konto firmowe). */
+export const MAX_GALLERY_IMAGES = 16;
+
+/** Adres zastępczy nowego zdjęcia w trybie próbnym (nic nie jest wgrywane ani zapisywane). */
+export const DRY_RUN_PLACEHOLDER = "https://a.allegroimg.com/original/00/proba-nowej-miniatury";
+
+export type PublishBlock =
+  | "not_ready"
+  | "excluded"
+  | "no_gallery"
+  | "no_order"
+  | "no_processed"
+  | "too_many"
+  | "duplicate";
+
+export const PUBLISH_BLOCK_LABEL: Record<PublishBlock, string> = {
+  not_ready: "poprawka nie jest „gotowa do akceptacji”",
+  excluded: "oferta pominięta (zakaz analizy)",
+  no_gallery: "brak galerii ze skanu — przeskanuj ofertę ponownie",
+  no_order: "brak proponowanej kolejności zdjęć",
+  no_processed: "obrobione zdjęcie zniknęło z tej karty przeglądarki — przygotuj poprawkę ponownie",
+  too_many: `galeria miałaby ponad ${MAX_GALLERY_IMAGES} zdjęć`,
+  duplicate: "to samo zdjęcie dwa razy w galerii",
+};
+
+/** Czy poprawkę wolno opublikować; `null` = wolno, inaczej powód. */
+export function publishBlock(o: ScanOffer): PublishBlock | null {
+  if (o.excluded) return "excluded";
+  const fix = o.fix;
+  if (!fix || fix.status !== "READY") return "not_ready";
+  if (!o.gallery || o.gallery.images.length === 0) return "no_gallery";
+  if (!fix.order || fix.order.length === 0) return "no_order";
+  const needsUpload = fix.order.includes(NEW_IMAGE);
+  if (needsUpload && !fix.processed?.previewUrl) return "no_processed";
+  if (fix.order.length > MAX_GALLERY_IMAGES) return "too_many";
+  if (new Set(fix.order).size !== fix.order.length) return "duplicate";
+  return null;
+}
+
+/** Czy poprawka wymaga wgrania nowego pliku (ścieżka B albo C z obróbką). */
+export function needsUpload(o: ScanOffer): boolean {
+  return !!o.fix?.order?.includes(NEW_IMAGE);
+}
+
+/**
+ * Klucz pliku do wgrania na konto: ten sam obrobiony plik (np. kopie tej samej
+ * oferty) wgrywamy na dane konto RAZ. Plik z konta A nie jest używany na koncie B.
+ */
+export function uploadKey(o: ScanOffer): string | null {
+  return needsUpload(o) && o.fix?.processed ? `${o.accountId}|${o.fix.processed.previewUrl}` : null;
+}
+
+export interface PublishItem {
+  key: string;
+  accountId: string;
+  offerId: string;
+  path: FixPath;
+  /** Galeria ze skanu — serwer porówna ją ze świeżym odczytem (`stale`). */
+  expected: string[];
+  /** Galeria do wysłania. */
+  target: string[];
+}
+
+/**
+ * Pozycja zapisu dla trasy `/api/ean-photos/apply`. `newUrl` — adres nowego
+ * pliku na koncie oferty (albo `DRY_RUN_PLACEHOLDER` w trybie próbnym).
+ * Zwraca powód odmowy zamiast pozycji, gdy czegoś brakuje.
+ */
+export function buildPublishItem(
+  o: ScanOffer,
+  newUrl: string | null,
+): { ok: true; item: PublishItem } | { ok: false; reason: string } {
+  const block = publishBlock(o);
+  if (block) return { ok: false, reason: PUBLISH_BLOCK_LABEL[block] };
+  const fix = o.fix!;
+  const order = fix.order!;
+  if (order.includes(NEW_IMAGE) && !newUrl) {
+    return { ok: false, reason: "brak adresu nowego zdjęcia na tym koncie — nic nie zapisano" };
+  }
+  const target = order.map((u) => (u === NEW_IMAGE ? (newUrl as string) : u));
+  if (new Set(target).size !== target.length) return { ok: false, reason: PUBLISH_BLOCK_LABEL.duplicate };
+  const expected = o.gallery!.images.map((img) => img.url);
+  if (target.length === expected.length && target.every((u, i) => u === expected[i])) {
+    return { ok: false, reason: "proponowana galeria jest identyczna z obecną — nie ma czego zapisać" };
+  }
+  return {
+    ok: true,
+    item: { key: o.key, accountId: o.accountId, offerId: o.offerId, path: fix.path, expected, target },
+  };
+}
+
+/** Podsumowanie do dialogu: liczby wg ścieżki, kont i plików do wgrania. */
+export function publishSummary(offers: ScanOffer[]): {
+  total: number;
+  byPath: Record<FixPath, number>;
+  accounts: number;
+  uploads: number;
+} {
+  const byPath: Record<FixPath, number> = { A: 0, B: 0, C: 0 };
+  const accounts = new Set<string>();
+  const uploads = new Set<string>();
+  for (const o of offers) {
+    if (o.fix) byPath[o.fix.path]++;
+    accounts.add(o.accountId);
+    const k = uploadKey(o);
+    if (k) uploads.add(k);
+  }
+  return { total: offers.length, byPath, accounts: accounts.size, uploads: uploads.size };
+}
+
+/** Identyfikator operacji w historii (wspólnej z zakładką 09). */
+export function newPublishOpId(now: number, random: number): string {
+  return `miniatury-${now.toString(36)}-${Math.floor(random * 1e8).toString(36)}`;
+}
+
+/** Tryb operacji w historii — po nim historia rozpoznaje publikację z zakładki 08. */
+export const THUMBNAIL_OP_MODE = "Poprawa miniatur (zakładka 08)";

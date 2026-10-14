@@ -1,0 +1,421 @@
+"use client";
+
+/**
+ * Zakładka 08 · Poprawa miniatur — ETAP 4: PUBLIKACJA poprawek w Allegro.
+ *
+ * Kolejka akceptacji: nic nie publikuje się samo. Użytkownik zaznacza poprawki
+ * „gotowe do akceptacji” (albo „Zaznacz wszystkie gotowe”), widzi podsumowanie
+ * w dialogu (od 25 ofert wpisuje ich liczbę) i dopiero wtedy idzie zapis.
+ *
+ * Zapis idzie ścieżką zakładki 09, sprawdzoną na produkcji:
+ *  - nowy plik (ścieżka B / C z obróbką): bajty z tej karty przeglądarki →
+ *    `/api/ean-photos/upload` osobno na KAŻDE konto, tuż przed zapisem jego ofert
+ *    (Allegro kasuje plik, którego nie użyto w ofercie),
+ *  - `/api/ean-photos/apply`: świeży odczyt, odmowa przy galerii zmienionej od
+ *    skanu, kopia listy zdjęć, PATCH tylko `images`, potwierdzenie zbioru
+ *    i KOLEJNOŚCI, kontrola „inne pola bez zmian”, wpis w historii („Cofnij”).
+ * Tryb próbny („Sprawdź bez zapisu”) niczego nie wgrywa ani nie zapisuje —
+ * sprawdza tylko, czy galerie w Allegro są nadal takie jak w skanie.
+ */
+import * as React from "react";
+import { toast } from "sonner";
+import { Loader2, Send, ShieldCheck, Square, X } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { SubPanel } from "@/components/ui/section";
+import { Textarea } from "@/components/ui/textarea";
+import { runWithConcurrency } from "@/lib/concurrency";
+import {
+  PUBLISH_STATUS_LABEL,
+  TYPED_CONFIRM_FROM,
+  UPLOAD_MAX_BYTES,
+  type PublishStatus,
+} from "@/lib/ean-photo-publish";
+import { plOffers } from "@/lib/parse-offer-ids";
+import { useSessionState } from "@/lib/session-state";
+import { FIX_PATH_LABEL } from "@/lib/thumbnail-fix-plan";
+import {
+  DRY_RUN_PLACEHOLDER,
+  THUMBNAIL_OP_MODE,
+  buildPublishItem,
+  needsUpload,
+  newPublishOpId,
+  publishBlock,
+  publishSummary,
+  uploadKey,
+  type PublishItem,
+} from "@/lib/thumbnail-publish";
+import type { ScanOffer } from "@/lib/thumbnail-report";
+
+/** Ile ofert w jednym żądaniu zapisu (serwer przyjmuje do 10). */
+const APPLY_CHUNK = 5;
+/** Ile kont zapisujemy równolegle (oferty jednego konta — paczkami po kolei). */
+const ACCOUNT_PARALLEL = 3;
+
+export type PubStatus = PublishStatus | "running";
+export interface PubResult {
+  status: PubStatus;
+  message: string;
+  otherChanged?: string[];
+}
+
+export const PUB_BADGE: Record<PubStatus, "success" | "warning" | "destructive" | "secondary" | "foil"> = {
+  running: "foil",
+  ok: "success",
+  pending: "warning",
+  stale: "warning",
+  error: "destructive",
+  skipped: "secondary",
+  "dry-run": "secondary",
+};
+
+export function pubLabel(r: PubResult): string {
+  if (r.status === "running") return "publikowanie…";
+  if (r.status === "ok") return "opublikowano";
+  if (r.status === "dry-run") return "próba: można opublikować";
+  return PUBLISH_STATUS_LABEL[r.status];
+}
+
+const sk = (k: string) => `thumbnails:pub:${k}`;
+
+/** Bajty obrobionego zdjęcia z tej karty przeglądarki. */
+async function blobOf(previewUrl: string): Promise<Blob> {
+  const blob = await (await fetch(previewUrl)).blob();
+  if (blob.size > UPLOAD_MAX_BYTES) {
+    throw new Error(`plik ma ${(blob.size / 1_000_000).toFixed(1)} MB — limit ${UPLOAD_MAX_BYTES / 1_000_000} MB`);
+  }
+  return blob;
+}
+
+async function uploadTo(accountId: string, blob: Blob): Promise<string> {
+  const res = await fetch(`/api/ean-photos/upload?accountId=${encodeURIComponent(accountId)}&dryRun=false`, {
+    method: "POST",
+    headers: { "Content-Type": blob.type || "image/jpeg" },
+    body: blob,
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.url) throw new Error(body?.error ?? `HTTP ${res.status}`);
+  return body.url as string;
+}
+
+export interface ThumbnailPublish {
+  selected: Set<string>;
+  results: Record<string, PubResult>;
+  publishing: boolean;
+  toggle: (key: string) => void;
+  /** Rośnie po każdej prawdziwej publikacji — historia przeładowuje się wtedy sama. */
+  revision: number;
+  panel: React.ReactNode;
+}
+
+/**
+ * Stan i widok publikacji. `offers` — wszystkie oferty skanu (dowolna kolejność).
+ * `busy` — trwa skan/ocena/przygotowanie (wtedy nie publikujemy).
+ */
+export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): ThumbnailPublish {
+  const [selectedArr, setSelectedArr] = useSessionState<string[]>(sk("selected"), []);
+  const [results, setResults] = useSessionState<Record<string, PubResult>>(sk("results"), {});
+  const [publishing, setPublishing] = React.useState(false);
+  const [revision, setRevision] = React.useState(0);
+  const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
+  const [open, setOpen] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  const [typed, setTyped] = React.useState("");
+  const abortRef = React.useRef<AbortController | null>(null);
+
+  const selected = React.useMemo(() => new Set(selectedArr), [selectedArr]);
+  const byKey = React.useMemo(() => new Map(offers.map((o) => [o.key, o])), [offers]);
+
+  /** Gotowe do publikacji i jeszcze nieopublikowane. */
+  const ready = React.useMemo(
+    () => offers.filter((o) => publishBlock(o) === null && results[o.key]?.status !== "ok"),
+    [offers, results],
+  );
+  /** Zaznaczone, które nadal wolno opublikować (poprawka mogła się zmienić). */
+  const chosen = React.useMemo(
+    () => selectedArr.map((k) => byKey.get(k)).filter((o): o is ScanOffer => !!o && publishBlock(o) === null && results[o.key]?.status !== "ok"),
+    [selectedArr, byKey, results],
+  );
+  const summary = React.useMemo(() => publishSummary(chosen), [chosen]);
+
+  const toggle = React.useCallback(
+    (key: string) =>
+      setSelectedArr((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key])),
+    [setSelectedArr],
+  );
+
+  const run = async (dryRun: boolean) => {
+    const list = chosen;
+    if (list.length === 0) return;
+    setOpen(false);
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setPublishing(true);
+    setProgress({ done: 0, total: list.length });
+    const opId = newPublishOpId(Date.now(), Math.random());
+    const meta = {
+      id: opId,
+      note: note.trim(),
+      ean: null,
+      title: `Poprawa miniatur — ${list.length} ${plOffers(list.length)}`,
+      mode: THUMBNAIL_OP_MODE,
+      files: [],
+    };
+    let done = 0;
+    const final: Record<string, PubResult> = {};
+    const update = (patch: Record<string, PubResult>) => {
+      Object.assign(final, patch);
+      const settled = Object.values(patch).filter((r) => r.status !== "running").length;
+      done += settled;
+      setResults((prev) => ({ ...prev, ...patch }));
+      setProgress({ done: Math.min(done, list.length), total: list.length });
+    };
+    const markAll = (os: ScanOffer[], r: PubResult) => update(Object.fromEntries(os.map((o) => [o.key, r])));
+    setResults((prev) => ({
+      ...prev,
+      ...Object.fromEntries(list.map((o) => [o.key, { status: "running" as const, message: "" }])),
+    }));
+
+    const byAccount = new Map<string, ScanOffer[]>();
+    for (const o of list) byAccount.set(o.accountId, [...(byAccount.get(o.accountId) ?? []), o]);
+
+    await runWithConcurrency([...byAccount.entries()], ACCOUNT_PARALLEL, async ([accountId, accOffers]) => {
+      // 1) pliki do wgrania na TO konto (raz na plik), tuż przed zapisem jego ofert
+      const urls = new Map<string, string>();
+      const failedUploads = new Map<string, string>();
+      if (!dryRun) {
+        const keys = [...new Set(accOffers.map(uploadKey).filter((k): k is string => !!k))];
+        for (const key of keys) {
+          if (ac.signal.aborted) break;
+          const o = accOffers.find((x) => uploadKey(x) === key)!;
+          try {
+            urls.set(key, await uploadTo(accountId, await blobOf(o.fix!.processed!.previewUrl)));
+          } catch (err) {
+            failedUploads.set(key, err instanceof Error ? err.message : String(err));
+          }
+        }
+      }
+
+      // 2) zapis paczkami
+      for (let i = 0; i < accOffers.length; i += APPLY_CHUNK) {
+        const chunk = accOffers.slice(i, i + APPLY_CHUNK);
+        if (ac.signal.aborted) {
+          markAll(chunk, { status: "skipped", message: "Przerwano — nie podjęto próby." });
+          continue;
+        }
+        const payload: PublishItem[] = [];
+        const sent: ScanOffer[] = [];
+        for (const o of chunk) {
+          const k = uploadKey(o);
+          if (k && failedUploads.has(k)) {
+            update({ [o.key]: { status: "error", message: `Nie udało się wgrać nowego zdjęcia: ${failedUploads.get(k)} — oferta bez zmian.` } });
+            continue;
+          }
+          const newUrl = needsUpload(o) ? (dryRun ? DRY_RUN_PLACEHOLDER : (k && urls.get(k)) || null) : null;
+          const built = buildPublishItem(o, newUrl);
+          if (!built.ok) {
+            update({ [o.key]: { status: "error", message: `${built.reason[0].toUpperCase()}${built.reason.slice(1)}.` } });
+            continue;
+          }
+          payload.push(built.item);
+          sent.push(o);
+        }
+        if (payload.length === 0) continue;
+        try {
+          // Bez sygnału przerwania: zapis, który już wyszedł, musi wrócić z wynikiem.
+          const res = await fetch("/api/ean-photos/apply", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              op: meta,
+              dryRun,
+              items: payload.map((p) => ({ accountId: p.accountId, offerId: p.offerId, expected: p.expected, target: p.target })),
+            }),
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok || !body) {
+            const unknown = !dryRun && (res.status >= 500 || !body);
+            markAll(sent, {
+              status: unknown ? "pending" : "error",
+              message: unknown
+                ? `Serwer nie odpowiedział poprawnie (HTTP ${res.status}) — nie wiadomo, czy zapis przeszedł. Sprawdź ofertę w Allegro.`
+                : body?.error ?? `HTTP ${res.status}`,
+            });
+            continue;
+          }
+          const patch: Record<string, PubResult> = {};
+          for (const x of body.results as Array<{ accountId: string; offerId: string; status: PublishStatus; message: string; otherChanged?: string[] }>) {
+            const o = sent.find((s) => s.accountId === x.accountId && s.offerId === x.offerId);
+            if (o) patch[o.key] = { status: x.status, message: x.message, otherChanged: x.otherChanged };
+          }
+          for (const o of sent) {
+            if (!patch[o.key]) patch[o.key] = { status: "error", message: "Brak wyniku dla tej oferty w odpowiedzi serwera." };
+          }
+          update(patch);
+          if (body.historyError) toast.warning(body.historyError);
+        } catch {
+          markAll(sent, {
+            status: dryRun ? "error" : "pending",
+            message: dryRun
+              ? "Błąd połączenia."
+              : "Brak odpowiedzi serwera — nie wiadomo, czy zapis przeszedł. Sprawdź ofertę w Allegro.",
+          });
+        }
+      }
+    });
+
+    setPublishing(false);
+    setProgress(null);
+    abortRef.current = null;
+    const counts = Object.values(final).reduce<Record<string, number>>((acc, r) => {
+      acc[r.status] = (acc[r.status] ?? 0) + 1;
+      return acc;
+    }, {});
+    if (dryRun) {
+      const okN = counts["dry-run"] ?? 0;
+      const staleN = counts.stale ?? 0;
+      (staleN || counts.error ? toast.warning : toast.success)(
+        `Próba bez zapisu: ${okN} do opublikowania` +
+          (staleN ? `, ${staleN} z galerią zmienioną od skanu (przeskanuj je ponownie)` : "") +
+          (counts.error ? `, błędy: ${counts.error}` : "") +
+          ". Nic nie zostało zmienione w Allegro.",
+      );
+      return;
+    }
+    setRevision((n) => n + 1);
+    // Opublikowane znikają z zaznaczenia (zostają w raporcie ze statusem).
+    setSelectedArr((prev) => prev.filter((k) => final[k]?.status !== "ok"));
+    const okN = counts.ok ?? 0;
+    const problems = (counts.pending ?? 0) + (counts.stale ?? 0) + (counts.error ?? 0);
+    (problems ? toast.warning : toast.success)(
+      `Opublikowano: ${okN}.` +
+        (counts.pending ? ` Niepotwierdzone: ${counts.pending}.` : "") +
+        (counts.stale ? ` Galeria zmieniona od skanu: ${counts.stale}.` : "") +
+        (counts.error ? ` Błędy: ${counts.error}.` : "") +
+        (counts.skipped ? ` Nie podjęto próby: ${counts.skipped}.` : "") +
+        " Szczegóły przy ofertach; cofnięcie — w historii poniżej.",
+    );
+  };
+
+  const needTyped = summary.total >= TYPED_CONFIRM_FROM;
+  const typedOk = !needTyped || typed.trim() === String(summary.total);
+  const publishedCount = Object.values(results).filter((r) => r.status === "ok").length;
+
+  const panel = (
+    <SubPanel title="Publikacja w Allegro (etap 4)">
+      <div className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          Zaznacz poprawki „gotowe do akceptacji” (pole przy ofercie) albo wszystkie naraz. Przed zapisem
+          ofertator czyta każdą ofertę jeszcze raz — jeśli jej galeria zmieniła się od skanu, oferta zostanie
+          pominięta. Zmieniana jest wyłącznie lista zdjęć; oryginał zostaje w galerii. Każdą zmianę można
+          cofnąć w historii poniżej.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={publishing || ready.length === 0}
+            onClick={() => setSelectedArr(ready.map((o) => o.key))}
+          >
+            Zaznacz wszystkie gotowe ({ready.length})
+          </Button>
+          <Button variant="outline" size="sm" disabled={publishing || selectedArr.length === 0} onClick={() => setSelectedArr([])}>
+            <X className="mr-1.5 h-3.5 w-3.5" />
+            Odznacz
+          </Button>
+          <Button
+            size="sm"
+            disabled={publishing || busy || chosen.length === 0}
+            onClick={() => {
+              setTyped("");
+              setOpen(true);
+            }}
+          >
+            <Send className="mr-1.5 h-3.5 w-3.5" />
+            Opublikuj zaznaczone ({chosen.length})
+          </Button>
+          {publishing && (
+            <Button variant="outline" size="sm" onClick={() => abortRef.current?.abort()}>
+              <Square className="mr-1.5 h-3.5 w-3.5" />
+              Przerwij
+            </Button>
+          )}
+          {publishedCount > 0 && <span className="text-xs text-muted-foreground">Opublikowano w tej sesji: {publishedCount}</span>}
+        </div>
+        {busy && chosen.length > 0 && (
+          <p className="text-xs text-muted-foreground">Publikacja będzie dostępna po zakończeniu bieżącej operacji.</p>
+        )}
+        {progress && (
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {progress.done} / {progress.total}
+          </p>
+        )}
+      </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Opublikować {summary.total} {plOffers(summary.total)} w Allegro?
+            </DialogTitle>
+            <DialogDescription>
+              Zmieni się wyłącznie lista zdjęć ofert — nowa miniatura na 1. miejscu, oryginał zostaje w galerii.
+              Przed każdą zmianą zapisuje się kopia galerii („Cofnij” w historii).
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-1 text-sm">
+            {(["A", "B", "C"] as const).filter((p) => summary.byPath[p] > 0).map((p) => (
+              <li key={p}>
+                {FIX_PATH_LABEL[p]}: <strong>{summary.byPath[p]}</strong>
+              </li>
+            ))}
+            <li>
+              Kont: <strong>{summary.accounts}</strong>
+              {summary.uploads > 0 && (
+                <>
+                  {" "}· nowych plików do wgrania: <strong>{summary.uploads}</strong>
+                </>
+              )}
+            </li>
+          </ul>
+          <div className="space-y-1.5">
+            <Label htmlFor="thumb-pub-note">Notatka do historii (opcjonalnie)</Label>
+            <Textarea id="thumb-pub-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="np. poprawa miniatur DrogeriaPrymulka, październik" />
+          </div>
+          {needTyped && (
+            <div className="space-y-1.5">
+              <Label htmlFor="thumb-pub-typed">Wpisz liczbę ofert ({summary.total}), żeby potwierdzić</Label>
+              <Input id="thumb-pub-typed" inputMode="numeric" value={typed} onChange={(e) => setTyped(e.target.value)} className="w-32" />
+            </div>
+          )}
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Anuluj
+            </Button>
+            <Button variant="outline" onClick={() => void run(true)}>
+              <ShieldCheck className="mr-1.5 h-4 w-4" />
+              Sprawdź bez zapisu
+            </Button>
+            <Button disabled={!typedOk} onClick={() => void run(false)}>
+              <Send className="mr-1.5 h-4 w-4" />
+              Opublikuj {summary.total}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </SubPanel>
+  );
+
+  return { selected, results, publishing, toggle, revision, panel };
+}

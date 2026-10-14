@@ -309,6 +309,35 @@ const offers = [
     assert.deepStrictEqual(mock.offerImages("70100000005"), [OLD, img("aa", "08")]);
   });
 
+  await test("18. Poprawa miniatur (zakładka 08), ścieżka A: samo przestawienie kolejności → „zmieniono”, kolejność potwierdzona, kopia i historia", async () => {
+    const g = [img("cc", "01"), img("cc", "02"), img("cc", "03")];
+    mock.putOffer({ id: "70100000009", token: TA, name: "Szampon (miniatury A)", ean: EAN, images: g });
+    const target = [g[2], g[0], g[1]];
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { id: "miniatury-test-0001", note: "", ean: null, title: "Poprawa miniatur — 1 oferta", mode: "Poprawa miniatur (zakładka 08)", files: [] },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000009", expected: g, target }],
+    });
+    const res = r.body.results[0];
+    assert.strictEqual(res.status, "ok", res.message);
+    assert.deepStrictEqual(mock.offerImages("70100000009"), target, "kolejność w Allegro = wysłana");
+    assert.ok((await backups.listOfferImageBackups("70100000009", A)).some((b) => JSON.stringify(b.images) === JSON.stringify(g)), "kopia galerii sprzed zmiany");
+    const h = await getHistory("?id=miniatury-test-0001");
+    assert.strictEqual(h.status, 200);
+    assert.strictEqual(h.body.op.mode, "Poprawa miniatur (zakładka 08)");
+  });
+
+  await test("19. Poprawa miniatur, ścieżka A: Allegro przestawiło kolejność po swojemu → „niepotwierdzone”, nie sukces", async () => {
+    const g = [img("dd", "01"), img("dd", "02"), img("dd", "03")];
+    mock.putOffer({ id: "70100000010", token: TA, name: "Szampon (miniatury A2)", ean: EAN, images: g, patchScript: ["reorder", "reorder"] });
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { id: "miniatury-test-0002", note: "", ean: null, title: "Poprawa miniatur — 1 oferta", mode: "Poprawa miniatur (zakładka 08)", files: [] },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000010", expected: g, target: [g[2], g[0], g[1]] }],
+    });
+    assert.notStrictEqual(r.body.results[0].status, "ok", "sam zgodny ZBIÓR zdjęć nie może dać sukcesu przy zmianie kolejności");
+  });
+
   await mock.close();
   console.log(`\n${passed} OK, ${failed.length} nie przeszło`);
   if (failed.length) process.exit(1);

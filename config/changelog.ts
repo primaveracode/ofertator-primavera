@@ -24,6 +24,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-14-miniatury-publikacja",
+    date: "2026-10-14",
+    area: "08 · Poprawa miniatur",
+    title: "Poprawki miniatur można opublikować w Allegro",
+    items: [
+      "W raporcie przy każdej poprawce „gotowe do akceptacji” jest pole „do publikacji”, a nad raportem przyciski „Zaznacz wszystkie gotowe” i „Opublikuj zaznaczone”. Nic nie publikuje się samo.",
+      "Przed zapisem okno podsumowania (ile ofert, jakie poprawki, ile kont), opcjonalna notatka, a od 25 ofert trzeba wpisać ich liczbę. „Sprawdź bez zapisu” sprawdza, czy galerie w Allegro są nadal takie jak w skanie — bez żadnej zmiany.",
+      "Zmiana kolejności przestawia zdjęcia; wymiana tła wgrywa nowe zdjęcie na konto oferty i stawia je na 1. miejscu — oryginał zostaje w galerii. Zmieniana jest wyłącznie lista zdjęć.",
+      "Ofertator czyta każdą ofertę przed zapisem: jeśli jej galeria zmieniła się od skanu, oferta jest pomijana. Po zapisie sprawdza, czy Allegro ma dokładnie wysłane zdjęcia w tej kolejności — inaczej oferta dostaje „niepotwierdzone”.",
+      "Pod raportem „Historia publikacji” z „Cofnij” dla jednej oferty albo całej operacji (historia wspólna z zakładką 09).",
+      "Przy okazji: aplikacja rzadziej odpytuje bazę danych (lista kont i klucz Anthropic są chwilę pamiętane), co wyraźnie zmniejsza zużycie limitu Upstash.",
+    ],
+    note: "Przeładuj stronę (F5). Obrobione zdjęcia (wymiana tła) żyją tylko w otwartej karcie — publikuj w tej samej karcie, w której przygotowałeś poprawki.",
+  },
+  {
     id: "2026-10-13-miniatury-tyl-opakowania",
     date: "2026-10-13",
     area: "08 · Poprawa miniatur",

@@ -201,9 +201,11 @@ export async function POST(req: NextRequest) {
       position: out.position,
       oldUrl: out.oldUrl,
       newUrl: out.newUrl,
-      images: out.images,
+      // Galeria z odczytu po zapisie, gdy Allegro ułożyło ją po swojemu — inaczej wysłana.
+      images: out.actualImages ?? out.images,
       expiresAt: uploaded.expiresAt,
       backupTimestamp: out.backupTimestamp,
+      warning: out.warning,
       dryRun: false,
     });
   } catch (err) {

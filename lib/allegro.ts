@@ -27,6 +27,8 @@ import {
   saveStockBackups,
 } from "@/lib/stock-backup-store";
 import { withLock } from "@/lib/storage";
+import { imageId } from "@/lib/ean-index";
+import { verifyGallery } from "@/lib/ean-photo-publish";
 import {
   getAccountById,
   getAccountByIdFresh,
@@ -2266,6 +2268,10 @@ export interface ReplaceImageOutcome {
   images: string[];
   /** Znacznik kopii zapisanej przed podmianą. */
   backupTimestamp: number;
+  /** Galeria odczytana z Allegro PO zapisie (może mieć zdjęcia, których nie wysłaliśmy). */
+  actualImages?: string[];
+  /** Zapis przyjęty, ale Allegro ułożyło galerię po swojemu — opis dla użytkownika. */
+  warning?: string;
 }
 
 /**
@@ -2344,7 +2350,41 @@ export async function replaceOfferImage(opts: {
   });
 
   const outcome = await patchOfferImages(opts.accountId, opts.offerId, images, info.images);
-  if (!outcome.confirmed) {
+
+  /*
+   * 14.10 (produkcja, 9 podmian z rzędu): Allegro przyjmuje nowe zdjęcie i stawia
+   * je na właściwym miejscu, ale w galerii zostaje JEDNO zdjęcie więcej, niż
+   * wysłaliśmy (wysłano N, po zapisie N+1). Ten sam mechanizm co w zakładce 09
+   * (13.10): Allegro zostawia poprzednie zdjęcie na końcu galerii — najpewniej
+   * zdjęcie z karty produktu, którego z poziomu oferty nie da się usunąć.
+   * Wcześniej każda taka podmiana kończyła się błędem „niepotwierdzone” mimo
+   * udanej zmiany. Ocena jak w zakładce 09 (`verifyGallery`, po identyfikatorze
+   * pliku): nasze zdjęcia są, w naszej kolejności, miniatura się zgadza →
+   * sukces z ostrzeżeniem. Inaczej — nadal błąd.
+   */
+  let actualImages: string[] | undefined;
+  let warning: string | undefined;
+  if (!outcome.confirmed && outcome.actualImages) {
+    const verdict = verifyGallery(images, outcome.actualImages);
+    console.error("[cleanup] podmiana: galeria po zapisie inna niż wysłana", {
+      offerId: info.offerId,
+      ocena: verdict.kind,
+      przed: info.images,
+      wyslano: images,
+      poZapisie: outcome.actualImages,
+    });
+    if (verdict.kind === "exact" || verdict.kind === "extra") {
+      actualImages = outcome.actualImages;
+      const oldId = imageId(oldUrl) ?? oldUrl;
+      const oldKept = verdict.extra.some((u) => (imageId(u) ?? u) === oldId);
+      if (verdict.kind === "extra") {
+        warning = oldKept
+          ? `Nowe zdjęcie jest na pozycji ${opts.position}, ale Allegro zostawiło też poprzednie zdjęcie na końcu galerii — zwykle to zdjęcie z karty produktu, którego z poziomu oferty nie da się usunąć.`
+          : `Nowe zdjęcie jest na pozycji ${opts.position}, ale Allegro dołożyło do galerii ${verdict.extra.length} zdjęć, których nie wysłaliśmy.`;
+      }
+    }
+  }
+  if (!outcome.confirmed && !actualImages) {
     throw new AllegroError(
       `Allegro przyjęło podmianę zdjęcia w ofercie ${info.offerId} (HTTP ${outcome.patchStatus}), ale odczyt po zapisie tego nie potwierdził. SPRAWDŹ ofertę przed ponowieniem — powtórka wgra plik drugi raz.`,
       502,
@@ -2358,6 +2398,8 @@ export async function replaceOfferImage(opts: {
     newUrl: opts.newUrl,
     images,
     backupTimestamp,
+    actualImages,
+    warning,
   };
 }
 

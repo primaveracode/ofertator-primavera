@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-14-podmiana-zdjecia-poprawka",
+    date: "2026-10-14",
+    area: "04 · Analiza zaśmieconych ofert",
+    title: "Podmiana zdjęcia: koniec fałszywego błędu „odczyt nie potwierdził”",
+    items: [
+      "Gdy Allegro przyjmie nowe zdjęcie, ale zostawi w galerii poprzednie (przesuwa je na koniec — zwykle to zdjęcie z karty produktu, którego z oferty nie da się usunąć), podmiana kończy się teraz „Podmieniono” z żółtą informacją, a nie czerwonym błędem.",
+      "Lista zdjęć oferty w zakładce od razu pokazuje to, co faktycznie jest w Allegro — łącznie z zostawionym zdjęciem.",
+      "Gdy Allegro naprawdę nie zapisze zmiany, nadal pojawia się błąd z prośbą o sprawdzenie oferty.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-14-miniatury-publikacja",
     date: "2026-10-14",
     area: "08 · Poprawa miniatur",

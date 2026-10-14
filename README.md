@@ -419,7 +419,7 @@ tests/
   blocks-gallery.test.js    ← 9 scenariuszy sprzątania galerii przy wycofaniu bloku (atrapa)
   infographic-analysis.test.js ← 23 scenariusze trybu infografik i cache ocen per zdjęcie (atrapa API Anthropic)
   analyze-exclusion.test.js ← 4 scenariusze zakazu NIVEA na prawdziwej trasie
-  cleanup-remove.test.js    ← 38 scenariuszy usuwania i przywracania zdjęć
+  cleanup-remove.test.js    ← 40 scenariuszy usuwania i przywracania zdjęć
   speedup.test.js           ← 7 scenariuszy ścieżek równoległych (polecenia >1000 ofert, opisy, kopie opisów per oferta, galerie)
   storage-cache.test.js     ← 9 scenariuszy pamięci odczytu kont i klucza Anthropic (atrapa Upstash REST liczy polecenia)
   thumbnail-publish.test.js ← 31 testów publikacji poprawek miniatur (co wolno opublikować, galeria do wysłania)
@@ -447,7 +447,7 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **1896 testami w 29 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **1898 testami w 29 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 

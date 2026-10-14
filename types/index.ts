@@ -580,6 +580,8 @@ export interface ReplaceImageResponse {
   /** Znacznik kopii zapisanej przed podmianą (do „Przywróć poprzednie zdjęcia"). */
   backupTimestamp?: number;
   message?: string;
+  /** Zapis przyjęty, ale Allegro ułożyło galerię po swojemu (np. zostawiło stare zdjęcie na końcu). */
+  warning?: string;
   dryRun: boolean;
 }
 

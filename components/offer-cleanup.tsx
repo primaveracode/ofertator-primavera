@@ -1113,11 +1113,16 @@ export function OfferCleanup() {
         }
         // Pokaż nowe zdjęcie od razu w siatce — bez tego trzeba by wczytywać ponownie.
         const newUrl = r.newUrl;
+        // Allegro ułożyło galerię po swojemu (np. zostawiło stare zdjęcie na końcu) —
+        // siatka ma pokazać to, co FAKTYCZNIE jest w ofercie, a nie to, co wysłaliśmy.
+        const actual = r.warning && r.images && r.images.length > 0 ? r.images : null;
         setResults((prev) =>
           prev.map((row) =>
             row.offerId !== target.offerId
               ? row
-              : {
+              : actual
+                ? { ...rebuildOfferImages(row, actual), thumbnail: actual[0] }
+                : {
                   ...row,
                   thumbnail: target.position === 1 ? newUrl : row.thumbnail,
                   images: row.images.map((im) =>
@@ -1149,7 +1154,8 @@ export function OfferCleanup() {
           else next.set(target.offerId, updated);
           return next;
         });
-        toast.success(`Podmieniono zdjęcie nr ${target.position}.`);
+        if (r.warning) toast.warning(`Podmieniono zdjęcie nr ${target.position}. ${r.warning}`, { duration: 12000 });
+        else toast.success(`Podmieniono zdjęcie nr ${target.position}.`);
       } else if (r.status === "dry-run") {
         toast.success("Tryb próbny — nic nie zostało wysłane do Allegro.");
       } else {
@@ -3284,6 +3290,9 @@ export function OfferCleanup() {
               </div>
               {replaceResult.message && (
                 <p className="text-muted-foreground">{replaceResult.message}</p>
+              )}
+              {replaceResult.status === "ok" && replaceResult.warning && (
+                <p className="text-warning-ink">{replaceResult.warning}</p>
               )}
               {replaceResult.status === "ok" && (
                 <p className="text-muted-foreground">

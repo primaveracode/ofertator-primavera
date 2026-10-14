@@ -545,6 +545,28 @@ async function main() {
       assert.strictEqual(r.body.oldUrl, IMG(3));
     }));
 
+  // 14.10, produkcja: 9 podmian miniatury z rzędu — nowe zdjęcie na miejscu, ale Allegro
+  // zostawia STARE na końcu galerii (wysłano N, po zapisie N+1). Wcześniej: fałszywy błąd.
+  await test("podmiana miniatury: Allegro zostawiło stare zdjęcie na końcu → „podmieniono” z ostrzeżeniem i faktyczną galerią", () =>
+    scenario([offer({ patchScript: ["extra", "extra"], extraImage: IMG(1) })], {}, async (mock) => {
+      const r = await replace({ offerId: OFFER, position: "1", expectedUrl: IMG(1), allowThumbnailReplacement: "true", dryRun: "false" });
+      assert.strictEqual(r.body.status, "ok", JSON.stringify(r.body));
+      assert.match(r.body.warning, /poprzednie zdjęcie/);
+      const actual = mock.offerImages(OFFER);
+      assert.deepStrictEqual(r.body.images, actual, "odpowiedź niesie FAKTYCZNĄ galerię");
+      assert.strictEqual(actual.length, GALLERY.length + 1);
+      assert.strictEqual(actual[0], r.body.newUrl, "nowe zdjęcie jest miniaturą");
+      assert.strictEqual(actual[actual.length - 1], IMG(1));
+      assert.strictEqual(mock.patchLog(OFFER).length, 1, "bez drugiego zapisu");
+    }));
+
+  await test("podmiana: Allegro nie zapisało zmiany → nadal błąd „niepotwierdzone”, nie sukces", () =>
+    scenario([offer({ patchScript: ["ignore", "ignore"] })], {}, async () => {
+      const r = await replace({ offerId: OFFER, position: "2", expectedUrl: IMG(2), dryRun: "false" });
+      assert.notStrictEqual(r.body.status, "ok", JSON.stringify(r.body));
+      assert.match(String(r.body.message ?? r.body.error), /nie potwierdził|niepotwierdz/i);
+    }));
+
   if (failures.length) {
     console.error(`\n${passed} OK, ${failures.length} NIE PRZESZŁO`);
     process.exit(1);

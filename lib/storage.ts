@@ -17,6 +17,15 @@ const hasRedis = Boolean(
   process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN,
 );
 
+/**
+ * Czy dane leżą we WSPÓLNYM magazynie (Upstash). Moduły trzymające krótką pamięć
+ * odczytu (konta, ustawienia) włączają ją tylko wtedy — w trybie plikowym odczyt
+ * jest lokalny i darmowy, a pamięć utrudniałaby testy podmieniające pliki.
+ */
+export function usesSharedStore(): boolean {
+  return hasRedis;
+}
+
 let redisClient: Redis | null = null;
 function getRedis(): Redis {
   if (!redisClient) redisClient = Redis.fromEnv();

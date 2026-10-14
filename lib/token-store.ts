@@ -8,7 +8,7 @@
  * Implementacja plikowa — wystarczająca dla lokalnego narzędzia. Na produkcji
  * zastąp bezpiecznym magazynem sekretów (interfejs pozostaje ten sam).
  */
-import { readJson, withLock, writeJson } from "@/lib/storage";
+import { readJson, usesSharedStore, withLock, writeJson } from "@/lib/storage";
 
 export interface AllegroAccount {
   id: string; // stabilny identyfikator (z tokenu JWT) — klucz konta
@@ -42,6 +42,38 @@ async function readStore(): Promise<AccountsStore> {
 
 async function writeStore(store: AccountsStore): Promise<void> {
   await writeJson(STORE_KEY, store);
+  cached = { store, at: Date.now() };
+}
+
+/*
+ * PAMIĘĆ ODCZYTU (14.10) — tylko przy Upstash.
+ *
+ * Każde zapytanie do Allegro zaczynało się od odczytu CAŁEJ listy kont z bazy
+ * (`getAccountById`), więc skan 60 tys. ofert to setki tysięcy operacji Upstash —
+ * to one przebiły darmowy limit 500 tys./mies. Teraz instancja serwera pamięta
+ * listę przez READ_CACHE_MS.
+ *
+ * 🔴 Dlaczego to bezpieczne dla tokenów: z pamięci korzystają WYŁĄCZNIE odczyty.
+ * Wszystkie zapisy (`upsertAccount`, `updateAccountTokens`, …) czytają bazę na
+ * świeżo pod blokadą, a odświeżanie tokenu (`refreshActiveTokens`) używa
+ * `getAccountByIdFresh` — zrotowany refresh token nigdy nie pochodzi z pamięci.
+ * Token z pamięci jest używany tylko, gdy do jego wygaśnięcia zostało więcej niż
+ * margines odświeżania — a wtedy nikt go jeszcze nie odświeżał.
+ */
+const READ_CACHE_MS = 30_000;
+let cached: { store: AccountsStore; at: number } | null = null;
+
+async function readStoreCached(): Promise<AccountsStore> {
+  if (!usesSharedStore()) return readStore();
+  if (cached && Date.now() - cached.at < READ_CACHE_MS) return cached.store;
+  const store = await readStore();
+  cached = { store, at: Date.now() };
+  return store;
+}
+
+/** Kopia konta — wywołujący nie może przez przypadek zmienić obiektu w pamięci. */
+function copyOf(acc: AllegroAccount | undefined | null): AllegroAccount | null {
+  return acc ? { ...acc } : null;
 }
 
 /** Dodaje lub aktualizuje konto i ustawia je jako aktywne. */
@@ -83,11 +115,11 @@ export async function updateAccountTokens(
 export async function getActiveAccount(
   env: string,
 ): Promise<AllegroAccount | null> {
-  const store = await readStore();
+  const store = await readStoreCached();
   let acc =
     store.accounts.find((a) => a.id === store.activeId && a.env === env) ?? null;
   if (!acc) acc = store.accounts.find((a) => a.env === env) ?? null;
-  return acc;
+  return copyOf(acc);
 }
 
 /** Zwraca konkretne konto po id (w danym środowisku) — do operacji między kontami. */
@@ -95,8 +127,21 @@ export async function getAccountById(
   id: string,
   env: string,
 ): Promise<AllegroAccount | null> {
+  const store = await readStoreCached();
+  return copyOf(store.accounts.find((a) => a.id === id && a.env === env));
+}
+
+/**
+ * Konto prosto z bazy, z pominięciem pamięci odczytu. WYŁĄCZNIE dla ścieżki
+ * odświeżania tokenu: refresh token jest jednorazowy, a jego nieaktualna kopia
+ * dałaby `invalid_grant` aż do ponownego zalogowania konta.
+ */
+export async function getAccountByIdFresh(
+  id: string,
+  env: string,
+): Promise<AllegroAccount | null> {
   const store = await readStore();
-  return store.accounts.find((a) => a.id === id && a.env === env) ?? null;
+  return copyOf(store.accounts.find((a) => a.id === id && a.env === env));
 }
 
 export interface AccountInfo {
@@ -107,7 +152,7 @@ export interface AccountInfo {
 
 /** Lista kont dla danego środowiska (bez tokenów). */
 export async function listAccounts(env: string): Promise<AccountInfo[]> {
-  const store = await readStore();
+  const store = await readStoreCached();
   const active = await getActiveAccount(env);
   return store.accounts
     .filter((a) => a.env === env)

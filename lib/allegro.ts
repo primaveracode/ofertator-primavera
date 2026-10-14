@@ -29,6 +29,7 @@ import {
 import { withLock } from "@/lib/storage";
 import {
   getAccountById,
+  getAccountByIdFresh,
   getActiveAccount,
   listAccounts,
   updateAccountTokens,
@@ -328,7 +329,8 @@ async function refreshActiveTokens(account: AllegroAccount): Promise<string> {
   return withLock(`allegro-refresh:${cfg.env}:${account.id}`, async () => {
     // Double-check: równoległe żądanie mogło odświeżyć token, gdy czekaliśmy
     // na blokadę. Użyj najświeższego stanu z magazynu.
-    const fresh = (await getAccountById(account.id, cfg.env)) ?? account;
+    // Z BAZY, nie z pamięci odczytu — refresh token jest jednorazowy (token-store.ts).
+    const fresh = (await getAccountByIdFresh(account.id, cfg.env)) ?? account;
     if (Date.now() < fresh.expiresAt - EXPIRY_MARGIN_MS) {
       return fresh.accessToken;
     }

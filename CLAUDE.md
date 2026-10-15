@@ -1,10 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-14** (zakładka 08: etap 4 — publikacja poprawek; mniej operacji Upstash).
+Ostatnia aktualizacja: **2026-10-15** (podsumowanie sesji 12–14.10 przed `/clear`; poprawka podmiany zdjęć w 04 CZEKA na wdrożenie).
 Produkcja: **`e859913` (kod) = `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd`, fra1** (14.10 ~09:15 UTC; logi builda: prebuild ORT, `Compiled successfully`,
 `/api/ean-photos/{apply,history,undo,upload}`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-HEAD różni się od produkcji WYŁĄCZNIE dokumentacją. Wpis „Co nowego” do tego wdrożenia: `2026-10-14-miniatury-publikacja`.
+🔴 **HEAD (`032f16d`) jest PRZED produkcją o jeden commit z kodem** — poprawka podmiany zdjęcia w 04 (blok niżej), NIEWDROŻONA, czeka na „wdrażaj”.
+Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-14-miniatury-publikacja`; czekający: `2026-10-14-podmiana-zdjecia-poprawka`.
 Do wycofania (od najnowszego): `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
@@ -13,6 +14,51 @@ Do wycofania (od najnowszego): `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, be
 `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` (`33ab95d`), `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` (`88cc65c`).
 
 ---
+
+## ▶▶▶▶▶▶▶▶▶▶ PO `/clear` 15.10 — CZYTAJ NAJPIERW (stan na koniec sesji 12–14.10)
+
+**Nic nie rób bez prośby użytkownika.** Jego „wdrażaj” = dokończ, przetestuj, wdroż (przepis B niżej, `.env.local` na bok w `trap`).
+
+### 🔴 Czeka na „wdrażaj”: `032f16d` — podmiana zdjęcia (04) bez fałszywego błędu
+Zgłoszenie 14.10 (zrzut: oferta 19018132851, LOVRO Bronzer Stick): miniatura w Allegro się zmienia, a UI pokazuje
+„Allegro przyjęło podmianę…, ale odczyt po zapisie tego nie potwierdził”. Logi: 9 podmian z rzędu `/api/cleanup/replace`,
+`patchStatus 200`, **wysłano N, po zapisie N+1** (19018132641, 19018132851, 19018132890, 19018053324, 19018092350,
+19018114001, 19018133691, 19018133871, 19018133903). Ten sam mechanizm co w 09 (13.10): Allegro zostawia STARE zdjęcie
+na końcu galerii (hipoteza: zdjęcie z karty produktu — NIEPOTWIERDZONE, w logu replace nie było list adresów).
+Poprawka (`lib/allegro.ts` `replaceOfferImage`): przy braku potwierdzenia ocena `verifyGallery` (z `lib/ean-photo-publish.ts`,
+import czysty, bez pętli) — `exact`/`extra` = sukces z `warning` (osobny tekst, gdy dołożone = poprzednie zdjęcie),
+`actualImages` w odpowiedzi; `mismatch`/brak odczytu = nadal `patch_unconfirmed`. Log
+`[cleanup] podmiana: galeria po zapisie inna niż wysłana` z PEŁNYMI listami (`przed`, `wyslano`, `poZapisie`).
+`types/index.ts` `ReplaceImageResponse.warning`; trasa zwraca `images: actualImages ?? images`; UI
+(`components/offer-cleanup.tsx`): żółty toast + tekst w dialogu, siatka z `rebuildOfferImages(row, r.images)`.
+Testy `cleanup-remove` 40 (+2: „extra” ze starym na końcu → ok z ostrzeżeniem; „ignore” → nadal błąd). Łącznie **1898 w 29 plikach**.
+Build zielony. Wpis „Co nowego” `2026-10-14-podmiana-zdjecia-poprawka` (już w kodzie).
+**Po wdrożeniu:** użytkownik F5 + jedna podmiana → `vercel logs … --since 1h --json` → linia z listami rozstrzygnie,
+czy dołożone zdjęcie to poprzednie (karta produktu?). Te 9 ofert mają najpewniej stare zdjęcie na końcu galerii.
+
+### Co zrobiono w sesji 12–14.10 (wszystko poza `032f16d` NA PRODUKCJI)
+| Wdrożenie | Co |
+|---|---|
+| `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`) | 04 przyspieszona (~5 h → ~30 min / 10 tys.): analiza 8–12 naraz z adaptacją do 429, bufor wyników, lista po 100, usuwanie 4×5 naraz, `patchOfferImages(before)` bez zbędnych powtórek |
+| `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`e483e7b` + `a1f05c3`) | przyspieszenie 01–03, 05–09; kopie opisów per oferta; zakładka 08: typ „tył opakowania” (kontrakt v2, oceny v1 nieważne) |
+| `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`2ba6f15` + `e859913`) | pamięć odczytu kont (30 s) i klucza Anthropic (60 s) przy Upstash; zakładka 08 etap 4 — publikacja poprawek, historia, „Cofnij” |
+Szczegóły — bloki niżej (14.10, 13.10 popołudnie, 13.10).
+
+### Otwarte (decyzje / działania użytkownika)
+- 🔴 **Upstash Free przekroczony** (13.10: 657 tys./500 tys. operacji). Rekomendacja: Pay as You Go + limit budżetu (np. 5 $) —
+  karta po stronie użytkownika (konto Upstash założone poza Vercel, agent nie zna loginu; mail przyszedł na adres właściciela).
+  Spadek zużycia po pamięci odczytu — do sprawdzenia w panelu Upstash.
+- Zakładka 08: pierwsza publikacja poprawek na koncie sklepu (2–3 oferty, potem logi); ścieżka C niesprawdzona na żywo
+  (zdjęcie karty w `images` — podwójnie? limit 16?). Użytkownik ma po F5 przeskanować konto ponownie (oceny v1 nieważne).
+- Zakładka 08: baner kosztu nie pokazuje udziału „Trybu dokładnego” (propozycja z 13.10, bez decyzji).
+- Zakładka 09: komunikat „Allegro dołożyło 1 zdj.” mylący (to stare zdjęcie, nie kopia) — bez decyzji; etap 5 „Essence Poutline” przed nami.
+- ⏳ Nieznany limit Anthropic produkcyjnego klucza przy 12 równoległych analizach (04) — po pierwszym dużym przebiegu sprawdzić 429 w logach.
+
+### Środowisko na koniec sesji
+Drzewo czyste (po commicie dokumentacji), `.env.local` na miejscu, `.data/` = `settings.json`, brak `.env.development.local`, port 3000 wolny,
+atrapa `scripts/thumbnails/ui-mock.js` zatrzymana. Pułapki tej sesji: `vercel logs` zwraca wpisy z polem `logs[]` (kilka linii na żądanie —
+czytaj `j.logs[].message`, nie tylko `j.message`); `innerText` w panelu podglądu oddaje WERSALIKI dla `SubPanel`/`overline` (CSS) — szukaj bez
+rozróżniania wielkości liter; apostrof w treści psuje `node -e '…'` w Bashu — dłuższe skrypty przez Write do scratchpada.
 
 ## ▶▶▶▶▶▶▶▶▶ SESJA 14.10 — CZYTAJ NAJPIERW (nowsze niż blok niżej)
 

@@ -1,12 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-15** (podsumowanie sesji 12–14.10 przed `/clear`; poprawka podmiany zdjęć w 04 CZEKA na wdrożenie).
-Produkcja: **`e859913` (kod) = `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd`, fra1** (14.10 ~09:15 UTC; logi builda: prebuild ORT, `Compiled successfully`,
-`/api/ean-photos/{apply,history,undo,upload}`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-🔴 **HEAD (`032f16d`) jest PRZED produkcją o jeden commit z kodem** — poprawka podmiany zdjęcia w 04 (blok niżej), NIEWDROŻONA, czeka na „wdrażaj”.
-Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-14-miniatury-publikacja`; czekający: `2026-10-14-podmiana-zdjecia-poprawka`.
-Do wycofania (od najnowszego): `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-15** (wdrożona poprawka podmiany zdjęć w 04 — `032f16d` = `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5`).
+Produkcja: **`032f16d` (kod) = `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5`, fra1** (15.10 ~08:15 UTC; logi builda: prebuild ORT, `Compiled successfully`,
+`/api/cleanup/replace`, `/api/ean-photos/apply`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+HEAD różni się od produkcji wyłącznie dokumentacją. Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-14-podmiana-zdjecia-poprawka`.
+Do wycofania (od najnowszego): `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -19,7 +18,8 @@ Do wycofania (od najnowszego): `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, be
 
 **Nic nie rób bez prośby użytkownika.** Jego „wdrażaj” = dokończ, przetestuj, wdroż (przepis B niżej, `.env.local` na bok w `trap`).
 
-### 🔴 Czeka na „wdrażaj”: `032f16d` — podmiana zdjęcia (04) bez fałszywego błędu
+### ✅ WDROŻONE 15.10 (`dpl_AigkRvh2vjSeieWSGtzT3G4omUv5`): `032f16d` — podmiana zdjęcia (04) bez fałszywego błędu
+Przed wdrożeniem: wszystkie testy (29 plików + regresja), `tsc`, lint, czysty build — zielone. ⏳ Czeka na pierwszą podmianę użytkownika + logi.
 Zgłoszenie 14.10 (zrzut: oferta 19018132851, LOVRO Bronzer Stick): miniatura w Allegro się zmienia, a UI pokazuje
 „Allegro przyjęło podmianę…, ale odczyt po zapisie tego nie potwierdził”. Logi: 9 podmian z rzędu `/api/cleanup/replace`,
 `patchStatus 200`, **wysłano N, po zapisie N+1** (19018132641, 19018132851, 19018132890, 19018053324, 19018092350,
@@ -32,11 +32,11 @@ import czysty, bez pętli) — `exact`/`extra` = sukces z `warning` (osobny teks
 `types/index.ts` `ReplaceImageResponse.warning`; trasa zwraca `images: actualImages ?? images`; UI
 (`components/offer-cleanup.tsx`): żółty toast + tekst w dialogu, siatka z `rebuildOfferImages(row, r.images)`.
 Testy `cleanup-remove` 40 (+2: „extra” ze starym na końcu → ok z ostrzeżeniem; „ignore” → nadal błąd). Łącznie **1898 w 29 plikach**.
-Build zielony. Wpis „Co nowego” `2026-10-14-podmiana-zdjecia-poprawka` (już w kodzie).
+Wpis „Co nowego” `2026-10-14-podmiana-zdjecia-poprawka`.
 **Po wdrożeniu:** użytkownik F5 + jedna podmiana → `vercel logs … --since 1h --json` → linia z listami rozstrzygnie,
 czy dołożone zdjęcie to poprzednie (karta produktu?). Te 9 ofert mają najpewniej stare zdjęcie na końcu galerii.
 
-### Co zrobiono w sesji 12–14.10 (wszystko poza `032f16d` NA PRODUKCJI)
+### Co zrobiono w sesji 12–14.10 (wszystko NA PRODUKCJI; `032f16d` od 15.10)
 | Wdrożenie | Co |
 |---|---|
 | `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`) | 04 przyspieszona (~5 h → ~30 min / 10 tys.): analiza 8–12 naraz z adaptacją do 429, bufor wyników, lista po 100, usuwanie 4×5 naraz, `patchOfferImages(before)` bez zbędnych powtórek |

@@ -333,8 +333,8 @@ Krótko, po polsku: które pakiety wdrożone (`dpl_` nie trzeba podawać), co po
 
 | Pakiet | Stan | Commit / `dpl_` | Uwagi (pominięte, nieaktualne) |
 |---|---|---|---|
-| P0 | ⏳ | — | |
-| P1 | ⏳ | | |
+| P0 | ✅ 19.10 | — | Stan wyjściowy: 1898 testów w 29 plikach + regresja zielone; produkcja = `dpl_AigkRvh2…` (zgodnie z planem). |
+| P1 | ✅ 19.10 | `e26d4bb` = `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` | Wszystkie 1.1–1.9 zrobione. Testy: 1940 w 33 plikach + regresja (nowe: descriptions-write 12, title-save 7, stock-restore 5, copy-offers 5; dedup-end +6, description-logic +7). Przeglądarka (atrapa fetch, 0 USD): 04 analiza 30 ofert → zmiana zakładki → postęp rośnie, „Przerwij” działa; 06 large_share → dialog zostaje, zgoda na całą grupę wymagana; 05 zapis z odciskiem + „niepotwierdzone” + przywracanie z dialogiem. Z P3 zrobione przy okazji: 05 „Przerwij” przy zapisie i „nie podjęto próby”, apply >10 → too_many_offers z budżetem czasu; 06 nie-JSON przy zamykaniu → komunikat „stan nieznany”. Zmiana zachowania: `/api/allegro/save` i `/api/descriptions/restore` domyślnie tryb próbny. |
 | P2 | ⏳ | | |
 | P3 | ⏳ | | |
 | P4 | ⏳ | | |

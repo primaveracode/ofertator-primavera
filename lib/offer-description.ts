@@ -21,9 +21,11 @@ import {
 } from "@/lib/allegro";
 import { validateDescriptionHtml } from "@/lib/allegro-description-html";
 import {
-  getLatestDescriptionBackup,
+  listOfferDescriptionBackups,
   saveDescriptionBackup,
 } from "@/lib/description-backup-store";
+import { descriptionFingerprint } from "@/lib/description-fingerprint";
+import { diffDescriptions } from "@/lib/description-diff";
 import type {
   AllegroDescription,
   DescriptionItem,
@@ -269,24 +271,115 @@ export async function patchOfferDescription(
   );
 }
 
-export interface ApplyDescriptionResult {
+
+// ---- Zapis z odczytem potwierdzającym ----------------------------------------
+
+/** Odstęp przed drugim odczytem, gdy pierwszy nie potwierdził zapisu. */
+const VERIFY_DESCRIPTION_RETRY_MS = 2500;
+
+export interface DescriptionWriteOutcome {
+  /** Odczyt po zapisie pokazał DOKŁADNIE wysłany opis (po normalizacji obu stron). */
+  confirmed: boolean;
+  /** Przy braku potwierdzenia: co poszło nie tak (do raportu). */
+  note?: string;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * PATCH opisu + ODCZYT POTWIERDZAJĄCY (zasada domu nr 1).
+ *
+ * Wcześniej sukcesem był sam kod 200/202 — zapis odrzucony później przez
+ * Allegro wyglądał jak udany. Teraz: PATCH → odczyt → porównanie odcisków
+ * (`descriptionFingerprint`, obie strony znormalizowane, więc kanonizacja HTML
+ * przez Allegro nie daje fałszywych alarmów) → przy różnicy odczekanie 2,5 s
+ * i drugi odczyt → nadal różnie = „niepotwierdzone".
+ *
+ * ⚠️ Celowo BEZ drugiego PATCH-a: opis to cała treść oferty, a powtórka zapisu
+ * w ciemno mogłaby nadpisać zmianę zrobioną w międzyczasie przez kogoś innego.
+ * Odmowę Allegro (4xx/5xx na PATCH) zgłasza `patchOfferDescription` wyjątkiem.
+ */
+export async function patchDescriptionConfirmed(
+  accountId: string,
+  offerId: string,
+  description: AllegroDescription,
+): Promise<DescriptionWriteOutcome> {
+  await patchOfferDescription(accountId, offerId, description);
+  const expected = descriptionFingerprint(description);
+  let note = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await sleepMs(VERIFY_DESCRIPTION_RETRY_MS);
+    try {
+      const after = await getOfferDescription(accountId, offerId);
+      if (descriptionFingerprint(after.description) === expected) return { confirmed: true };
+      note = "Allegro przyjęło zapis, ale odczyt oferty po nim pokazuje inny opis.";
+    } catch (err) {
+      note = `Allegro przyjęło zapis, ale nie udało się odczytać oferty po nim (${
+        err instanceof Error ? err.message : String(err)
+      }).`;
+    }
+  }
+  console.warn("[descriptions] PATCH opisu bez potwierdzenia", {
+    offerId,
+    note,
+    counts: countDescription(description),
+  });
+  return {
+    confirmed: false,
+    note: `${note} Sprawdź opis oferty w Allegro, zanim ponowisz.`,
+  };
+}
+
+export interface ApplyDescriptionResult extends DescriptionWriteOutcome {
   offerId: string;
   counts: DescriptionCounts;
 }
 
 /**
- * Zapisuje nowy opis oferty: walidacja → kopia zapasowa oryginału → PATCH.
- * Kolejność jest istotna — bez kopii sprzed zmiany nie ma z czego cofnąć.
+ * Odmowa, gdy opis zmienił się PO podglądzie. Bez tej bramki zapis nadpisywał
+ * po cichu blok dodany w zakładce 07 albo ręczną poprawkę z panelu Allegro.
+ * Brak odcisku (stary klient sprzed tej zmiany) też jest odmową — nie zgadujemy.
+ */
+export function assertDescriptionUnchanged(
+  current: AllegroDescription | null,
+  baseFingerprint: string | undefined,
+): void {
+  if (!baseFingerprint) {
+    throw new AllegroError(
+      "Brak odcisku opisu z podglądu — przeładuj stronę (F5) i przygotuj podgląd ponownie.",
+      409,
+      "description_stale",
+    );
+  }
+  if (descriptionFingerprint(current) !== baseFingerprint) {
+    throw new AllegroError(
+      "Opis zmienił się po podglądzie (np. dodany blok albo ręczna poprawka) — odśwież podgląd, żeby niczego nie nadpisać.",
+      409,
+      "description_stale",
+    );
+  }
+}
+
+/**
+ * Zapisuje nowy opis oferty: kontrola „czy opis jest nadal taki jak
+ * w podglądzie" → walidacja → kopia zapasowa oryginału → PATCH z odczytem
+ * potwierdzającym. Kolejność jest istotna — bez kopii sprzed zmiany nie ma
+ * z czego cofnąć.
  */
 export async function applyOfferDescription(opts: {
   accountId: string;
   offerId: string;
   description: AllegroDescription;
+  /** Odcisk opisu, na którym liczono podgląd (`descriptionFingerprint`). */
+  baseFingerprint: string | undefined;
 }): Promise<ApplyDescriptionResult> {
   const current = await getOfferDescription(opts.accountId, opts.offerId);
   if (current.unsupported) {
     throw new AllegroError(current.unsupported, 400, "unsupported_description");
   }
+  assertDescriptionUnchanged(current.description, opts.baseFingerprint);
 
   const problems = validateDescriptionPayload(
     opts.description,
@@ -318,14 +411,23 @@ export async function applyOfferDescription(opts: {
       name: current.name,
       description: current.description,
       timestamp: Date.now(),
+      reason: "edit",
     });
   }
 
-  await patchOfferDescription(opts.accountId, opts.offerId, opts.description);
-  return { offerId: current.offerId, counts: countDescription(opts.description) };
+  const outcome = await patchDescriptionConfirmed(
+    opts.accountId,
+    opts.offerId,
+    opts.description,
+  );
+  return {
+    offerId: current.offerId,
+    counts: countDescription(opts.description),
+    ...outcome,
+  };
 }
 
-export interface ReplaceDescriptionImageResult {
+export interface ReplaceDescriptionImageResult extends DescriptionWriteOutcome {
   offerId: string;
   index: number; // 1-based, wśród obrazów opisu
   oldUrl: string;
@@ -418,31 +520,128 @@ export async function replaceDescriptionImage(opts: {
     name: current.name,
     description: current.description,
     timestamp: Date.now(),
+    reason: "image",
   });
 
-  await patchOfferDescription(opts.accountId, opts.offerId, next);
+  const outcome = await patchDescriptionConfirmed(opts.accountId, opts.offerId, next);
   return {
     offerId: current.offerId,
     index: opts.index,
     oldUrl: before[opts.index - 1],
     newUrl: opts.newUrl,
     imageCount: after.length,
+    ...outcome,
   };
 }
 
-/** Przywraca opis oferty z ostatniej zapisanej kopii. */
-export async function restoreOfferDescription(
-  accountId: string,
-  offerId: string,
-): Promise<{ offerId: string; counts: DescriptionCounts }> {
-  const backup = await getLatestDescriptionBackup(offerId, accountId);
+// ---- Przywracanie z kopii ----------------------------------------------------
+
+export interface RestoreDescriptionOutcome extends DescriptionWriteOutcome {
+  offerId: string;
+  /** `dry-run` = tylko podgląd; `same` = opis już jest taki jak w kopii. */
+  kind: "dry-run" | "restored" | "same";
+  backupTimestamp: number;
+  /** Po jakiej operacji powstała kopia (gdy zapisane). */
+  backupReason?: string;
+  counts: DescriptionCounts;
+  /** Ile elementów opisu zmieni (albo zmieniło) przywrócenie. */
+  changedItems: number;
+  /** Krótki opis różnicy — do podglądu przed zapisem. */
+  summary: string;
+}
+
+const BACKUP_REASON_LABELS: Record<string, string> = {
+  edit: "edycja opisu (zakładka 05)",
+  image: "podmiana zdjęcia w opisie",
+};
+
+/**
+ * Przywraca opis oferty z kopii — z TRYBEM PRÓBNYM i kopią stanu sprzed
+ * przywrócenia.
+ *
+ * Kopia wybierana jest jawnie (`backupTimestamp` z podglądu) — inaczej zapis
+ * mógłby trafić w inną, nowszą kopię niż ta, którą użytkownik obejrzał.
+ * Bez znacznika bierzemy najnowszą kopię sprzed zmiany, ale NIGDY kopię
+ * `before-restore` (stan sprzed poprzedniego przywrócenia) — dwa kliknięcia
+ * „Przywróć" nie mogą przełączać opisu tam i z powrotem.
+ */
+export async function restoreOfferDescription(opts: {
+  accountId: string;
+  offerId: string;
+  dryRun: boolean;
+  backupTimestamp?: number;
+}): Promise<RestoreDescriptionOutcome> {
+  const backups = await listOfferDescriptionBackups(opts.offerId, opts.accountId);
+  const backup =
+    typeof opts.backupTimestamp === "number"
+      ? backups.find((b) => b.timestamp === opts.backupTimestamp)
+      : backups.find((b) => b.reason !== "before-restore");
   if (!backup?.description) {
     throw new AllegroError(
-      `Brak zapisanej kopii opisu dla oferty ${offerId}.`,
+      typeof opts.backupTimestamp === "number"
+        ? `Kopia opisu oferty ${opts.offerId} z podglądu już nie istnieje — odśwież podgląd.`
+        : `Brak zapisanej kopii opisu dla oferty ${opts.offerId}.`,
       404,
       "no_backup",
     );
   }
-  await patchOfferDescription(accountId, offerId, backup.description);
-  return { offerId, counts: countDescription(backup.description) };
+
+  const current = await getOfferDescription(opts.accountId, opts.offerId);
+  if (current.unsupported) {
+    throw new AllegroError(current.unsupported, 400, "unsupported_description");
+  }
+
+  const diffs = current.description
+    ? diffDescriptions(current.description, backup.description)
+    : [];
+  const changedItems = diffs.filter((d) => d.kind !== "unchanged").length;
+  const counts = countDescription(backup.description);
+  const when = new Date(backup.timestamp).toLocaleString("pl-PL", {
+    timeZone: "Europe/Warsaw",
+  });
+  const reasonLabel = backup.reason ? BACKUP_REASON_LABELS[backup.reason] : undefined;
+  const base = {
+    offerId: opts.offerId,
+    backupTimestamp: backup.timestamp,
+    backupReason: reasonLabel,
+    counts,
+    changedItems,
+  };
+
+  if (descriptionFingerprint(current.description) === descriptionFingerprint(backup.description)) {
+    return {
+      ...base,
+      kind: "same",
+      confirmed: true,
+      summary: `Opis jest już taki jak w kopii z ${when} — nic do przywrócenia.`,
+    };
+  }
+
+  const summary =
+    `Kopia z ${when}${reasonLabel ? ` (przed: ${reasonLabel})` : ""}: ` +
+    `${counts.sections} sekcji, ${counts.textItems} tekst., ${counts.imageItems} obraz.` +
+    (current.description ? ` Zmieni się elementów opisu: ${changedItems}.` : " Oferta nie ma dziś opisu.");
+
+  if (opts.dryRun) {
+    return { ...base, kind: "dry-run", confirmed: false, summary };
+  }
+
+  // Kopia stanu SPRZED przywrócenia — bez niej przywrócenie byłoby nieodwracalne.
+  if (current.description) {
+    await saveDescriptionBackup({
+      offerId: current.offerId,
+      accountId: opts.accountId,
+      name: current.name,
+      description: current.description,
+      timestamp: Date.now(),
+      reason: "before-restore",
+    });
+  }
+
+  const outcome = await patchDescriptionConfirmed(
+    opts.accountId,
+    opts.offerId,
+    backup.description,
+  );
+  return { ...base, kind: "restored", summary, ...outcome };
 }

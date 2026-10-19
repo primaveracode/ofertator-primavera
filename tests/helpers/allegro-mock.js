@@ -59,7 +59,7 @@ function offerPayload(spec) {
     // Prawdziwe `GET /sale/product-offers/{id}` ich nie zwraca — potwierdzone
     // na realnym koncie 2026-09-16. Gdyby atrapa je tu podawała, test
     // dociągania statystyk przechodziłby z fałszywych powodów.
-    stock: { available: 5 },
+    stock: { available: spec.stockAvailable ?? 5 },
     // Sygnatura sprzedawcy — prawdziwe Allegro zwraca ją też w pełnej ofercie.
     ...(spec.externalId ? { external: { id: spec.externalId } } : {}),
     parameters: spec.ean
@@ -111,6 +111,8 @@ async function startAllegroMock(options) {
   let serverErrorLeft = options.serverErrorFirstN ?? 0;
   /** commandId → lista ID ofert w poleceniu */
   const commands = new Map();
+  const quantityLog = [];
+  const createdOffers = [];
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -241,6 +243,64 @@ async function startAllegroMock(options) {
       return send(200, { id: catMatch[1], name: cat.name, parent: cat.parent ? { id: cat.parent } : null });
     }
 
+    // ---- Ustawienia konta (kopiowanie ofert): /sale/shipping-rates itd. ----
+    // `options.accountSettings[token][kolekcja]` = [{ id, name }]; `options.settingsFail`
+    // = lista kolekcji, które odpowiadają 503 (nieudany odczyt ≠ „konto nie ma").
+    const settingsMatch = pathname.match(/^\/sale\/(shipping-rates|return-policies|warranties|implied-warranties)$/);
+    if (settingsMatch && req.method === "GET") {
+      const coll = settingsMatch[1];
+      if ((options.settingsFail ?? []).includes(coll)) {
+        return send(503, { errors: [{ userMessage: "Chwilowa awaria." }] });
+      }
+      const key = {
+        "shipping-rates": "shippingRates",
+        "return-policies": "returnPolicies",
+        warranties: "warranties",
+        "implied-warranties": "impliedWarranties",
+      }[coll];
+      const items = ((options.accountSettings ?? {})[bearer] ?? {})[key] ?? [];
+      return send(200, { [key]: items });
+    }
+
+    // ---- POST /sale/product-offers ---- (kopiowanie: nowa oferta na koncie z tokenu)
+    if (pathname === "/sale/product-offers" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        let parsed = {};
+        try {
+          parsed = JSON.parse(body || "{}");
+        } catch {
+          /* puste ciało */
+        }
+        createdOffers.push({ token: bearer, payload: parsed });
+        const id = String(90000000000 + createdOffers.length);
+        // Nowa oferta powstaje NIEAKTYWNA (jak w Allegro bez kompletu danych) —
+        // kopiowanie dobija ją poleceniem ACTIVATE.
+        offers.set(id, { id, name: parsed.name, token: bearer, status: "INACTIVE" });
+        const status = options.createdStatus === null ? undefined : options.createdStatus ?? "INACTIVE";
+        send(201, { id, name: parsed.name, ...(status ? { publication: { status } } : {}) });
+      });
+      return;
+    }
+
+    // ---- GET /sale/product-offers/{id}/operations/{opId} ---- (status zapisu tytułu)
+    // `operationScript` oferty: kolejne odpowiedzi, np. ["429", "IN_PROGRESS", "SUCCESS"].
+    const opMatch = pathname.match(/^\/sale\/product-offers\/([^/]+)\/operations\/([^/]+)$/);
+    if (opMatch && req.method === "GET") {
+      const spec = offers.get(opMatch[1]);
+      if (!spec) return send(404, { errors: [{ userMessage: "Nie ma oferty." }] });
+      const step = (spec.operationScript ?? []).shift() ?? "SUCCESS";
+      if (/^\d{3}$/.test(step)) {
+        return send(Number(step), { errors: [{ userMessage: `Atrapa: HTTP ${step}.` }] });
+      }
+      if (step === "SUCCESS" && spec.pendingName !== undefined) {
+        spec.name = spec.pendingName;
+        spec.pendingName = undefined;
+      }
+      return send(200, { id: opMatch[2], status: step });
+    }
+
     // ---- GET /sale/product-offers/{id} ----
     const offerMatch = pathname.match(/^\/sale\/product-offers\/([^/]+)$/);
     if (offerMatch && req.method === "GET") {
@@ -325,7 +385,33 @@ async function startAllegroMock(options) {
             return;
           }
         }
-        if (parsed.description) spec.description = parsed.description;
+        if (typeof parsed.name === "string") {
+          // Zapis TYTUŁU: "sync" (200, od razu), "async" (202 + operacja; tytuł
+          // zmienia się, gdy operacja zwróci SUCCESS), "ignore" (200 bez zapisu).
+          spec.namePatchLog = [...(spec.namePatchLog ?? []), parsed.name];
+          const nmode = (spec.namePatchScript ?? []).shift() ?? "sync";
+          if (nmode === "async") {
+            spec.pendingName = parsed.name;
+            res.writeHead(202, {
+              "content-type": "application/json",
+              location: `/sale/product-offers/${spec.id}/operations/op-${spec.namePatchLog.length}`,
+            });
+            res.end("{}");
+            return;
+          }
+          if (nmode !== "ignore") spec.name = parsed.name;
+          return send(200, offerPayload(spec));
+        }
+        if (parsed.description) {
+          // Zapis OPISU: osobny scenariusz (`descriptionPatchScript`), żeby dało się
+          // odtworzyć „200, a opis bez zmian" (odczyt potwierdzający, zasada nr 1).
+          spec.descriptionPatchLog = [...(spec.descriptionPatchLog ?? []), parsed.description];
+          const dmode = (spec.descriptionPatchScript ?? []).shift() ?? "sync";
+          if (dmode === "422") {
+            return send(422, { errors: [{ userMessage: "Walidacja odrzuciła opis." }] });
+          }
+          if (dmode !== "ignore") spec.description = parsed.description;
+        }
         send(200, offerPayload(spec));
       });
       return;
@@ -373,26 +459,44 @@ async function startAllegroMock(options) {
     }
 
     // ---- PUT /sale/offer-publication-commands/{uuid} ----
-    const cmdMatch = pathname.match(/^\/sale\/offer-publication-commands\/([^/]+)$/);
+    // To samo dla poleceń ILOŚCIOWYCH (HARD_END zeruje, RESTORE_STOCK przywraca stan).
+    const cmdRaw = pathname.match(/^\/sale\/(offer-publication-commands|offer-quantity-change-commands)\/([^/]+)$/);
+    const cmdMatch = cmdRaw ? [cmdRaw[0], cmdRaw[2]] : null;
+    const isQuantityCmd = cmdRaw?.[1] === "offer-quantity-change-commands";
     if (cmdMatch && req.method === "PUT") {
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", () => {
+        if (!isQuantityCmd && options.activateThrows && body.includes("ACTIVATE")) {
+          // Zerwane połączenie przy poleceniu aktywacji (wyjątek w kliencie).
+          req.socket.destroy();
+          return;
+        }
         if (command.putStatus && command.putStatus >= 400) {
           return send(command.putStatus, {
             errors: [{ userMessage: "Polecenie odrzucone przez atrapę." }],
           });
         }
         let ids = [];
+        let quantity = null;
         try {
           const parsed = JSON.parse(body || "{}");
           ids = (parsed.offerCriteria ?? [])
             .flatMap((c) => c.offers ?? [])
             .map((o) => String(o.id));
+          if (isQuantityCmd) quantity = Number(parsed.modification?.value);
         } catch {
           /* puste ciało — zostawiamy pustą listę */
         }
         commands.set(cmdMatch[1], ids);
+        if (isQuantityCmd) {
+          quantityLog.push({ ids, value: quantity });
+          for (const id of ids) {
+            const spec = offers.get(id);
+            if (spec && Number.isFinite(quantity)) spec.stockAvailable = quantity;
+          }
+          return send(202, { id: cmdMatch[1] });
+        }
         // Polecenie ZASTOSOWANE: zmieniamy status tylko tym ofertom, którym
         // scenariusz na to pozwala. Reszta zostaje aktywna — i o to chodzi.
         for (const id of ids) {
@@ -433,7 +537,7 @@ async function startAllegroMock(options) {
     }
 
     // ---- GET /sale/offer-publication-commands/{uuid}/tasks ----
-    const tasksMatch = pathname.match(/^\/sale\/offer-publication-commands\/([^/]+)\/tasks$/);
+    const tasksMatch = pathname.match(/^\/sale\/(?:offer-publication-commands|offer-quantity-change-commands)\/([^/]+)\/tasks$/);
     if (tasksMatch && req.method === "GET") {
       if (command.tasksUnavailable) {
         return send(500, { errors: [{ userMessage: "Zadania niedostępne." }] });
@@ -482,6 +586,34 @@ async function startAllegroMock(options) {
     setPatchScript: (id, script) => {
       const spec = offers.get(String(id));
       if (spec) spec.patchScript = [...script];
+    },
+    /** Scenariusz PATCH-y TYTUŁU ("sync" | "async" | "ignore") i odpowiedzi statusu operacji. */
+    setNameScript: (id, patchScript, operationScript = []) => {
+      const spec = offers.get(String(id));
+      if (spec) {
+        spec.namePatchScript = [...patchScript];
+        spec.operationScript = [...operationScript];
+      }
+    },
+    offerName: (id) => offers.get(String(id))?.name,
+    /** Oferty utworzone przez POST /sale/product-offers: { token, payload }. */
+    createdOffers: () => [...createdOffers],
+    /** Stan magazynowy oferty (`stock.available`). */
+    offerStock: (id) => offers.get(String(id))?.stockAvailable ?? 5,
+    /** Polecenia ilościowe (`offer-quantity-change-commands`): { ids, value }. */
+    quantityLog: () => [...quantityLog],
+    namePatchLog: (id) => [...(offers.get(String(id))?.namePatchLog ?? [])],
+    /** Scenariusz kolejnych PATCH-y OPISU: "sync" | "ignore" (200 bez zapisu) | "422". */
+    setDescriptionPatchScript: (id, script) => {
+      const spec = offers.get(String(id));
+      if (spec) spec.descriptionPatchScript = [...script];
+    },
+    /** Opisy wysłane PATCH-em (w kolejności). */
+    descriptionPatchLog: (id) => [...(offers.get(String(id))?.descriptionPatchLog ?? [])],
+    /** Podmienia opis „w Allegro" (np. ktoś dodał blok po podglądzie). */
+    setOfferDescription: (id, description) => {
+      const spec = offers.get(String(id));
+      if (spec) spec.description = description;
     },
     /** Ustawia adresy, których Allegro nie przyjmie w PATCH-u. */
     setDeadUrls: (id, urls) => {

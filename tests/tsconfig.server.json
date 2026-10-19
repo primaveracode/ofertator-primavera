@@ -49,6 +49,8 @@
     "../app/api/ean-photos/history/route.ts",
     "../app/api/descriptions/apply/route.ts",
     "../app/api/descriptions/restore/route.ts",
+    "../app/api/descriptions/preview/route.ts",
+    "../app/api/descriptions/replace-image/route.ts",
     "../app/api/cleanup/images/route.ts",
     "../app/api/allegro/save/route.ts",
     "../app/api/allegro/copy/route.ts",

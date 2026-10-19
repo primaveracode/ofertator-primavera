@@ -261,6 +261,7 @@ export function OfferDuplicates() {
   // Wygaszanie
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [allowSetRemoval, setAllowSetRemoval] = React.useState(false);
+  const [allowWholeGroup, setAllowWholeGroup] = React.useState(false);
   // Wynik zamykania MUSI przetrwać wyjście z zakładki — to on mówi, które oferty
   // Allegro potwierdziło jako zakończone, a które czekają na weryfikację.
   const [applying, setApplying] = useSessionState(sk("applying"), false);
@@ -344,6 +345,17 @@ export function OfferDuplicates() {
   }, [report, selected]);
 
   const selectedSets = selectedOffers.filter((o) => o.kind === "ZESTAW");
+  /**
+   * Grupy, w których zaznaczono WSZYSTKIE oferty — po ich zakończeniu produkt
+   * znika ze sprzedaży. To nie duplikat, tylko koniec oferty produktu.
+   */
+  const wholeGroups = React.useMemo(
+    () =>
+      report.groups.filter(
+        (g) => g.offers.length > 0 && g.offers.every((o) => selected.has(o.offerId)),
+      ),
+    [report, selected],
+  );
   const overLimit = selectedOffers.length > MAX_PER_RUN;
 
   /** Ile ofert z ostatniej operacji czeka na rozstrzygnięcie stanu. */
@@ -604,15 +616,28 @@ export function OfferDuplicates() {
     setApplying(true);
     setApplyResult(null);
     setLargeShareWarning(null);
+    /**
+     * Odmowa „do świadomego potwierdzenia" (duży udział) zostawia dialog
+     * OTWARTY — ostrzeżenie z „kończ mimo to" rysuje się tylko w nim. Wcześniej
+     * `finally` zamykało dialog i klik „Zakończ" po cichu nic nie robił.
+     */
+    let keepDialogOpen = false;
     try {
       // Do serwera idzie też PRZESŁANKA: do której grupy raport przypisał każdą
       // ofertę. Serwer odczyta EAN z Allegro i porówna — niezgodność znaczy, że
       // raport na ekranie jest nieaktualny, a wtedy oferty NIE kończymy.
       const expectedEans: Record<string, string> = {};
+      // Skład grup z zaznaczeniem — serwer odmówi zakończenia CAŁEJ grupy bez zgody.
+      const groupMembers: Record<string, string[]> = {};
       for (const g of report.groups) {
+        let touched = false;
         for (const o of g.offers) {
-          if (selected.has(o.offerId)) expectedEans[o.offerId] = g.key;
+          if (selected.has(o.offerId)) {
+            expectedEans[o.offerId] = g.key;
+            touched = true;
+          }
         }
+        if (touched) groupMembers[g.key] = g.offers.map((o) => o.offerId);
       }
       const res = await fetch("/api/dedup/end", {
         method: "POST",
@@ -627,18 +652,32 @@ export function OfferDuplicates() {
           expectedEans,
           scannedOfferCount: offers.length,
           acknowledgeLargeShare,
+          groupMembers,
+          acknowledgeWholeGroup: allowWholeGroup,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
         // Próg udziału w koncie nie jest odmową na stałe, tylko wymogiem
         // świadomego potwierdzenia — odmowa bez drogi dalej zablokowałaby
         // uprawnioną pracę na małym koncie.
         if (data?.code === "large_share") {
           setLargeShareWarning(String(data.error));
+          toast.warning("Przebieg wstrzymany — przeczytaj ostrzeżenie w oknie i potwierdź świadomie.");
+          keepDialogOpen = true;
           return;
         }
-        toast.error(data?.error || "Nie udało się wykonać operacji.");
+        if (data?.code === "whole_group") {
+          toast.warning(String(data.error), { duration: 12000 });
+          keepDialogOpen = true;
+          return;
+        }
+        toast.error(
+          data?.error ||
+            (dryRun
+              ? "Nie udało się wykonać operacji."
+              : "Serwer nie odpowiedział poprawnie — NIE WIADOMO, czy oferty zakończono. Użyj „Sprawdź stan” albo zeskanuj ponownie."),
+        );
         return;
       }
       const r = data as DedupEndResponse;
@@ -688,7 +727,7 @@ export function OfferDuplicates() {
       toast.error("Błąd połączenia. Spróbuj ponownie.");
     } finally {
       setApplying(false);
-      setConfirmOpen(false);
+      if (!keepDialogOpen) setConfirmOpen(false);
     }
   };
 
@@ -1539,6 +1578,32 @@ export function OfferDuplicates() {
             </label>
           )}
 
+          {wholeGroups.length > 0 && (
+            <label className="flex items-start gap-2 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">
+              <Checkbox
+                checked={allowWholeGroup}
+                onCheckedChange={(v) => setAllowWholeGroup(v === true)}
+                className="mt-0.5"
+              />
+              <span>
+                Zaznaczono <strong>wszystkie</strong> oferty{" "}
+                {wholeGroups.length === 1 ? "EAN-u" : `${wholeGroups.length} EAN-ów`}{" "}
+                <span className="font-mono">
+                  {wholeGroups
+                    .slice(0, 3)
+                    .map((g) => g.ean)
+                    .join(", ")}
+                  {wholeGroups.length > 3 ? "…" : ""}
+                </span>
+                . Rozumiem, kończę wszystkie oferty tych EAN-ów.
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Po zakończeniu produkt zniknie ze sprzedaży — to nie jest
+                  usunięcie duplikatu. Bez tej zgody serwer wstrzyma przebieg.
+                </span>
+              </span>
+            </label>
+          )}
+
           {/* Próg udziału w koncie — bariera przed AWARIĄ ALGORYTMU wykrywania,
               nie przed człowiekiem. Dlatego nie blokuje, tylko wymusza drugie,
               świadome kliknięcie. */}
@@ -1565,7 +1630,9 @@ export function OfferDuplicates() {
               variant="destructive"
               onClick={() => void callEnd(false)}
               disabled={
-                applying || (selectedSets.length > 0 && !allowSetRemoval)
+                applying ||
+                (selectedSets.length > 0 && !allowSetRemoval) ||
+                (wholeGroups.length > 0 && !allowWholeGroup)
               }
             >
               {applying ? (
@@ -1840,6 +1907,8 @@ function GroupCardInner({
   onToggle: (offerId: string) => void;
 }) {
   const verify = group.status === "DO_WERYFIKACJI";
+  const wholeGroupSelected =
+    group.offers.length > 0 && group.offers.every((o) => selected.has(o.offerId));
   // Liczone RAZ na grupę, nie per oferta — porównanie ma sens tylko wewnątrz grupy.
   const bestSellers = React.useMemo(() => bestSellersInGroup(group.offers), [group.offers]);
   return (
@@ -1982,6 +2051,13 @@ function GroupCardInner({
             </div>
           );
         })}
+        {wholeGroupSelected && (
+          <p className="flex items-start gap-1.5 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+            Zaznaczono wszystkie oferty tego EAN-u — po zakończeniu produkt zniknie
+            ze sprzedaży. Zostaw co najmniej jedną, jeśli to tylko duplikaty.
+          </p>
+        )}
         <Separator />
         <p className="text-xs text-muted-foreground">
           Nic nie jest zaznaczone z góry — wybierz sama, które oferty zakończyć.

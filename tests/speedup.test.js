@@ -57,6 +57,8 @@ async function main() {
 
   const route = (...parts) => require(path.join(OUT_DIR, "app", "api", ...parts, "route.js"));
   const applyRoute = route("descriptions", "apply");
+  // Od P1.2 zapis wymaga odcisku opisu z podglądu (`baseFingerprint`).
+  const { descriptionFingerprint: fp } = require(path.join(OUT_DIR, "lib", "description-fingerprint.js"));
   const restoreRoute = route("descriptions", "restore");
   const imagesRoute = route("cleanup", "images");
   const backupStore = require(path.join(OUT_DIR, "lib", "description-backup-store.js"));
@@ -134,7 +136,11 @@ async function main() {
         const r = await post(applyRoute.POST, "/api/descriptions/apply", {
           accountId: env.accountId,
           dryRun: false,
-          items: DESC_IDS.map((id) => ({ offerId: id, description: DESC(`nowy ${id}`, IMG(id)) })),
+          items: DESC_IDS.map((id) => ({
+            offerId: id,
+            description: DESC(`nowy ${id}`, IMG(id)),
+            baseFingerprint: fp(DESC(`stary ${id}`, IMG(id))),
+          })),
         });
         assert.strictEqual(r.status, 200, JSON.stringify(r.body));
         assert.deepStrictEqual(r.body.results.map((x) => x.offerId), DESC_IDS);
@@ -151,12 +157,12 @@ async function main() {
       await post(applyRoute.POST, "/api/descriptions/apply", {
         accountId: env.accountId,
         dryRun: false,
-        items: [{ offerId: id, description: DESC("druga wersja", IMG(1)) }],
+        items: [{ offerId: id, description: DESC("druga wersja", IMG(1)), baseFingerprint: fp(DESC("pierwotny", IMG(1))) }],
       });
       await post(applyRoute.POST, "/api/descriptions/apply", {
         accountId: env.accountId,
         dryRun: false,
-        items: [{ offerId: id, description: DESC("trzecia wersja", IMG(1)) }],
+        items: [{ offerId: id, description: DESC("trzecia wersja", IMG(1)), baseFingerprint: fp(DESC("druga wersja", IMG(1))) }],
       });
       const files = fs.readdirSync(path.join(env.dataDir, ".data"));
       assert.ok(files.some((f) => f.startsWith(`description-backup.${env.accountId}.${id}`)), files.join(","));
@@ -173,9 +179,18 @@ async function main() {
         await post(applyRoute.POST, "/api/descriptions/apply", {
           accountId: env.accountId,
           dryRun: false,
-          items: ids.map((id) => ({ offerId: id, description: DESC(`zmiana ${id}`, IMG(id)) })),
+          items: ids.map((id) => ({
+            offerId: id,
+            description: DESC(`zmiana ${id}`, IMG(id)),
+            baseFingerprint: fp(DESC(`oryginał ${id}`, IMG(id))),
+          })),
         });
-        const r = await post(restoreRoute.POST, "/api/descriptions/restore", { accountId: env.accountId, offerIds: ids });
+        // Od P1.4 przywracanie domyślnie jest podglądem — zapis na jawne `dryRun: false`.
+        const r = await post(restoreRoute.POST, "/api/descriptions/restore", {
+          accountId: env.accountId,
+          dryRun: false,
+          items: ids.map((offerId) => ({ offerId })),
+        });
         assert.deepStrictEqual(r.body.results.map((x) => x.offerId), ids);
         assert.ok(r.body.results.every((x) => x.status === "ok"));
         for (const id of ids) assert.match(JSON.stringify(mock.offerDescription(id)), new RegExp(`oryginał ${id}`));
@@ -192,7 +207,11 @@ async function main() {
           ],
         }),
       );
-      const r = await post(restoreRoute.POST, "/api/descriptions/restore", { accountId: env.accountId, offerIds: ["30000000099"] });
+      const r = await post(restoreRoute.POST, "/api/descriptions/restore", {
+        accountId: env.accountId,
+        dryRun: false,
+        items: [{ offerId: "30000000099" }],
+      });
       assert.strictEqual(r.body.results[0].status, "ok", JSON.stringify(r.body));
       assert.match(JSON.stringify(mock.offerDescription("30000000099")), /z dawnej kopii/);
     }));

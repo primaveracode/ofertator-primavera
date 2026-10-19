@@ -413,10 +413,14 @@ export async function getConnectionStatus(): Promise<AllegroStatusResponse> {
 
 // ---- REST -------------------------------------------------------------------
 
+/** Ile razy `allegroFetch` ponawia żądanie po 429 (limit zapytań Allegro). */
+const MAX_ACTIVE_ACCOUNT_429_RETRIES = 3;
+
 async function allegroFetch(
   pathOrUrl: string,
   init: RequestInit = {},
   attemptRefresh = true,
+  retries429 = MAX_ACTIVE_ACCOUNT_429_RETRIES,
 ): Promise<Response> {
   const cfg = getAllegroConfig();
   const token = await getValidAccessToken();
@@ -446,8 +450,23 @@ async function allegroFetch(
     const account = await getActiveAccount(cfg.env);
     if (account) {
       await refreshActiveTokens(account);
-      return allegroFetch(pathOrUrl, init, false);
+      return allegroFetch(pathOrUrl, init, false, retries429);
     }
+  }
+
+  // Limit zapytań (429): ponawiamy z `Retry-After` albo wykładniczo (2, 4, 8 s) —
+  // ten sam wzór co w `allegroFetchByToken`. Wcześniej 429 wracało od razu, a przy
+  // sprawdzaniu statusu zapisu tytułu dawało fałszywe „błąd" (audyt A8).
+  // 429 znaczy „nie przetworzono", więc powtórka jest bezpieczna także dla zapisu.
+  if (res.status === 429 && retries429 > 0) {
+    const attempt = MAX_ACTIVE_ACCOUNT_429_RETRIES - retries429;
+    const retryAfter = Number(res.headers.get("retry-after"));
+    const waitS =
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter, 30)
+        : Math.min(2 * Math.pow(2, attempt), 30);
+    await delay(waitS * 1000);
+    return allegroFetch(pathOrUrl, init, attemptRefresh, retries429 - 1);
   }
   return res;
 }
@@ -562,6 +581,15 @@ export async function getOperationStatus(
   }
   if (res.status === 404) {
     return { status: "UNKNOWN", message: "Operacja nie znaleziona." };
+  }
+  // 🔴 Limit zapytań albo chwilowa awaria serwera przy SPRAWDZANIU statusu nic
+  // nie mówi o samym zapisie — tytuł mógł się już zapisać. „FAILED" kazało
+  // ponawiać zapis, czyli zapisywać drugi raz (audyt A8). Odpytujemy dalej.
+  if (res.status === 429 || res.status >= 500) {
+    return {
+      status: "IN_PROGRESS",
+      message: `Allegro chwilowo nie podało statusu operacji (HTTP ${res.status}).`,
+    };
   }
   return { status: "FAILED", message: await safeError(res) };
 }
@@ -812,14 +840,20 @@ const SETTINGS_MAX_PAGES = 20;
  * cennikami dopasowanie po nazwie chybiało, mimo że pozycja istniała (leżała na
  * dalszej stronie). Objaw był nie do odróżnienia od „nie ma takiej nazwy".
  */
+/**
+ * `failed` = listy NIE udało się pobrać w całości (odmowa, awaria, urwane
+ * stronicowanie). Wcześniej taki przypadek wyglądał jak „konto nie ma cennika",
+ * a niepełna lista mogła nawet podsunąć regułę „jedyne na koncie".
+ */
 async function fetchNamedCollection(
   token: string,
   path: string,
   itemsKey: string,
-): Promise<AccountSettingOption[]> {
+): Promise<{ items: AccountSettingOption[]; failed: boolean }> {
   const out: AccountSettingOption[] = [];
   const seen = new Set<string>();
   let offset = 0;
+  let failed = false;
 
   for (let page = 0; page < SETTINGS_MAX_PAGES; page++) {
     try {
@@ -837,9 +871,16 @@ async function fetchNamedCollection(
         res = await allegroFetchByToken(token, path, { method: "GET" });
         paged = false;
       }
-      if (!res.ok) break;
+      if (!res.ok) {
+        failed = true;
+        break;
+      }
 
       const data = await res.json().catch(() => null);
+      if (!data) {
+        failed = true;
+        break;
+      }
       const items: unknown[] = Array.isArray(
         (data as Record<string, unknown> | null)?.[itemsKey],
       )
@@ -859,10 +900,11 @@ async function fetchNamedCollection(
       if (!paged || items.length < SETTINGS_PAGE || out.length === before) break;
       offset += SETTINGS_PAGE;
     } catch {
+      failed = true;
       break;
     }
   }
-  return out;
+  return { items: out, failed };
 }
 
 /**
@@ -879,8 +921,8 @@ function normalizeSettingName(value: string): string {
  * Bez tego kopiowanie 200 ofert oznaczałoby 800+ zbędnych żądań o te same listy.
  */
 interface SettingsCache {
-  source: Partial<Record<CopySettingKey, AccountSettingOption[]>>;
-  target: Partial<Record<CopySettingKey, AccountSettingOption[]>>;
+  source: Partial<Record<CopySettingKey, { items: AccountSettingOption[]; failed: boolean }>>;
+  target: Partial<Record<CopySettingKey, { items: AccountSettingOption[]; failed: boolean }>>;
 }
 
 async function getSettingCollection(
@@ -888,14 +930,14 @@ async function getSettingCollection(
   side: "source" | "target",
   token: string,
   key: CopySettingKey,
-): Promise<AccountSettingOption[]> {
+): Promise<{ items: AccountSettingOption[]; failed: boolean }> {
   const bucket = cache[side];
   const cached = bucket[key];
   if (cached) return cached;
   const spec = COPY_SETTINGS[key];
-  const items = await fetchNamedCollection(token, spec.path, spec.itemsKey);
-  bucket[key] = items;
-  return items;
+  const got = await fetchNamedCollection(token, spec.path, spec.itemsKey);
+  bucket[key] = got;
+  return got;
 }
 
 /**
@@ -923,7 +965,7 @@ async function resolveTargetSetting(args: {
   forcedId?: string;
 }): Promise<ResolvedSetting> {
   const spec = COPY_SETTINGS[args.key];
-  const targetItems = await getSettingCollection(
+  const { items: targetItems, failed: targetFailed } = await getSettingCollection(
     args.cache,
     "target",
     args.targetToken,
@@ -937,13 +979,24 @@ async function resolveTargetSetting(args: {
     if (hit) return { id: hit.id, name: hit.name, how: "wymuszone" };
     return {
       how: "nie znaleziono",
-      detail: `wskazany ${spec.label} nie istnieje na koncie docelowym`,
+      detail: targetFailed
+        ? `nie udało się pobrać listy „${spec.label}" z konta docelowego — spróbuj ponownie za chwilę`
+        : `wskazany ${spec.label} nie istnieje na koncie docelowym`,
+    };
+  }
+
+  // Lista konta docelowego niepełna albo niedostępna — nie zgadujemy (reguła
+  // „jedyne na koncie" na niepełnej liście mogłaby wybrać zły cennik).
+  if (targetFailed) {
+    return {
+      how: "nie znaleziono",
+      detail: `nie udało się pobrać listy „${spec.label}" z konta docelowego — spróbuj ponownie za chwilę albo wskaż pozycję ręcznie`,
     };
   }
 
   // 2) po nazwie
   if (args.sourceId) {
-    const sourceItems = await getSettingCollection(
+    const { items: sourceItems } = await getSettingCollection(
       args.cache,
       "source",
       args.sourceToken,
@@ -994,11 +1047,13 @@ export async function listAccountCopySettings(
 
   const load = async (key: CopySettingKey) => {
     const spec = COPY_SETTINGS[key];
-    const items = await fetchNamedCollection(token, spec.path, spec.itemsKey);
-    if (items.length === 0) {
+    const { items, failed } = await fetchNamedCollection(token, spec.path, spec.itemsKey);
+    if (failed) {
       warnings.push(
-        `Nie udało się pobrać listy „${spec.label}" (albo konto jej nie ma).`,
+        `Nie udało się pobrać listy „${spec.label}" z konta docelowego${items.length ? " w całości" : ""} — spróbuj ponownie za chwilę.`,
       );
+    } else if (items.length === 0) {
+      warnings.push(`Konto docelowe nie ma ani jednej pozycji „${spec.label}".`);
     }
     return items;
   };
@@ -1240,7 +1295,14 @@ async function copyOneOffer(args: {
 
   // obrazy — przeładuj na konto docelowe. POST /sale/product-offers oczekuje
   // w `images` tablicy URL-i (STRINGÓW), nie obiektów { url }.
-  if (args.fields.images && Array.isArray(offer.images) && offer.images.length) {
+  if (args.fields.images && Array.isArray(offer.images) && offer.images.length && args.dryRun) {
+    // 🔴 Tryb próbny NIC nie wgrywa na konto docelowe — wcześniej „sprawdzenie"
+    // przeładowywało wszystkie zdjęcia, czyli robiło realną pracę na koncie.
+    payload.images = (offer.images as unknown[]).map((img) =>
+      typeof img === "string" ? img : (img as { url?: string })?.url,
+    );
+    copied.push(`obrazy (${offer.images.length} do wgrania)`);
+  } else if (args.fields.images && Array.isArray(offer.images) && offer.images.length) {
     const { urls, total } = await reuploadGalleryImages(
       offer.images as unknown[],
       args.targetToken,
@@ -1265,7 +1327,15 @@ async function copyOneOffer(args: {
   }
 
   // opis — przeładuj obrazki osadzone w opisie
-  if (args.fields.description && offer.description) {
+  if (args.fields.description && offer.description && args.dryRun) {
+    payload.description = offer.description;
+    const descImages = (offer.description?.sections ?? []).reduce(
+      (n: number, sec: { items?: Array<{ type?: string }> }) =>
+        n + (sec?.items ?? []).filter((it) => it?.type === "IMAGE").length,
+      0,
+    );
+    copied.push(descImages > 0 ? `opis (${descImages} zdjęć do wgrania)` : "opis");
+  } else if (args.fields.description && offer.description) {
     const remapped = await remapDescriptionImages(
       JSON.parse(JSON.stringify(offer.description)),
       args.targetToken,
@@ -1487,6 +1557,11 @@ async function copyOneOffer(args: {
   const realStatus = String(created?.publication?.status ?? "").toUpperCase();
   const validation = collectValidationMessages(created);
   warnings.push(...validation);
+  if (!realStatus) {
+    warnings.push(
+      "Allegro nie podało statusu nowej oferty — sprawdź ją w panelu, zanim uznasz kopię za aktywną.",
+    );
+  }
 
   // Czy trzeba dobić aktywacją? Tylko gdy prosiliśmy o publikację, oferta
   // powstała, NIE jest wystawiona i Allegro nie zgłosiło braków (przy brakach
@@ -1502,8 +1577,9 @@ async function copyOneOffer(args: {
       name: offerName,
       ok: true,
       newOfferId,
-      // Raportujemy PRAWDZIWY status z Allegro, nie życzenie użytkownika.
-      status: realStatus || (args.publish ? "ACTIVE" : "INACTIVE"),
+      // Raportujemy PRAWDZIWY status z Allegro, nie życzenie użytkownika —
+      // brak statusu to „nieznany", nigdy domniemane „ACTIVE".
+      status: realStatus || "UNKNOWN",
       copied,
       skipped,
       warnings,
@@ -1649,15 +1725,32 @@ export async function copyOffers(opts: {
   // Dobicie aktywacją — JEDNO zbiorcze polecenie dla wszystkich ofert, które
   // powstały nieaktywne, choć poproszono o publikację i nie ma błędów walidacji.
   if (!opts.dryRun && toActivate.length > 0) {
-    const outcome = await runOfferCommand(
-      targetToken,
-      toActivate.map((t) => t.newOfferId),
-      "offer-publication-commands",
-      (offers) => ({
-        publication: { action: "ACTIVATE" },
-        offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
-      }),
-    );
+    let outcome: BatchOutcome;
+    try {
+      outcome = await runOfferCommand(
+        targetToken,
+        toActivate.map((t) => t.newOfferId),
+        "offer-publication-commands",
+        (offers) => ({
+          publication: { action: "ACTIVATE" },
+          offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
+        }),
+      );
+    } catch (err) {
+      // 🔴 Wyjątek przy aktywacji NIE może zwrócić 500 — oferty są już
+      // UTWORZONE, a ich numery zginęłyby z raportu (kolejne „Kopiuj" robiłoby
+      // duplikaty). Zostają w raporcie jako nieaktywne, z numerem i ostrzeżeniem.
+      const why = err instanceof Error ? err.message : String(err);
+      for (const t of toActivate) {
+        const item = results.find((r) => r.offerId === t.sourceOfferId);
+        if (!item) continue;
+        item.status = "INACTIVE";
+        item.warnings.push(
+          `Oferta ${t.newOfferId} UTWORZONA, ale aktywacja się nie powiodła (${why}) — aktywuj ją w zakładce „Wyłączanie ofert" albo w panelu Allegro.`,
+        );
+      }
+      return { results, resolved: resolvedSummary };
+    }
     const failedById = new Map(outcome.errors.map((e) => [e.offerId, e.message]));
 
     for (const t of toActivate) {
@@ -3143,6 +3236,11 @@ export async function hardEndOffers(
  * ACTIVATE („Przywróć oferty") — dwa niezależne kroki, tak jak dwa kroki
  * składały się na wyłączenie.
  */
+/** Wspólny budżet czasu przywracania stanów (pod `maxDuration = 300` trasy). */
+const RESTORE_STOCK_BUDGET_MS = 240_000;
+/** Ile grup „ta sama ilość" wysyłamy naraz. */
+const RESTORE_GROUP_CONCURRENCY = 4;
+
 export async function restoreOfferQuantities(
   accountId: string,
   offerIds: string[],
@@ -3171,22 +3269,43 @@ export async function restoreOfferQuantities(
   let failed = errors.length;
   let pending = 0;
   const allTasks = new Map<string, OfferTaskRecord>();
-  for (const [available, groupIds] of groups) {
-    const outcome = await runOfferCommand(
-      token,
-      groupIds,
-      "offer-quantity-change-commands",
-      (offers) => ({
-        modification: { changeType: "FIXED", value: available },
-        offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
-      }),
-    );
-    success += outcome.success;
-    failed += outcome.failed;
-    pending += outcome.pending;
-    errors.push(...outcome.errors);
-    for (const [id, task] of outcome.tasks) allTasks.set(id, task);
-  }
+  /*
+   * Grupy (po jednej na ilość) lecą RESTORE_GROUP_CONCURRENCY naraz, ze WSPÓLNYM
+   * budżetem czasu. Wcześniej szły po kolei bez limitu — setki różnych stanów
+   * nie mieściły się w `maxDuration`, a ucięte żądanie nie zwracało raportu.
+   * Grupy, na które zabrakło czasu, raportujemy jako „nie podjęto próby".
+   */
+  const deadline = Date.now() + RESTORE_STOCK_BUDGET_MS;
+  await runWithConcurrency(
+    Array.from(groups.entries()),
+    RESTORE_GROUP_CONCURRENCY,
+    async ([available, groupIds]) => {
+      if (Date.now() > deadline) {
+        failed += groupIds.length;
+        for (const id of groupIds) {
+          errors.push({
+            offerId: id,
+            message: "Nie podjęto próby (limit czasu żądania) — ponów przywracanie dla tej oferty.",
+          });
+        }
+        return;
+      }
+      const outcome = await runOfferCommand(
+        token,
+        groupIds,
+        "offer-quantity-change-commands",
+        (offers) => ({
+          modification: { changeType: "FIXED", value: available },
+          offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
+        }),
+      );
+      success += outcome.success;
+      failed += outcome.failed;
+      pending += outcome.pending;
+      errors.push(...outcome.errors);
+      for (const [id, task] of outcome.tasks) allTasks.set(id, task);
+    },
+  );
 
   return summarizeOutcome("RESTORE_STOCK", ids.length, {
     success,

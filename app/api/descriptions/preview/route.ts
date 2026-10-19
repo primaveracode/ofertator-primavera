@@ -17,6 +17,7 @@ import {
   resizeTexts,
   validateTemplate,
 } from "@/lib/description-template";
+import { descriptionFingerprint } from "@/lib/description-fingerprint";
 import {
   collectImageUrls,
   countDescription,
@@ -230,6 +231,9 @@ async function previewOne(args: PreviewOneArgs): Promise<DescriptionPreviewItem>
     protectedPhrases: [],
     lostPhrases: [],
     warnings: [],
+    // Odcisk opisu, na którym liczymy podgląd — zapis sprawdzi, czy w Allegro
+    // nadal jest ten sam opis (inaczej nadpisałby zmianę zrobioną w międzyczasie).
+    baseFingerprint: descriptionFingerprint(info.description),
   };
 
   if (info.unsupported) {

@@ -81,6 +81,7 @@ import {
   INFOGRAPHIC_IMAGE_PX,
 } from "@/lib/image-infographic";
 import { runWithConcurrency } from "@/lib/concurrency";
+import { useSessionRef, useSessionState } from "@/lib/session-state";
 import { CATEGORY_DEFINITIONS } from "@/lib/image-ruleset";
 import { cn } from "@/lib/utils";
 import type {
@@ -363,63 +364,99 @@ export function OfferCleanup() {
   const activeLabel =
     accounts.find((a) => a.id === activeId)?.label ?? allegro?.activeLabel ?? "—";
 
-  const [text, setText] = React.useState("");
-  const [settings, setSettings] = React.useState<AnalysisSettings>(DEFAULT_SETTINGS);
+  /*
+   * 🔴 Stan przebiegu żyje w PAMIĘCI SESJI (`lib/session-state.ts`), nie
+   * w komponencie. `main-tabs.tsx` odmontowuje nieaktywne zakładki: wcześniej
+   * wyjście z „04" kasowało raport i listę „Przywróć", a płatna analiza (do 12
+   * zapytań naraz) i usuwanie biegły dalej w tle — bez przycisku „Przerwij".
+   * Teraz pętle piszą do sesji także po odmontowaniu, a powrót pokazuje postęp.
+   * Przeładowanie strony czyści wszystko (tak ma być).
+   */
+  const sk = (name: string) => `cleanup:${name}`;
+  const [text, setText] = useSessionState(sk("text"), "");
+  const [settings, setSettings] = useSessionState<AnalysisSettings>(
+    sk("settings"),
+    DEFAULT_SETTINGS,
+  );
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   // Analiza
-  const [analyzing, setAnalyzing] = React.useState(false);
-  const [progress, setProgress] = React.useState({ done: 0, total: 0 });
-  const [results, setResults] = React.useState<OfferAnalysisResult[]>([]);
-  const [stats, setStats] = React.useState({ analyzed: 0, cached: 0, failed: 0 });
+  const [analyzing, setAnalyzing] = useSessionState(sk("analyzing"), false);
+  const [progress, setProgress] = useSessionState(sk("progress"), () => ({
+    done: 0,
+    total: 0,
+  }));
+  const [results, setResults] = useSessionState<OfferAnalysisResult[]>(
+    sk("results"),
+    () => [],
+  );
+  const [stats, setStats] = useSessionState(sk("stats"), () => ({
+    analyzed: 0,
+    cached: 0,
+    failed: 0,
+  }));
   /** Tryb, w jakim powstały bieżące wyniki — ustawienia mogły się od tego czasu zmienić. */
-  const [runMode, setRunMode] = React.useState<AnalysisMode>("full");
-  const abortRef = React.useRef<AbortController | null>(null);
+  const [runMode, setRunMode] = useSessionState<AnalysisMode>(sk("runMode"), "full");
+  const abortRef = useSessionRef<AbortController | null>(sk("abort"), null);
 
   // Wyniki: rozwinięcia, selekcja zdjęć, filtry
-  const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
-  const [selectedImages, setSelectedImages] = React.useState<
+  const [expanded, setExpanded] = useSessionState<Set<string>>(
+    sk("expanded"),
+    () => new Set(),
+  );
+  const [selectedImages, setSelectedImages] = useSessionState<
     Map<string, Set<string>>
-  >(new Map());
-  const [filter, setFilter] = React.useState<ResultFilter>("all");
-  const [shownCount, setShownCount] = React.useState(RESULTS_PAGE);
-  React.useEffect(() => setShownCount(RESULTS_PAGE), [filter]);
-  const [sortMode, setSortMode] = React.useState<SortMode>("flagged");
+  >(sk("selectedImages"), () => new Map());
+  const [filter, setFilterRaw] = useSessionState<ResultFilter>(sk("filter"), "all");
+  const [shownCount, setShownCount] = useSessionState(sk("shownCount"), RESULTS_PAGE);
+  // Zmiana filtra wraca do pierwszej strony wyników (dawniej efekt na `filter`,
+  // który po powrocie do zakładki kasowałby też rozwiniętą listę).
+  const setFilter = (f: ResultFilter) => {
+    setFilterRaw(f);
+    setShownCount(RESULTS_PAGE);
+  };
+  const [sortMode, setSortMode] = useSessionState<SortMode>(sk("sortMode"), "flagged");
 
   // Usuwanie
-  const [dryRun, setDryRun] = React.useState(true); // domyślnie podgląd zmian
-  const [confirmRemove, setConfirmRemove] = React.useState(false);
-  const [confirmThumbnail, setConfirmThumbnail] = React.useState(false);
-  const [removing, setRemoving] = React.useState(false);
-  const [removalResults, setRemovalResults] = React.useState<
+  const [dryRun, setDryRun] = useSessionState(sk("dryRun"), true); // domyślnie podgląd zmian
+  const [confirmRemove, setConfirmRemove] = useSessionState(sk("confirmRemove"), false);
+  const [confirmThumbnail, setConfirmThumbnail] = useSessionState(
+    sk("confirmThumbnail"),
+    false,
+  );
+  const [removing, setRemoving] = useSessionState(sk("removing"), false);
+  const [removalResults, setRemovalResults] = useSessionState<
     ImageRemovalResult[] | null
-  >(null);
-  const [lastRemovalWasDryRun, setLastRemovalWasDryRun] = React.useState(true);
-  const [removalProgress, setRemovalProgress] = React.useState<{
+  >(sk("removalResults"), null);
+  const [lastRemovalWasDryRun, setLastRemovalWasDryRun] = useSessionState(
+    sk("lastRemovalWasDryRun"),
+    true,
+  );
+  const [removalProgress, setRemovalProgress] = useSessionState<{
     done: number;
     total: number;
-  } | null>(null);
-  const stopRemovalRef = React.useRef(false);
+  } | null>(sk("removalProgress"), null);
+  const stopRemovalRef = useSessionRef(sk("stopRemoval"), false);
   /**
    * Oferty, których galerię zmieniliśmy W TEJ SESJI (usunięcie, podmiana),
    * z kopią sprzed PIERWSZEJ zmiany. Tylko te oferty obejmuje „Przywróć" —
    * wcześniej przycisk potrafił objąć wszystkie wczytane oferty i przywrócić
    * im kopie sprzed tygodni.
    */
-  const [sessionChanges, setSessionChanges] = React.useState<
+  const [sessionChanges, setSessionChanges] = useSessionState<
     Map<string, SessionChange>
-  >(new Map());
-  const [restorePreview, setRestorePreview] = React.useState<
+  >(sk("sessionChanges"), () => new Map());
+  const [restorePreview, setRestorePreview] = useSessionState<
     RestoreImagesResult[] | null
-  >(null);
-  const [restoreResults, setRestoreResults] = React.useState<
+  >(sk("restorePreview"), null);
+  const [restoreResults, setRestoreResults] = useSessionState<
     RestoreImagesResult[] | null
-  >(null);
-  const [restoring, setRestoring] = React.useState(false);
+  >(sk("restoreResults"), null);
+  const [restoring, setRestoring] = useSessionState(sk("restoring"), false);
 
   // Wczytanie zdjęć BEZ analizy (darmowe) — do podmiany nie trzeba oceny modelu.
-  const [loadingImages, setLoadingImages] = React.useState(false);
+  const [loadingImages, setLoadingImages] = useSessionState(sk("loadingImages"), false);
 
   // Podmiana pojedynczego zdjęcia plikiem z dysku
   const replaceInputRef = React.useRef<HTMLInputElement>(null);
@@ -494,8 +531,11 @@ export function OfferCleanup() {
   const COST_CONFIRM_MIN_OFFERS = 5;
 
   /** Oferty czekające na potwierdzenie kosztu (null = dialog zamknięty). */
-  const [costConfirm, setCostConfirm] = React.useState<string[] | null>(null);
-  const [limitText, setLimitText] = React.useState("");
+  const [costConfirm, setCostConfirm] = useSessionState<string[] | null>(
+    sk("costConfirm"),
+    null,
+  );
+  const [limitText, setLimitText] = useSessionState(sk("limitText"), "");
 
   /**
    * Jedyne wejście do PŁATNEJ analizy. Obie drogi (przycisk „Analizuj oferty"
@@ -1156,6 +1196,13 @@ export function OfferCleanup() {
         });
         if (r.warning) toast.warning(`Podmieniono zdjęcie nr ${target.position}. ${r.warning}`, { duration: 12000 });
         else toast.success(`Podmieniono zdjęcie nr ${target.position}.`);
+      } else if (r.status === "pending") {
+        // Zapis przyjęty, ale odczyt po nim go nie potwierdził — siatki NIE
+        // zmieniamy (nie wiemy, co jest w ofercie), mówimy to wprost.
+        toast.warning(
+          r.message || "Allegro przyjęło zapis, ale odczyt go nie potwierdził — sprawdź ofertę.",
+          { duration: 12000 },
+        );
       } else if (r.status === "dry-run") {
         toast.success("Tryb próbny — nic nie zostało wysłane do Allegro.");
       } else {
@@ -3284,6 +3331,8 @@ export function OfferCleanup() {
                   <Badge>Tryb próbny</Badge>
                 ) : replaceResult.status === "skipped" ? (
                   <Badge variant="warning">Pominięto</Badge>
+                ) : replaceResult.status === "pending" ? (
+                  <Badge variant="warning">Niepotwierdzone</Badge>
                 ) : (
                   <Badge variant="destructive">Błąd</Badge>
                 )}

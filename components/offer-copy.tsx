@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
+import { useSessionState } from "@/lib/session-state";
 import {
   Card,
   CardContent,
@@ -155,6 +156,7 @@ function statusBadge(status?: string) {
   if (s === "ACTIVATING") return <Badge variant="warning">Aktywuje się</Badge>;
   if (s === "DRY-RUN") return <Badge variant="outline">Tryb próbny</Badge>;
   if (s === "ERROR") return <Badge variant="destructive">Błąd</Badge>;
+  if (s === "UNKNOWN") return <Badge variant="warning">Status nieznany</Badge>;
   return <Badge variant="warning">Szkic</Badge>;
 }
 
@@ -177,6 +179,19 @@ export function OfferCopy() {
   const [showSettings, setShowSettings] = React.useState(false);
 
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  /** Lista ofert dla przebiegu „Ponów tylko nieudane" — pole ID zostaje nietknięte. */
+  const [runOverride, setRunOverride] = React.useState<string[] | null>(null);
+  /**
+   * Oferty ŹRÓDŁOWE skopiowane W TEJ SESJI na to konto docelowe. Ponowne
+   * „Kopiuj" tworzyło duplikaty (nieodwracalne — da się je tylko zakończyć),
+   * bo skopiowane ID zostawały w polu. Teraz są pomijane, chyba że użytkownik
+   * świadomie zaznaczy „Kopiuj ponownie mimo to".
+   */
+  const [copiedIds, setCopiedIds] = useSessionState<string[]>(
+    `copy:done:${sourceId}->${targetId}`,
+    () => [],
+  );
+  const [allowRecopy, setAllowRecopy] = React.useState(false);
   const [running, setRunning] = React.useState(false);
   const [progress, setProgress] = React.useState({ done: 0, total: 0 });
   const [results, setResults] = React.useState<CopyOfferResultItem[]>([]);
@@ -247,12 +262,24 @@ export function OfferCopy() {
     [lines],
   );
   const invalidCount = lines.length - validIds.length;
+  const copiedSet = React.useMemo(() => new Set(copiedIds), [copiedIds]);
+  /** Ile ID z pola skopiowano już w tej sesji na to konto docelowe. */
+  const alreadyCopied = React.useMemo(
+    () => validIds.filter((id) => copiedSet.has(id)).length,
+    [validIds, copiedSet],
+  );
+  const pendingIds = React.useMemo(
+    () => (allowRecopy ? validIds : validIds.filter((id) => !copiedSet.has(id))),
+    [validIds, copiedSet, allowRecopy],
+  );
   /** Oferty objęte TYM przebiegiem — pierwsze `MAX_OFFERS_PER_RUN` z listy. */
   const idsToRun = React.useMemo(
-    () => validIds.slice(0, MAX_OFFERS_PER_RUN),
-    [validIds],
+    () => pendingIds.slice(0, MAX_OFFERS_PER_RUN),
+    [pendingIds],
   );
-  const overLimit = validIds.length - idsToRun.length;
+  const overLimit = pendingIds.length - idsToRun.length;
+  /** Co faktycznie poleci po potwierdzeniu: ponowienie nieudanych albo bieżące pole. */
+  const runIds = runOverride ?? idsToRun;
 
   const toggleField = (key: keyof CopyOfferFields) =>
     setFields((f) => ({ ...f, [key]: !f[key] }));
@@ -360,22 +387,29 @@ export function OfferCopy() {
   };
 
   /** Jeden przebieg kopiowania — paczkami, z postępem i możliwością przerwania. */
-  const run = async (dryRun: boolean) => {
+  const run = async (dryRun: boolean, ids: string[] = idsToRun) => {
     setConfirmOpen(false);
+    setRunOverride(null);
     setRunning(true);
     setResults([]);
     setResolved({});
     setLastDryRun(dryRun);
-    setProgress({ done: 0, total: idsToRun.length });
+    setProgress({ done: 0, total: ids.length });
 
     const controller = new AbortController();
     abortRef.current = controller;
     const collected: CopyOfferResultItem[] = [];
+    /** Zapamiętuje skopiowane źródła — kolejny przebieg ich nie powtórzy. */
+    const remember = (items: CopyOfferResultItem[]) => {
+      if (dryRun) return;
+      const done = items.filter((r) => r.ok && r.newOfferId).map((r) => r.offerId);
+      if (done.length > 0) setCopiedIds((prev) => Array.from(new Set([...prev, ...done])));
+    };
 
     try {
-      for (let i = 0; i < idsToRun.length; i += BATCH_SIZE) {
+      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
         if (controller.signal.aborted) break;
-        const batch = idsToRun.slice(i, i + BATCH_SIZE);
+        const batch = ids.slice(i, i + BATCH_SIZE);
         const res = await fetch("/api/allegro/copy", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -391,18 +425,39 @@ export function OfferCopy() {
           }),
           signal: controller.signal,
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
+        if (!data) {
+          // Odpowiedź nieczytelna (np. limit czasu bramy): oferty z tej paczki
+          // MOGŁY powstać — mówimy to wprost i nie idziemy dalej w ciemno.
+          collected.push(
+            ...batch.map((offerId) => ({
+              offerId,
+              ok: false,
+              status: "error",
+              copied: [],
+              skipped: [],
+              warnings: [],
+              message: dryRun
+                ? `Serwer nie odpowiedział poprawnie (HTTP ${res.status}).`
+                : `Serwer nie odpowiedział poprawnie (HTTP ${res.status}) — NIE WIADOMO, czy oferta powstała. Sprawdź konto docelowe, zanim ponowisz.`,
+            })),
+          );
+          setResults([...collected]);
+          toast.error("Kopiowanie zatrzymane — serwer nie odpowiedział poprawnie. Sprawdź raport.");
+          break;
+        }
         if (!res.ok) {
           toast.error(data?.error || "Nie udało się skopiować ofert.");
           break;
         }
         const r = data as CopyOfferResponse;
         collected.push(...(r.results ?? []));
+        remember(r.results ?? []);
         setResults([...collected]);
         setResolved((prev) => ({ ...r.resolved, ...prev }));
         setProgress({
-          done: Math.min(i + batch.length, idsToRun.length),
-          total: idsToRun.length,
+          done: Math.min(i + batch.length, ids.length),
+          total: ids.length,
         });
       }
     } catch (err) {
@@ -440,12 +495,18 @@ export function OfferCopy() {
     }
   };
 
+  /**
+   * Ponowienie WYŁĄCZNIE nieudanych — pole ID zostaje nietknięte (wcześniej
+   * nadpisanie pola kasowało nadwyżkę ponad 30 ofert, zasada domu nr 6).
+   */
   const retryFailed = () => {
-    const failed = results.filter((r) => !r.ok).map((r) => r.offerId);
+    const failed = results
+      .filter((r) => !r.ok)
+      .map((r) => r.offerId)
+      .filter((id) => !copiedSet.has(id));
     if (failed.length === 0) return;
-    setText(failed.join("\n"));
-    setResults([]);
-    toast.info(`Do pola ID wstawiono ${failed.length} ${plOffers(failed.length)} do ponowienia.`);
+    setRunOverride(failed);
+    setConfirmOpen(true);
   };
 
   // --- Allegro niepodłączone ---
@@ -616,14 +677,33 @@ export function OfferCopy() {
               )}
             </p>
 
+            {alreadyCopied > 0 && (
+              <div className="space-y-1.5 rounded-md border border-warning/50 bg-warning/5 px-3 py-2 text-sm">
+                <p className="text-warning">
+                  <strong>{alreadyCopied}</strong> {plOffers(alreadyCopied)} z listy
+                  skopiowano już w tej sesji na konto <strong>{targetLabel}</strong>
+                  {allowRecopy
+                    ? " — zostaną skopiowane PONOWNIE (powstaną duplikaty)."
+                    : " — pomijam je, żeby nie powstały duplikaty."}
+                </p>
+                <label className="flex cursor-pointer items-center gap-2 text-xs">
+                  <Checkbox
+                    checked={allowRecopy}
+                    onCheckedChange={(v) => setAllowRecopy(v === true)}
+                  />
+                  Kopiuj ponownie mimo to
+                </label>
+              </div>
+            )}
+
             {overLimit > 0 && (
               <p className="rounded-md border border-warning/50 bg-warning/5 px-3 py-2 text-sm text-warning">
-                Lista ma <strong>{validIds.length}</strong>{" "}
-                {plOffers(validIds.length)}, a jeden przebieg obejmuje maksymalnie{" "}
+                Do skopiowania jest <strong>{pendingIds.length}</strong>{" "}
+                {plOffers(pendingIds.length)}, a jeden przebieg obejmuje maksymalnie{" "}
                 <strong>{MAX_OFFERS_PER_RUN}</strong>. Skopiuję{" "}
                 <strong>pierwsze {MAX_OFFERS_PER_RUN}</strong>; pozostałe{" "}
                 <strong>{overLimit}</strong> zostaje w polu i weźmiesz je
-                następnym przebiegiem — usuń wtedy z listy te już skopiowane.
+                następnym przebiegiem (te już skopiowane zostaną wtedy pominięte).
               </p>
             )}
           </div>
@@ -1019,11 +1099,17 @@ export function OfferCopy() {
       </Dialog>
 
       {/* Potwierdzenie kopiowania */}
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <Dialog
+        open={confirmOpen}
+        onOpenChange={(o) => {
+          setConfirmOpen(o);
+          if (!o) setRunOverride(null);
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Skopiować {idsToRun.length} {plOffers(idsToRun.length)}?
+              {runOverride ? "Ponowić" : "Skopiować"} {runIds.length} {plOffers(runIds.length)}?
             </DialogTitle>
             <DialogDescription asChild>
               <div className="space-y-2">
@@ -1050,10 +1136,16 @@ export function OfferCopy() {
           </DialogHeader>
           <Separator />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setConfirmOpen(false);
+                setRunOverride(null);
+              }}
+            >
               Anuluj
             </Button>
-            <Button onClick={() => void run(false)}>
+            <Button onClick={() => void run(false, runIds)} disabled={runIds.length === 0}>
               <Copy className="mr-1.5 h-4 w-4" />
               Kopiuj
             </Button>

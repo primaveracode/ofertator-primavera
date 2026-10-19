@@ -443,6 +443,7 @@ export function TitleOptimizer() {
     const settled = new Set<string>();
     let saved = 0;
     let pendingTotal = 0;
+    let unconfirmed = 0;
     let failed = 0;
 
     const batches: (typeof targets)[] = [];
@@ -467,11 +468,12 @@ export function TitleOptimizer() {
       });
       if (fatalError) throw fatalError;
 
-      const parts = [`${saved} gotowych`];
+      const parts = [`${saved} potwierdzonych odczytem`];
       if (pendingTotal) parts.push(`${pendingTotal} w toku`);
+      if (unconfirmed) parts.push(`${unconfirmed} NIEPOTWIERDZONYCH`);
       if (failed) parts.push(`${failed} z błędem`);
       const summary = `Zapis na Allegro: ${parts.join(", ")}.`;
-      if (failed) toast.warning(summary);
+      if (failed || unconfirmed) toast.warning(summary);
       else toast.success(summary);
     } catch (err) {
       // Błędem oznaczamy WYŁĄCZNIE oferty bez własnego statusu. Nadpisanie
@@ -500,9 +502,25 @@ export function TitleOptimizer() {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             items: batch.map((r) => ({ offerId: r.id, title: r.newTitle })),
+            // Serwer domyślnie robi tryb próbny — zapis tylko na jawne `false`
+            // (wysyłane wyłącznie po potwierdzeniu w oknie dialogowym).
+            dryRun: false,
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
+        if (!data) {
+          // Odpowiedź, której nie da się przeczytać (np. 504): tytuły MOGŁY się
+          // zapisać. To nie jest błąd krytyczny — reszta paczek leci dalej.
+          batch.forEach((row) => {
+            settled.add(row.key);
+            updateRow(row.key, {
+              allegroStatus: "unconfirmed",
+              allegroMessage: `Serwer nie odpowiedział poprawnie (HTTP ${res.status}) — stan nieznany, sprawdź ofertę przed ponowieniem.`,
+            });
+            unconfirmed++;
+          });
+          return;
+        }
         if (!res.ok) {
           throw new Error((data as ApiErrorBody)?.error || "Błąd zapisu.");
         }
@@ -521,12 +539,20 @@ export function TitleOptimizer() {
             failed++;
             return;
           }
+          const status =
+            r.status === "saved" || r.status === "pending" || r.status === "unconfirmed"
+              ? r.status
+              : "error";
           updateRow(row.key, {
-            allegroStatus: r.status,
-            allegroMessage: r.message,
+            allegroStatus: status,
+            allegroMessage:
+              r.status === "dry-run"
+                ? "Serwer wykonał tylko tryb próbny — nic nie zapisano."
+                : r.message,
           });
-          if (r.status === "saved") saved++;
-          else if (r.status === "pending") pendingTotal++;
+          if (status === "saved") saved++;
+          else if (status === "pending") pendingTotal++;
+          else if (status === "unconfirmed") unconfirmed++;
           else failed++;
         });
       }
@@ -765,7 +791,9 @@ export function TitleOptimizer() {
                       )
                     </>
                   ) : null}
-                  . Tej operacji nie da się cofnąć automatycznie.
+                  . Tej operacji nie da się cofnąć automatycznie (stary tytuł
+                  zapisujemy w kopii do ręcznego ratunku), a po zapisie
+                  sprawdzamy odczytem, czy tytuł faktycznie się zmienił.
                 </p>
                 {skippedCount > 0 && (
                   <p className="text-warning">
@@ -835,6 +863,7 @@ function csvStatusLabel(row: ResultRow): string {
   let label = base[row.status];
   if (row.allegroStatus === "saved") label += "; Allegro: zapisano";
   else if (row.allegroStatus === "pending") label += "; Allegro: w toku";
+  else if (row.allegroStatus === "unconfirmed") label += "; Allegro: niepotwierdzone";
   else if (row.allegroStatus === "error") label += "; Allegro: błąd";
   return label;
 }

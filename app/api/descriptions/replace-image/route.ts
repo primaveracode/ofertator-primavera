@@ -151,11 +151,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json<ReplaceImageResponse>({
       offerId: out.offerId,
-      status: "ok",
+      // Bez odczytu potwierdzającego to „niepotwierdzone", nie sukces (zasada domu nr 1).
+      status: out.confirmed ? "ok" : "pending",
       position: out.index,
       oldUrl: out.oldUrl,
       newUrl: out.newUrl,
       expiresAt: uploaded.expiresAt,
+      message: out.confirmed ? undefined : out.note,
       dryRun: false,
     });
   } catch (err) {

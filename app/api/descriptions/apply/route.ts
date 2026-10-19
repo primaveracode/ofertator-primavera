@@ -4,6 +4,7 @@ import { AllegroError, getConnectionStatus } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
 import {
   applyOfferDescription,
+  assertDescriptionUnchanged,
   collectImageUrls,
   countDescription,
   getOfferDescription,
@@ -27,6 +28,13 @@ const ITEM_CONCURRENCY = 5;
 const MAX_ITEMS_PER_REQUEST = 10;
 
 /**
+ * Budżet czasu pod `maxDuration` (300 s). Każda oferta to odczyt, kopia, PATCH
+ * i odczyt potwierdzający (czasem z 2,5 s przerwy) — ofert, do których nie
+ * zdążymy, nie zaczynamy i raportujemy jako „nie podjęto próby".
+ */
+const TIME_BUDGET_MS = 250_000;
+
+/**
  * POST /api/descriptions/apply
  *
  * Zapisuje ZATWIERDZONE opisy. Przyjmuje dokładnie tę treść, którą użytkownik
@@ -37,8 +45,12 @@ const MAX_ITEMS_PER_REQUEST = 10;
  *  1. `dryRun` jest domyślny — zapis wymaga jawnego `dryRun: false`,
  *  2. każdy opis przechodzi walidację podzbioru HTML Allegro przed wysyłką,
  *  3. obrazy muszą być identyczne jak w ofercie (liczba i kolejność),
- *  4. przed PATCH-em zapisujemy kopię oryginalnego opisu (możliwość cofnięcia),
- *  5. błąd jednej oferty nie zatrzymuje pozostałych — na końcu raport.
+ *  4. opis w Allegro musi być nadal TAKI JAK W PODGLĄDZIE (`baseFingerprint`) —
+ *     inaczej zapis nadpisałby blok z 07 albo ręczną poprawkę,
+ *  5. przed PATCH-em zapisujemy kopię oryginalnego opisu (możliwość cofnięcia),
+ *  6. po PATCH-u odczyt potwierdzający — bez niego status „niepotwierdzone",
+ *  7. błąd jednej oferty nie zatrzymuje pozostałych — na końcu raport,
+ *  8. powyżej `MAX_ITEMS_PER_REQUEST` odmowa CAŁEGO żądania (nie ucinamy po cichu).
  */
 export async function POST(req: NextRequest) {
   let body: DescriptionApplyRequest;
@@ -55,14 +67,32 @@ export async function POST(req: NextRequest) {
     .map((item) => ({
       offerId: String(item?.offerId ?? "").trim(),
       description: item?.description as AllegroDescription | undefined,
+      baseFingerprint:
+        typeof item?.baseFingerprint === "string" ? item.baseFingerprint : undefined,
     }))
     .filter(
-      (item): item is { offerId: string; description: AllegroDescription } =>
+      (
+        item,
+      ): item is {
+        offerId: string;
+        description: AllegroDescription;
+        baseFingerprint: string | undefined;
+      } =>
         /^\d+$/.test(item.offerId) &&
         !!item.description &&
         Array.isArray(item.description.sections),
-    )
-    .slice(0, MAX_ITEMS_PER_REQUEST);
+    );
+
+  if (items.length > MAX_ITEMS_PER_REQUEST) {
+    // Ciche ucięcie wyglądałoby jak zapis wszystkich ofert (zasada domu nr 5).
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Za dużo ofert w jednym żądaniu (${items.length}, limit ${MAX_ITEMS_PER_REQUEST}) — wyślij je paczkami.`,
+        code: "too_many_offers",
+      },
+      { status: 400 },
+    );
+  }
 
   if (items.length === 0) {
     return NextResponse.json<ApiErrorBody>(
@@ -88,25 +118,38 @@ export async function POST(req: NextRequest) {
     }
 
     const results: DescriptionApplyResult[] = [];
+    const deadline = Date.now() + TIME_BUDGET_MS;
 
     // Równolegle; każda oferta ma własną kopię opisu (klucz per oferta), raport sortujemy niżej.
     await runWithConcurrency(items, ITEM_CONCURRENCY, async (item) => {
+      if (Date.now() > deadline) {
+        results.push({
+          offerId: item.offerId,
+          status: "skipped",
+          message: "Nie podjęto próby zapisu (limit czasu żądania) — ponów tę ofertę.",
+        });
+        return;
+      }
       try {
         if (dryRun) {
-          results.push(await dryRunOne(accountId, item.offerId, item.description));
+          results.push(
+            await dryRunOne(accountId, item.offerId, item.description, item.baseFingerprint),
+          );
           return;
         }
         const out = await applyOfferDescription({
           accountId,
           offerId: item.offerId,
           description: item.description,
+          baseFingerprint: item.baseFingerprint,
         });
         results.push({
           offerId: out.offerId,
-          status: "ok",
+          status: out.confirmed ? "ok" : "pending",
           sections: out.counts.sections,
           textItems: out.counts.textItems,
           imageItems: out.counts.imageItems,
+          message: out.confirmed ? undefined : out.note,
         });
       } catch (err) {
         // Blokady bezpieczeństwa raportujemy jako „pominięte", a nie „błąd" —
@@ -115,6 +158,7 @@ export async function POST(req: NextRequest) {
           "invalid_description",
           "images_changed",
           "unsupported_description",
+          "description_stale",
         ];
         const isGuard = err instanceof AllegroError && guardCodes.includes(err.code);
         results.push({
@@ -155,10 +199,20 @@ async function dryRunOne(
   accountId: string,
   offerId: string,
   description: AllegroDescription,
+  baseFingerprint: string | undefined,
 ): Promise<DescriptionApplyResult> {
   const current = await getOfferDescription(accountId, offerId);
   if (current.unsupported) {
     return { offerId, status: "skipped", message: current.unsupported };
+  }
+  try {
+    assertDescriptionUnchanged(current.description, baseFingerprint);
+  } catch (err) {
+    return {
+      offerId,
+      status: "skipped",
+      message: err instanceof AllegroError ? err.message : String(err),
+    };
   }
 
   const originalImages = collectImageUrls(current.description);

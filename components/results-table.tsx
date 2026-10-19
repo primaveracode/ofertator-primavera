@@ -259,6 +259,12 @@ function AllegroBadge({
             <Clock className="mr-1 h-3 w-3" />Allegro: w toku
           </Badge>
         );
+      case "unconfirmed":
+        return (
+          <Badge variant="warning">
+            <AlertTriangle className="mr-1 h-3 w-3" />Allegro: niepotwierdzone
+          </Badge>
+        );
       case "saved":
         return (
           <Badge variant="success">
@@ -276,7 +282,7 @@ function AllegroBadge({
     }
   })();
 
-  if (status === "error" && message) {
+  if ((status === "error" || status === "unconfirmed" || status === "pending") && message) {
     return (
       <Tooltip>
         <TooltipTrigger asChild>

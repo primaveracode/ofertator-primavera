@@ -790,6 +790,38 @@ check(
   );
 }
 
+// ---------- Odcisk całego opisu (zapis po podglądzie, odczyt potwierdzający) ----------
+{
+  const fp = require(path.join(OUT, "description-fingerprint.js"));
+  const base = {
+    sections: [
+      { items: [{ type: "TEXT", content: "<p>Krem   do <strong>twarzy</strong></p>" }] },
+      { items: [{ type: "IMAGE", url: "https://a.allegroimg.com/original/a/b.jpg?x=1" }] },
+    ],
+  };
+  const f0 = fp.descriptionFingerprint(base);
+  check("F: kanonizacja HTML przez Allegro nie zmienia odcisku (strong→b, spacje, query)",
+    fp.descriptionFingerprint({
+      sections: [
+        { items: [{ type: "TEXT", content: "<p>Krem do <b>twarzy</b></p>" }] },
+        { items: [{ type: "IMAGE", url: "https://a.allegroimg.com/original/a/b.jpg" }] },
+      ],
+    }), f0);
+  checkTrue("F: zmiana treści zmienia odcisk",
+    fp.descriptionFingerprint({ sections: [
+      { items: [{ type: "TEXT", content: "<p>Krem do twarzy i szyi</p>" }] },
+      base.sections[1],
+    ] }) !== f0);
+  checkTrue("F: dodana sekcja (blok z 07) zmienia odcisk",
+    fp.descriptionFingerprint({ sections: [...base.sections, { items: [{ type: "TEXT", content: "<p>Eko</p>" }] }] }) !== f0);
+  checkTrue("F: zmiana kolejności sekcji zmienia odcisk",
+    fp.descriptionFingerprint({ sections: [base.sections[1], base.sections[0]] }) !== f0);
+  checkTrue("F: wielkość liter ma znaczenie",
+    fp.descriptionFingerprint({ sections: [{ items: [{ type: "TEXT", content: "<p>KREM DO <b>TWARZY</b></p>" }] }, base.sections[1]] }) !== f0);
+  check("F: brak opisu = pusty opis = stały odcisk", fp.descriptionFingerprint(null), fp.descriptionFingerprint({ sections: [] }));
+  check("F: stała dla braku opisu", fp.descriptionFingerprint(undefined), fp.EMPTY_DESCRIPTION_FINGERPRINT);
+}
+
 // ---------- Podsumowanie ----------
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

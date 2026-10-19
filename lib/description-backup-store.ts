@@ -67,13 +67,24 @@ export async function listDescriptionBackups(
   return accountId ? entries.filter((e) => e.accountId === accountId) : entries;
 }
 
-/** Najnowsza kopia opisu danej oferty (nowy klucz, a gdy pusty — stary magazyn). */
+/**
+ * Kopie opisu JEDNEJ oferty, najnowsze pierwsze (nowy klucz, a gdy pusty —
+ * stary wspólny magazyn, czytany wyłącznie wtedy).
+ */
+export async function listOfferDescriptionBackups(
+  offerId: string,
+  accountId: string,
+): Promise<DescriptionBackupEntry[]> {
+  const own = await readEntries(offerKey(accountId, offerId));
+  if (own.length > 0) return own;
+  const legacy = await readEntries(LEGACY_STORE_KEY);
+  return legacy.filter((e) => e.offerId === offerId && e.accountId === accountId);
+}
+
+/** Najnowsza kopia opisu danej oferty. */
 export async function getLatestDescriptionBackup(
   offerId: string,
   accountId: string,
 ): Promise<DescriptionBackupEntry | null> {
-  const own = await readEntries(offerKey(accountId, offerId));
-  if (own.length > 0) return own[0];
-  const legacy = await readEntries(LEGACY_STORE_KEY);
-  return legacy.find((e) => e.offerId === offerId && e.accountId === accountId) ?? null;
+  return (await listOfferDescriptionBackups(offerId, accountId))[0] ?? null;
 }

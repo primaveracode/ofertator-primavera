@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   AllegroError,
+  getConnectionStatus,
+  getOffer,
   patchOfferName,
   waitForOperation,
 } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
+import { writeJsonMany } from "@/lib/storage";
 import { isValidForSave } from "@/lib/title";
 import type {
   AllegroSaveRequestBody,
@@ -18,9 +21,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 /**
- * Górny limit ofert na JEDNO żądanie. Zapis idzie sekwencyjnie, a jedna oferta
- * może zająć do ~8 s (PATCH + do 6 prób pollingu po 1200 ms), więc długa lista
- * nie zmieści się w `maxDuration`. Klient dzieli zapis na paczki — ten limit
+ * Górny limit ofert na JEDNO żądanie. Jedna oferta to odczyt tytułu, PATCH,
+ * polling operacji (do ~8 s) i odczyt potwierdzający, więc długa lista nie
+ * zmieści się w `maxDuration`. Klient dzieli zapis na paczki — ten limit
  * jest zabezpieczeniem serwera, nie mechanizmem roboczym.
  */
 const MAX_ITEMS_PER_REQUEST = 25;
@@ -36,6 +39,9 @@ const TIME_BUDGET_MS = 95_000;
 /** Ile ofert z jednej paczki zapisujemy naraz. */
 const SAVE_CONCURRENCY = 5;
 
+/** Jak długo trzymamy kopię starego tytułu (do ręcznego ratunku). */
+const TITLE_BACKUP_TTL_S = 180 * 24 * 60 * 60;
+
 // Kody błędów Allegro, przy których nie ma sensu kontynuować zapisu reszty.
 const FATAL_CODES = new Set([
   "not_connected",
@@ -44,10 +50,23 @@ const FATAL_CODES = new Set([
   "refresh_failed",
 ]);
 
+/** Allegro potrafi zwinąć podwójne spacje — porównujemy tytuły po normalizacji. */
+const sameTitle = (a: string, b: string) =>
+  a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+
 /**
  * POST /api/allegro/save
  * Zapisuje nowe tytuły wybranych ofert (PATCH name) i monitoruje status
  * asynchronicznej operacji. Wymaga wcześniejszego potwierdzenia w UI.
+ *
+ * ZABEZPIECZENIA (plan napraw P1.7, audyt A8):
+ *  1. `dryRun` DOMYŚLNY — zapis wyłącznie na jawne `dryRun: false`; tryb
+ *     próbny sprawdza reguły i czyta bieżący tytuł, nic nie wysyła,
+ *  2. przed PATCH-em kopia starego tytułu (`title-backup.{konto}.{oferta}`,
+ *     180 dni) — do ręcznego ratunku,
+ *  3. po zapisie ODCZYT tytułu i porównanie — inaczej „niepotwierdzone",
+ *  4. 429 i 5xx przy sprawdzaniu statusu operacji nie są już „błędem"
+ *     (tytuł mógł się zapisać, a ponowienie zapisałoby go drugi raz).
  */
 export async function POST(req: NextRequest) {
   let body: AllegroSaveRequestBody;
@@ -80,8 +99,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const dryRun = body?.dryRun !== false;
   const startedAt = Date.now();
   let fatal: { message: string; code: string; status: number } | null = null;
+
+  // Konto, na które idzie zapis — klucz kopii starego tytułu.
+  let accountId = "aktywne";
+  try {
+    accountId = (await getConnectionStatus()).activeId ?? accountId;
+  } catch {
+    // Brak konta i tak wyjdzie przy pierwszym zapytaniu (`not_connected`).
+  }
 
   /*
    * Oferty zapisujemy RÓWNOLEGLE (SAVE_CONCURRENCY naraz). Wcześniej szły jedna
@@ -123,37 +151,87 @@ export async function POST(req: NextRequest) {
       }
 
       try {
-        const patch = await patchOfferName(offerId, title);
+        // Odczyt PRZED zapisem: tryb próbny pokazuje bieżący tytuł, zapis
+        // zachowuje go w kopii (bez kopii zmiany tytułu nie da się cofnąć).
+        const before = await getOffer(offerId);
+        if (dryRun) {
+          return {
+            offerId,
+            status: "dry-run",
+            currentTitle: before.name,
+            message: sameTitle(before.name, title)
+              ? "Tryb próbny — tytuł w Allegro jest już taki sam."
+              : `Tryb próbny — zmieniłoby „${before.name}" na „${title}".`,
+          };
+        }
+        if (before.name) {
+          try {
+            await writeJsonMany(
+              [
+                {
+                  key: `title-backup.${accountId}.${offerId}`,
+                  value: { offerId, accountId, title: before.name, timestamp: Date.now() },
+                },
+              ],
+              TITLE_BACKUP_TTL_S,
+            );
+          } catch (err) {
+            // Kopia jest zabezpieczeniem, nie warunkiem zapisu (jak kopia stanów).
+            console.warn("[save] nie udało się zapisać kopii tytułu", {
+              offerId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
 
-        if (patch.immediate) return { offerId, status: "saved" };
-        if (!patch.operationId) {
+        const patch = await patchOfferName(offerId, title);
+        let opNote: string | undefined;
+        if (!patch.immediate && patch.operationId) {
+          const op = await waitForOperation(offerId, patch.operationId, {
+            tries: 6,
+            intervalMs: 1200,
+          });
+          if (op.status === "FAILED") {
+            return {
+              offerId,
+              status: "error",
+              operationId: patch.operationId,
+              message: op.message || "Operacja edycji nie powiodła się.",
+            };
+          }
+          if (op.status !== "SUCCESS") opNote = op.message;
+        }
+
+        // 🔴 Odczyt potwierdzający (zasada domu nr 1): o „zapisano" decyduje
+        // tytuł w Allegro, nie kod odpowiedzi ani status operacji.
+        let after: string | null = null;
+        try {
+          after = (await getOffer(offerId)).name;
+        } catch {
+          after = null;
+        }
+        if (after !== null && sameTitle(after, title)) {
+          return { offerId, status: "saved", operationId: patch.operationId ?? undefined };
+        }
+        if (!patch.immediate && after !== null && sameTitle(after, before.name)) {
+          // Operacja jeszcze się nie zakończyła — stary tytuł to oczekiwany stan pośredni.
           return {
             offerId,
             status: "pending",
-            message: "Zlecono zmianę; brak ID operacji do śledzenia.",
+            operationId: patch.operationId ?? undefined,
+            message: `Zmiana w toku — sprawdź ofertę za chwilę.${opNote ? ` ${opNote}` : ""}`,
           };
         }
-
-        const op = await waitForOperation(offerId, patch.operationId, {
-          tries: 6,
-          intervalMs: 1200,
-        });
-        if (op.status === "SUCCESS") {
-          return { offerId, status: "saved", operationId: patch.operationId };
-        }
-        if (op.status === "FAILED") {
-          return {
-            offerId,
-            status: "error",
-            operationId: patch.operationId,
-            message: op.message || "Operacja edycji nie powiodła się.",
-          };
-        }
+        console.warn("[save] tytuł po zapisie niepotwierdzony", { offerId, after });
         return {
           offerId,
-          status: "pending",
-          operationId: patch.operationId,
-          message: "Zmiana w toku — sprawdź ofertę za chwilę.",
+          status: "unconfirmed",
+          operationId: patch.operationId ?? undefined,
+          currentTitle: after ?? undefined,
+          message:
+            after === null
+              ? "Allegro przyjęło zmianę, ale nie udało się odczytać tytułu po zapisie — sprawdź ofertę, zanim ponowisz."
+              : `Allegro przyjęło zmianę, ale w ofercie jest „${after}" — sprawdź ofertę, zanim ponowisz.`,
         };
       } catch (err) {
         const message =

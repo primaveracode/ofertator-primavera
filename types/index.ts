@@ -13,7 +13,14 @@ export interface ParsedRow {
 export type RowStatus = "idle" | "queued" | "loading" | "done" | "error";
 
 /** Status zapisu pojedynczego wiersza na Allegro. */
-export type AllegroSaveStatus = "none" | "saving" | "saved" | "pending" | "error";
+export type AllegroSaveStatus =
+  | "none"
+  | "saving"
+  | "saved"
+  | "pending"
+  /** Allegro przyjęło zmianę, ale odczyt tytułu po zapisie jej nie potwierdził. */
+  | "unconfirmed"
+  | "error";
 
 // ---- /api/optimize ----------------------------------------------------------
 
@@ -173,13 +180,22 @@ export interface AllegroSaveRequestItem {
 
 export interface AllegroSaveRequestBody {
   items: AllegroSaveRequestItem[];
+  /** Domyślnie tryb próbny — zapis wyłącznie przy jawnym `dryRun: false`. */
+  dryRun?: boolean;
 }
 
 export interface AllegroSaveResultItem {
   offerId: string;
-  status: "saved" | "pending" | "error";
+  /**
+   * `saved` = zapis potwierdzony ODCZYTEM tytułu; `pending` = operacja Allegro
+   * jeszcze w toku; `unconfirmed` = odczyt po zapisie pokazuje inny tytuł;
+   * `dry-run` = tryb próbny (nic nie wysłano).
+   */
+  status: "saved" | "pending" | "unconfirmed" | "error" | "dry-run";
   operationId?: string;
   message?: string;
+  /** Tytuł odczytany z Allegro (przed zapisem w trybie próbnym, po zapisie przy rozbieżności). */
+  currentTitle?: string;
 }
 
 export interface AllegroSaveResponseBody {
@@ -571,7 +587,8 @@ export interface OfferImagesResponse {
 /** Wynik podmiany jednego zdjęcia. */
 export interface ReplaceImageResponse {
   offerId: string;
-  status: "ok" | "dry-run" | "skipped" | "error";
+  /** `pending` = zapis przyjęty, odczyt po nim go nie potwierdził („niepotwierdzone"). */
+  status: "ok" | "dry-run" | "skipped" | "error" | "pending";
   position: number;
   oldUrl?: string;
   newUrl?: string;
@@ -809,6 +826,12 @@ export interface DescriptionPreviewItem {
   warnings: string[];
   error?: string;
   aiNote?: string; // komentarz modelu (tryb AI)
+  /**
+   * Odcisk opisu, na którym policzono podgląd (`lib/description-fingerprint.ts`).
+   * Zapis odsyła go z powrotem — serwer odmawia, gdy opis w Allegro zmienił się
+   * po podglądzie (blok z zakładki 07, ręczna poprawka).
+   */
+  baseFingerprint?: string;
 }
 
 export interface DescriptionPreviewResponse {
@@ -822,6 +845,8 @@ export interface DescriptionPreviewResponse {
 export interface DescriptionApplyItem {
   offerId: string;
   description: AllegroDescription;
+  /** `DescriptionPreviewItem.baseFingerprint` — bez niego serwer odmawia zapisu. */
+  baseFingerprint?: string;
 }
 
 export interface DescriptionApplyRequest {
@@ -832,11 +857,31 @@ export interface DescriptionApplyRequest {
 
 export interface DescriptionApplyResult {
   offerId: string;
-  status: "ok" | "dry-run" | "error" | "skipped";
+  /**
+   * `pending` = Allegro przyjęło zapis, ale odczyt po nim go NIE potwierdził
+   * („niepotwierdzone" — nigdy nie liczy się jako zapisane).
+   */
+  status: "ok" | "dry-run" | "error" | "skipped" | "pending";
   message?: string;
   sections?: number;
   textItems?: number;
   imageItems?: number;
+  /** Przywracanie: kopia, z której przywracamy (do zapisu po podglądzie). */
+  backupTimestamp?: number;
+  /** Przywracanie: ile elementów opisu zmieni się po przywróceniu. */
+  changedItems?: number;
+}
+
+/** Jedna oferta do przywrócenia opisu — kopia wskazana jawnie z podglądu. */
+export interface DescriptionRestoreItem {
+  offerId: string;
+  backupTimestamp?: number;
+}
+
+export interface DescriptionRestoreRequest {
+  accountId?: string;
+  items: DescriptionRestoreItem[];
+  dryRun: boolean;
 }
 
 export interface DescriptionApplyResponse {
@@ -851,6 +896,12 @@ export interface DescriptionBackupEntry {
   name?: string;
   description: AllegroDescription;
   timestamp: number;
+  /**
+   * Po jakiej operacji powstała kopia: `edit` (zapis w 05), `image` (podmiana
+   * zdjęcia w opisie), `before-restore` (stan sprzed przywrócenia — tej kopii
+   * „Przywróć" sam NIE wybiera, żeby dwa kliknięcia nie przełączały opisu).
+   */
+  reason?: "edit" | "image" | "before-restore";
 }
 
 export interface DescriptionBackupsResponse {
@@ -1029,6 +1080,14 @@ export interface DedupEndRequest {
   scannedOfferCount?: number;
   /** Świadoma zgoda na przekroczenie progu udziału w koncie. */
   acknowledgeLargeShare?: boolean;
+  /**
+   * Klucz GTIN grupy → ID wszystkich jej aktywnych ofert z raportu (grupy
+   * z zaznaczeniem). Serwer odmawia zakończenia CAŁEJ grupy bez zgody,
+   * a brak mapy przy zapisie = odmowa (stary klient → F5).
+   */
+  groupMembers?: Record<string, string[]>;
+  /** Świadoma zgoda na zakończenie wszystkich ofert danego EAN-u. */
+  acknowledgeWholeGroup?: boolean;
   /**
    * Świadoma zgoda na wygaszenie oferty rozpoznanej jako ZESTAW. Bez tej flagi
    * serwer takie oferty POMIJA — nawet jeśli użytkownik je zaznaczył.

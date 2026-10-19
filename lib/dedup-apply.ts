@@ -379,6 +379,29 @@ export interface EndDuplicatesOptions {
   scannedOfferCount?: number;
   /** Świadoma zgoda na przekroczenie progu udziału. */
   acknowledgeLargeShare?: boolean;
+  /**
+   * Klucz GTIN grupy → ID WSZYSTKICH jej aktywnych ofert z raportu (dla grup,
+   * w których coś zaznaczono). Bez tej mapy serwer nie wie, czy zaznaczenie
+   * nie obejmuje całej grupy — przy realnym zapisie jej brak to odmowa.
+   */
+  groupMembers?: Record<string, string[]>;
+  /** Świadoma zgoda na zakończenie WSZYSTKICH ofert danego EAN-u. */
+  acknowledgeWholeGroup?: boolean;
+}
+
+/**
+ * EAN-y, których WSZYSTKIE aktywne oferty są na liście do zakończenia.
+ * Czysta funkcja — eksport dla testów.
+ */
+export function wholeGroupsSelected(
+  ids: string[],
+  groupMembers: Record<string, string[]>,
+): string[] {
+  const chosen = new Set(ids);
+  return Object.entries(groupMembers)
+    .filter(([, members]) => Array.isArray(members) && members.length > 0)
+    .filter(([, members]) => members.every((id) => chosen.has(String(id))))
+    .map(([ean]) => ean);
 }
 
 /**
@@ -425,6 +448,31 @@ export async function endDuplicateOffers(
       400,
       "large_share",
     );
+  }
+
+  /*
+   * 🔴 Zakończenie WSZYSTKICH ofert jednego EAN-u to nie usunięcie duplikatu,
+   * tylko koniec sprzedaży produktu. UI ostrzega przy grupie i wymaga zgody
+   * w dialogu; serwer pilnuje tego niezależnie od przeglądarki.
+   */
+  if (!opts.dryRun) {
+    if (!opts.groupMembers || typeof opts.groupMembers !== "object") {
+      throw new AllegroError(
+        "Brak danych o grupach duplikatów w żądaniu — przeładuj stronę (F5) i zeskanuj oferty ponownie.",
+        400,
+        "stale_client",
+      );
+    }
+    const whole = wholeGroupsSelected(ids, opts.groupMembers);
+    if (whole.length > 0 && !opts.acknowledgeWholeGroup) {
+      throw new AllegroError(
+        `Wstrzymano: zaznaczono WSZYSTKIE aktywne oferty ${whole.length} ${whole.length === 1 ? "EAN-u" : "EAN-ów"} ` +
+          `(${whole.slice(0, 5).join(", ")}${whole.length > 5 ? "…" : ""}). Po zakończeniu ten produkt zniknie ze sprzedaży — ` +
+          "to nie jest usunięcie duplikatu. Zostaw choć jedną ofertę albo potwierdź świadomie.",
+        400,
+        "whole_group",
+      );
+    }
   }
 
   const allowlist = await getDedupAllowlist();

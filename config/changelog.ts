@@ -24,6 +24,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-19-bezpieczniejsze-zapisy",
+    date: "2026-10-19",
+    area: "Cała aplikacja",
+    title: "Bezpieczniejsze zapisy: opisy, tytuły, duplikaty, stany magazynowe i kopiowanie",
+    items: [
+      "04 · Analiza zdjęć: raport, zaznaczenia i lista „Przywróć” zostają po przejściu do innej zakładki, a rozpoczęta analiza lub usuwanie biegnie dalej — po powrocie widać postęp i działa „Przerwij”.",
+      "05 · Edycja opisów: zapis nie nadpisze już zmian zrobionych w Allegro po podglądzie (np. dodanego bloku z zakładki 07) — taka oferta jest pomijana z prośbą o odświeżenie podglądu. Po zapisie Ofertator czyta opis z Allegro; gdy się nie zgadza, oferta dostaje „niepotwierdzone”. Zapis da się przerwać.",
+      "05 · „Przywróć poprzednie opisy” obejmuje tylko oferty zapisane w tej sesji, najpierw pokazuje podgląd (która kopia, ile się zmieni), a przed przywróceniem zapisuje kopię bieżącego opisu.",
+      "01 · Tytuły: chwilowy limit zapytań Allegro nie daje już fałszywego „błąd”, po zapisie tytuł jest sprawdzany odczytem („niepotwierdzone”, gdy się nie zgadza), a stary tytuł trafia do kopii.",
+      "06 · Duplikaty: ostrzeżenie o dużej części konta nie zamyka już okna po cichu. Gdy zaznaczysz WSZYSTKIE oferty jednego EAN-u, karta grupy i okno potwierdzenia ostrzegają, że produkt zniknie ze sprzedaży — trzeba to świadomie potwierdzić.",
+      "03 · Wyłączanie: ponowne „Trwałe wyłączenie” nie nadpisuje kopii stanów zerem — „Przywróć stany magazynowe” wraca do prawdziwej ilości; duże przywracanie mieści się w czasie.",
+      "02 · Kopiowanie: oferty skopiowane w tej sesji na to samo konto są pomijane przy kolejnym „Kopiuj” (żeby nie powstały duplikaty), „Ponów tylko nieudane” nie czyści pola z ID, tryb próbny niczego nie wgrywa na konto docelowe, a błąd przy aktywacji nie gubi numerów utworzonych ofert.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-14-podmiana-zdjecia-poprawka",
     date: "2026-10-14",
     area: "04 · Analiza zaśmieconych ofert",

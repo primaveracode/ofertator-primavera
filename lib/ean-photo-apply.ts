@@ -317,15 +317,23 @@ async function undoDescription(accountId: string, offerId: string, d: OpItemDesc
     const urls = collectImageUrls(current.description);
     let done = 0;
     let skipped = 0;
+    let unconfirmed = 0;
     for (const r of d.replaced) {
       if (urls[r.index - 1] !== r.newUrl) {
         skipped++;
         continue;
       }
-      await replaceDescriptionImage({ accountId, offerId, index: r.index, newUrl: r.oldUrl });
-      done++;
+      // `replaceDescriptionImage` czyta opis po zapisie — brak potwierdzenia liczymy osobno.
+      const out = await replaceDescriptionImage({ accountId, offerId, index: r.index, newUrl: r.oldUrl });
+      if (out.confirmed) done++;
+      else unconfirmed++;
     }
-    return ` Opis: przywrócone zdjęcia — ${done}${skipped ? `, pominięte (opis zmieniony później) — ${skipped}` : ""}.`;
+    return (
+      ` Opis: przywrócone zdjęcia — ${done}` +
+      (unconfirmed ? `, NIEPOTWIERDZONE odczytem — ${unconfirmed} (sprawdź opis oferty)` : "") +
+      (skipped ? `, pominięte (opis zmieniony później) — ${skipped}` : "") +
+      "."
+    );
   } catch (err) {
     return ` Opis: nie udało się przywrócić (${err instanceof Error ? err.message : String(err)}).`;
   }

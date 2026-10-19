@@ -78,6 +78,7 @@ async function main() {
         async (mock) => {
           const r = await endDuplicateOffers({
             accountId: env.accountId,
+            groupMembers: {},
             offerIds: ["100000001"],
             dryRun: false,
             allowSetRemoval: false,
@@ -111,6 +112,7 @@ async function main() {
       await scenario({ offers }, async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: offers.map((o) => o.id),
           dryRun: false,
           allowSetRemoval: false,
@@ -139,6 +141,7 @@ async function main() {
         async (mock) => {
           const r = await endDuplicateOffers({
             accountId: env.accountId,
+            groupMembers: {},
             offerIds: ["300000001"],
             dryRun: false,
             allowSetRemoval: false,
@@ -172,6 +175,7 @@ async function main() {
           // Symulacja: oferta znika z atrapy po PUT — GET zwroci 404.
           const r = await endDuplicateOffers({
             accountId: env.accountId,
+            groupMembers: {},
             offerIds: ["400000001"],
             dryRun: false,
             allowSetRemoval: false,
@@ -206,6 +210,7 @@ async function main() {
       async () => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["410000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -229,6 +234,7 @@ async function main() {
       async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["420000001", "420000002"],
           dryRun: false,
           allowSetRemoval: false,
@@ -256,6 +262,7 @@ async function main() {
       async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["500000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -279,6 +286,7 @@ async function main() {
       async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["510000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -294,6 +302,7 @@ async function main() {
     await scenario({ offers: [{ id: "520000001" }] }, async (mock) => {
       const r = await endDuplicateOffers({
         accountId: env.accountId,
+        groupMembers: {},
         offerIds: ["520000001"],
         dryRun: false,
         allowSetRemoval: false,
@@ -309,6 +318,7 @@ async function main() {
       async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["530000001"],
           // Przegladarka twierdzi, ze oferta nalezy do INNEJ grupy.
           expectedEans: { 530000001: "0036000291452" },
@@ -331,6 +341,7 @@ async function main() {
       async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["540000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -352,6 +363,7 @@ async function main() {
       async () => {
         await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["550000001", "550000002"],
           dryRun: false,
           allowSetRemoval: false,
@@ -453,6 +465,7 @@ async function main() {
       async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["600000001"],
           dryRun: true,
           allowSetRemoval: false,
@@ -471,6 +484,7 @@ async function main() {
       async (mock) => {
         const first = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["610000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -479,6 +493,7 @@ async function main() {
 
         const second = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["610000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -502,6 +517,7 @@ async function main() {
         () =>
           endDuplicateOffers({
             accountId: env.accountId,
+            groupMembers: {},
             offerIds: ids,
             dryRun: false,
             allowSetRemoval: false,
@@ -521,6 +537,7 @@ async function main() {
           () =>
             endDuplicateOffers({
               accountId: env.accountId,
+              groupMembers: {},
               offerIds: ids,
               // Skan objal 50 ofert, zaznaczono 11 -> 22 %, czyli ponad prog.
               scannedOfferCount: 50,
@@ -534,6 +551,7 @@ async function main() {
         // Z jawnym potwierdzeniem przebieg idzie dalej.
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ids,
           scannedOfferCount: 50,
           acknowledgeLargeShare: true,
@@ -554,6 +572,7 @@ async function main() {
         // maly, zeby udzial cokolwiek znaczyl. Przebieg MUSI przejsc bez tarcia.
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ids,
           scannedOfferCount: 12,
           dryRun: false,
@@ -577,6 +596,7 @@ async function main() {
       async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["800000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -596,6 +616,7 @@ async function main() {
       async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["810000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -616,6 +637,7 @@ async function main() {
       async (mock) => {
         await endDuplicateOffers({
           accountId: env.accountId,
+          groupMembers: {},
           offerIds: ["820000001"],
           dryRun: false,
           allowSetRemoval: false,
@@ -658,6 +680,96 @@ async function main() {
         assert.strictEqual(stateOf(r, "910000001"), "INCONSISTENT");
         assert.strictEqual(mock.countCalls("PUT "), 0);
       },
+    );
+  });
+
+  // ======================================================================
+  // GRUPA 6 — nie da się po cichu zakończyć CAŁEJ grupy EAN (plan napraw P1.6)
+  // ======================================================================
+
+  await test("6A: zapis bez mapy grup (stary klient) -> odmowa stale_client, zero polecen", async () => {
+    await scenario({ offers: [{ id: "930000001", ean: "5901234123457" }] }, async (mock) => {
+      await assert.rejects(
+        () =>
+          endDuplicateOffers({
+            accountId: env.accountId,
+            offerIds: ["930000001"],
+            dryRun: false,
+            allowSetRemoval: false,
+          }),
+        (err) => err && err.code === "stale_client",
+      );
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
+  await test("6B: zaznaczono WSZYSTKIE oferty EAN-u -> odmowa whole_group, oferty nadal aktywne", async () => {
+    const ids = ["930000011", "930000012"];
+    await scenario({ offers: ids.map((id) => ({ id, ean: "5901234123457" })) }, async (mock) => {
+      await assert.rejects(
+        () =>
+          endDuplicateOffers({
+            accountId: env.accountId,
+            offerIds: ids,
+            groupMembers: { "05901234123457": ids },
+            dryRun: false,
+            allowSetRemoval: false,
+          }),
+        (err) => err && err.code === "whole_group" && /5901234123457/.test(err.message),
+      );
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+      for (const id of ids) assert.strictEqual(mock.offerStatus(id), "ACTIVE");
+    });
+  });
+
+  await test("6C: cala grupa ze swiadoma zgoda -> zakonczone i potwierdzone", async () => {
+    const ids = ["930000021", "930000022"];
+    await scenario({ offers: ids.map((id) => ({ id, ean: "5901234123457" })) }, async () => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ids,
+        groupMembers: { "05901234123457": ids },
+        acknowledgeWholeGroup: true,
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(r.confirmed, 2);
+    });
+  });
+
+  await test("6D: czesc grupy (jedna oferta zostaje) -> bez tarcia", async () => {
+    const ids = ["930000031", "930000032"];
+    await scenario({ offers: ids.map((id) => ({ id, ean: "5901234123457" })) }, async (mock) => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: [ids[0]],
+        groupMembers: { "05901234123457": ids },
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(r.confirmed, 1);
+      assert.strictEqual(mock.offerStatus(ids[1]), "ACTIVE");
+    });
+  });
+
+  await test("6E: tryb probny nie wymaga mapy grup (nic nie wysyla)", async () => {
+    await scenario({ offers: [{ id: "930000041", ean: "5901234123457" }] }, async (mock) => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["930000041"],
+        dryRun: true,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(r.dryRun, true);
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
+  await test("6F: wholeGroupsSelected — tylko grupy w calosci na liscie", () => {
+    const { wholeGroupsSelected } = env.dedupApply;
+    assert.deepStrictEqual(
+      wholeGroupsSelected(["1", "2", "3"], { a: ["1", "2"], b: ["3", "4"], c: [] }),
+      ["a"],
     );
   });
 

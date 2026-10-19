@@ -85,6 +85,8 @@ export async function POST(req: NextRequest) {
       scannedOfferCount:
         typeof body.scannedOfferCount === "number" ? body.scannedOfferCount : undefined,
       acknowledgeLargeShare: body.acknowledgeLargeShare === true,
+      groupMembers: sanitizeGroupMembers(body.groupMembers),
+      acknowledgeWholeGroup: body.acknowledgeWholeGroup === true,
     });
     return NextResponse.json(result);
   } catch (err) {
@@ -99,4 +101,16 @@ export async function POST(req: NextRequest) {
       { status: 500 },
     );
   }
+}
+
+/** Mapa „EAN grupy → ID ofert" z przeglądarki: tylko cyfry, bez śmieci. */
+function sanitizeGroupMembers(raw: unknown): Record<string, string[]> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, string[]> = {};
+  for (const [ean, members] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(members)) continue;
+    const ids = members.map((m) => String(m).trim()).filter((m) => /^\d+$/.test(m));
+    if (ids.length > 0) out[String(ean)] = ids;
+  }
+  return out;
 }

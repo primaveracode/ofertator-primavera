@@ -18,6 +18,7 @@
     "../lib/allegro-description-html.ts",
     "../lib/description-edit.ts",
     "../lib/description-diff.ts",
+    "../lib/description-fingerprint.ts",
     "../lib/description-template.ts",
     "../lib/parse-offer-ids.ts",
     "../lib/parse-offer-titles.ts",

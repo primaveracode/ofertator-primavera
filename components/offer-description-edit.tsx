@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Square,
   Trash2,
   Upload,
   Wrench,
@@ -105,6 +106,23 @@ const PAGE_SIZE = 100;
 const APPLY_CHUNK = 5;
 /** Ile paczek zapisu leci naraz. */
 const APPLY_PARALLEL = 3;
+/** Ile ofert przywracamy w jednym żądaniu (serwer przyjmuje maks. 10). */
+const RESTORE_CHUNK = 10;
+/** Od ilu ofert przywrócenie wymaga wpisania liczby (jak w innych zakładkach). */
+const RESTORE_TYPE_COUNT_MIN = 25;
+
+/** Odpowiedź, której nie da się przeczytać, albo 5xx przy zapisie = stan NIEZNANY. */
+const UNKNOWN_STATE_NOTE =
+  "NIE WIADOMO, czy zapis doszedł do Allegro — sprawdź opis oferty (albo przygotuj podgląd ponownie), zanim ponowisz.";
+
+/** Polskie etykiety statusów w raporcie zapisu i przywracania. */
+const APPLY_STATUS_LABELS: Record<DescriptionApplyResult["status"], string> = {
+  ok: "zapisano",
+  pending: "niepotwierdzone",
+  "dry-run": "próbnie",
+  skipped: "pominięte",
+  error: "błąd",
+};
 /** Ile ofert przeliczamy naraz w podglądzie: bez AI (sam odczyt z Allegro) i z AI (płatne wywołanie). */
 const PREVIEW_PARALLEL = 8;
 const PREVIEW_PARALLEL_AI = 5;
@@ -316,6 +334,21 @@ export function OfferDescriptionEdit() {
     DescriptionApplyResult[] | null
   >(null);
   const [lastApplyWasDryRun, setLastApplyWasDryRun] = React.useState(true);
+  const applyAbortRef = React.useRef<AbortController | null>(null);
+  /**
+   * Oferty, którym W TEJ SESJI zapisaliśmy opis (także „niepotwierdzone").
+   * Tylko je obejmuje „Przywróć poprzednie opisy" — wcześniej przycisk po
+   * przebiegu próbnym brał WSZYSTKIE zaznaczone oferty i nadpisywał je kopią
+   * sprzed nawet 180 dni.
+   */
+  const [savedThisSession, setSavedThisSession] = React.useState<Set<string>>(
+    () => new Set(),
+  );
+  /** Podgląd przywracania (tryb próbny serwera) — null = dialog zamknięty. */
+  const [restorePreview, setRestorePreview] = React.useState<
+    DescriptionApplyResult[] | null
+  >(null);
+  const [restoreCountText, setRestoreCountText] = React.useState("");
 
   // --- Modal „Wybierz z listy" ---
   const [pickerOpen, setPickerOpen] = React.useState(false);
@@ -700,15 +733,24 @@ export function OfferDescriptionEdit() {
 
     const payload = items
       .filter((i) => selected.has(i.offerId) && i.proposed && isSaveable(i))
-      .map((i) => ({ offerId: i.offerId, description: i.proposed! }));
+      .map((i) => ({
+        offerId: i.offerId,
+        description: i.proposed!,
+        // Serwer odmówi, gdy opis w Allegro zmienił się po podglądzie.
+        baseFingerprint: i.baseFingerprint,
+      }));
 
     if (payload.length === 0) {
       toast.error("Zaznaczone oferty nie mają poprawnej propozycji zmiany.");
       return;
     }
 
+    const wasDryRun = dryRun;
+    const controller = new AbortController();
+    applyAbortRef.current = controller;
     setApplying(true);
     setApplyResults(null);
+    setLastApplyWasDryRun(wasDryRun);
     const collected: DescriptionApplyResult[] = [];
 
     const chunks: (typeof payload)[] = [];
@@ -716,88 +758,226 @@ export function OfferDescriptionEdit() {
       chunks.push(payload.slice(i, i + APPLY_CHUNK));
     }
 
+    /** Paczka, której nie wysłano — zostaje w raporcie i w „Ponów". */
+    const notAttempted = (chunk: typeof payload, why: string) =>
+      chunk.map((it) => ({
+        offerId: it.offerId,
+        status: "skipped" as const,
+        message: `Nie podjęto próby — ${why}.`,
+      }));
+
     try {
       // APPLY_PARALLEL paczek naraz (serwer w paczce robi 5 ofert równolegle).
-      let stop = false;
+      let stopReason: string | null = null;
       await runWithConcurrency(chunks, APPLY_PARALLEL, async (chunk) => {
-        if (stop) return;
-        const res = await fetch("/api/descriptions/apply", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ accountId: activeId, items: chunk, dryRun }),
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data) {
-          if (!stop) toast.error(data?.error || "Zapis nie powiódł się.");
-          stop = true;
+        if (controller.signal.aborted) stopReason = stopReason ?? "przebieg przerwany";
+        if (stopReason) {
+          collected.push(...notAttempted(chunk, stopReason));
+          setApplyResults([...collected]);
           return;
         }
-        const r = data as DescriptionApplyResponse;
-        collected.push(...r.results);
+        let batch: DescriptionApplyResult[];
+        try {
+          const res = await fetch("/api/descriptions/apply", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ accountId: activeId, items: chunk, dryRun: wasDryRun }),
+            signal: controller.signal,
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data && Array.isArray(data.results)) {
+            batch = (data as DescriptionApplyResponse).results;
+          } else {
+            const unknown = !wasDryRun && (!data || res.status >= 500);
+            batch = chunk.map((it) => ({
+              offerId: it.offerId,
+              status: "error" as const,
+              message:
+                (data?.error ?? `Serwer odpowiedział błędem (HTTP ${res.status}).`) +
+                (unknown ? ` ${UNKNOWN_STATE_NOTE}` : ""),
+            }));
+            // Odmowa całego żądania (4xx z treścią) dotyczy też kolejnych paczek.
+            if (res.status >= 400 && res.status < 500 && data?.error) {
+              stopReason = `serwer odmówił: ${data.error}`;
+            }
+          }
+        } catch (err) {
+          const aborted = (err as Error)?.name === "AbortError";
+          batch = chunk.map((it) => ({
+            offerId: it.offerId,
+            status: "error" as const,
+            message: aborted
+              ? `Przerwano w trakcie wysyłki. ${wasDryRun ? "" : UNKNOWN_STATE_NOTE}`.trim()
+              : wasDryRun
+                ? "Błąd połączenia."
+                : `Brak odpowiedzi serwera. ${UNKNOWN_STATE_NOTE}`,
+          }));
+        }
+        collected.push(...batch);
+        if (!wasDryRun) {
+          const written = batch
+            .filter((r) => r.status === "ok" || r.status === "pending")
+            .map((r) => r.offerId);
+          if (written.length > 0) {
+            setSavedThisSession((prev) => new Set([...prev, ...written]));
+          }
+        }
         setApplyResults([...collected]);
-        setLastApplyWasDryRun(r.dryRun);
       });
 
       const ok = collected.filter((r) => r.status === "ok").length;
+      const pending = collected.filter((r) => r.status === "pending").length;
       const skipped = collected.filter((r) => r.status === "skipped").length;
       const errors = collected.filter((r) => r.status === "error").length;
 
-      if (dryRun) {
+      if (controller.signal.aborted) {
+        toast.warning(`Zapis przerwany. Zapisane: ${ok}, niepotwierdzone: ${pending}, pozostałe w raporcie.`);
+      } else if (wasDryRun) {
         toast.success("Przeliczono bez wysyłania — nic nie trafiło do Allegro.");
+      } else if (pending > 0) {
+        // Niepotwierdzone NIGDY nie wchodzi do komunikatu o sukcesie.
+        toast.warning(
+          `Zapisane i potwierdzone: ${ok}. NIEPOTWIERDZONE: ${pending} — sprawdź te opisy w Allegro.` +
+            (skipped || errors ? ` Pominięte: ${skipped}, błędy: ${errors}.` : ""),
+        );
       } else if (errors === 0 && skipped === 0) {
-        toast.success(`Zapisano opisy w ${ok} ${plOffers(ok)}.`);
+        toast.success(`Zapisano opisy w ${ok} ${plOffers(ok)} — potwierdzone odczytem z Allegro.`);
       } else {
         toast.warning(
           `Zakończono: zapisane ${ok}, pominięte ${skipped}, błędy ${errors}.`,
         );
       }
-    } catch {
-      toast.error("Błąd połączenia przy zapisie.");
     } finally {
       setApplying(false);
+      applyAbortRef.current = null;
     }
   };
 
+  const abortApply = () => {
+    applyAbortRef.current?.abort();
+  };
+
+  /** Do ponowienia: błędy, niepotwierdzone i oferty, do których nie podjęto próby. */
+  const retryableIds = (applyResults ?? [])
+    .filter(
+      (r) =>
+        r.status === "error" ||
+        r.status === "pending" ||
+        (r.status === "skipped" && (r.message ?? "").startsWith("Nie podjęto próby")),
+    )
+    .map((r) => r.offerId);
+
   const retryFailed = () => {
-    const failed = (applyResults ?? [])
-      .filter((r) => r.status === "error")
-      .map((r) => r.offerId);
+    const failed = retryableIds.filter((id) => items.some((i) => i.offerId === id));
     if (failed.length === 0) return;
     setSelected(new Set(failed));
     toast.info(`Do ponowienia: ${failed.length} ${plOffers(failed.length)}.`);
     setConfirmApply(true);
   };
 
+  /** Wysyła przywracanie paczkami; `dry` = tylko podgląd (serwer nic nie zapisuje). */
+  const callRestore = async (
+    list: { offerId: string; backupTimestamp?: number }[],
+    dry: boolean,
+  ): Promise<DescriptionApplyResult[]> => {
+    const out: DescriptionApplyResult[] = [];
+    for (let i = 0; i < list.length; i += RESTORE_CHUNK) {
+      const batch = list.slice(i, i + RESTORE_CHUNK);
+      try {
+        const res = await fetch("/api/descriptions/restore", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ accountId: activeId, items: batch, dryRun: dry }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && Array.isArray(data.results)) {
+          out.push(...(data as DescriptionApplyResponse).results);
+        } else {
+          const unknown = !dry && (!data || res.status >= 500);
+          out.push(
+            ...batch.map((it) => ({
+              offerId: it.offerId,
+              status: "error" as const,
+              message:
+                (data?.error ?? `Serwer odpowiedział błędem (HTTP ${res.status}).`) +
+                (unknown ? ` ${UNKNOWN_STATE_NOTE}` : ""),
+            })),
+          );
+        }
+      } catch {
+        out.push(
+          ...batch.map((it) => ({
+            offerId: it.offerId,
+            status: "error" as const,
+            message: dry ? "Błąd połączenia." : `Brak odpowiedzi serwera. ${UNKNOWN_STATE_NOTE}`,
+          })),
+        );
+      }
+    }
+    return out;
+  };
+
+  /** Krok 1 przywracania: PODGLĄD — tylko oferty zapisane w tej sesji. */
   const restorePrevious = async () => {
     if (!activeId) return;
-    const saved = (applyResults ?? [])
-      .filter((r) => r.status === "ok")
-      .map((r) => r.offerId);
-    const ids = saved.length > 0 ? saved : Array.from(selected);
+    const ids = Array.from(savedThisSession);
     if (ids.length === 0) {
-      toast.error("Brak ofert do przywrócenia.");
+      toast.error(
+        "Przywracanie obejmuje oferty, którym zapisano opis w tej sesji — tu nie zapisano jeszcze żadnej.",
+      );
       return;
     }
     setApplying(true);
     try {
-      const res = await fetch("/api/descriptions/restore", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ accountId: activeId, offerIds: ids }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data?.error || "Nie udało się przywrócić opisów.");
-        return;
-      }
-      const r = data as { results: DescriptionApplyResult[] };
-      setApplyResults(r.results);
+      const preview = await callRestore(
+        ids.map((offerId) => ({ offerId })),
+        true,
+      );
+      setRestoreCountText("");
+      setRestorePreview(preview);
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const restoreReady = (restorePreview ?? []).filter(
+    (r) => r.status === "dry-run" && typeof r.backupTimestamp === "number",
+  );
+  const restoreNeedsCount = restoreReady.length >= RESTORE_TYPE_COUNT_MIN;
+  const restoreCountOk =
+    !restoreNeedsCount || restoreCountText.trim() === String(restoreReady.length);
+
+  /** Krok 2 przywracania: zapis — dopiero po potwierdzeniu w dialogu. */
+  const runRestore = async () => {
+    const list = restoreReady.map((r) => ({
+      offerId: r.offerId,
+      backupTimestamp: r.backupTimestamp,
+    }));
+    setRestorePreview(null);
+    if (list.length === 0 || !activeId) return;
+    setApplying(true);
+    try {
+      const out = await callRestore(list, false);
+      setApplyResults(out);
       setLastApplyWasDryRun(false);
-      const ok = r.results.filter((x) => x.status === "ok").length;
-      if (ok > 0) toast.success(`Przywrócono opisy w ${ok} ${plOffers(ok)}.`);
-      else toast.warning("Nie znaleziono kopii do przywrócenia.");
-    } catch {
-      toast.error("Błąd połączenia przy przywracaniu.");
+      const restored = out.filter((r) => r.status === "ok").map((r) => r.offerId);
+      if (restored.length > 0) {
+        setSavedThisSession((prev) => {
+          const next = new Set(prev);
+          for (const id of restored) next.delete(id);
+          return next;
+        });
+      }
+      const ok = restored.length;
+      const pending = out.filter((r) => r.status === "pending").length;
+      const errors = out.filter((r) => r.status === "error").length;
+      if (pending > 0 || errors > 0) {
+        toast.warning(
+          `Przywrócono: ${ok}. Niepotwierdzone: ${pending}, błędy: ${errors} — szczegóły w raporcie.`,
+        );
+      } else {
+        toast.success(`Przywrócono opisy w ${ok} ${plOffers(ok)} — potwierdzone odczytem z Allegro.`);
+      }
     } finally {
       setApplying(false);
     }
@@ -1728,13 +1908,20 @@ export function OfferDescriptionEdit() {
                     ? `Przelicz bez wysyłania (${selected.size})`
                     : `Zapisz w Allegro (${selected.size})`}
                 </Button>
+                {applying && applyAbortRef.current && (
+                  <Button variant="outline" onClick={abortApply}>
+                    <Square className="mr-1.5 h-4 w-4" />
+                    Przerwij
+                  </Button>
+                )}
                 <Button
                   variant="outline"
-                  disabled={applying}
+                  disabled={applying || savedThisSession.size === 0}
                   onClick={() => void restorePrevious()}
+                  title="Obejmuje wyłącznie oferty, którym zapisano opis w tej sesji."
                 >
                   <RotateCcw className="mr-1.5 h-4 w-4" />
-                  Przywróć poprzednie opisy
+                  Przywróć poprzednie opisy ({savedThisSession.size})
                 </Button>
               </div>
             </div>
@@ -1742,16 +1929,22 @@ export function OfferDescriptionEdit() {
             {/* --- Raport zapisu --- */}
             {applyResults && (
               <div className="space-y-2 rounded-lg border p-3">
-                <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                {/* `div`, nie `p` — Badge renderuje `div`, a `div` w `p` psuje hydrację. */}
+                <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                   {lastApplyWasDryRun ? (
                     <Badge>TRYB PRÓBNY — nic nie wysłano</Badge>
                   ) : (
-                    <Badge variant="success">Zapisano w Allegro</Badge>
+                    <Badge variant="success">Zapis w Allegro</Badge>
                   )}
                   <Badge variant="success" className="font-normal">
                     <CheckCircle2 className="mr-1 h-3 w-3" />
                     OK: {applyResults.filter((r) => r.status === "ok").length}
                   </Badge>
+                  {applyResults.some((r) => r.status === "pending") && (
+                    <Badge variant="warning" className="font-normal">
+                      Niepotwierdzone: {applyResults.filter((r) => r.status === "pending").length}
+                    </Badge>
+                  )}
                   <Badge variant="secondary" className="font-normal">
                     Próbnie: {applyResults.filter((r) => r.status === "dry-run").length}
                   </Badge>
@@ -1764,7 +1957,7 @@ export function OfferDescriptionEdit() {
                       Błędy: {applyResults.filter((r) => r.status === "error").length}
                     </Badge>
                   )}
-                </p>
+                </div>
 
                 <ul className="max-h-60 space-y-1 overflow-y-auto text-xs">
                   {applyResults.map((r, i) => (
@@ -1772,22 +1965,23 @@ export function OfferDescriptionEdit() {
                       <span className="font-mono">{r.offerId}</span>
                       <span
                         className={cn(
+                          "shrink-0",
                           r.status === "error" && "text-destructive",
-                          r.status === "skipped" && "text-warning",
+                          (r.status === "skipped" || r.status === "pending") && "text-warning",
                           r.status === "ok" && "text-success",
                         )}
                       >
-                        {r.status}
+                        {APPLY_STATUS_LABELS[r.status] ?? r.status}
                       </span>
                       <span className="text-muted-foreground">{r.message}</span>
                     </li>
                   ))}
                 </ul>
 
-                {applyResults.some((r) => r.status === "error") && (
+                {retryableIds.length > 0 && !applying && (
                   <Button variant="outline" size="sm" onClick={retryFailed}>
                     <RotateCcw className="mr-1.5 h-4 w-4" />
-                    Ponów tylko nieudane
+                    Ponów nieudane i niepotwierdzone ({retryableIds.length})
                   </Button>
                 )}
               </div>
@@ -1881,6 +2075,79 @@ export function OfferDescriptionEdit() {
                 <Save className="mr-1.5 h-4 w-4" />
               )}
               {dryRun ? "Przelicz" : "Zapisz"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* --- Podgląd i potwierdzenie przywracania opisów --- */}
+      <Dialog
+        open={restorePreview !== null}
+        onOpenChange={(o) => !o && setRestorePreview(null)}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Przywrócić poprzednie opisy?</DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  Podgląd dla ofert, którym zapisano opis w tej sesji — nic jeszcze
+                  nie zostało zmienione. Przed przywróceniem zapiszemy kopię
+                  BIEŻĄCEGO opisu, więc i ten krok da się cofnąć ręcznie.
+                </p>
+                <p>
+                  Do przywrócenia:{" "}
+                  <strong>
+                    {restoreReady.length} {plOffers(restoreReady.length)}
+                  </strong>{" "}
+                  na koncie <strong>{activeLabel}</strong>.
+                </p>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-72 space-y-1.5 overflow-y-auto text-xs">
+            {(restorePreview ?? []).map((r) => (
+              <li key={r.offerId} className="flex gap-2">
+                <span className="shrink-0 font-mono">{r.offerId}</span>
+                <span
+                  className={cn(
+                    "shrink-0",
+                    r.status === "error" && "text-destructive",
+                    r.status === "skipped" && "text-warning",
+                  )}
+                >
+                  {r.status === "dry-run" ? "do przywrócenia" : APPLY_STATUS_LABELS[r.status]}
+                </span>
+                <span className="min-w-0 text-muted-foreground">{r.message}</span>
+              </li>
+            ))}
+          </ul>
+          {restoreNeedsCount && (
+            <div className="space-y-1.5">
+              <Label htmlFor="restore-count" className="text-xs">
+                Wpisz liczbę ofert ({restoreReady.length}), żeby potwierdzić
+              </Label>
+              <Input
+                id="restore-count"
+                inputMode="numeric"
+                value={restoreCountText}
+                onChange={(e) => setRestoreCountText(e.target.value)}
+                className="w-32"
+              />
+            </div>
+          )}
+          <Separator />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRestorePreview(null)}>
+              Anuluj
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={restoreReady.length === 0 || !restoreCountOk}
+              onClick={() => void runRestore()}
+            >
+              <RotateCcw className="mr-1.5 h-4 w-4" />
+              Przywróć ({restoreReady.length})
             </Button>
           </DialogFooter>
         </DialogContent>

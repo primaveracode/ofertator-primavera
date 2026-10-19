@@ -1,7 +1,7 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-15** (wdrożona poprawka podmiany zdjęć w 04 — `032f16d` = `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5`).
+Ostatnia aktualizacja: **2026-10-19** (audyt całej aplikacji + plan napraw P0–P6 czekający na „wdrażaj”).
 Produkcja: **`032f16d` (kod) = `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5`, fra1** (15.10 ~08:15 UTC; logi builda: prebuild ORT, `Compiled successfully`,
 `/api/cleanup/replace`, `/api/ean-photos/apply`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
 HEAD różni się od produkcji wyłącznie dokumentacją. Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-14-podmiana-zdjecia-poprawka`.
@@ -14,7 +14,22 @@ Do wycofania (od najnowszego): `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, be
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶ PO `/clear` 15.10 — CZYTAJ NAJPIERW (stan na koniec sesji 12–14.10)
+## ▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 19.10 — CZYTAJ NAJPIERW: PLAN NAPRAW CZEKA NA „wdrażaj”
+
+19.10 zrobiono pełny audyt aplikacji (tylko odczyt): **`docs/AUDYT_2026-10-19.md`** (znaleziska z plik:linia).
+Na jego podstawie powstał **`docs/PLAN_NAPRAW_2026-10.md`** — zlecenie dla agenta, pakiety P0 → P6.
+
+**Gdy użytkownik napisze „wdrażaj”:** przeczytaj W CAŁOŚCI `docs/PLAN_NAPRAW_2026-10.md` i wykonuj pakiety po kolei,
+od góry do dołu, bez dopytywania o każdy krok (zgoda i jej granice — sekcja 0 planu). Po każdym pakiecie: testy, `tsc`,
+lint, build, przeglądarka w izolacji, changelog, commit, wdrożenie (przepis B), potwierdzenie logami, odhaczenie w sekcji
+„Postęp” planu + commit. Po kompresji kontekstu albo kolejnym `/clear` — kontynuuj od pierwszego nieodhaczonego punktu.
+Gdy użytkownik napisze coś innego — normalnie, plan czeka.
+
+Stan na 19.10: produkcja = `032f16d` (`dpl_AigkRvh2vjSeieWSGtzT3G4omUv5`), HEAD różni się tylko dokumentacją.
+**Upstash od 19.10 na Pay as You Go** (użytkownik podpiął kartę). Pytanie otwarte (NIE zmieniać bez decyzji): domyślny model
+pełnej analizy w 04 to Sonnet 5, wszędzie indziej Haiku 5.5.
+
+## ▶▶▶▶▶▶▶▶▶▶ (historia) PO `/clear` 15.10 — stan na koniec sesji 12–14.10
 
 **Nic nie rób bez prośby użytkownika.** Jego „wdrażaj” = dokończ, przetestuj, wdroż (przepis B niżej, `.env.local` na bok w `trap`).
 
@@ -45,9 +60,8 @@ czy dołożone zdjęcie to poprzednie (karta produktu?). Te 9 ofert mają najpew
 Szczegóły — bloki niżej (14.10, 13.10 popołudnie, 13.10).
 
 ### Otwarte (decyzje / działania użytkownika)
-- 🔴 **Upstash Free przekroczony** (13.10: 657 tys./500 tys. operacji). Rekomendacja: Pay as You Go + limit budżetu (np. 5 $) —
-  karta po stronie użytkownika (konto Upstash założone poza Vercel, agent nie zna loginu; mail przyszedł na adres właściciela).
-  Spadek zużycia po pamięci odczytu — do sprawdzenia w panelu Upstash.
+- ✅ **Upstash: od 19.10 plan Pay as You Go** (użytkownik podpiął kartę; wcześniej Free przekroczony 657 tys./500 tys.).
+  Koszt 0,20 $/100 tys. operacji. Optymalizacja zużycia (indeks EAN, TTL kopii — `docs/AUDYT_2026-10-19.md` C) to już oszczędność, nie blokada.
 - Zakładka 08: pierwsza publikacja poprawek na koncie sklepu (2–3 oferty, potem logi); ścieżka C niesprawdzona na żywo
   (zdjęcie karty w `images` — podwójnie? limit 16?). Użytkownik ma po F5 przeskanować konto ponownie (oceny v1 nieważne).
 - Zakładka 08: baner kosztu nie pokazuje udziału „Trybu dokładnego” (propozycja z 13.10, bez decyzji).

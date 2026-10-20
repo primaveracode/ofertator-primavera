@@ -149,7 +149,7 @@ async function main() {
       assert.strictEqual(r.ok, true);
       assert.ok(r.newOfferId, "numer nowej oferty musi zostać w raporcie");
       assert.strictEqual(r.status, "INACTIVE");
-      assert.ok(r.warnings.some((w) => /UTWORZONA, ale aktywacja się nie powiodła/.test(w)), r.warnings.join(" | "));
+      assert.ok(r.warnings.some((w) => /UTWORZONA, ale aktywacja się nie powiodła|Nie udało się aktywować oferty/.test(w)), r.warnings.join(" | "));
       assert.strictEqual(mock.createdOffers().length, 1);
     }));
 

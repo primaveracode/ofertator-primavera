@@ -2980,22 +2980,41 @@ async function runOfferCommand(
    */
   const sent = await runWithConcurrency(batches, COMMAND_PUT_CONCURRENCY, async (batch) => {
     const commandId = randomUUID();
-    const putRes = await allegroFetchByToken(
-      token,
-      `/sale/${resource}/${commandId}`,
-      {
-        method: "PUT",
-        body: JSON.stringify(buildBody(batch.map((id) => ({ id })))),
-      },
-    );
-    if (!putRes.ok) {
-      return { batch, commandId, putError: await safeError(putRes) };
+    let putRes: Response;
+    try {
+      putRes = await allegroFetchByToken(
+        token,
+        `/sale/${resource}/${commandId}`,
+        {
+          method: "PUT",
+          body: JSON.stringify(buildBody(batch.map((id) => ({ id })))),
+        },
+      );
+    } catch {
+      // Brak odpowiedzi: polecenie MOGŁO dojść — stan nieznany, rozstrzygnie odczyt.
+      return { batch, commandId, putError: "brak odpowiedzi Allegro", unknown: true };
     }
-    return { batch, commandId, putError: null as string | null };
+    if (!putRes.ok) {
+      return { batch, commandId, putError: await safeError(putRes), unknown: putRes.status >= 500 };
+    }
+    return { batch, commandId, putError: null as string | null, unknown: false };
   });
 
-  for (const { batch, putError } of sent) {
+  for (const { batch, putError, unknown } of sent) {
     if (putError === null) continue;
+    if (unknown) {
+      /*
+       * 🔴 5xx / zerwane połączenie na PUT NIE jest odmową: Allegro mogło
+       * polecenie przyjąć i dopiero potem paść. Sztuczne zadanie FAIL wygrywało
+       * w tablicy decyzji z odczytem „zakończona" (audyt B 06) — teraz BRAK
+       * zadania (stan nieznany) i o wyniku decyduje odczyt kontrolny.
+       */
+      pending += batch.length;
+      for (const id of batch) {
+        errors.push({ offerId: id, message: `Stan nieznany (${putError}) — rozstrzygnie odczyt oferty.` });
+      }
+      continue;
+    }
     failed += batch.length;
     for (const id of batch) {
       errors.push({ offerId: id, message: putError });

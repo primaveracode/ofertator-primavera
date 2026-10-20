@@ -17,6 +17,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  RefreshCw,
   Undo2,
   Upload,
   XCircle,
@@ -116,18 +117,25 @@ async function apiGet<T>(url: string): Promise<T> {
   return data as T;
 }
 
+/** Odpowiedź nieczytelna albo 5xx przy ZAPISIE — nie wiadomo, czy blok trafił do opisu. */
+class UnknownStateError extends Error {}
+
 /**
  * Żądanie paczki z ponawianiem.
  *
- * Ponawiamy WYŁĄCZNIE błędy przejściowe: 429, 5xx i awarie sieci — trzy próby
- * z rosnącym odstępem (albo wg `Retry-After`, gdy Allegro je poda). Błąd 4xx
- * to odmowa walidacyjna: ponawianie go nic nie zmieni, a tylko opóźni raport.
+ * Ponawiamy 429 (limit zapytań = „nie przetworzono", powtórka bezpieczna).
+ * 5xx i awarie sieci ponawiamy WYŁĄCZNIE w trybie próbnym: przy zapisie serwer
+ * mógł blok już wstawić i dopiero potem paść — powtórka dodałaby go DRUGI raz
+ * (blokada „jedna oferta = jedno zastosowanie" działa na ewidencji, a wpis
+ * mógł nie zdążyć powstać). Wtedy raport mówi „stan nieznany". Błąd 4xx to
+ * odmowa walidacyjna: ponawianie go nic nie zmieni, a tylko opóźni raport.
  */
 async function postBatch(
   url: string,
-  body: unknown,
+  body: { dryRun?: boolean } & Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<BlockOperationResponse> {
+  const isWrite = body.dryRun === false;
   let lastMessage = "";
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -137,12 +145,19 @@ async function postBatch(
         body: JSON.stringify(body),
         signal,
       });
-      if (res.ok) return (await res.json()) as BlockOperationResponse;
+      if (res.ok) {
+        const ok = await res.json().catch(() => null);
+        if (ok) return ok as BlockOperationResponse;
+        throw new UnknownStateError(`Odpowiedź serwera nieczytelna (HTTP ${res.status}).`);
+      }
 
       const data = await res.json().catch(() => ({}));
       const message = (data as ApiErrorBody)?.error ?? `Błąd ${res.status}`;
       if (res.status !== 429 && res.status < 500) {
         throw new NonRetryableError(message);
+      }
+      if (res.status !== 429 && isWrite) {
+        throw new UnknownStateError(`Serwer odpowiedział błędem (HTTP ${res.status}).`);
       }
       lastMessage = message;
       const retryAfter = Number(res.headers.get("retry-after"));
@@ -152,14 +167,53 @@ async function postBatch(
           : 1000 * 2 ** (attempt - 1),
       );
     } catch (err) {
-      if (err instanceof NonRetryableError) throw err;
+      if (err instanceof NonRetryableError || err instanceof UnknownStateError) throw err;
       if (err instanceof DOMException && err.name === "AbortError") throw err;
+      // Awaria sieci przy zapisie: żądanie mogło dojść — bez powtórki w ciemno.
+      if (isWrite) {
+        throw new UnknownStateError("Brak odpowiedzi serwera.");
+      }
       if (attempt === 3) throw err;
       lastMessage = err instanceof Error ? err.message : String(err);
       await delay(1000 * 2 ** (attempt - 1));
     }
   }
   throw new Error(lastMessage || "Nie udało się wykonać żądania.");
+}
+
+const UNKNOWN_STATE_NOTE =
+  "NIE WIADOMO, czy zmiana doszła do Allegro — nie ponawiaj w ciemno; w „Zastosowaniach” użyj „Sprawdź ponownie” albo sprawdź opis oferty.";
+
+/** Oferty, do których przebieg nie dotarł (przerwanie) — wracają w raporcie i w „Ponów". */
+function notAttempted(ids: string[]): BlockOperationResult[] {
+  return ids.map((offerId) => ({
+    offerId,
+    result: "skipped" as const,
+    warnings: [],
+    message: "Nie podjęto próby — przebieg przerwany.",
+  }));
+}
+
+/** Paczka, której wynik jest NIEZNANY (5xx / brak odpowiedzi przy zapisie). */
+function unknownState(ids: string[], dryRun: boolean, why = "Przerwano w trakcie wysyłki."): BlockOperationResult[] {
+  return ids.map((offerId) => ({
+    offerId,
+    result: (dryRun ? "error" : "pending") as BlockOperationResult["result"],
+    warnings: [],
+    message: dryRun ? why : `${why} ${UNKNOWN_STATE_NOTE}`,
+  }));
+}
+
+/** Ponowienie ma sens dla błędów, niepotwierdzonych i ofert, do których nie podjęto próby. */
+function retryableResults(results: BlockOperationResult[]): string[] {
+  return results
+    .filter(
+      (r) =>
+        r.result === "error" ||
+        r.result === "pending" ||
+        (r.result === "skipped" && (r.message ?? "").startsWith("Nie podjęto próby")),
+    )
+    .map((r) => r.offerId);
 }
 
 interface RunSummary {
@@ -551,6 +605,8 @@ function ApplyPanel({
     () => allIds.slice(0, MAX_OFFERS_PER_RUN),
     [allIds],
   );
+  /** Lista z pola (pierwsze `MAX_OFFERS_PER_RUN`) — domyślny zakres przebiegu. */
+  const runIdsDefault = ids;
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const raw = e.clipboardData.getData("text/plain");
@@ -617,7 +673,12 @@ function ApplyPanel({
     }
   };
 
-  const run = async (dryRun: boolean) => {
+  /** Oferty dla przebiegu „Ponów" — pole ID zostaje nietknięte (zasada domu nr 6). */
+  const [retryIds, setRetryIds] = React.useState<string[] | null>(null);
+
+  const run = async (dryRun: boolean, idsOverride?: string[]) => {
+    const ids = idsOverride ?? runIdsDefault;
+    setRetryIds(null);
     if (ids.length === 0) {
       toast.error("Brak ofert z poprawnym ID.");
       return;
@@ -637,7 +698,10 @@ function ApplyPanel({
 
     try {
       for (let i = 0; i < ids.length; i += BATCH_SIZE) {
-        if (controller.signal.aborted) break;
+        if (controller.signal.aborted) {
+          collected.push(...notAttempted(ids.slice(i)));
+          break;
+        }
         const batch = ids.slice(i, i + BATCH_SIZE);
         try {
           const data = await postBatch(
@@ -648,7 +712,17 @@ function ApplyPanel({
           collected.push(...data.results);
           for (const w of data.warnings) collectedWarnings.add(w);
         } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") break;
+          if (err instanceof DOMException && err.name === "AbortError") {
+            // Paczka w locie: stan nieznany; reszta — „nie podjęto próby".
+            collected.push(...unknownState(batch, dryRun), ...notAttempted(ids.slice(i + BATCH_SIZE)));
+            break;
+          }
+          if (err instanceof UnknownStateError) {
+            collected.push(...unknownState(batch, dryRun, err.message));
+            setResults([...collected]);
+            setProgress({ done: Math.min(i + BATCH_SIZE, ids.length), total: ids.length });
+            continue;
+          }
           /*
            * ODMOWA WSTĘPNA (4xx) dotyczy CAŁEGO przebiegu, nie pojedynczej
            * oferty: brak zdjęcia w bloku, blok zarchiwizowany, rozjazd treści.
@@ -718,8 +792,9 @@ function ApplyPanel({
     setConfirmOpen(true);
   };
 
-  const needsTyped = ids.length > TYPED_CONFIRM_THRESHOLD;
-  const confirmOk = !needsTyped || typed.trim() === String(ids.length);
+  const confirmIds = retryIds ?? runIdsDefault;
+  const needsTyped = confirmIds.length > TYPED_CONFIRM_THRESHOLD;
+  const confirmOk = !needsTyped || typed.trim() === String(confirmIds.length);
 
   return (
     <div className="space-y-5">
@@ -896,23 +971,27 @@ function ApplyPanel({
           warnings={warnings}
           dryRun={lastDryRun}
           onRetryFailed={() => {
-            const failed = results
-              .filter((r) => r.result === "error" || r.result === "pending")
-              .map((r) => r.offerId);
+            const failed = retryableResults(results);
             if (failed.length === 0) return;
-            setText(failed.join("\n"));
-            toast.info(
-              `Do pola wpisano ${failed.length} ${plOffers(failed.length)} do ponowienia.`,
-            );
+            // Ponowienie przez to samo okno potwierdzenia; pole ID zostaje nietknięte.
+            setRetryIds(failed);
+            setTyped("");
+            setConfirmOpen(true);
           }}
         />
       )}
 
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <Dialog
+        open={confirmOpen}
+        onOpenChange={(o) => {
+          setConfirmOpen(o);
+          if (!o) setRetryIds(null);
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Dodać blok do {ids.length} {plOffersGen(ids.length)}?
+              {retryIds ? "Ponowić — dodać" : "Dodać"} blok do {confirmIds.length} {plOffersGen(confirmIds.length)}?
             </DialogTitle>
             <DialogDescription>
               Blok „{block.name}" zostanie doklejony{" "}
@@ -925,13 +1004,13 @@ function ApplyPanel({
           {needsTyped && (
             <div className="space-y-2">
               <Label htmlFor="potwierdz">
-                To dużo ofert. Wpisz liczbę <strong>{ids.length}</strong>, żeby potwierdzić:
+                To dużo ofert. Wpisz liczbę <strong>{confirmIds.length}</strong>, żeby potwierdzić:
               </Label>
               <Input
                 id="potwierdz"
                 value={typed}
                 onChange={(e) => setTyped(e.target.value)}
-                placeholder={String(ids.length)}
+                placeholder={String(confirmIds.length)}
                 className="max-w-[10rem] font-mono"
               />
             </div>
@@ -946,7 +1025,7 @@ function ApplyPanel({
               disabled={!confirmOk}
               onClick={() => {
                 setConfirmOpen(false);
-                void run(false);
+                void run(false, confirmIds);
               }}
             >
               Dodaj blok
@@ -1070,7 +1149,16 @@ function ApplicationsPanel({
           );
           collected.push(...data.results);
         } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") break;
+          if (err instanceof DOMException && err.name === "AbortError") {
+            collected.push(...unknownState(batch, dryRun), ...notAttempted(ids.slice(i + BATCH_SIZE)));
+            break;
+          }
+          if (err instanceof UnknownStateError) {
+            collected.push(...unknownState(batch, dryRun, err.message));
+            setResults([...collected]);
+            setProgress({ done: Math.min(i + BATCH_SIZE, ids.length), total: ids.length });
+            continue;
+          }
           /*
            * ODMOWA WSTĘPNA (4xx) dotyczy CAŁEGO przebiegu, nie pojedynczej
            * oferty: brak zdjęcia w bloku, blok zarchiwizowany, rozjazd treści.
@@ -1126,6 +1214,35 @@ function ApplicationsPanel({
       );
     } else {
       toast.success(`Blok wycofany z ${s.ok} ${plOffersGen(s.ok)}.`);
+    }
+  };
+
+  const pendingCount = items.filter((i) => i.status === "PENDING").length;
+  const [verifying, setVerifying] = React.useState(false);
+  /** Ponowny ODCZYT ofert z wpisem „niepotwierdzony" — zero zapisów do Allegro. */
+  const verifyPending = async () => {
+    setVerifying(true);
+    try {
+      const res = await fetch("/api/blocks/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId, blockId: block.id }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        toast.error(data?.error ?? `Nie udało się sprawdzić (HTTP ${res.status}).`);
+        return;
+      }
+      const list = (data.items ?? []) as { outcome: string }[];
+      const present = list.filter((x) => x.outcome === "present").length;
+      const absent = list.filter((x) => x.outcome === "absent").length;
+      const unknown = list.length - present - absent;
+      toast.info(
+        `Sprawdzono ${list.length}: blok jest w ${present}, nie ma go w ${absent} (wpisy zwolnione)${unknown ? `, bez odczytu: ${unknown}` : ""}.`,
+      );
+      await load();
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -1201,6 +1318,22 @@ function ApplicationsPanel({
               <Undo2 className="mr-1.5 h-4 w-4" />
               Wycofaj wszędzie ({activeIds.length})
             </Button>
+            {pendingCount > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={running || verifying}
+                onClick={() => void verifyPending()}
+                title="Odczytuje opisy ofert z wpisem „niepotwierdzony” i porządkuje ewidencję. Nic nie zapisuje w Allegro."
+              >
+                {verifying ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="mr-1.5 h-4 w-4" />
+                )}
+                Sprawdź ponownie niepotwierdzone ({pendingCount})
+              </Button>
+            )}
             {running && (
               <Button
                 type="button"
@@ -1273,6 +1406,8 @@ function ApplicationsPanel({
               };
               const attention =
                 item.status === "ORPHANED" || item.status === "MANUAL_REVIEW";
+              // Wpis „niepotwierdzony" też da się zwolnić ręcznie (po sprawdzeniu oferty).
+              const canForget = attention || item.status === "PENDING";
               return (
                 <div
                   key={item.offerId}
@@ -1300,7 +1435,7 @@ function ApplicationsPanel({
                         {item.offerName}
                       </span>
                     )}
-                    {attention && (
+                    {canForget && (
                       <Button
                         type="button"
                         size="sm"

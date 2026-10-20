@@ -3,7 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { AllegroError, getConnectionStatus } from "@/lib/allegro";
 import { normalizeDescriptionHtml } from "@/lib/allegro-description-html";
 import { AnthropicError } from "@/lib/anthropic";
-import { editDescriptionWithAi, resolveDescriptionModel } from "@/lib/description-ai";
+import {
+  editDescriptionWithAi,
+  resolveDescriptionModel,
+  usageOfFailure,
+} from "@/lib/description-ai";
 import { diffDescriptions, hasChanges } from "@/lib/description-diff";
 import {
   applyDescriptionOperations,
@@ -45,6 +49,12 @@ export const maxDuration = 300;
  */
 const MAX_OFFERS_PER_REQUEST = 5;
 
+/** Limit polecenia dla modelu — leci przy KAŻDEJ ofercie, więc mnoży koszt. */
+const MAX_INSTRUCTION_CHARS = 4000;
+
+/** Budżet czasu pod `maxDuration` — oferty bez czasu: „nie podjęto próby". */
+const TIME_BUDGET_MS = 250_000;
+
 /**
  * POST /api/descriptions/preview
  *
@@ -71,7 +81,18 @@ export async function POST(req: NextRequest) {
         .map((s) => String(s).trim())
         .filter((s) => /^\d+$/.test(s)),
     ),
-  ).slice(0, MAX_OFFERS_PER_REQUEST);
+  );
+
+  if (offerIds.length > MAX_OFFERS_PER_REQUEST) {
+    // Ciche ucięcie wyglądałoby jak podgląd wszystkich ofert (zasada domu nr 5).
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Za dużo ofert w jednym żądaniu (${offerIds.length}, limit ${MAX_OFFERS_PER_REQUEST}) — wyślij je paczkami.`,
+        code: "too_many_offers",
+      },
+      { status: 400 },
+    );
+  }
 
   if (offerIds.length === 0) {
     return NextResponse.json<ApiErrorBody>(
@@ -112,6 +133,15 @@ export async function POST(req: NextRequest) {
       );
     }
   }
+  if (instruction.length > MAX_INSTRUCTION_CHARS) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Polecenie dla modelu ma ${instruction.length} znaków (limit ${MAX_INSTRUCTION_CHARS}) — skróć je.`,
+        code: "instruction_too_long",
+      },
+      { status: 400 },
+    );
+  }
   if (mode === "ai" && instruction.length < 5) {
     return NextResponse.json<ApiErrorBody>(
       { error: "Opisz polecenie dla modelu (co dokładnie zmienić w opisach)." },
@@ -137,7 +167,27 @@ export async function POST(req: NextRequest) {
     let outputTokens = 0;
     const model = mode === "ai" ? resolveDescriptionModel(body.model) : undefined;
 
+    const deadline = Date.now() + TIME_BUDGET_MS;
     for (const offerId of offerIds) {
+      if (Date.now() > deadline) {
+        items.push({
+          offerId,
+          name: "",
+          ok: false,
+          changed: false,
+          original: null,
+          proposed: null,
+          diffs: [],
+          textItems: 0,
+          imageItems: 0,
+          protectedPhrases: [],
+          lostPhrases: [],
+          okIfPhraseLossAccepted: false,
+          warnings: [],
+          error: "Nie podjęto próby (limit czasu żądania) — przygotuj podgląd tej oferty ponownie.",
+        });
+        continue;
+      }
       try {
         items.push(
           await previewOne({
@@ -156,6 +206,12 @@ export async function POST(req: NextRequest) {
           }),
         );
       } catch (err) {
+        // Wywołanie było płatne mimo błędu (odmowa, zły JSON) — doliczamy tokeny.
+        const paid = usageOfFailure(err);
+        if (paid) {
+          inputTokens += paid.inputTokens;
+          outputTokens += paid.outputTokens;
+        }
         // Jedna oferta nie może zatrzymać pozostałych — raport per oferta.
         items.push({
           offerId,

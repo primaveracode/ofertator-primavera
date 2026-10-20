@@ -448,6 +448,8 @@ export async function replaceDescriptionImage(opts: {
   offerId: string;
   index: number;
   newUrl: string;
+  /** Adres, który MA stać pod `index`; inny = opis zmienił się od wczytania. */
+  expectedUrl?: string;
 }): Promise<ReplaceDescriptionImageResult> {
   const current = await getOfferDescription(opts.accountId, opts.offerId);
   if (current.unsupported) {
@@ -474,6 +476,14 @@ export async function replaceDescriptionImage(opts: {
       `Opis ma ${before.length} zdjęć, więc pozycja ${opts.index} nie istnieje.`,
       400,
       "bad_position",
+    );
+  }
+
+  if (opts.expectedUrl && before[opts.index - 1] !== opts.expectedUrl) {
+    throw new AllegroError(
+      `Pod pozycją ${opts.index} w opisie jest teraz inne zdjęcie niż wskazane — opis zmienił się od wczytania.`,
+      409,
+      "stale_position",
     );
   }
 

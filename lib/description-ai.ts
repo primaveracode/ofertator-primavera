@@ -206,6 +206,23 @@ export interface AiEditOutput {
  * Rzuca `AnthropicError`, gdy nie da się uzyskać wiarygodnego wyniku — awaria
  * NIGDY nie może udawać „brak zmian" (to była realna pułapka w analizie zdjęć).
  */
+/**
+ * Błąd PO opłaconym wywołaniu (odmowa, obcięcie, zły JSON) — tokeny zostały
+ * zużyte i UI ma je doliczyć do kosztu, inaczej licznik zaniżał rachunek.
+ */
+export interface PaidFailureUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+export function usageOfFailure(err: unknown): PaidFailureUsage | null {
+  const u = (err as { paidUsage?: PaidFailureUsage })?.paidUsage;
+  return u && typeof u.inputTokens === "number" ? u : null;
+}
+function withUsage<E extends Error>(err: E, inputTokens: number, outputTokens: number): E {
+  (err as unknown as { paidUsage: PaidFailureUsage }).paidUsage = { inputTokens, outputTokens };
+  return err;
+}
+
 export async function editDescriptionWithAi(
   input: AiEditInput,
 ): Promise<AiEditOutput> {
@@ -315,25 +332,37 @@ Zwróć wyłącznie obiekt JSON w ustalonym formacie.`;
           textPreview: text.slice(0, 400),
         });
         if (stopReason === "refusal" || looksLikeRefusal(text)) {
-          throw new AnthropicError(
-            "Model odmówił edycji tego opisu (polityka treści). Wymaga ręcznej zmiany.",
-            422,
-            "model_refusal",
+          throw withUsage(
+            new AnthropicError(
+              "Model odmówił edycji tego opisu (polityka treści). Wymaga ręcznej zmiany.",
+              422,
+              "model_refusal",
+            ),
+            inputTokens,
+            outputTokens,
           );
         }
         if (stopReason === "max_tokens") {
-          throw new AnthropicError(
-            "Odpowiedź modelu została obcięta (limit tokenów) — opis jest za długi na jedno wywołanie.",
-            502,
-            "truncated_output",
+          throw withUsage(
+            new AnthropicError(
+              "Odpowiedź modelu została obcięta (limit tokenów) — opis jest za długi na jedno wywołanie.",
+              502,
+              "truncated_output",
+            ),
+            inputTokens,
+            outputTokens,
           );
         }
-        throw new AnthropicError(
-          text.trim()
-            ? `Model nie zwrócił poprawnego JSON-a: „${text.slice(0, 120)}…"`
-            : "Model nie zwrócił treści z nową wersją opisu.",
-          502,
-          "bad_model_output",
+        throw withUsage(
+          new AnthropicError(
+            text.trim()
+              ? `Model nie zwrócił poprawnego JSON-a: „${text.slice(0, 120)}…"`
+              : "Model nie zwrócił treści z nową wersją opisu.",
+            502,
+            "bad_model_output",
+          ),
+          inputTokens,
+          outputTokens,
         );
       }
 

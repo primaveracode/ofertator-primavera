@@ -80,6 +80,28 @@ function resolveVisionModel(settings: AnalysisSettings): string {
 
 const MAX_RETRIES = 3;
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 529]);
+
+/**
+ * Limit czasu JEDNEGO żądania do Anthropic. Bez niego zawieszone połączenie
+ * trzymało funkcję do `maxDuration`, a cała oferta ginęła bez raportu.
+ */
+const ANTHROPIC_TIMEOUT_MS = 90_000;
+
+/**
+ * Odmowa dotycząca CAŁEGO KONTA API (nie zdjęcia): zły klucz, brak środków,
+ * brak przypisania do workspace'u, brak uprawnień. Taki błąd powtórzy się dla
+ * każdej z tysięcy ofert — przebieg ma się zatrzymać jednym komunikatem,
+ * zamiast przemielić konto na „bez oceny".
+ */
+export function isAnthropicAccountProblem(status: number, detail: string): boolean {
+  if (status === 401 || status === 403) return true;
+  return /credit balance|billing|anthropic-workspace-id|invalid x-api-key|api key/i.test(detail);
+}
+
+/** Odmowę konta przepuszczamy przez wszystkie `catch` ocen — ma zatrzymać przebieg. */
+function rethrowAccountProblem(err: unknown): void {
+  if (err instanceof AnthropicError && err.code === "anthropic_account") throw err;
+}
 /** Allegro/Anthropic lubią spokój — kilka równoległych zapytań, nie kilkadziesiąt. */
 export const VISION_CONCURRENCY = 4;
 
@@ -478,15 +500,21 @@ export async function callModel(
           "anthropic-version": ANTHROPIC_VERSION,
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(ANTHROPIC_TIMEOUT_MS),
       });
-    } catch {
-      if (attempt < MAX_RETRIES) {
+    } catch (err) {
+      const timedOut =
+        (err as { name?: string })?.name === "TimeoutError" ||
+        (err as { name?: string })?.name === "AbortError";
+      if (attempt < MAX_RETRIES && !timedOut) {
         attempt++;
         await sleep(500 * attempt);
         continue;
       }
       throw new BatchFailure(
-        "Błąd połączenia z Anthropic API przy analizie zdjęcia.",
+        timedOut
+          ? `Brak odpowiedzi Anthropic API w ${ANTHROPIC_TIMEOUT_MS / 1000} s — zdjęcie bez oceny.`
+          : "Błąd połączenia z Anthropic API przy analizie zdjęcia.",
         "failed",
       );
     }
@@ -550,6 +578,13 @@ export async function callModel(
         (err as { error?: { message?: string } })?.error?.message || detail;
     } catch {
       // zostaje statusText
+    }
+    if (isAnthropicAccountProblem(res.status, detail)) {
+      throw new AnthropicError(
+        `Anthropic odrzuca żądania tego klucza API (${res.status}): ${detail}. Analiza zatrzymana — popraw klucz w Ustawieniach (koło zębate) albo doładuj konto Anthropic.`,
+        res.status >= 400 && res.status < 500 ? res.status : 400,
+        "anthropic_account",
+      );
     }
     throw new BatchFailure(
       `Błąd Anthropic API (${res.status}): ${detail}`,
@@ -681,6 +716,7 @@ async function assessInfographicChunk(
     const assessments = await classifyInfographicBatch(items, model, apiKey, usage);
     return assessments.map((assessment) => ({ ok: true, assessment }));
   } catch (err) {
+    rethrowAccountProblem(err);
     const failure =
       err instanceof BatchFailure
         ? err
@@ -953,6 +989,7 @@ export async function analyzeOfferImages(
         freshEntries[key] = entry; // do scalenia pod blokadą po zakończeniu
         return toAnalyzedImage(url, position, isThumbnail, entry.c, filter, "ai");
       } catch (err) {
+        rethrowAccountProblem(err);
         /*
          * 🔴 AWARIA NIE JEST OCENĄ. Zwracamy stan mówiący „nie wiem", nigdy
          * „czyste" ani „podejrzane". Zdjęcie bez oceny nie może zostać

@@ -84,6 +84,7 @@ import { runWithConcurrency } from "@/lib/concurrency";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
 import { CATEGORY_DEFINITIONS } from "@/lib/image-ruleset";
 import { imageId } from "@/lib/ean-index";
+import { estimateImageCost } from "@/lib/image-cost";
 import { cn } from "@/lib/utils";
 import type {
   AnalysisMode,
@@ -361,6 +362,14 @@ function rebuildOfferImages(
   };
 }
 
+/** Ile zdjęć zakładamy na ofertę bez wczytanej galerii (szacunek kosztu). */
+const ASSUMED_IMAGES_PER_OFFER = 8;
+/** Pełny ruleset wysyła oryginał — zakładamy typowe 2000×2000 (koszt liczy warstwa modelu). */
+const FULL_RULESET_ASSUMED_PX = 2000;
+/** Prompt rulesetu v3 przypadający na zdjęcie (~4,1 tys. znaków) i odpowiedź. */
+const FULL_RULESET_PROMPT_TOKENS = 1800;
+const FULL_RULESET_OUTPUT_TOKENS = 200;
+
 /** Odpowiedź, której nie da się przeczytać, albo 5xx = stan ofert NIEZNANY. */
 const UNKNOWN_STATE_NOTE =
   "NIE WIADOMO, czy zmiana doszła do Allegro — wczytaj zdjęcia tej oferty ponownie („Wczytaj zdjęcia (bez analizy)”) przed ponowieniem.";
@@ -465,6 +474,7 @@ export function OfferCleanup() {
 
   // Wczytanie zdjęć BEZ analizy (darmowe) — do podmiany nie trzeba oceny modelu.
   const [loadingImages, setLoadingImages] = useSessionState(sk("loadingImages"), false);
+  const loadAbortRef = useSessionRef<AbortController | null>(sk("loadAbort"), null);
 
   // Podmiana pojedynczego zdjęcia plikiem z dysku
   const replaceInputRef = React.useRef<HTMLInputElement>(null);
@@ -520,13 +530,35 @@ export function OfferCleanup() {
    */
   const costPer1kFor = React.useCallback(
     (m: (typeof VISION_MODELS)[number]) =>
-      isInfographicMode ? estimateInfographicUsdPer1k(m.id) : m.costPer1k,
+      isInfographicMode
+        ? estimateInfographicUsdPer1k(m.id)
+        : // Pełny ruleset wysyła ORYGINAŁY — koszt z rozdzielczości (warstwa modelu),
+          // nie ze stałej sprzed modeli 5.x, która go zaniżała (audyt B).
+          estimateImageCost({
+            modelId: m.id,
+            widthPx: FULL_RULESET_ASSUMED_PX,
+            heightPx: FULL_RULESET_ASSUMED_PX,
+            promptTokens: FULL_RULESET_PROMPT_TOKENS,
+            promptCached: true,
+            outputTokens: FULL_RULESET_OUTPUT_TOKENS,
+          }).totalUsd * 1000,
     [isInfographicMode],
   );
   const costPer1k = costPer1kFor(selectedModel);
-  // Zgrubny szacunek: ~6 zdjęć na ofertę. Ma dać rząd wielkości przed startem,
-  // nie fakturę — realny koszt zależy od liczby zdjęć i trafień w cache.
-  const estimatedCost = (validIds.length * 6 * costPer1k) / 1000;
+  /**
+   * Ile zdjęć poleci do modelu: realna liczba, gdy galerie są już wczytane
+   * („Wczytaj zdjęcia" albo wcześniejsza analiza), inaczej
+   * `ASSUMED_IMAGES_PER_OFFER` na ofertę. Szacunek, nie górna granica.
+   */
+  const knownImageCounts = React.useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of results) if (!r.notChecked && r.imageCount > 0) m.set(r.offerId, r.imageCount);
+    return m;
+  }, [results]);
+  const imagesFor = (ids: string[]) =>
+    ids.reduce((sum, id) => sum + (knownImageCounts.get(id) ?? ASSUMED_IMAGES_PER_OFFER), 0);
+  const knownFor = (ids: string[]) => ids.filter((id) => knownImageCounts.has(id)).length;
+  const estimatedCost = (imagesFor(validIds) * costPer1k) / 1000;
 
   /**
    * Od ilu ofert analiza wymaga świadomego potwierdzenia kosztu.
@@ -544,19 +576,22 @@ export function OfferCleanup() {
     null,
   );
   const [limitText, setLimitText] = useSessionState(sk("limitText"), "");
+  /** Przebieg-ponowienie: wyniki tych ofert PODMIENIAJĄ wiersze, reszta raportu zostaje. */
+  const [mergeRun, setMergeRun] = useSessionState(sk("mergeRun"), false);
 
   /**
    * Jedyne wejście do PŁATNEJ analizy. Obie drogi (przycisk „Analizuj oferty"
    * i „Analizuj wszystkie oferty z konta") przechodzą tędy, więc nie da się
    * ominąć potwierdzenia jedną z nich.
    */
-  const requestAnalysis = (ids: string[]) => {
+  const requestAnalysis = (ids: string[], merge = false) => {
     if (ids.length === 0) {
       toast.error("Brak prawidłowych ID ofert.");
       return;
     }
+    setMergeRun(merge);
     if (ids.length <= COST_CONFIRM_MIN_OFFERS) {
-      void runAnalysis(ids);
+      void runAnalysis(ids, merge);
       return;
     }
     setLimitText(String(ids.length));
@@ -571,7 +606,10 @@ export function OfferCleanup() {
     return Math.min(parsed, costConfirm.length);
   }, [costConfirm, limitText]);
 
-  const confirmCost = (confirmCount * 6 * costPer1k) / 1000;
+  const confirmIds = (costConfirm ?? []).slice(0, confirmCount);
+  const confirmImages = imagesFor(confirmIds);
+  const confirmKnown = knownFor(confirmIds);
+  const confirmCost = (confirmImages * costPer1k) / 1000;
 
   const startConfirmedAnalysis = () => {
     if (!costConfirm) return;
@@ -584,7 +622,7 @@ export function OfferCleanup() {
     // czyli dokładnie odwrotnie niż obiecuje dialog („resztę przeanalizujesz
     // później"). Pole opisane jest „ID ofert do sprawdzenia", więc pełna lista
     // jest w nim na miejscu; analiza obejmuje pierwsze N.
-    void runAnalysis(picked);
+    void runAnalysis(picked, mergeRun);
   };
 
   const handleClear = () => {
@@ -732,7 +770,7 @@ export function OfferCleanup() {
   };
 
   // --- Analiza ---
-  const runAnalysis = async (idsOverride?: string[]) => {
+  const runAnalysis = async (idsOverride?: string[], merge = false) => {
     const ids = idsOverride ?? validIds;
     if (!allegro?.connected || !activeId) {
       toast.error("Wybierz połączone konto Allegro.");
@@ -746,18 +784,20 @@ export function OfferCleanup() {
     const controller = new AbortController();
     abortRef.current = controller;
     setAnalyzing(true);
-    setResults([]);
-    setRemovalResults(null);
-    setSelectedImages(new Map());
-    setExpanded(new Set());
+    if (!merge) {
+      setResults([]);
+      setRemovalResults(null);
+      setSelectedImages(new Map());
+      setExpanded(new Set());
+      setShownCount(RESULTS_PAGE);
+    }
     setProgress({ done: 0, total: ids.length });
     setStats({ analyzed: 0, cached: 0, failed: 0 });
-    setShownCount(RESULTS_PAGE);
     const mode: AnalysisMode = settings.mode ?? "full";
     setRunMode(mode);
     // Tryb infografik ma pokazać wyłącznie oferty z infografikami — reszta
     // jest dostępna jednym przełączeniem filtra.
-    if (mode === "infographic") setFilter("violations");
+    if (mode === "infographic" && !merge) setFilter("violations");
 
     let analyzedTotal = 0;
     let cachedTotal = 0;
@@ -782,7 +822,22 @@ export function OfferCleanup() {
       setStats({ analyzed: analyzedTotal, cached: cachedTotal, failed: failedTotal });
       setProgress({ done, total: ids.length });
       if (batch.length === 0) return;
-      setResults((prev) => prev.concat(batch));
+      if (merge) {
+        // Ponowienie: nowy wynik zastępuje wiersz tej samej oferty w raporcie.
+        const byId = new Map(batch.map((r) => [r.offerId, r]));
+        setResults((prev) => {
+          const seen = new Set<string>();
+          const next = prev.map((r) => {
+            const fresh = byId.get(r.offerId);
+            if (!fresh) return r;
+            seen.add(r.offerId);
+            return fresh;
+          });
+          return next.concat(batch.filter((r) => !seen.has(r.offerId)));
+        });
+      } else {
+        setResults((prev) => prev.concat(batch));
+      }
       /*
        * 🔴 Zaznaczamy WYŁĄCZNIE potwierdzone naruszenia. Zdjęcia niepewne
        * (UNCERTAIN) i te bez oceny trafiają na listę do obejrzenia, ale
@@ -954,6 +1009,8 @@ export function OfferCleanup() {
       return;
     }
 
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoadingImages(true);
     setResults([]);
     setRemovalResults(null);
@@ -962,40 +1019,80 @@ export function OfferCleanup() {
     setStats({ analyzed: 0, cached: 0, failed: 0 });
     setProgress({ done: 0, total: validIds.length });
 
+    /** Oferta, której galerii nie wczytano — widoczna na liście, z powodem. */
+    const notLoaded = (offerId: string, error: string): OfferAnalysisResult => ({
+      offerId,
+      name: "",
+      imageCount: 0,
+      violationCount: 0,
+      uncertainCount: 0,
+      failedCount: 0,
+      maxConfidence: 0,
+      images: [],
+      catalogOnly: false,
+      notChecked: true,
+      error,
+    });
+
     const CHUNK = 20;
-    const problems: string[] = [];
+    let problems = 0;
+    let stopped = false;
     try {
       for (let i = 0; i < validIds.length; i += CHUNK) {
-        const chunk = validIds.slice(i, i + CHUNK);
-        const res = await fetch("/api/cleanup/images", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ accountId: activeId, offerIds: chunk }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          toast.error(data?.error || "Nie udało się pobrać zdjęć.");
+        if (controller.signal.aborted) {
+          stopped = true;
           break;
         }
-        const r = data as OfferImagesResponse;
-        const rows = r.offers.map(toUnanalyzedResult);
+        const chunk = validIds.slice(i, i + CHUNK);
+        let rows: OfferAnalysisResult[];
+        try {
+          const res = await fetch("/api/cleanup/images", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ accountId: activeId, offerIds: chunk }),
+            signal: controller.signal,
+          });
+          const data = await res.json().catch(() => null);
+          if (res.status >= 400 && res.status < 500 && data?.error) {
+            // Odmowa całego żądania (konto, dane) — kolejne paczki dostałyby to samo.
+            toast.error(data.error);
+            break;
+          }
+          if (!res.ok || !data) {
+            // Awaria jednej paczki (np. limit czasu) nie przerywa wczytywania reszty.
+            rows = chunk.map((id) => notLoaded(id, `Nie udało się wczytać zdjęć (HTTP ${res.status}) — ponów tę ofertę.`));
+          } else {
+            const r = data as OfferImagesResponse;
+            rows = [
+              ...r.offers.map(toUnanalyzedResult),
+              // Oferty z błędem NIE znikają z listy — wcześniej było o nich tylko „N ofert" w komunikacie.
+              ...r.errors.map((e) => notLoaded(e.offerId, e.message)),
+            ];
+          }
+        } catch (err) {
+          if ((err as Error)?.name === "AbortError") {
+            stopped = true;
+            break;
+          }
+          rows = chunk.map((id) => notLoaded(id, "Błąd połączenia — ponów tę ofertę."));
+        }
+        problems += rows.filter((r) => r.notChecked).length;
         setResults((prev) => [...prev, ...rows]);
         // Galerie rozwijamy od razu — po to je wczytujemy.
         setExpanded((prev) => {
           const next = new Set(prev);
-          for (const row of rows) next.add(row.offerId);
+          for (const row of rows) if (!row.notChecked) next.add(row.offerId);
           return next;
         });
-        for (const e of r.errors) problems.push(`${e.offerId}: ${e.message}`);
         setProgress({ done: Math.min(i + CHUNK, validIds.length), total: validIds.length });
       }
-      if (problems.length > 0) {
-        toast.warning(`Nie udało się wczytać ${problems.length} ofert.`);
+      if (stopped) toast.warning("Wczytywanie przerwane.");
+      else if (problems > 0) {
+        toast.warning(`Nie udało się wczytać ${problems} ofert — są na liście z powodem.`);
       }
-    } catch {
-      toast.error("Błąd połączenia przy pobieraniu zdjęć.");
     } finally {
       setLoadingImages(false);
+      loadAbortRef.current = null;
     }
   };
 
@@ -1114,6 +1211,8 @@ export function OfferCleanup() {
       form.set("image", replaceFile);
       if (isDescription) {
         form.set("index", String(target.position));
+        // Serwer odmówi, gdy pod tą pozycją w opisie stoi dziś inne zdjęcie.
+        form.set("expectedUrl", target.oldUrl);
       } else {
         form.set("position", String(target.position));
         // Serwer odmówi, gdy pod tą pozycją stoi dziś inne zdjęcie — np. po
@@ -1131,7 +1230,17 @@ export function OfferCleanup() {
           : "/api/cleanup/replace",
         { method: "POST", body: form },
       );
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!data) {
+        // Odpowiedź nieczytelna (np. limit czasu bramy) — zapis MÓGŁ się wykonać.
+        toast.error(
+          dryRun
+            ? `Serwer nie odpowiedział poprawnie (HTTP ${res.status}).`
+            : `Serwer nie odpowiedział poprawnie (HTTP ${res.status}). ${UNKNOWN_STATE_NOTE}`,
+          { duration: 12000 },
+        );
+        return;
+      }
       if (!res.ok && !data?.status) {
         toast.error(data?.error || "Podmiana nie powiodła się.");
         return;
@@ -1264,6 +1373,10 @@ export function OfferCleanup() {
   const totalDirtyImages = results.reduce((s, r) => s + r.violationCount, 0);
   const totalUncertainImages = results.reduce((s, r) => s + r.uncertainCount, 0);
   const totalUnratedImages = results.reduce((s, r) => s + r.failedCount, 0);
+  /** Oferty niesprawdzone albo ze zdjęciami bez oceny — kandydaci do ponowienia (cache nie płaci drugi raz). */
+  const retryAnalysisIds = results
+    .filter((r) => !r.excluded && (r.notChecked || r.failedCount > 0))
+    .map((r) => r.offerId);
 
   /**
    * Oferty, w których zaznaczenie obejmuje miniaturę. Zgoda w dialogu idzie
@@ -2051,8 +2164,16 @@ export function OfferCleanup() {
                   ) : (
                     <Images className="mr-1.5 h-4 w-4" />
                   )}
-                  Wczytaj zdjęcia (bez analizy)
+                  {loadingImages
+                    ? `Wczytuję ${Math.min(progress.done, progress.total)} z ${progress.total}`
+                    : "Wczytaj zdjęcia (bez analizy)"}
                 </Button>
+                {loadingImages && (
+                  <Button variant="destructive" onClick={() => loadAbortRef.current?.abort()}>
+                    <Ban className="mr-1.5 h-4 w-4" />
+                    Przerwij
+                  </Button>
+                )}
               </>
             )}
           </div>
@@ -2155,6 +2276,19 @@ export function OfferCleanup() {
               )}
               <span className="text-xs"> · model: {selectedModel.label}</span>
             </p>
+            {retryAnalysisIds.length > 0 && !analyzing && !loadingImages && (
+              <div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => requestAnalysis(retryAnalysisIds, true)}
+                  title="Analiza tylko tych ofert; zdjęcia już ocenione biorą wynik z pamięci (bez opłaty). Powyżej 5 ofert — okno kosztu."
+                >
+                  <RotateCcw className="mr-1.5 h-4 w-4" />
+                  Ponów niesprawdzone i bez oceny ({retryAnalysisIds.length})
+                </Button>
+              </div>
+            )}
 
             {stats.failed > 0 && (
               <div className="flex items-start gap-2 rounded-md border border-warning/50 bg-warning/10 p-3 text-sm">
@@ -2826,9 +2960,13 @@ export function OfferCleanup() {
                   <p className="font-mono text-lg font-semibold">{confirmCount}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Zdjęcia (~6/ofertę)</p>
+                  <p className="text-xs text-muted-foreground">
+                    {confirmKnown === confirmCount
+                      ? "Zdjęcia (z wczytanych galerii)"
+                      : `Zdjęcia (~${ASSUMED_IMAGES_PER_OFFER}/ofertę${confirmKnown ? `, znane: ${confirmKnown}` : ""})`}
+                  </p>
                   <p className="font-mono text-lg font-semibold">
-                    {confirmCount * 6}
+                    {confirmImages}
                   </p>
                 </div>
                 <div>
@@ -2889,7 +3027,8 @@ export function OfferCleanup() {
                 i że zmiana czułości/kryteriów unieważnia pamięć. Oba zdania były
                 nieprawdziwe od rulesetu v3 (błąd 4 w docs/AUDIT.md).
               */}
-              Szacunek zakłada <strong>~6 zdjęć na ofertę</strong> — oferta
+              To <strong>szacunek, nie górna granica</strong>: dla ofert bez
+              wczytanej galerii zakłada ~{ASSUMED_IMAGES_PER_OFFER} zdjęć — oferta
               z większą galerią kosztuje proporcjonalnie więcej, a zdjęcie,
               którego odpowiedź trzeba poprawić, kosztuje drugi raz. Zdjęcia
               ocenione wcześniej tym samym modelem i w tym samym trybie idą

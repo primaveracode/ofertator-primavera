@@ -32,7 +32,7 @@ import {
   readAllegroError,
 } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
-import { detectSetSignals, normalizeEan } from "@/lib/dedup-detect";
+import { DEFAULT_DEDUP_CONFIG, detectSetSignals, normalizeEan } from "@/lib/dedup-detect";
 import { DEDUP_FETCH_CONCURRENCY, offerToDedupInput } from "@/lib/dedup-fetch";
 import {
   appendDedupAudit,
@@ -50,6 +50,8 @@ import {
   type OfferTaskRecord,
 } from "@/lib/publication-outcome";
 import type {
+  DedupRestoreItemResult,
+  DedupRestoreResponse,
   DedupAuditEntry,
   DedupEndItemResult,
   DedupEndResponse,
@@ -150,6 +152,8 @@ async function reviewOffer(opts: {
   allowlistEans: Set<string>;
   /** Klucz GTIN grupy, do której przeglądarka przypisała tę ofertę. */
   expectedEan?: string;
+  /** Własne słowa zestawu z ustawień wykrywania (te same, które widział raport). */
+  extraSetWords?: string[];
 }): Promise<Reviewed> {
   const { accountId, offerId } = opts;
   const base = {
@@ -190,7 +194,17 @@ async function reviewOffer(opts: {
   }
 
   const input = offerToDedupInput(raw, { includeDescription: true, fallbackId: offerId });
-  const setSignals = detectSetSignals(input);
+  // Te same słowa zestawu co w raporcie w przeglądarce — wcześniej serwer znał
+  // tylko słownik domyślny, więc oferta uznana w UI za zestaw mogła przejść.
+  const setSignals = detectSetSignals(
+    input,
+    opts.extraSetWords && opts.extraSetWords.length > 0
+      ? {
+          ...DEFAULT_DEDUP_CONFIG.set,
+          setWords: [...DEFAULT_DEDUP_CONFIG.set.setWords, ...opts.extraSetWords],
+        }
+      : DEFAULT_DEDUP_CONFIG.set,
+  );
   const kind: DuplicateOfferKind = setSignals.some((s) => s.kind !== "priceOutlier")
     ? "ZESTAW"
     : "POJEDYNCZY_PRODUKT";
@@ -257,7 +271,8 @@ async function reviewOffer(opts: {
       },
     };
   }
-  if (ean && opts.allowlistEans.has(ean)) {
+  // Porównanie po KLUCZU GTIN (0590… = 590…), nie po surowych cyfrach z listy.
+  if (normalized.key && opts.allowlistEans.has(normalized.key)) {
     return {
       ...withData,
       blocked: {
@@ -387,6 +402,8 @@ export interface EndDuplicatesOptions {
   groupMembers?: Record<string, string[]>;
   /** Świadoma zgoda na zakończenie WSZYSTKICH ofert danego EAN-u. */
   acknowledgeWholeGroup?: boolean;
+  /** Własne słowa zestawu z ustawień wykrywania w przeglądarce. */
+  extraSetWords?: string[];
 }
 
 /**
@@ -477,7 +494,10 @@ export async function endDuplicateOffers(
 
   const allowlist = await getDedupAllowlist();
   const allowlistOfferIds = new Set(allowlist.offerIds);
-  const allowlistEans = new Set(allowlist.eans);
+  // Klucze GTIN — lista wyjątków porównywana tak samo jak grupy w raporcie.
+  const allowlistEans = new Set(
+    allowlist.eans.map((e) => normalizeEan(e).key).filter((k): k is string => !!k),
+  );
 
   const reviewed = await runWithConcurrency(ids, DEDUP_FETCH_CONCURRENCY, (offerId) =>
     reviewOffer({
@@ -487,6 +507,7 @@ export async function endDuplicateOffers(
       allowlistOfferIds,
       allowlistEans,
       expectedEan: opts.expectedEans?.[offerId],
+      extraSetWords: opts.extraSetWords,
     }),
   );
 
@@ -495,7 +516,14 @@ export async function endDuplicateOffers(
   const approved: Reviewed[] = [];
   const now = Date.now();
 
-  const record = (r: Reviewed, state: OfferCloseState, message: string, snapshot = false) => {
+  const record = (
+    r: Reviewed,
+    state: OfferCloseState,
+    message: string,
+    snapshot = false,
+    /** Nadpisanie decyzji w dzienniku (np. nic nie wysłano mimo stanu „błąd"). */
+    decision?: DedupAuditEntry["decision"],
+  ) => {
     results.push({
       offerId: r.offerId,
       name: r.name,
@@ -517,7 +545,7 @@ export async function endDuplicateOffers(
       // czegokolwiek trafiała do dziennika jako `decision: "END"` — czyli
       // dziennik twierdziłby, że próbowaliśmy ją zakończyć, choć polecenie
       // nigdy jej nie objęło.
-      decision: auditDecision(state),
+      decision: decision ?? auditDecision(state),
       reason: message,
       result: state,
       statusBefore: r.statusBefore,
@@ -527,10 +555,13 @@ export async function endDuplicateOffers(
 
   for (const r of reviewed) {
     if (r.fetchError) {
+      // Do tej oferty NIC nie wysłano — w dzienniku to pominięcie, nie „END".
       record(
         r,
         "CLOSE_FAILED",
         `Nie udało się pobrać oferty do weryfikacji: ${r.fetchError}. Nic nie wysłano.`,
+        false,
+        "SKIPPED",
       );
       continue;
     }
@@ -594,6 +625,33 @@ export async function endDuplicateOffers(
     );
   }
 
+  /*
+   * Dziennik PRZED odczytem kontrolnym: gdyby funkcja zginęła w trakcie
+   * weryfikacji (limit czasu), ślad wysłanego polecenia i tak zostaje.
+   * Po weryfikacji dopisujemy wpisy z ostatecznym stanem.
+   */
+  try {
+    await appendDedupAudit([
+      ...audit,
+      ...approved.map((r) => ({
+        timestamp: now,
+        accountId: opts.accountId,
+        offerId: r.offerId,
+        name: r.name,
+        ean: r.ean,
+        kind: r.kind,
+        decision: "END" as const,
+        reason: "Polecenie END wysłane — trwa odczyt kontrolny (wpis wstępny).",
+        result: "CLOSE_REQUESTED" as OfferCloseState,
+        statusBefore: r.statusBefore,
+        hasSnapshot: Boolean(snapshotOk.get(r.offerId)),
+      })),
+    ]);
+    audit.length = 0;
+  } catch (err) {
+    console.error("[dedup] wstępny wpis do dziennika nie zapisał się", err);
+  }
+
   /**
    * 🔴 WERYFIKACJA STANU FAKTYCZNEGO — bez niej „zakończono" było kłamstwem.
    * Pytamy Allegro o PRAWDZIWY `publication.status` każdej oferty i dopiero on
@@ -650,18 +708,37 @@ export interface VerifyDuplicatesOptions {
  * a użytkownik potrzebuje odpowiedzi na pytanie „co się właściwie stało",
  * nie kolejnej próby.
  */
+/** Ile ofert wolno sprawdzić jednym żądaniem i w jakim czasie (pod `maxDuration`). */
+export const DEDUP_VERIFY_MAX = DEDUP_MAX_PER_RUN * 5;
+const DEDUP_VERIFY_BUDGET_MS = 240_000;
+
 export async function verifyDuplicateOffers(
   opts: VerifyDuplicatesOptions,
 ): Promise<DedupEndResponse> {
   const items = opts.items
-    .filter((i) => /^\d+$/.test(String(i.offerId).trim()))
-    .slice(0, DEDUP_MAX_PER_RUN * 5);
+    .filter((i) => /^\d+$/.test(String(i.offerId).trim()));
   if (items.length === 0) {
     throw new AllegroError("Brak ofert do sprawdzenia.", 400, "no_offers");
   }
+  // Ciche ucięcie listy wyglądałoby jak sprawdzenie wszystkich (zasada domu nr 5).
+  if (items.length > DEDUP_VERIFY_MAX) {
+    throw new AllegroError(
+      `Za dużo ofert do sprawdzenia naraz (${items.length}, limit ${DEDUP_VERIFY_MAX}) — sprawdź je paczkami.`,
+      400,
+      "too_many_offers",
+    );
+  }
 
+  // Budżet czasu: ofert, do których nie zdążymy, nie czytamy — zostają w stanie
+  // „nie wiadomo", nigdy jako potwierdzone.
+  const deadline = Date.now() + DEDUP_VERIFY_BUDGET_MS;
   const checks = await runWithConcurrency(items, DEDUP_FETCH_CONCURRENCY, (item) =>
-    readPublicationStatus(opts.accountId, item.offerId),
+    Date.now() > deadline
+      ? Promise.resolve({
+          ended: null,
+          error: "nie podjęto próby (limit czasu) — sprawdź ponownie",
+        } as Awaited<ReturnType<typeof readPublicationStatus>>)
+      : readPublicationStatus(opts.accountId, item.offerId),
   );
 
   const results: DedupEndItemResult[] = items.map((item, i) => {
@@ -704,4 +781,132 @@ function summarize(results: DedupEndItemResult[], dryRun: boolean): DedupEndResp
     skippedUncertain: counts.skippedUncertain,
     message: describeCloseCounts(counts, dryRun),
   };
+}
+
+// ===================== PRZYWRÓCENIE ZAKOŃCZONYCH (ACTIVATE) =====================
+
+/**
+ * Przywraca oferty zakończone przez Duplikaty — z trybem próbnym, odczytem
+ * potwierdzającym i wpisem w dzienniku (audyt B 06: wcześniej UI wołało
+ * ACTIVATE bez dialogu, bez odczytu i bez śladu, a przycisk dało się kliknąć
+ * drugi raz).
+ *
+ * „Przywrócono" wolno powiedzieć WYŁĄCZNIE po odczycie `publication.status`
+ * = ACTIVE/ACTIVATING; inaczej `RESTORE_PENDING` (sprawdź później).
+ */
+export async function restoreDuplicateOffers(opts: {
+  accountId: string;
+  offerIds: string[];
+  dryRun: boolean;
+}): Promise<DedupRestoreResponse> {
+  const ids = Array.from(
+    new Set(opts.offerIds.map((x) => String(x).trim()).filter((x) => /^\d+$/.test(x))),
+  );
+  if (ids.length === 0) throw new AllegroError("Brak prawidłowych ID ofert.", 400, "no_offers");
+  if (ids.length > DEDUP_MAX_PER_RUN) {
+    throw new AllegroError(
+      `Za dużo ofert naraz (${ids.length}, limit ${DEDUP_MAX_PER_RUN}) — przywracaj je paczkami.`,
+      400,
+      "too_many_offers",
+    );
+  }
+
+  const read = async (offerId: string) => {
+    try {
+      const res = await allegroFetchForAccount(
+        opts.accountId,
+        `/sale/product-offers/${encodeURIComponent(offerId)}`,
+        { method: "GET", cache: "no-store" },
+      );
+      if (!res.ok) return { error: await readAllegroError(res) } as const;
+      const raw = await res.json();
+      const status = String((raw as { publication?: { status?: unknown } })?.publication?.status ?? "").toUpperCase();
+      return { raw, status } as const;
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "błąd odczytu oferty" } as const;
+    }
+  };
+
+  const before = await runWithConcurrency(ids, DEDUP_FETCH_CONCURRENCY, read);
+  const results: DedupRestoreItemResult[] = [];
+  const toActivate: string[] = [];
+  ids.forEach((offerId, i) => {
+    const b = before[i];
+    if ("error" in b) {
+      results.push({ offerId, status: "RESTORE_FAILED", message: `Nie udało się odczytać oferty: ${b.error}. Nic nie wysłano.` });
+      return;
+    }
+    const name = String((b.raw as { name?: unknown })?.name ?? "");
+    if (isPublishedStatus(b.status)) {
+      results.push({
+        offerId,
+        name,
+        status: "RESTORED",
+        message: `Oferta jest już aktywna (${b.status}) — nic do przywrócenia.`,
+        offer: offerToDedupInput(b.raw, { includeDescription: true, fallbackId: offerId }),
+      });
+      return;
+    }
+    toActivate.push(offerId);
+    if (opts.dryRun) {
+      results.push({ offerId, name, status: "RESTORE_DRY_RUN", message: `TRYB PRÓBNY — oferta (${b.status || "status nieznany"}) zostałaby przywrócona (ACTIVATE).` });
+    }
+  });
+
+  if (!opts.dryRun && toActivate.length > 0) {
+    try {
+      await changeOffersPublicationDetailed(opts.accountId, toActivate, "ACTIVATE");
+    } catch (err) {
+      console.error("[dedup] polecenie ACTIVATE przerwane błędem — stan ustalam odczytem", err);
+    }
+    // Odczyt potwierdzający z jedną powtórką po 2 s (polecenia są asynchroniczne).
+    let after = await runWithConcurrency(toActivate, DEDUP_FETCH_CONCURRENCY, read);
+    if (after.some((a) => !("error" in a) && !isPublishedStatus(a.status))) {
+      await new Promise((r) => setTimeout(r, 2000));
+      after = await runWithConcurrency(toActivate, DEDUP_FETCH_CONCURRENCY, read);
+    }
+    toActivate.forEach((offerId, i) => {
+      const a = after[i];
+      if ("error" in a) {
+        results.push({ offerId, status: "RESTORE_PENDING", message: `Polecenie wysłane, ale nie udało się odczytać oferty (${a.error}) — sprawdź ją w Allegro.` });
+        return;
+      }
+      const name = String((a.raw as { name?: unknown })?.name ?? "");
+      if (isPublishedStatus(a.status)) {
+        results.push({
+          offerId,
+          name,
+          status: "RESTORED",
+          message: `Przywrócono — POTWIERDZONE odczytem (${a.status}).`,
+          offer: offerToDedupInput(a.raw, { includeDescription: true, fallbackId: offerId }),
+        });
+      } else {
+        results.push({ offerId, name, status: "RESTORE_PENDING", message: `Polecenie wysłane, ale oferta nadal ma status ${a.status || "nieznany"} — sprawdź ją za chwilę.` });
+      }
+    });
+  }
+
+  const order = new Map(ids.map((x, i) => [x, i]));
+  results.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
+
+  if (!opts.dryRun) {
+    try {
+      await appendDedupAudit(
+        results.map((r) => ({
+          timestamp: Date.now(),
+          accountId: opts.accountId,
+          offerId: r.offerId,
+          name: r.name,
+          kind: "POJEDYNCZY_PRODUKT" as DuplicateOfferKind,
+          decision: "RESTORE" as const,
+          reason: r.message,
+          result: r.status,
+          hasSnapshot: false,
+        })),
+      );
+    } catch (err) {
+      console.error("[dedup] wpis przywrócenia do dziennika nie zapisał się", err);
+    }
+  }
+  return { dryRun: opts.dryRun, results };
 }

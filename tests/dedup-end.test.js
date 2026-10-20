@@ -222,7 +222,7 @@ async function main() {
     );
   });
 
-  await test("1F: Allegro ODRZUCA cale polecenie -> raport istnieje, nic nie jest potwierdzone", async () => {
+  await test("1F: 5xx na polecenie -> raport istnieje, nic nie jest potwierdzone", async () => {
     await scenario(
       {
         offers: [
@@ -242,7 +242,12 @@ async function main() {
         // Najwazniejsze: uzytkownik DOSTAJE raport per oferta, a nie samo 500.
         assert.strictEqual(r.results.length, 2, "kazda oferta musi byc rozliczona");
         assert.strictEqual(r.confirmed, 0);
-        assert.strictEqual(stateOf(r, "420000001"), "CLOSE_FAILED");
+        // P3: 5xx na PUT to stan NIEZNANY (polecenie mogło dojść) — wynik
+        // rozstrzyga odczyt; oferta nadal aktywna => nigdy „zamknięta”.
+        assert.ok(
+          ["CLOSE_FAILED", "CLOSE_REQUESTED", "VERIFICATION_PENDING", "INCONSISTENT"].includes(stateOf(r, "420000001")),
+          String(stateOf(r, "420000001")),
+        );
         assert.strictEqual(mock.offerStatus("420000001"), "ACTIVE");
       },
     );
@@ -771,6 +776,83 @@ async function main() {
       wholeGroupsSelected(["1", "2", "3"], { a: ["1", "2"], b: ["3", "4"], c: [] }),
       ["a"],
     );
+  });
+
+  // ======================================================================
+  // GRUPA 7 — przywracanie zakończonych (ACTIVATE) z odczytem (pakiet P3)
+  // ======================================================================
+  const { restoreDuplicateOffers } = env.dedupApply;
+
+  await test("7A: tryb probny przywracania nic nie wysyla", async () => {
+    await scenario(
+      { offers: [{ id: "940000001", ean: "5901234123457", status: "ENDED" }] },
+      async (mock) => {
+        const r = await restoreDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["940000001"],
+          dryRun: true,
+        });
+        assert.strictEqual(r.results[0].status, "RESTORE_DRY_RUN");
+        assert.strictEqual(mock.countCalls("PUT "), 0);
+        assert.strictEqual(mock.offerStatus("940000001"), "ENDED");
+      },
+    );
+  });
+
+  await test("7B: przywrocenie potwierdzone odczytem -> RESTORED + oferta wraca do raportu", async () => {
+    await scenario(
+      { offers: [{ id: "940000011", ean: "5901234123457", status: "ENDED" }] },
+      async (mock) => {
+        const r = await restoreDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["940000011"],
+          dryRun: false,
+        });
+        assert.strictEqual(r.results[0].status, "RESTORED");
+        assert.ok(r.results[0].offer, "oferta do raportu");
+        assert.strictEqual(mock.offerStatus("940000011"), "ACTIVE");
+      },
+    );
+  });
+
+  await test("7C: Allegro nie aktywuje -> RESTORE_PENDING, nigdy przywrocona", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "940000021", ean: "5901234123457", status: "ENDED", applyEnd: false },
+        ],
+      },
+      async () => {
+        const r = await restoreDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["940000021"],
+          dryRun: false,
+        });
+        assert.strictEqual(r.results[0].status, "RESTORE_PENDING");
+      },
+    );
+  });
+
+  await test("7D: oferta juz aktywna -> bez polecenia", async () => {
+    await scenario({ offers: [{ id: "940000031", ean: "5901234123457" }] }, async (mock) => {
+      const r = await restoreDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["940000031"],
+        dryRun: false,
+      });
+      assert.strictEqual(r.results[0].status, "RESTORED");
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
+  await test("7E: ponad limit -> too_many_offers", async () => {
+    await scenario({ offers: [] }, async () => {
+      const ids = Array.from({ length: 21 }, (_, i) => String(941000000 + i));
+      await assert.rejects(
+        () => restoreDuplicateOffers({ accountId: env.accountId, offerIds: ids, dryRun: true }),
+        (e) => e.code === "too_many_offers",
+      );
+    });
   });
 
   // ---------------------------------------------------------------------

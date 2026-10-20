@@ -32,6 +32,8 @@ async function test(name, fn) {
 
 const IMG = (n) => `https://a.allegroimg.com/original/o/${n}.jpg`;
 const GALLERY = [IMG(1), IMG(2), IMG(3), IMG(4), IMG(5)];
+/** Minimalny nagłówek JPEG 500×500 (SOI + SOF0), wystarczy do rozpoznania typu z bajtów. */
+const JPEG_500 = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0xf4, 0x01, 0xf4, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9]);
 const OFFER = "10000000001";
 const OFFER_B = "10000000002";
 
@@ -509,11 +511,12 @@ async function main() {
 
   // =========================== PODMIANA ===========================
 
-  async function replace(fields) {
+  async function replace(fields, file) {
     const form = new FormData();
     for (const [k, v] of Object.entries(fields)) form.set(k, v);
     form.set("accountId", env.accountId);
-    form.set("image", new File([Buffer.from([0xff, 0xd8, 0xff])], "nowe.jpg", { type: "image/jpeg" }));
+    // Prawdziwy nagłówek JPEG (SOI + SOF0 500×500) — serwer rozpoznaje typ z BAJTÓW, nie z deklaracji.
+    form.set("image", file ?? new File([JPEG_500], "nowe.jpg", { type: "image/jpeg" }));
     quiet();
     try {
       const res = await replaceRoute.POST(
@@ -630,6 +633,25 @@ async function main() {
     const unknown = extraMessage([CARD], [IMG(1), IMG(2)]);
     assert.match(unknown, /dołożyło do galerii 1 zdj\./);
   });
+
+  // =================== P3: podmiana — kontrole przed wgraniem, typ z bajtów ===================
+
+  await test("podmiana: plik udający JPEG (tekst) → odmowa PRZED wgraniem, zero uploadów", () =>
+    scenario([offer()], {}, async (mock) => {
+      const fake = new File([Buffer.from("to nie jest obraz")], "nowe.jpg", { type: "image/jpeg" });
+      const r = await replace({ offerId: OFFER, position: "2", expectedUrl: IMG(2), dryRun: "false" }, fake);
+      assert.strictEqual(r.status, 400);
+      assert.strictEqual(r.body.code, "image_unsupported_type");
+      assert.strictEqual(mock.binaryUploads().length, 0);
+    }));
+
+  await test("podmiana miniatury bez zgody (zapis) → pominięta PRZED wgraniem pliku", () =>
+    scenario([offer()], {}, async (mock) => {
+      const r = await replace({ offerId: OFFER, position: "1", expectedUrl: IMG(1), dryRun: "false" });
+      assert.strictEqual(r.body.status, "skipped");
+      assert.strictEqual(mock.binaryUploads().length, 0);
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+    }));
 
   if (failures.length) {
     console.error(`\n${passed} OK, ${failures.length} NIE PRZESZŁO`);

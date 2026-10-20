@@ -155,3 +155,20 @@ export function readImageDimensions(bytes: Uint8Array): ImageDimensions | null {
   if (!(found.width > 0) || !(found.height > 0)) return null;
   return found;
 }
+
+/**
+ * Typ pliku dla Allegro rozpoznany z BAJTÓW (nagłówka), nie z deklaracji
+ * przeglądarki. Allegro przyjmuje JPEG, PNG i WEBP; GIF i nierozpoznany plik
+ * = `null` (odmowa przed wysyłką). Plik z rozszerzeniem .jpg, który jest
+ * PNG-iem, poleci z poprawnym `Content-Type`.
+ */
+export function allegroImageTypeFromBytes(
+  bytes: Uint8Array,
+): "image/jpeg" | "image/png" | "image/webp" | null {
+  const dims = readImageDimensions(bytes);
+  if (!dims) return null;
+  if (dims.format === "jpeg") return "image/jpeg";
+  if (dims.format === "png") return "image/png";
+  if (dims.format === "webp") return "image/webp";
+  return null;
+}

@@ -790,6 +790,39 @@ check(
   );
 }
 
+// ---------- P3: ochrona kolorów bez fałszywych alarmów, ReDoS, $1 w zamianie ----------
+{
+  const colors = (t) => edit.detectColorWords(t).map((w) => w.toLowerCase());
+  check("kolor: Aqua (INCI) → brak alarmu", colors("Skład: Aqua (INCI), Glycerin"), []);
+  check("kolor: białko → brak alarmu", colors("Zawiera białko pszeniczne"), []);
+  check("kolor: Rosemary → brak alarmu", colors("Olejek Rosemary Oil"), []);
+  check("kolor: Golden → brak alarmu", colors("Golden Hour Glow"), []);
+  check("kolor: kremowa konsystencja → brak alarmu", colors("kremowa konsystencja żelu"), []);
+  check("kolor: odcień Rose → alarm", colors("odcień Rose"), ["rose"]);
+  check("kolor: kolor biały → alarm", colors("kolor biały"), ["biały"]);
+  check("kolor: czarna kredka (odmiana PL) → alarm", colors("czarna kredka"), ["czarna"]);
+  check("kolor: rdzeń w środku słowa (przeczarny) → brak", colors("przeczarny"), []);
+
+  check("ReDoS: (a+)+ odrzucony", edit.hasNestedQuantifier("(a+)+$"), true);
+  check("ReDoS: (\\w+\\s?)* odrzucony", edit.hasNestedQuantifier("(\\w+\\s?)*"), true);
+  check("ReDoS: (ab)+ dopuszczony", edit.hasNestedQuantifier("(ab)+"), false);
+  check("ReDoS: zwykły wzorzec dopuszczony", edit.hasNestedQuantifier("Wysyłka w \\d+h"), false);
+  checkTrue("wzorzec użytkownika > 200 znaków → odmowa", !!edit.userRegExp("a".repeat(201), "g").error);
+  checkTrue("wzorzec ReDoS → odmowa z komunikatem", /zagnieżdżone/.test(edit.userRegExp("(a+)+", "g").error ?? ""));
+
+  const desc = { sections: [{ items: [{ type: "TEXT", content: "<p>Wysyłka w 48h, zwrot w 14 dni</p>" }] }] };
+  const off = { freezeHeadings: false, freezeOfferName: false, freezeColorWords: false, frozenPhrases: [], frozenRegexes: [], verifyAfterEdit: false };
+  const r1 = edit.applyDescriptionOperations({ description: desc, offerName: "", protection: off,
+    operations: [{ type: "replace", find: "w (\\d+)h", replaceWith: "do $1 godzin", useRegex: true }] });
+  check("regex: $1 wstawia grupę", r1.description.sections[0].items[0].content, "<p>Wysyłka do 48 godzin, zwrot w 14 dni</p>");
+  const r2 = edit.applyDescriptionOperations({ description: desc, offerName: "", protection: off,
+    operations: [{ type: "replace", find: "48h", replaceWith: "cena $1", useRegex: false }] });
+  check("bez regex: $1 dosłownie", r2.description.sections[0].items[0].content, "<p>Wysyłka w cena $1, zwrot w 14 dni</p>");
+  const r3 = edit.applyDescriptionOperations({ description: desc, offerName: "", protection: off,
+    operations: [{ type: "replace", find: "(w+ )+48h", replaceWith: "x", useRegex: true }] });
+  checkTrue("regex ReDoS w zamianie → pominięta z ostrzeżeniem", r3.warnings.some((w) => /zagnieżdżone/.test(w)));
+}
+
 // ---------- Odcisk całego opisu (zapis po podglądzie, odczyt potwierdzający) ----------
 {
   const fp = require(path.join(OUT, "description-fingerprint.js"));

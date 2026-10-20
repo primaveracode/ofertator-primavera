@@ -27,6 +27,7 @@ import {
 import { useSettings } from "@/components/settings-provider";
 import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
 import { runWithConcurrency } from "@/lib/concurrency";
+import { exportTableCsv, exportTableXlsx, type TableCell } from "@/lib/export-table";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
 import {
   Card,
@@ -80,6 +81,8 @@ import {
 import type {
   DedupAuditEntry,
   DedupEndResponse,
+  DedupRestoreItemResult,
+  DedupRestoreResponse,
   DedupEndItemResult,
   OfferCloseState,
   DedupOfferInput,
@@ -163,6 +166,17 @@ const TONE_CLASS: Record<"success" | "warning" | "danger" | "muted", string> = {
 };
 
 /** Stany, które da się domknąć SAMYM ODCZYTEM (bez ponownego zapisu). */
+/** Biernik: „1 ofertę”, „2 oferty”, „5 ofert” (po „zakończyć”, „przywrócono”). */
+const plOffersAcc = (n: number) => (n === 1 ? "ofertę" : plOffers(n));
+
+/** Etykiety wyników przywracania w dzienniku decyzji. */
+const RESTORE_LABEL: Record<string, string> = {
+  RESTORE_DRY_RUN: "przywrócenie (próbnie)",
+  RESTORED: "przywrócona — potwierdzone",
+  RESTORE_PENDING: "przywrócenie niepotwierdzone",
+  RESTORE_FAILED: "przywrócenie nieudane",
+};
+
 const RECHECKABLE: OfferCloseState[] = [
   "CLOSE_REQUESTED",
   "VERIFICATION_PENDING",
@@ -267,6 +281,12 @@ export function OfferDuplicates() {
   const [applying, setApplying] = useSessionState(sk("applying"), false);
   const [applyResult, setApplyResult] = useSessionState<DedupEndResponse | null>(sk("applyResult"), null);
   const [restoring, setRestoring] = useSessionState(sk("restoring"), false);
+  const [restorePreview, setRestorePreview] = useSessionState<DedupRestoreItemResult[] | null>(
+    sk("restorePreview"),
+    null,
+  );
+  /** Oferty przywrócone (potwierdzone odczytem) — blokada ponownego ACTIVATE. */
+  const [restoredIds, setRestoredIds] = useSessionState<string[]>(sk("restoredIds"), () => []);
   const [rechecking, setRechecking] = useSessionState(sk("rechecking"), false);
   /**
    * Ostrzeżenie o zbyt dużym udziale zaznaczenia w koncie. Trzymane osobno od
@@ -567,13 +587,18 @@ export function OfferDuplicates() {
       toast.error("Wybierz połączone konto Allegro.");
       return;
     }
+    if (scanning) return;
     const controller = new AbortController();
     abortRef.current = controller;
+    // Blokada OD POCZĄTKU: pobieranie listy trwa, a bez niej drugi klik
+    // uruchamiał drugi, równoległy skan.
+    setScanning(true);
     try {
       toast.info("Pobieram listę aktywnych ofert z konta…");
       const { ids, complete, note } = await loadAllActiveIds(controller.signal);
       if (ids.length === 0) {
         toast.warning(note || "Konto nie ma aktywnych ofert.");
+        setScanning(false);
         return;
       }
       // Niepełna lista to fałszywie ujemny wynik skanu — duplikat, którego nie
@@ -582,6 +607,7 @@ export function OfferDuplicates() {
       setText(ids.join("\n"));
       await runScan(ids);
     } catch (err) {
+      setScanning(false);
       if ((err as Error)?.name !== "AbortError") {
         toast.error(
           err instanceof Error ? err.message : "Nie udało się pobrać ofert z konta.",
@@ -654,6 +680,7 @@ export function OfferDuplicates() {
           acknowledgeLargeShare,
           groupMembers,
           acknowledgeWholeGroup: allowWholeGroup,
+          extraSetWords: config.set.setWords.slice(DEFAULT_DEDUP_CONFIG.set.setWords.length),
         }),
       });
       const data = await res.json().catch(() => null);
@@ -795,48 +822,105 @@ export function OfferDuplicates() {
     }
   };
 
-  /** Przywrócenie wygaszonych ofert — istniejąca trasa publikacji (ACTIVATE). */
-  const restoreEnded = async () => {
-    const ids = (applyResult?.results ?? [])
-      .filter((r) => r.status === "CLOSE_CONFIRMED")
-      .map((r) => r.offerId);
-    if (ids.length === 0 || !activeId) return;
+  /**
+   * Oferty zakończone w ostatniej operacji, których jeszcze nie przywrócono.
+   * Przywrócone (potwierdzone odczytem) wypadają z tej listy — przycisk nie
+   * wyśle ACTIVATE drugi raz.
+   */
+  const restorableIds = (applyResult?.results ?? [])
+    .filter((r) => r.status === "CLOSE_CONFIRMED" && !restoredIds.includes(r.offerId))
+    .map((r) => r.offerId);
+
+  /** Krok 1: podgląd (tryb próbny serwera — sam odczyt) i dialog. */
+  const requestRestoreEnded = async () => {
+    if (restorableIds.length === 0 || !activeId) return;
     setRestoring(true);
     try {
-      const res = await fetch("/api/allegro/publication", {
+      const res = await fetch("/api/dedup/restore", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // `dryRun: false` świadomie — trasa domyślnie NIC nie zmienia.
-        body: JSON.stringify({
-          accountId: activeId,
-          offerIds: ids,
-          action: "ACTIVATE",
-          dryRun: false,
-        }),
+        body: JSON.stringify({ accountId: activeId, offerIds: restorableIds, dryRun: true }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data?.error || "Nie udało się przywrócić ofert.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        toast.error(data?.error || "Nie udało się sprawdzić ofert do przywrócenia.");
         return;
       }
-      const r = data as PublicationResult;
-      // 🔴 `r.ok` znaczy teraz „Allegro POTWIERDZIŁO każdą ofertę", a nie „nie
-      // było błędu". Wcześniej ta gałąź meldowała sukces także wtedy, gdy Allegro
-      // nie powiedziało o ofertach nic (sprawdzone na atrapie: `ok:true,
-      // success:0` przy ofertach, które pozostały aktywne).
-      if (r.ok) {
-        toast.success(`Przywrócono ${r.success} ${plOffers(r.success)} — potwierdzone.`);
-      } else {
-        toast.warning(
-          `Przywrócono i potwierdzono ${r.success} z ${r.requested}. ` +
-            (r.pending > 0 ? `Bez potwierdzenia: ${r.pending}. ` : "") +
-            "Sprawdź oferty w Allegro.",
-        );
-      }
+      setRestorePreview((data as DedupRestoreResponse).results);
     } catch {
       toast.error("Błąd połączenia. Spróbuj ponownie.");
     } finally {
       setRestoring(false);
+    }
+  };
+
+  /** Krok 2: zapis (ACTIVATE) po potwierdzeniu, z odczytem i wpisem w dzienniku. */
+  const restoreEnded = async () => {
+    const ids = (restorePreview ?? [])
+      .filter((r) => r.status === "RESTORE_DRY_RUN")
+      .map((r) => r.offerId);
+    setRestorePreview(null);
+    if (ids.length === 0 || !activeId) return;
+    setRestoring(true);
+    try {
+      const res = await fetch("/api/dedup/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // `dryRun: false` świadomie, po potwierdzeniu w oknie.
+        body: JSON.stringify({ accountId: activeId, offerIds: ids, dryRun: false }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        toast.error(
+          data?.error ||
+            "Serwer nie odpowiedział poprawnie — NIE WIADOMO, czy oferty przywrócono. Sprawdź je w Allegro.",
+        );
+        return;
+      }
+      const r = data as DedupRestoreResponse;
+      const restored = r.results.filter((x) => x.status === "RESTORED");
+      if (restored.length > 0) {
+        setRestoredIds((prev) => Array.from(new Set([...prev, ...restored.map((x) => x.offerId)])));
+        // Przywrócone oferty wracają do raportu duplikatów (świeże dane z odczytu).
+        const back = restored.map((x) => x.offer).filter((o): o is DedupOfferInput => !!o);
+        if (back.length > 0) {
+          const backIds = new Set(back.map((o) => o.id));
+          setOffers((prev) => [...prev.filter((o) => !backIds.has(o.id)), ...back]);
+        }
+      }
+      const pending = r.results.filter((x) => x.status === "RESTORE_PENDING").length;
+      const failed = r.results.filter((x) => x.status === "RESTORE_FAILED").length;
+      if (pending + failed === 0) {
+        toast.success(`Przywrócono ${restored.length} ${plOffersAcc(restored.length)} — potwierdzone odczytem.`);
+      } else {
+        toast.warning(
+          `Przywrócono i potwierdzono: ${restored.length}. Bez potwierdzenia: ${pending}, błędy: ${failed}. Sprawdź oferty w Allegro.`,
+        );
+      }
+    } catch {
+      toast.error("Brak odpowiedzi serwera — NIE WIADOMO, czy oferty przywrócono. Sprawdź je w Allegro.");
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  /** Eksport wyniku zamykania (CSV/XLSX). */
+  const exportCloseResult = async (kind: "csv" | "xlsx") => {
+    if (!applyResult) return;
+    const headers = ["ID oferty", "Nazwa", "Stan", "Status przed operacją", "Zestaw", "Komunikat"];
+    const rows: TableCell[][] = applyResult.results.map((r) => [
+      r.offerId,
+      r.name ?? "",
+      STATE_VIEW[r.status]?.label ?? r.status,
+      r.statusBefore ?? "",
+      r.kind === "ZESTAW" ? "tak" : "",
+      r.message ?? "",
+    ]);
+    try {
+      if (kind === "csv") exportTableCsv(headers, rows, "duplikaty-wynik.csv");
+      else await exportTableXlsx(headers, rows, "duplikaty-wynik.xlsx", "Wynik zamykania");
+    } catch {
+      toast.error("Nie udało się wyeksportować wyniku.");
     }
   };
 
@@ -1501,7 +1585,18 @@ export function OfferDuplicates() {
               </div>
             )}
 
-            {!applyResult.dryRun && applyResult.confirmed > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={() => void exportCloseResult("csv")}>
+                <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+                Wynik CSV
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => void exportCloseResult("xlsx")}>
+                <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+                Wynik XLSX
+              </Button>
+            </div>
+
+            {!applyResult.dryRun && restorableIds.length > 0 && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-hairline/70 p-3">
                 <p className="flex-1 text-xs text-muted-foreground">
                   Zakończenie jest <strong>odwracalne</strong>. Jeśli coś poszło
@@ -1510,7 +1605,7 @@ export function OfferDuplicates() {
                 <Button
                   variant="success"
                   size="sm"
-                  onClick={() => void restoreEnded()}
+                  onClick={() => void requestRestoreEnded()}
                   disabled={restoring}
                 >
                   {restoring ? (
@@ -1518,7 +1613,7 @@ export function OfferDuplicates() {
                   ) : (
                     <RotateCcw className="mr-1.5 h-4 w-4" />
                   )}
-                  Przywróć zakończone ({applyResult.confirmed})
+                  Przywróć zakończone ({restorableIds.length})
                 </Button>
               </div>
             )}
@@ -1526,12 +1621,46 @@ export function OfferDuplicates() {
         </Card>
       )}
 
+      {/* ---------------- Dialog przywracania zakończonych ---------------- */}
+      <Dialog open={restorePreview !== null} onOpenChange={(o) => !o && setRestorePreview(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Przywrócić zakończone oferty?</DialogTitle>
+            <DialogDescription>
+              Oferty zostaną przywrócone (ACTIVATE). Po zapisie Ofertator odczyta
+              ich stan — „przywrócona” tylko po potwierdzeniu, że są aktywne.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-56 space-y-1.5 overflow-y-auto text-xs">
+            {(restorePreview ?? []).map((r) => (
+              <div key={r.offerId} className="flex gap-2">
+                <span className="shrink-0 font-mono">{r.offerId}</span>
+                <span className="text-muted-foreground">{r.message}</span>
+              </div>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRestorePreview(null)}>
+              Anuluj
+            </Button>
+            <Button
+              variant="success"
+              disabled={!(restorePreview ?? []).some((r) => r.status === "RESTORE_DRY_RUN")}
+              onClick={() => void restoreEnded()}
+            >
+              <RotateCcw className="mr-1.5 h-4 w-4" />
+              Przywróć ({(restorePreview ?? []).filter((r) => r.status === "RESTORE_DRY_RUN").length})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* ---------------- Dialog potwierdzenia ---------------- */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              Zakończyć {selectedOffers.length} {plOffers(selectedOffers.length)}?
+              Zakończyć {selectedOffers.length} {plOffersAcc(selectedOffers.length)}?
             </DialogTitle>
             <DialogDescription>
               Oferty zostaną <strong>zakończone (END)</strong> na koncie Allegro.
@@ -1731,7 +1860,7 @@ export function OfferDuplicates() {
                           : "warning"
                     }
                   >
-                    {STATE_VIEW[e.result]?.label ?? e.result}
+                    {(e.result in STATE_VIEW ? STATE_VIEW[e.result as OfferCloseState].label : RESTORE_LABEL[e.result]) ?? e.result}
                   </Badge>
                   {e.legacy && (
                     <Badge variant="outline" title="Wpis sprzed wprowadzenia odczytu kontrolnego — stan oferty nie był wtedy sprawdzany.">

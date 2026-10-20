@@ -1100,6 +1100,8 @@ export interface DedupEndRequest {
   groupMembers?: Record<string, string[]>;
   /** Świadoma zgoda na zakończenie wszystkich ofert danego EAN-u. */
   acknowledgeWholeGroup?: boolean;
+  /** Własne słowa zestawu z ustawień wykrywania (serwer sprawdza nimi ofertę jeszcze raz). */
+  extraSetWords?: string[];
   /**
    * Świadoma zgoda na wygaszenie oferty rozpoznanej jako ZESTAW. Bez tej flagi
    * serwer takie oferty POMIJA — nawet jeśli użytkownik je zaznaczył.
@@ -1156,6 +1158,23 @@ export interface DedupEndResponse {
 }
 
 /** Żądanie PONOWNEGO SPRAWDZENIA stanu ofert — wyłącznie odczyt. */
+/** Wynik przywrócenia zakończonej oferty (ACTIVATE) — potwierdzony ODCZYTEM. */
+export type DedupRestoreState = "RESTORE_DRY_RUN" | "RESTORED" | "RESTORE_PENDING" | "RESTORE_FAILED";
+
+export interface DedupRestoreItemResult {
+  offerId: string;
+  name?: string;
+  status: DedupRestoreState;
+  message: string;
+  /** Oferta po przywróceniu (do powrotu do raportu duplikatów). */
+  offer?: DedupOfferInput;
+}
+
+export interface DedupRestoreResponse {
+  dryRun: boolean;
+  results: DedupRestoreItemResult[];
+}
+
 export interface DedupVerifyRequest {
   accountId?: string;
   items: Array<{ offerId: string; state: OfferCloseState; name?: string }>;
@@ -1169,14 +1188,14 @@ export interface DedupAuditEntry {
   name?: string;
   ean?: string;
   kind: DuplicateOfferKind;
-  decision: "END" | "SKIPPED" | "DRY_RUN" | "VERIFY";
+  decision: "END" | "SKIPPED" | "DRY_RUN" | "VERIFY" | "RESTORE";
   reason: string;
   /**
    * Wynik próby — ten sam jawny model co w raporcie. Dziennik musi umieć
    * powiedzieć „zgłoszono sukces, a oferta żyła" (`INCONSISTENT`); stary
    * czterowartościowy zbiór tego nie potrafił.
    */
-  result: OfferCloseState;
+  result: OfferCloseState | DedupRestoreState;
   message?: string;
   /** `publication.status` odczytany PRZED operacją. */
   statusBefore?: string;

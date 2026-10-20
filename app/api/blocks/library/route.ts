@@ -165,7 +165,7 @@ export async function POST(req: NextRequest) {
       const counts = await countApplications(existing.id, accountId, block.fingerprint);
       if (counts.stale > 0) {
         warnings.push(
-          `Ten blok jest aktywny w ${counts.stale} ${counts.stale === 1 ? "ofercie" : "ofertach"} z POPRZEDNIĄ treścią. Dopóki nie uruchomisz aktualizacji, nie da się go stosować do nowych ofert — inaczej w sklepie wisiałyby dwie różne wersje tego samego bloku.`,
+          `Ten blok jest aktywny w ${counts.stale} ${counts.stale === 1 ? "ofercie" : "ofertach"} z POPRZEDNIĄ treścią. Ten blok zmieniono po dodaniu do ofert — wycofaj go z ofert („Zastosowania” → „Wycofaj wszędzie”) i dodaj ponownie; do tego czasu nie da się go stosować do nowych ofert, inaczej w sklepie wisiałyby dwie różne wersje.`,
         );
       }
     }

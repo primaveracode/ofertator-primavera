@@ -5,7 +5,7 @@
  */
 import type { CleanupExportRow, OfferAnalysisResult } from "@/types";
 
-const HEADERS = [
+export const HEADERS = [
   "ID oferty",
   "Nazwa",
   "URL zdjęcia",
@@ -54,7 +54,11 @@ export function toExportRows(
         name: offer.name,
         imageUrl: "",
         position: 0,
-        verdict: offer.excluded
+        // 🔴 `notChecked` PRZED „BRAK ZDJĘĆ": oferta, której nie udało się
+        // sprawdzić, ma pustą listę zdjęć — bez tego awaria udawała wynik.
+        verdict: offer.notChecked
+          ? "NIE SPRAWDZONO"
+          : offer.excluded
           ? "POMINIĘTE (zakaz analizy)"
           : offer.catalogOnly
             ? "ZDJĘCIA Z KATALOGU"
@@ -102,7 +106,10 @@ export function toExportRows(
   return rows;
 }
 
-function rowToArray(r: CleanupExportRow): (string | number)[] {
+/** Szerokości kolumn XLSX — DOKŁADNIE tyle, ile nagłówków (test pilnuje). */
+export const COLUMN_WIDTHS = [14, 40, 52, 9, 18, 30, 48, 12];
+
+export function rowToArray(r: CleanupExportRow): (string | number)[] {
   return [
     r.offerId,
     r.name,
@@ -155,15 +162,7 @@ export async function exportRowsToXlsx(
   const XLSX = await import("xlsx");
   const data = [HEADERS as unknown as string[], ...rows.map(rowToArray)];
   const ws = XLSX.utils.aoa_to_sheet(data);
-  ws["!cols"] = [
-    { wch: 14 },
-    { wch: 40 },
-    { wch: 52 },
-    { wch: 9 },
-    { wch: 18 },
-    { wch: 48 },
-    { wch: 12 },
-  ];
+  ws["!cols"] = COLUMN_WIDTHS.map((wch) => ({ wch }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Analiza zdjęć");
   const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });

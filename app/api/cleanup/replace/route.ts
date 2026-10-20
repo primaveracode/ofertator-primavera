@@ -5,10 +5,10 @@ import {
   AllegroError,
   getConnectionStatus,
   getOfferImages,
-  isAllegroImageType,
   replaceOfferImage,
   uploadOfferImageBinary,
 } from "@/lib/allegro";
+import { allegroImageTypeFromBytes } from "@/lib/image-dimensions";
 import type { ApiErrorBody, ReplaceImageResponse } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -82,20 +82,25 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  if (!isAllegroImageType(file.type)) {
-    return NextResponse.json<ApiErrorBody>(
-      {
-        error: `Allegro przyjmuje tylko ${ALLEGRO_IMAGE_TYPES.join(", ")} — przesłano „${file.type || "nieznany typ"}".`,
-        code: "image_unsupported_type",
-      },
-      { status: 400 },
-    );
-  }
   if (file.size > MAX_BYTES) {
     return NextResponse.json<ApiErrorBody>(
       {
         error: `Plik waży ${(file.size / 1024 / 1024).toFixed(1)} MB — to za dużo. Zmniejsz zdjęcie (Allegro i tak przeskaluje je do 2560×2560).`,
         code: "image_too_big",
+      },
+      { status: 400 },
+    );
+  }
+
+  // Typ pliku z BAJTÓW, nie z nagłówka przeglądarki (ta potrafi podać typ
+  // po rozszerzeniu, a plik .jpg bywa PNG-iem albo czymś zupełnie innym).
+  const data = await file.arrayBuffer();
+  const contentType = allegroImageTypeFromBytes(new Uint8Array(data));
+  if (!contentType) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Allegro przyjmuje tylko ${ALLEGRO_IMAGE_TYPES.join(", ")} — przesłany plik („${file.name}”) nim nie jest.`,
+        code: "image_unsupported_type",
       },
       { status: 400 },
     );
@@ -114,45 +119,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    /*
+     * Te same kontrole w trybie próbnym i PRZED wgraniem pliku przy zapisie —
+     * wcześniej zapis sprawdzał pozycję przed wgraniem tylko z `expectedUrl`,
+     * a miniaturę i katalog dopiero po wgraniu (plik lądował w Allegro na darmo).
+     */
+    const info = await getOfferImages(accountId, offerId);
+    const skip = (message: string) =>
+      NextResponse.json<ReplaceImageResponse>({ offerId, status: "skipped", position, dryRun, message });
+    if (info.usesCatalogImages) {
+      return skip("Zdjęcia z katalogu produktów — brak możliwości podmiany z poziomu oferty.");
+    }
+    if (position > info.images.length) {
+      return skip(`Oferta ma ${info.images.length} zdjęć — pozycja ${position} nie istnieje.`);
+    }
+    if (expectedUrl && info.images[position - 1] !== expectedUrl) {
+      return skip(staleMessage(info.images[position - 1]));
+    }
+    if (position === 1 && !allowThumbnailReplacement) {
+      return skip("To miniatura (pierwsze zdjęcie) — wymaga osobnego potwierdzenia.");
+    }
+
     // --- Tryb próbny: te same kontrole, zero wysyłki ---
     if (dryRun) {
-      const info = await getOfferImages(accountId, offerId);
-      if (info.usesCatalogImages) {
-        return NextResponse.json<ReplaceImageResponse>({
-          offerId,
-          status: "skipped",
-          position,
-          dryRun: true,
-          message: "Zdjęcia z katalogu produktów — brak możliwości podmiany z poziomu oferty.",
-        });
-      }
-      if (position > info.images.length) {
-        return NextResponse.json<ReplaceImageResponse>({
-          offerId,
-          status: "skipped",
-          position,
-          dryRun: true,
-          message: `Oferta ma ${info.images.length} zdjęć — pozycja ${position} nie istnieje.`,
-        });
-      }
-      if (expectedUrl && info.images[position - 1] !== expectedUrl) {
-        return NextResponse.json<ReplaceImageResponse>({
-          offerId,
-          status: "skipped",
-          position,
-          dryRun: true,
-          message: staleMessage(info.images[position - 1]),
-        });
-      }
-      if (position === 1 && !allowThumbnailReplacement) {
-        return NextResponse.json<ReplaceImageResponse>({
-          offerId,
-          status: "skipped",
-          position,
-          dryRun: true,
-          message: "To miniatura (pierwsze zdjęcie) — wymaga osobnego potwierdzenia.",
-        });
-      }
       return NextResponse.json<ReplaceImageResponse>({
         offerId,
         status: "dry-run",
@@ -167,24 +156,8 @@ export async function POST(req: NextRequest) {
     // --- Zapis: wgranie pliku i PATCH w jednym przebiegu ---
     // Kolejność jest istotna: wgrany plik jest tymczasowy („usuniemy go, jeśli
     // nie użyjesz w ofercie"), więc PATCH musi nastąpić od razu po uploadzie.
-    // Pozycję sprawdzamy PRZED wgraniem — po co wgrywać plik do złej pozycji.
-    if (expectedUrl) {
-      const info = await getOfferImages(accountId, offerId);
-      if (info.images[position - 1] !== expectedUrl) {
-        return NextResponse.json<ReplaceImageResponse>({
-          offerId,
-          status: "skipped",
-          position,
-          dryRun: false,
-          message: staleMessage(info.images[position - 1]),
-        });
-      }
-    }
-    const uploaded = await uploadOfferImageBinary({
-      accountId,
-      data: await file.arrayBuffer(),
-      contentType: file.type,
-    });
+    // Kontrole (wyżej) poszły PRZED wgraniem — po co wgrywać plik do złej pozycji.
+    const uploaded = await uploadOfferImageBinary({ accountId, data, contentType });
 
     const out = await replaceOfferImage({
       accountId,

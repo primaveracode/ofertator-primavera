@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { AllegroError, getConnectionStatus, getOfferImages } from "@/lib/allegro";
 import { analysisExclusionFor } from "@/lib/analysis-exclusions";
 import { AnthropicError } from "@/lib/anthropic";
+import { isAllowedVisionModel } from "@/config/models";
 import {
   analyzeOfferImages,
   DEFAULT_ANALYSIS_SETTINGS,
@@ -75,6 +76,16 @@ export async function POST(req: NextRequest) {
         error: `Za dużo ofert w jednym żądaniu: ${offerIds.length}. Limit to ${MAX_OFFERS_PER_REQUEST}.`,
         code: "too_many_offers",
       },
+      { status: 400 },
+    );
+  }
+
+  // Model spoza białej listy = odmowa (wcześniej po cichu zamieniany na domyślny,
+  // więc raport mógł pochodzić z innego modelu, niż wybrano).
+  const requestedModel = String(body?.settings?.model ?? "").trim();
+  if (requestedModel && !isAllowedVisionModel(requestedModel)) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: `Model „${requestedModel}” nie jest dozwolony do analizy zdjęć.`, code: "model_not_allowed" },
       { status: 400 },
     );
   }
@@ -255,6 +266,8 @@ export async function POST(req: NextRequest) {
               : undefined,
         });
       } catch (err) {
+        // Odmowa CAŁEGO konta Anthropic zatrzymuje przebieg (4xx dla klienta).
+        if (err instanceof AnthropicError && err.code === "anthropic_account") throw err;
         // Jedna niedostępna oferta nie może przerwać całej analizy.
         results.push({
           offerId,

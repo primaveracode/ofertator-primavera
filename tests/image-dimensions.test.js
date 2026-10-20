@@ -236,6 +236,13 @@ check(
   null,
 );
 
+/* ---------- Typ pliku dla Allegro z bajtów (podmiana zdjęć, P3) ---------- */
+check("typ z bajtów: JPEG", dim.allegroImageTypeFromBytes(jpeg(600, 600)), "image/jpeg");
+check("typ z bajtów: PNG (choćby plik nazywał się .jpg)", dim.allegroImageTypeFromBytes(png(600, 600)), "image/png");
+check("typ z bajtów: WEBP", dim.allegroImageTypeFromBytes(webpVp8x(600, 600)), "image/webp");
+check("typ z bajtów: GIF → odmowa (Allegro go nie przyjmuje)", dim.allegroImageTypeFromBytes(gif(600, 600)), null);
+check("typ z bajtów: tekst → odmowa", dim.allegroImageTypeFromBytes(new TextEncoder().encode("to nie jest obraz")), null);
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nimage-dimensions: ${pass} testów przeszło`);
 if (failures.length) {

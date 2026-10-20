@@ -45,15 +45,19 @@ export const DEFAULT_PROTECTION: DescriptionProtection = {
 };
 
 /**
- * Rdzenie nazw kolorów (PL + EN) — dopasowanie obejmuje odmianę, bo regex
+ * Rdzenie POLSKICH nazw kolorów — dopasowanie obejmuje odmianę, bo regex
  * dokleja `\p{L}*` (czarn → czarny/czarna/czarnym/czarnego…).
  * Lista jest świadomie zachowawcza: same kolory, bez słów wieloznacznych.
+ *
+ * 19.10 (audyt B): bez granicy słowa NA POCZĄTKU rdzeń łapał środek innych
+ * słów, a kilka rdzeni było wieloznacznych w kosmetykach — fałszywe blokady
+ * zapisu. Usunięte: „kremow" (konsystencja: „kremowa konsystencja" — oferta
+ * 1818481194). „biał" nie łapie „białko" (lookahead).
  */
-const COLOR_STEMS = [
-  // polski
+const COLOR_STEMS_PL = [
   "czarn",
-  "biał",
-  "bial",
+  "biał(?!k)",
+  "bial(?!k)",
   "czerwon",
   "różow",
   "rozow",
@@ -77,7 +81,6 @@ const COLOR_STEMS = [
   "koralow",
   "bordow",
   "morelow",
-  "kremow",
   "pudrow",
   "łososiow",
   "lososiow",
@@ -86,7 +89,15 @@ const COLOR_STEMS = [
   "purpurow",
   "lawendow",
   "przezrocz",
-  // angielski / nazwy handlowe
+] as const;
+
+/**
+ * ANGIELSKIE nazwy kolorów / nazwy handlowe — dopasowanie WYŁĄCZNIE całego
+ * słowa (ta sama zasada co w Duplikatach): rdzeń „rose" łapał „Rosemary",
+ * „gold" — „Golden". Usunięte „aqua" (pierwszy składnik INCI prawie każdego
+ * kosmetyku — blokował zapis niemal każdego opisu).
+ */
+const COLOR_WORDS_EN = [
   "black",
   "white",
   "pink",
@@ -111,11 +122,13 @@ const COLOR_STEMS = [
   "lilac",
   "magenta",
   "nude",
-  "aqua",
   "peach",
 ] as const;
 
-const COLOR_RE = new RegExp(`(?:${COLOR_STEMS.join("|")})\\p{L}*`, "giu");
+const COLOR_RE = new RegExp(
+  `(?<!\\p{L})(?:(?:${COLOR_STEMS_PL.join("|")})\\p{L}*|(?:${COLOR_WORDS_EN.join("|")})(?!\\p{L}))`,
+  "giu",
+);
 
 // ---- Wykrywanie chronionych fraz --------------------------------------------
 
@@ -234,7 +247,7 @@ export function collectProtectedPhrases(
   }
   for (const phrase of protection.frozenPhrases ?? []) addIfPresent(phrase);
   for (const pattern of protection.frozenRegexes ?? []) {
-    const re = safeRegExp(pattern, "giu");
+    const { re } = userRegExp(pattern, "giu");
     if (!re) continue;
     for (const m of text.matchAll(re)) {
       const value = m[0]?.trim() ?? "";
@@ -274,6 +287,39 @@ function safeRegExp(pattern: string, flags: string): RegExp | null {
   } catch {
     return null;
   }
+}
+
+/** Najdłuższy wzorzec użytkownika (zamiana regex, frazy-wzorce ochrony). */
+export const MAX_USER_PATTERN_CHARS = 200;
+
+/**
+ * Wzorzec ze ZAGNIEŻDŻONYM powtórzeniem — `(a+)+`, `(a*)*`, `(a+)*`,
+ * `(\w+\s?)+` — potrafi zawiesić silnik na długim tekście (katastrofalny
+ * nawrót, ReDoS) i zająć funkcję na pełne 300 s. Heurystyka: grupa, w której
+ * jest `+` albo `*`, a za nią kolejny kwantyfikator.
+ */
+export function hasNestedQuantifier(pattern: string): boolean {
+  return /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)(?:[+*]|\{\d+,\d*\})/.test(pattern);
+}
+
+/**
+ * Wzorzec WPISANY PRZEZ UŻYTKOWNIKA: limit długości, odmowa zagnieżdżonych
+ * powtórzeń, potem kompilacja. Zwraca wyrażenie albo powód odmowy.
+ */
+export function userRegExp(
+  pattern: string,
+  flags: string,
+): { re: RegExp; error?: undefined } | { re?: undefined; error: string } {
+  if (pattern.length > MAX_USER_PATTERN_CHARS) {
+    return { error: `Wzorzec „${pattern.slice(0, 40)}…" ma ${pattern.length} znaków (limit ${MAX_USER_PATTERN_CHARS}).` };
+  }
+  if (hasNestedQuantifier(pattern)) {
+    return {
+      error: `Wzorzec „${pattern}" ma zagnieżdżone powtórzenia (np. (a+)+) — mógłby zawiesić przetwarzanie. Uprość go.`,
+    };
+  }
+  const re = safeRegExp(pattern, flags);
+  return re ? { re } : { error: `Niepoprawne wyrażenie regularne: „${pattern}".` };
 }
 
 function escapeRegExp(value: string): string {
@@ -420,9 +466,9 @@ export function applyDescriptionOperations({
   );
   const regexes: RegExp[] = [];
   for (const pattern of protection.frozenRegexes ?? []) {
-    const re = safeRegExp(pattern, "giu");
-    if (re) regexes.push(re);
-    else warnings.push(`Pominięto niepoprawny wzorzec ochrony: „${pattern}".`);
+    const out = userRegExp(pattern, "giu");
+    if (out.re) regexes.push(out.re);
+    else warnings.push(`Pominięto wzorzec ochrony: ${out.error}`);
   }
 
   let working: AllegroDescription = {
@@ -543,16 +589,40 @@ function runReplace(
       ? `(?<![\\p{L}\\p{N}])(?:${find})(?![\\p{L}\\p{N}])`
       : find
     : literalPattern(find, op.wholeWord === true);
-  const re = safeRegExp(pattern, flags);
+  // Wzorzec użytkownika przechodzi kontrolę ReDoS; wzorzec zbudowany z tekstu
+  // dosłownego (escape) jest bezpieczny z definicji.
+  const compiled = op.useRegex
+    ? (() => {
+        const out = userRegExp(find, flags);
+        return out.re ? { re: out.re } : { error: out.error };
+      })()
+    : { re: safeRegExp(pattern, flags) ?? undefined };
+  if (op.useRegex && compiled.re) {
+    // Granicę słowa doklejamy dopiero tu — sprawdzany był wzorzec użytkownika.
+    compiled.re = safeRegExp(pattern, flags) ?? undefined;
+  }
+  const re = compiled.re;
   if (!re) {
     return {
       description,
       count: 0,
-      warnings: [`Niepoprawne wyrażenie regularne: „${find}" — zamianę pominięto.`],
+      warnings: [
+        `${"error" in compiled && compiled.error ? compiled.error : `Niepoprawne wyrażenie regularne: „${find}".`} Zamianę pominięto.`,
+      ],
     };
   }
 
   const replaceWith = op.replaceWith ?? "";
+  /**
+   * Tryb regex: `$1`…`$9` w tekście zamiany wstawiają przechwycone grupy,
+   * `$` — znak dolara (jak w String.replace). Wcześniej szły dosłownie.
+   */
+  const expand = (groups: unknown[]): string =>
+    op.useRegex
+      ? replaceWith.replace(/\$(\$|[1-9])/g, (_m, d: string) =>
+          d === "$" ? "$" : String(groups[Number(d) - 1] ?? ""),
+        )
+      : replaceWith;
   let count = 0;
   let lostTotal = 0;
 
@@ -579,10 +649,12 @@ function runReplace(
             ctx.regexes,
           );
           re.lastIndex = 0;
-          const replaced = masked.replace(re, () => {
+          const replaced = masked.replace(re, (...args: unknown[]) => {
             count++;
             changed = true;
-            return replaceWith;
+            // args = [dopasowanie, ...grupy, pozycja, tekst, (grupy nazwane)?]
+            const tail = typeof args[args.length - 1] === "object" ? 3 : 2;
+            return expand(args.slice(1, args.length - tail));
           });
           if (values.length === 0) return replaced;
           const { text, lost } = unmaskProtected(replaced, values);

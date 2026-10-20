@@ -24,6 +24,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-20-drobne-braki-04-07",
+    date: "2026-10-20",
+    area: "04 · Analiza zdjęć, 05 · Edycja opisów, 06 · Duplikaty, 07 · Dodatkowe akapity",
+    title: "Drobne braki uzupełnione",
+    items: [
+      "04: problem z kontem Anthropic (klucz, brak środków) zatrzymuje analizę od razu z jednym komunikatem, zamiast oznaczać każdą ofertę jako „nie sprawdzono”. Wczytywanie zdjęć można przerwać, a oferty, których nie wczytano, są widoczne z przyciskiem ponowienia.",
+      "04: podmiana zdjęcia sprawdza plik (format, wymiary) PRZED wgraniem do Allegro; podmiana zdjęcia w opisie odmawia, gdy opis zmienił się w międzyczasie. Eksport pokazuje „NIE SPRAWDZONO” przy ofertach bez analizy.",
+      "05: raport zapisu można wyeksportować do CSV/XLSX. Słowa zawierające nazwę koloru w środku (np. „kremowy” w innym słowie) nie blokują już zapisu. Zamiana z wyrażeniem regularnym obsługuje $1–$9.",
+      "06: „Przywróć zakończone” najpierw pokazuje, co zostanie przywrócone, a po zapisie sprawdza stan w Allegro i wpisuje to do dziennika. Przywrócone oferty wracają do raportu, a przycisk nie wyśle polecenia drugi raz. Wynik zamykania można wyeksportować (CSV/XLSX).",
+      "06: dodatkowe słowa „zestawu” z ustawień chronią też przy zamykaniu; skan całego konta blokuje przycisk od pierwszej chwili.",
+      "07: oferty „niepotwierdzone” można sprawdzić ponownie jednym przyciskiem (sam odczyt); brak odpowiedzi serwera nie jest już zgłaszany jako błąd, tylko jako stan nieznany.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-20-zdjecia-mniej-niepotwierdzonych",
     date: "2026-10-20",
     area: "04 · Analiza zdjęć, 08 · Poprawa miniatur, 09 · Zmiana zdjęć po EAN",

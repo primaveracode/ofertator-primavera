@@ -86,6 +86,7 @@ import {
   uniqueNonEmptyLines,
 } from "@/lib/parse-offer-ids";
 import { runWithConcurrency } from "@/lib/concurrency";
+import { exportTableCsv, exportTableXlsx, type TableCell } from "@/lib/export-table";
 import { cn } from "@/lib/utils";
 import type {
   DescriptionApplyResponse,
@@ -875,6 +876,40 @@ export function OfferDescriptionEdit() {
     setConfirmApply(true);
   };
 
+  /** Raport podglądu i zapisu: jeden wiersz na ofertę (CSV/XLSX). */
+  const exportReport = async (kind: "csv" | "xlsx") => {
+    const byId = new Map((applyResults ?? []).map((r) => [r.offerId, r]));
+    const ids = Array.from(new Set([...items.map((i) => i.offerId), ...byId.keys()]));
+    const headers = [
+      "ID oferty",
+      "Nazwa",
+      "Zmieniony w podglądzie",
+      "Gotowy do zapisu",
+      "Uwagi z podglądu",
+      lastApplyWasDryRun ? "Wynik (tryb próbny)" : "Wynik zapisu",
+      "Komunikat",
+    ];
+    const rows: TableCell[][] = ids.map((id) => {
+      const it = items.find((i) => i.offerId === id);
+      const r = byId.get(id);
+      return [
+        id,
+        it?.name ?? "",
+        it ? (it.changed ? "tak" : "nie") : "",
+        it ? (isSaveable(it) ? "tak" : "nie") : "",
+        it ? [it.error, ...it.warnings].filter(Boolean).join(" • ") : "",
+        r ? APPLY_STATUS_LABELS[r.status] ?? r.status : "",
+        r?.message ?? "",
+      ];
+    });
+    try {
+      if (kind === "csv") exportTableCsv(headers, rows, "edycja-opisow.csv");
+      else await exportTableXlsx(headers, rows, "edycja-opisow.xlsx", "Edycja opisów");
+    } catch {
+      toast.error("Nie udało się wyeksportować raportu.");
+    }
+  };
+
   /** Wysyła przywracanie paczkami; `dry` = tylko podgląd (serwer nic nie zapisuje). */
   const callRestore = async (
     list: { offerId: string; backupTimestamp?: number }[],
@@ -1462,7 +1497,13 @@ export function OfferDescriptionEdit() {
                     "np. W sekcji o wysyłce zamień informację o 48h na 24h i skróć ją do dwóch zdań. Nie zmieniaj nazwy produktu, linii ani koloru."
                   }
                   className="min-h-[120px] text-sm"
+                  maxLength={4000}
                 />
+                {instruction.length > 3500 && (
+                  <p className="text-xs text-muted-foreground">
+                    {instruction.length}/4000 znaków — polecenie leci do modelu przy każdej ofercie.
+                  </p>
+                )}
                 <p className="text-xs text-muted-foreground">
                   Model zwraca tylko nowe wersje istniejących fragmentów tekstu —
                   nie może usunąć ani przestawić obrazów, bo ich nie dostaje.
@@ -1978,12 +2019,22 @@ export function OfferDescriptionEdit() {
                   ))}
                 </ul>
 
-                {retryableIds.length > 0 && !applying && (
-                  <Button variant="outline" size="sm" onClick={retryFailed}>
-                    <RotateCcw className="mr-1.5 h-4 w-4" />
-                    Ponów nieudane i niepotwierdzone ({retryableIds.length})
+                <div className="flex flex-wrap gap-2">
+                  {retryableIds.length > 0 && !applying && (
+                    <Button variant="outline" size="sm" onClick={retryFailed}>
+                      <RotateCcw className="mr-1.5 h-4 w-4" />
+                      Ponów nieudane i niepotwierdzone ({retryableIds.length})
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => void exportReport("csv")}>
+                    <FileText className="mr-1.5 h-4 w-4" />
+                    Raport CSV
                   </Button>
-                )}
+                  <Button variant="outline" size="sm" onClick={() => void exportReport("xlsx")}>
+                    <FileText className="mr-1.5 h-4 w-4" />
+                    Raport XLSX
+                  </Button>
+                </div>
               </div>
             )}
           </CardContent>

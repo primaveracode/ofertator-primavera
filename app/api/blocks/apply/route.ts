@@ -142,7 +142,7 @@ export async function POST(req: NextRequest) {
     if (counts.stale > 0) {
       return NextResponse.json<ApiErrorBody>(
         {
-          error: `Ten blok wisi w ${counts.stale} ${counts.stale === 1 ? "ofercie" : "ofertach"} z poprzednią treścią. Najpierw uruchom aktualizację bloku w tych ofertach, potem dodawaj go do nowych — inaczej w sklepie będą dwie różne wersje tego samego bloku.`,
+          error: `Ten blok wisi w ${counts.stale} ${counts.stale === 1 ? "ofercie" : "ofertach"} z poprzednią treścią. Ten blok zmieniono po dodaniu do ofert. Wycofaj go z ofert („Zastosowania” → „Wycofaj wszędzie”) i dodaj ponownie — inaczej w sklepie byłyby dwie różne wersje tego samego bloku.`,
           code: "block_stale",
         },
         { status: 409 },

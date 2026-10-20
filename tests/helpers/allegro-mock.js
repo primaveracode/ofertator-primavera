@@ -506,7 +506,7 @@ async function startAllegroMock(options) {
           // tego scenariusza: Allegro odpowiada, ale nie wykonuje.
           if (command.omitTaskCount) continue;
           const applies = spec.applyEnd ?? (spec.taskStatus ?? "SUCCESS") === "SUCCESS";
-          if (applies) spec.status = "ENDED";
+          if (applies) spec.status = /"ACTIVATE"/.test(body) ? "ACTIVE" : "ENDED";
         }
         send(202, { id: cmdMatch[1] });
       });

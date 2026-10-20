@@ -86,6 +86,12 @@ export async function POST(req: NextRequest) {
         typeof body.scannedOfferCount === "number" ? body.scannedOfferCount : undefined,
       acknowledgeLargeShare: body.acknowledgeLargeShare === true,
       groupMembers: sanitizeGroupMembers(body.groupMembers),
+      extraSetWords: Array.isArray(body.extraSetWords)
+        ? body.extraSetWords
+            .map((w: unknown) => String(w ?? "").trim())
+            .filter((w: string) => w.length > 0 && w.length <= 40)
+            .slice(0, 50)
+        : undefined,
       acknowledgeWholeGroup: body.acknowledgeWholeGroup === true,
     });
     return NextResponse.json(result);

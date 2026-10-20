@@ -43,7 +43,18 @@ export async function POST(req: NextRequest) {
         .map((s) => String(s).trim())
         .filter((s) => /^\d+$/.test(s)),
     ),
-  ).slice(0, MAX_OFFERS_PER_REQUEST);
+  );
+
+  if (offerIds.length > MAX_OFFERS_PER_REQUEST) {
+    // Ciche ucięcie wyglądało jak wczytanie wszystkich ofert (zasada domu nr 5).
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Za dużo ofert w jednym żądaniu (${offerIds.length}, limit ${MAX_OFFERS_PER_REQUEST}) — wyślij je paczkami.`,
+        code: "too_many_offers",
+      },
+      { status: 400 },
+    );
+  }
 
   if (offerIds.length === 0) {
     return NextResponse.json<ApiErrorBody>(

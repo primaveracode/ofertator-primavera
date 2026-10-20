@@ -348,6 +348,29 @@ async function main() {
 
   console.log = log;
   console.warn = warn;
+  // ---- P3: odmowa CAŁEGO konta Anthropic zatrzymuje przebieg ----
+  const ACC = (n) => `https://a.allegroimg.com/original/konto${n}/plik-${n}`;
+  for (const [name, err] of [
+    ["401 (zły klucz)", apiError(401, "invalid x-api-key")],
+    ["400 brak środków", apiError(400, "Your credit balance is too low to access the Anthropic API.")],
+    ["400 brak workspace", apiError(400, "requests must include the anthropic-workspace-id header")],
+  ]) {
+    await test(`odmowa konta Anthropic — ${name} → wyjątek anthropic_account, nie „bez oceny” dla każdego zdjęcia`, async () => {
+      responder = () => err;
+      await assert.rejects(
+        () => analyzeOfferImages([ACC(name.length), ACC(name.length + 100)], SETTINGS()),
+        (e) => e && e.code === "anthropic_account" && /Analiza zatrzymana/.test(e.message),
+      );
+      assert.strictEqual(calls.length, 1, "bez ponawiania odmowy konta");
+    });
+  }
+
+  await test("zwykły błąd 400 (zdjęcie) NIE zatrzymuje przebiegu — zdjęcie bez oceny", async () => {
+    responder = () => apiError(400, "Could not process image");
+    const r = await analyzeOfferImages([ACC(901)], SETTINGS());
+    assert.ok(["IMAGE_UNAVAILABLE", "ANALYSIS_FAILED"].includes(r.images[0].verdict));
+  });
+
   global.fetch = realFetch;
   // Windows nie usunie katalogu, który jest bieżącym katalogiem procesu.
   process.chdir(os.tmpdir());

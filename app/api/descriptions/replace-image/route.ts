@@ -4,7 +4,6 @@ import {
   ALLEGRO_IMAGE_TYPES,
   AllegroError,
   getConnectionStatus,
-  isAllegroImageType,
   uploadOfferImageBinary,
 } from "@/lib/allegro";
 import {
@@ -12,6 +11,7 @@ import {
   getOfferDescription,
   replaceDescriptionImage,
 } from "@/lib/offer-description";
+import { allegroImageTypeFromBytes } from "@/lib/image-dimensions";
 import type { ApiErrorBody, ReplaceImageResponse } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -67,15 +67,6 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  if (!isAllegroImageType(file.type)) {
-    return NextResponse.json<ApiErrorBody>(
-      {
-        error: `Allegro przyjmuje tylko ${ALLEGRO_IMAGE_TYPES.join(", ")} — przesłano „${file.type || "nieznany typ"}".`,
-        code: "image_unsupported_type",
-      },
-      { status: 400 },
-    );
-  }
   if (file.size > MAX_BYTES) {
     return NextResponse.json<ApiErrorBody>(
       {
@@ -85,6 +76,23 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
+  // Typ pliku z BAJTÓW, nie z deklaracji przeglądarki.
+  const data = await file.arrayBuffer();
+  const contentType = allegroImageTypeFromBytes(new Uint8Array(data));
+  if (!contentType) {
+    return NextResponse.json<ApiErrorBody>(
+      {
+        error: `Allegro przyjmuje tylko ${ALLEGRO_IMAGE_TYPES.join(", ")} — przesłany plik („${file.name}”) nim nie jest.`,
+        code: "image_unsupported_type",
+      },
+      { status: 400 },
+    );
+  }
+  /**
+   * Adres zdjęcia, które użytkownik widział pod tą pozycją. Inny adres dziś =
+   * opis zmienił się od wczytania; podmiana „po numerze" trafiłaby w złe zdjęcie.
+   */
+  const expectedUrl = String(form.get("expectedUrl") ?? "").trim() || undefined;
 
   try {
     let accountId = String(form.get("accountId") ?? "") || undefined;
@@ -99,31 +107,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Kontrole w trybie próbnym i PRZED wgraniem pliku przy zapisie.
+    const info = await getOfferDescription(accountId, offerId);
+    const skip = (message: string) =>
+      NextResponse.json<ReplaceImageResponse>({ offerId, status: "skipped", position: index, dryRun, message });
+    if (info.unsupported) return skip(info.unsupported);
+    const urls = collectImageUrls(info.description);
+    if (index > urls.length) {
+      return skip(
+        urls.length === 0
+          ? "Opis tej oferty nie zawiera zdjęć."
+          : `Opis ma ${urls.length} zdjęć — pozycja ${index} nie istnieje.`,
+      );
+    }
+    if (expectedUrl && urls[index - 1] !== expectedUrl) {
+      return skip(
+        `Pod pozycją ${index} w opisie jest teraz inne zdjęcie niż to, które widzisz (opis zmienił się od wczytania). Wczytaj zdjęcia oferty ponownie i wybierz zdjęcie jeszcze raz.`,
+      );
+    }
+
     // --- Tryb próbny: te same kontrole, zero wysyłki ---
     if (dryRun) {
-      const info = await getOfferDescription(accountId, offerId);
-      if (info.unsupported) {
-        return NextResponse.json<ReplaceImageResponse>({
-          offerId,
-          status: "skipped",
-          position: index,
-          dryRun: true,
-          message: info.unsupported,
-        });
-      }
-      const urls = collectImageUrls(info.description);
-      if (index > urls.length) {
-        return NextResponse.json<ReplaceImageResponse>({
-          offerId,
-          status: "skipped",
-          position: index,
-          dryRun: true,
-          message:
-            urls.length === 0
-              ? "Opis tej oferty nie zawiera zdjęć."
-              : `Opis ma ${urls.length} zdjęć — pozycja ${index} nie istnieje.`,
-        });
-      }
       return NextResponse.json<ReplaceImageResponse>({
         offerId,
         status: "dry-run",
@@ -136,17 +140,14 @@ export async function POST(req: NextRequest) {
     }
 
     // --- Zapis: wgranie i PATCH bez przerwy (wgrany plik jest tymczasowy) ---
-    const uploaded = await uploadOfferImageBinary({
-      accountId,
-      data: await file.arrayBuffer(),
-      contentType: file.type,
-    });
+    const uploaded = await uploadOfferImageBinary({ accountId, data, contentType });
 
     const out = await replaceDescriptionImage({
       accountId,
       offerId,
       index,
       newUrl: uploaded.url,
+      expectedUrl,
     });
 
     return NextResponse.json<ReplaceImageResponse>({
@@ -168,6 +169,7 @@ export async function POST(req: NextRequest) {
       "bad_position",
       "images_changed",
       "invalid_description",
+      "stale_position",
     ];
     if (err instanceof AllegroError) {
       const isGuard = guardCodes.includes(err.code);

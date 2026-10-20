@@ -91,7 +91,8 @@ export type BlockOperationOutcome = BlockOperationResult;
  */
 async function imageIsAlive(url: string): Promise<boolean> {
   try {
-    const res = await fetch(url, { method: "HEAD" });
+    // Limit czasu: zawieszony serwer zdjęć nie może trzymać całego przebiegu.
+    const res = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(5000) });
     return res.status !== 404 && res.status !== 410;
   } catch {
     return true;

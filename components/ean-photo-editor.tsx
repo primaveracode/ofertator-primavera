@@ -368,6 +368,7 @@ function Tile({
   label,
   onClick,
   title,
+  badge,
 }: {
   src: string | null;
   size: number;
@@ -375,6 +376,8 @@ function Tile({
   label?: string;
   onClick?: () => void;
   title?: string;
+  /** Pieczątka w prawym dolnym rogu (np. „K” = zdjęcie z karty produktu). */
+  badge?: string;
 }) {
   const [failed, setFailed] = React.useState(false);
   const ringCls =
@@ -398,6 +401,9 @@ function Tile({
       )}
       {label && (
         <span className="absolute left-0 top-0 rounded-br-[5px] bg-black/60 px-1 text-[9px] leading-[14px] text-white">{label}</span>
+      )}
+      {badge && (
+        <span className="absolute bottom-0 right-0 rounded-tl-[5px] bg-amber-500/90 px-1 text-[9px] font-semibold leading-[14px] text-black">{badge}</span>
       )}
     </span>
   );
@@ -441,6 +447,14 @@ const OfferRow = React.memo(function OfferRow({
   const { offer, live, eligibility, plan, run } = row;
   const selectable = eligibility !== null && isSelectable(eligibility);
   const changed = new Set(plan?.ok ? plan.changedPositions : []);
+  // Zdjęcia karty produktu (po identyfikatorze pliku) — pieczątka „K” w podglądzie.
+  const cardIds = new Set(
+    (live?.catalogImages ?? []).map((u) => imageId(u)).filter((x): x is string => !!x),
+  );
+  const cardInGallery = (live?.images ?? []).filter((u) => {
+    const id = imageId(u);
+    return !!id && cardIds.has(id);
+  }).length;
   return (
     <div className="inset-surface rounded-[12px] px-3 py-3">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
@@ -507,6 +521,7 @@ const OfferRow = React.memo(function OfferRow({
               const id = imageId(u);
               const isTarget = !!targetId && id === targetId;
               const removed = !!plan?.ok && plan.removed.includes(u);
+              const fromCard = !!id && cardIds.has(id);
               return (
                 <span key={`${u}#${i}`} className={removed ? "opacity-45" : undefined}>
                   <Tile
@@ -514,7 +529,11 @@ const OfferRow = React.memo(function OfferRow({
                     size={44}
                     label={String(i + 1)}
                     ring={isTarget ? "target" : null}
-                    title={removed ? "To zdjęcie zniknie z galerii" : "Kliknij, żeby wskazać to zdjęcie do podmiany"}
+                    badge={fromCard ? "K" : undefined}
+                    title={
+                      (removed ? "To zdjęcie zniknie z galerii" : "Kliknij, żeby wskazać to zdjęcie do podmiany") +
+                      (fromCard ? " · Z KARTY PRODUKTU — Allegro potrafi zostawić je w galerii po zmianie." : "")
+                    }
                     onClick={id ? () => onPickTarget(id) : undefined}
                   />
                 </span>
@@ -545,6 +564,25 @@ const OfferRow = React.memo(function OfferRow({
                 <span className="text-[12px] text-destructive-ink">{plan.issues.map((x) => x.message).join(" ")}</span>
               )}
             </>
+          )}
+          {live.catalogImages && live.catalogImages.length > 0 && (
+            <div className="flex w-full flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span>Z karty produktu:</span>
+              {live.catalogImages.map((u, i) => (
+                <Tile
+                  key={`k${u}#${i}`}
+                  src={thumb(u)}
+                  size={32}
+                  badge="K"
+                  title="Zdjęcie z karty produktu — z poziomu oferty nie da się go zmienić ani usunąć; Allegro potrafi zostawić je na końcu galerii po zmianie."
+                />
+              ))}
+              {cardInGallery > 0 && (
+                <span className="text-warning-ink">
+                  {cardInGallery === 1 ? "1 zdjęcie galerii jest" : `${cardInGallery} zdjęć galerii jest`} z karty produktu (pieczątka „K”).
+                </span>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -1253,8 +1291,8 @@ export function EanPhotoEditor() {
                       {dupes[f.id] && (
                         <div className="text-warning-ink">
                           To zdjęcie już jest w galerii {dupes[f.id].offers === 1 ? "1 oferty" : `${dupes[f.id].offers} ofert`} (np. {dupes[f.id].example}).
-                          Allegro rozpoznaje zdjęcia, które ma już w bazie, i może dołożyć jego kopię do galerii zamiast traktować je jak nowe.
-                          Jeśli to ma być nowe zdjęcie produktu, użyj pliku od dostawcy / z magazynu.
+                          Wgranie go jeszcze raz nie zmieni tego, co widzą klienci — jeśli to ma być nowe zdjęcie produktu,
+                          użyj pliku od dostawcy / z magazynu.
                         </div>
                       )}
                       {f.check.ok && notWhite && !eff.white && f.white?.state !== "working" && (

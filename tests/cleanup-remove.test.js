@@ -218,6 +218,10 @@ async function main() {
       const res = r.body.results[0];
       assert.strictEqual(res.status, "pending");
       assert.deepStrictEqual(res.stillPresent, [IMG(2)]);
+      // P2: Allegro przywraca to zdjęcie — ponawianie nic nie da i UI ma to powiedzieć.
+      assert.strictEqual(res.retryUseless, true);
+      assert.match(res.message, /ponawianie nic nie da/);
+      assert.deepStrictEqual(res.actualImages, [IMG(1), IMG(3), IMG(4), IMG(5), IMG(2)]);
       // 13.10: druga próba nigdy nic nie zmieniała, a kosztowała ~5 s na ofertę.
       assert.strictEqual(mock.patchLog(OFFER).length, 1);
       assert.ok(Date.now() - started < 2000, `trwało ${Date.now() - started} ms`);
@@ -566,6 +570,66 @@ async function main() {
       assert.notStrictEqual(r.body.status, "ok", JSON.stringify(r.body));
       assert.match(String(r.body.message ?? r.body.error), /nie potwierdził|niepotwierdz/i);
     }));
+
+  // =================== P2: Allegro dokłada stare zdjęcie na koniec galerii ===================
+
+  const CARD = "https://a.allegroimg.com/original/karta/produkt.jpg";
+
+  await test("usuwanie: Allegro dołożyło zdjęcie z karty na koniec → ok z ostrzeżeniem, liczba z odczytu", () =>
+    scenario([offer({ patchScript: ["extra"], extraImage: CARD })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2), IMG(4)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok", JSON.stringify(res));
+      assert.strictEqual(res.removed, 2);
+      assert.match(res.warning, /karty produktu/);
+      assert.match(res.message, /karty produktu/);
+      assert.deepStrictEqual(res.actualImages, [IMG(1), IMG(3), IMG(5), CARD]);
+      assert.ok(!res.retryUseless);
+      assert.strictEqual(mock.patchLog(OFFER).length, 1, "bez drugiego zapisu");
+    }));
+
+  await test("usuwanie: Allegro nie wykonało zapisu (galeria jak przed) → niepotwierdzone, ponowienie MA sens", () =>
+    scenario([offer({ patchScript: ["ignore", "ignore"] })], {}, async () => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "pending");
+      assert.ok(!res.retryUseless, "przy niewykonanym zapisie nie twierdzimy, że ponawianie nic nie da");
+    }));
+
+  await test("ponowione usuwanie tej samej galerii nie dopisuje identycznej kopii (właściwa nie wypada z limitu)", () =>
+    scenario([offer({ patchScript: ["ignore", "ignore", "ignore", "ignore"] })], {}, async () => {
+      const a = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      await new Promise((r) => setTimeout(r, 5));
+      const b = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      assert.strictEqual(a.body.results[0].backupTimestamp, b.body.results[0].backupTimestamp);
+      const backups = await backupStore.listOfferImageBackups(OFFER, env.accountId);
+      assert.strictEqual(backups.length, 1);
+    }));
+
+  await test("przywracanie: Allegro zostawiło zdjęcie z karty na końcu → ok z ostrzeżeniem (nie „niepotwierdzone”)", () =>
+    scenario([offer()], {}, async (mock) => {
+      const first = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2), IMG(4)] }] });
+      const ts = first.body.results[0].backupTimestamp;
+      mock.setPatchScript(OFFER, ["extra", "extra"]);
+      const spec = mock.offerImages(OFFER);
+      assert.deepStrictEqual(spec, [IMG(1), IMG(3), IMG(5)]);
+      // extraImage w atrapie ustawiamy przez ponowne wstawienie oferty z tym samym stanem
+      mock.putOffer({ id: OFFER, name: "Perfumy testowe", images: spec, patchScript: ["extra", "extra"], extraImage: CARD });
+      const r = await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok", JSON.stringify(res));
+      assert.match(res.message, /karty produktu/);
+      assert.deepStrictEqual(res.targetImages, [...GALLERY, CARD]);
+    }));
+
+  await test("09: komunikat „dołożone” rozpoznaje POPRZEDNIE zdjęcie (karta produktu), a nie „kopię z bazy”", () => {
+    const { extraMessage } = require(path.join(OUT_DIR, "lib", "ean-photo-apply.js"));
+    const left = extraMessage([IMG(1)], [IMG(1), IMG(2)]);
+    assert.match(left, /zostawiło poprzednie zdjęcie/);
+    assert.doesNotMatch(left, /w bazie/);
+    const unknown = extraMessage([CARD], [IMG(1), IMG(2)]);
+    assert.match(unknown, /dołożyło do galerii 1 zdj\./);
+  });
 
   if (failures.length) {
     console.error(`\n${passed} OK, ${failures.length} NIE PRZESZŁO`);

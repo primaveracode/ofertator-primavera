@@ -1912,6 +1912,15 @@ export interface UpdateOfferImagesResult {
   backupTimestamp?: number;
   /** Uwaga do raportu: brak potwierdzenia albo potwierdzenie mimo błędu. */
   note?: string;
+  /** Galeria odczytana PO zapisie (do odświeżenia siatki w UI); brak = odczyt się nie udał. */
+  actualImages?: string[];
+  /** Sukces, ale Allegro dołożyło zdjęcia, których nie wysłaliśmy (zwykle z karty produktu). */
+  warning?: string;
+  /**
+   * Zaznaczone zdjęcie WRÓCIŁO do galerii po zapisie — Allegro je przywraca
+   * (zwykle zdjęcie z karty produktu). Ponawianie nic nie da.
+   */
+  retryUseless?: boolean;
 }
 
 /**
@@ -2018,42 +2027,82 @@ export async function removeOfferImages(opts: {
 
   // Kopia PRZED modyfikacją — bez niej nie ma z czego przywracać. Nieudany
   // zapis kopii rzuca wyjątkiem i zatrzymuje usuwanie tej oferty.
-  const backupTimestamp = Date.now();
-  await saveImageBackup({
+  const backupTimestamp = await saveImageBackup({
     offerId: info.offerId,
     accountId: opts.accountId,
     name: info.name,
     images: info.images,
-    timestamp: backupTimestamp,
+    timestamp: Date.now(),
     reason: "remove",
   });
 
   const outcome = await patchOfferImages(opts.accountId, opts.offerId, keptUrls, info.images);
 
   /*
-   * Liczbę usuniętych zdjęć raportujemy z ODCZYTU PO ZAPISIE, a nie z własnego
-   * zamiaru. Gdy odczytu nie było, nie zgadujemy „udało się" — oferta idzie do
-   * raportu jako niepotwierdzona.
+   * Liczbę usuniętych zdjęć raportujemy z ODCZYTU PO ZAPISIE (ile ZAZNACZONYCH
+   * faktycznie zniknęło), a nie z własnego zamiaru ani z różnicy długości
+   * galerii. Porównujemy po identyfikatorze pliku (`imageId`) — Allegro potrafi
+   * oddać ten sam plik pod adresem z inną końcówką. Gdy odczytu nie było, nie
+   * zgadujemy „udało się" — oferta idzie do raportu jako niepotwierdzona.
    */
   const after = outcome.actualImages;
+  const fileKey = (u: string) => imageId(u) ?? u;
+  const afterKeys = after === null ? null : new Set(after.map(fileKey));
   const selectedPresent = [...toRemove].filter((u) => info.images.includes(u));
   const stillPresent =
-    after === null ? [] : selectedPresent.filter((u) => after.includes(u));
+    afterKeys === null ? [] : selectedPresent.filter((u) => afterKeys.has(fileKey(u)));
   const removedUrls =
-    after === null ? [] : selectedPresent.filter((u) => !after.includes(u));
-  const actuallyRemoved =
-    after === null ? 0 : Math.max(0, info.images.length - after.length);
+    afterKeys === null ? [] : selectedPresent.filter((u) => !afterKeys.has(fileKey(u)));
+
+  /*
+   * Allegro DOKŁADA do galerii stare zdjęcie (zwykle z karty produktu) na koniec
+   * — ten sam mechanizm co przy podmianie (15.10) i w zakładce 09. Ocena jak
+   * tam (`verifyGallery`): wszystkie zachowane zdjęcia są, w naszej kolejności,
+   * a żadne zaznaczone nie wróciło → sukces z ostrzeżeniem. Zaznaczone zdjęcie,
+   * które wróciło, to „niepotwierdzone" z informacją, że ponawianie nic nie da.
+   */
+  let confirmed = outcome.confirmed;
+  let warning: string | undefined;
+  let retryUseless = false;
+  if (!confirmed && after) {
+    const verdict = verifyGallery(keptUrls, after);
+    console.error("[cleanup] usuwanie: galeria po zapisie inna niż wysłana", {
+      offerId: info.offerId,
+      ocena: verdict.kind,
+      wrocilo: stillPresent,
+      przed: info.images,
+      wyslano: keptUrls,
+      poZapisie: after,
+    });
+    // Zapis PRZETWORZONY (galeria już nie jest taka jak przed nim), a zaznaczone
+    // zdjęcie i tak jest — Allegro je przywraca. Gdy galeria jest dokładnie taka
+    // jak przed zapisem, Allegro zapisu nie wykonało i ponowienie ma sens.
+    const processed =
+      after.length !== info.images.length ||
+      after.some((u, i) => fileKey(u) !== fileKey(info.images[i]));
+    if (stillPresent.length > 0) {
+      retryUseless = processed && verdict.kind !== "mismatch";
+    } else if (verdict.kind === "exact" || verdict.kind === "extra") {
+      confirmed = true;
+      if (verdict.kind === "extra") {
+        warning = `Allegro dołożyło do galerii ${verdict.extra.length} zdj., których nie wysłaliśmy — zwykle to zdjęcie z karty produktu, którego z poziomu oferty nie da się usunąć.`;
+      }
+    }
+  }
 
   return {
     offerId: info.offerId,
-    removed: outcome.confirmed ? removed : actuallyRemoved,
+    removed: removedUrls.length,
     keptUrls,
-    confirmed: outcome.confirmed,
+    confirmed,
     stillPresent,
     notFound,
     removedUrls,
     backupTimestamp,
     note: outcome.note,
+    actualImages: after ?? undefined,
+    warning,
+    retryUseless: retryUseless || undefined,
   };
 }
 
@@ -2432,13 +2481,12 @@ export async function replaceOfferImage(opts: {
   );
 
   // Kopia PRZED modyfikacją — bez niej nie ma z czego cofnąć.
-  const backupTimestamp = Date.now();
-  await saveImageBackup({
+  const backupTimestamp = await saveImageBackup({
     offerId: info.offerId,
     accountId: opts.accountId,
     name: info.name,
     images: info.images,
-    timestamp: backupTimestamp,
+    timestamp: Date.now(),
     reason: "replace",
   });
 
@@ -2628,6 +2676,29 @@ export async function restoreOfferImagesFromBackup(opts: {
     targetImages: target,
     reuploaded: reuploaded.length > 0 ? reuploaded : undefined,
   };
+  /*
+   * Ocena po identyfikatorze pliku (`verifyGallery`), a nie dosłowne porównanie
+   * adresów: Allegro dokłada stare zdjęcie z karty produktu na koniec galerii
+   * albo oddaje plik pod adresem z inną końcówką — przywrócenie się udało,
+   * a raport mówił „niepotwierdzone" (audyt B, 19.10).
+   */
+  let leftWarning = "";
+  if (!outcome.confirmed && outcome.actualImages) {
+    const verdict = verifyGallery(target, outcome.actualImages);
+    console.error("[cleanup] przywracanie: galeria po zapisie inna niż wysłana", {
+      offerId: info.offerId,
+      ocena: verdict.kind,
+      wyslano: target,
+      poZapisie: outcome.actualImages,
+    });
+    if (verdict.kind === "exact" || verdict.kind === "extra") {
+      result.targetImages = outcome.actualImages;
+      outcome = { ...outcome, confirmed: true };
+      if (verdict.kind === "extra") {
+        leftWarning = `Allegro zostawiło w galerii ${plPhotos(verdict.extra.length)} spoza kopii (zwykle zdjęcie z karty produktu, którego z oferty nie da się usunąć).`;
+      }
+    }
+  }
   if (!outcome.confirmed) {
     return {
       ...result,
@@ -2639,6 +2710,7 @@ export async function restoreOfferImagesFromBackup(opts: {
     reuploaded.length > 0
       ? `Wgrano ponownie: ${plPhotos(reuploaded.length)} (nowy adres — stary Allegro odrzuciło).`
       : "",
+    leftWarning,
     outcome.note ?? "",
   ]
     .filter(Boolean)

@@ -301,7 +301,9 @@ const offers = [
     });
     const res = r.body.results[0];
     assert.strictEqual(res.status, "ok", res.message);
-    assert.match(res.message, /dołożyło do galerii 1 zdj/);
+    // P2.3: dołożone = POPRZEDNIA miniatura (OLD) — komunikat mówi to wprost, bez „kopii z bazy”.
+    assert.match(res.message, /zostawiło poprzednie zdjęcie na końcu galerii/);
+    assert.doesNotMatch(res.message, /w bazie/);
     assert.deepStrictEqual(res.actual, [urlA, img("aa", "08"), OLD]);
     // „Cofnij” nadal działa (galeria = opublikowana wg odczytu).
     const u = await post(undoRoute, "/api/ean-photos/undo", { opId: "op-test-0003", dryRun: false, items: [{ accountId: A, offerId: "70100000005" }] });

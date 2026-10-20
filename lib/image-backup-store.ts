@@ -38,17 +38,35 @@ async function readEntries(key: string): Promise<ImageBackupEntry[]> {
 }
 
 /**
- * Dopisuje kopię listy zdjęć oferty (najnowsze na początku).
+ * Dopisuje kopię listy zdjęć oferty (najnowsze na początku) i zwraca znacznik
+ * kopii, pod którym „Przywróć" ją znajdzie.
  * Rzuca przy nieudanym zapisie — bez kopii zmiana zdjęć nie może ruszyć.
+ *
+ * Gdy NAJNOWSZA kopia ma dokładnie te same zdjęcia (w tej samej kolejności)
+ * i ten sam powód, nowej NIE dopisujemy i zwracamy znacznik istniejącej.
+ * Każde ponowienie operacji dopisywało identyczną kopię, a przy limicie
+ * 10 kopii na ofertę właściwa (sprzed pierwszej zmiany) mogła wypaść.
  */
-export async function saveImageBackup(entry: ImageBackupEntry): Promise<void> {
+export async function saveImageBackup(entry: ImageBackupEntry): Promise<number> {
   const key = offerKey(entry.accountId, entry.offerId);
-  await withLock(key, async () => {
+  return withLock(key, async () => {
     const now = Date.now();
-    const entries = [entry, ...(await readEntries(key))]
+    const existing = await readEntries(key);
+    const latest = existing[0];
+    if (
+      latest &&
+      latest.reason === entry.reason &&
+      latest.images.length === entry.images.length &&
+      latest.images.every((u, i) => u === entry.images[i]) &&
+      now - latest.timestamp <= RETENTION_MS
+    ) {
+      return latest.timestamp;
+    }
+    const entries = [entry, ...existing]
       .filter((e) => now - e.timestamp <= RETENTION_MS)
       .slice(0, MAX_ENTRIES_PER_OFFER);
     await writeJson(key, { entries });
+    return entry.timestamp;
   });
 }
 

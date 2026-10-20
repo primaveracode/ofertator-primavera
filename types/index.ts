@@ -444,6 +444,12 @@ export interface AnalyzedImage {
    * było widać, co zniknęło), ale nie da się go już zaznaczyć.
    */
   removedFromOffer?: boolean;
+  /**
+   * Tylko w przeglądarce: zdjęcie, które Allegro ZOSTAWIŁO (albo dołożyło) w galerii
+   * po naszym zapisie — zwykle zdjęcie z karty produktu, którego z oferty nie da
+   * się usunąć. Nie jest zaznaczane do usunięcia.
+   */
+  leftByAllegro?: boolean;
 }
 
 /** Zdjęcia oferty rozdzielone na edytowalne i katalogowe. */
@@ -561,6 +567,12 @@ export interface ImageRemovalResult {
   /** Znacznik kopii zapisanej przed zmianą — po nim „Przywróć" trafia w TĘ kopię. */
   backupTimestamp?: number;
   message?: string;
+  /** Galeria odczytana z Allegro PO zapisie — siatka w UI pokazuje to, co faktycznie jest w ofercie. */
+  actualImages?: string[];
+  /** Usunięto, ale Allegro dołożyło zdjęcia spoza wysyłki (zwykle z karty produktu). */
+  warning?: string;
+  /** Zaznaczone zdjęcie wróciło po zapisie (Allegro je przywraca) — ponawianie nic nie da. */
+  retryUseless?: boolean;
 }
 
 export interface RemoveImagesResponse {

@@ -26,7 +26,7 @@ import {
   readAllegroError,
   restoreOfferImagesFromBackup,
 } from "@/lib/allegro";
-import { extractIndexRecord, isIndexedStatus } from "@/lib/ean-index";
+import { extractIndexRecord, imageId, isIndexedStatus } from "@/lib/ean-index";
 import { patchIndex } from "@/lib/ean-index-search";
 import type { OpItem, OpItemDescription, OpItemUndo, OpRecord } from "@/lib/ean-photo-history";
 import {
@@ -127,6 +127,21 @@ async function replaceInDescription(
   }
 }
 
+/**
+ * Komunikat, gdy Allegro dołożyło do galerii zdjęcia spoza wysyłki. Logi 13.10
+ * i 14.10: to zwykle POPRZEDNIE zdjęcie, które Allegro zostawia na końcu galerii
+ * (najpewniej zdjęcie z karty produktu), a nie kopia nowego pliku — dawny tekst
+ * „zwykle to samo zdjęcie było już w bazie” wprowadzał w błąd.
+ */
+export function extraMessage(extra: readonly string[], before: readonly string[]): string {
+  const beforeIds = new Set(before.map((u) => imageId(u) ?? u));
+  const left = extra.filter((u) => beforeIds.has(imageId(u) ?? u)).length;
+  if (left === extra.length) {
+    return `Zdjęcia zmienione (miniatura i kolejność potwierdzone). Allegro zostawiło poprzednie zdjęcie na końcu galerii (${left} zdj.) — zwykle to zdjęcie z karty produktu, którego z oferty nie da się usunąć.`;
+  }
+  return `Zdjęcia zmienione (miniatura i kolejność potwierdzone), ale Allegro dołożyło do galerii ${extra.length} zdj., których nie wysłaliśmy${left ? ` (w tym ${left} poprzednie — zwykle z karty produktu)` : ""}. Sprawdź galerię oferty.`;
+}
+
 /** Zapis zdjęć jednej oferty. Nie rzuca — każdy wynik trafia do raportu. */
 export async function applyOfferPhotos(it: ApplyItemInput, opts: { dryRun: boolean; label?: string }): Promise<ApplyItemResult> {
   const base: ApplyItemResult = {
@@ -167,14 +182,15 @@ export async function applyOfferPhotos(it: ApplyItemInput, opts: { dryRun: boole
     return { ...withPre, status: "dry-run", message: "Tryb próbny — nic nie zapisano." };
   }
 
-  const backupTimestamp = Date.now();
+  let backupTimestamp: number;
   try {
-    await saveImageBackup({
+    // Znacznik z magazynu — przy ponowieniu identycznej zmiany to znacznik ISTNIEJĄCEJ kopii.
+    backupTimestamp = await saveImageBackup({
       offerId: it.offerId,
       accountId: it.accountId,
       name: pre.name,
       images: pre.images,
-      timestamp: backupTimestamp,
+      timestamp: Date.now(),
       reason: "ean-photo",
     });
   } catch (err) {
@@ -213,7 +229,7 @@ export async function applyOfferPhotos(it: ApplyItemInput, opts: { dryRun: boole
       : verdict.kind === "exact"
         ? "Zdjęcia zmienione — potwierdzone odczytem z Allegro."
         : verdict.kind === "extra"
-          ? `Zdjęcia zmienione (miniatura i kolejność potwierdzone), ale Allegro dołożyło do galerii ${verdict.extra.length} zdj., których nie wysłaliśmy — zwykle to samo zdjęcie było już w bazie Allegro. Sprawdź galerię oferty.`
+          ? extraMessage(verdict.extra, pre.images)
           : !verdict.mainOk
             ? "Allegro przyjęło zmianę, ale miniatura po zapisie jest inna niż wysłana — sprawdź ofertę."
             : verdict.missing.length > 0

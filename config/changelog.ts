@@ -24,6 +24,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-20-zdjecia-mniej-niepotwierdzonych",
+    date: "2026-10-20",
+    area: "04 · Analiza zdjęć, 08 · Poprawa miniatur, 09 · Zmiana zdjęć po EAN",
+    title: "Mniej fałszywych „niepotwierdzone” przy zdjęciach",
+    items: [
+      "Allegro potrafi zostawić w galerii stare zdjęcie (zwykle z karty produktu) na końcu listy. Usuwanie i przywracanie zdjęć kończy się wtedy „usunięto” / „przywrócono” z żółtą informacją, a nie fałszywym „niepotwierdzone”.",
+      "Gdy zaznaczone do usunięcia zdjęcie samo wraca do galerii, raport mówi wprost, że Allegro je przywraca i ponawianie nic nie da — taka oferta nie trafia do „Ponów”.",
+      "Lista zdjęć oferty w zakładce 04 po usunięciu i podmianie pokazuje to, co faktycznie jest w Allegro; zdjęcie zostawione przez Allegro ma pieczątkę „zostawione przez Allegro (karta produktu)”.",
+      "Zakładki 08 i 09: komunikat o dołożonym zdjęciu mówi prawdę — to poprzednie zdjęcie zostawione na końcu galerii, a nie „kopia z bazy”.",
+      "Zakładka 09, krok 3: zdjęcia z karty produktu są widoczne obok galerii i oznaczone literą „K”.",
+      "Ponowienie tej samej zmiany nie dopisuje kolejnych identycznych kopii zdjęć — kopia sprzed pierwszej zmiany nie wypada z historii.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-19-bezpieczniejsze-zapisy",
     date: "2026-10-19",
     area: "Cała aplikacja",

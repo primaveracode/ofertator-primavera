@@ -83,6 +83,7 @@ import {
 import { runWithConcurrency } from "@/lib/concurrency";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
 import { CATEGORY_DEFINITIONS } from "@/lib/image-ruleset";
+import { imageId } from "@/lib/ean-index";
 import { cn } from "@/lib/utils";
 import type {
   AnalysisMode,
@@ -313,11 +314,17 @@ function formatBackupDate(ts?: number): string {
 function rebuildOfferImages(
   offer: OfferAnalysisResult,
   target: string[],
+  /** Zdjęcia, które Allegro zostawiło/dołożyło po naszym zapisie (karta produktu). */
+  leftByAllegro?: ReadonlySet<string>,
 ): OfferAnalysisResult {
   const byUrl = new Map(offer.images.map((im) => [im.url, im]));
-  const inTarget = new Set(target);
+  // Allegro potrafi oddać ten sam plik pod adresem z inną końcówką — ocena
+  // zdjęcia zostaje przy pliku (identyfikator), nie przy dosłownym adresie.
+  const fileKey = (u: string) => imageId(u) ?? u;
+  const byFile = new Map(offer.images.map((im) => [fileKey(im.url), im]));
+  const inTarget = new Set(target.map(fileKey));
   const kept: AnalyzedImage[] = target.map((url, i) => {
-    const prev = byUrl.get(url);
+    const prev = byUrl.get(url) ?? byFile.get(fileKey(url));
     const base: AnalyzedImage = prev ?? {
       url,
       position: i + 1,
@@ -333,10 +340,11 @@ function rebuildOfferImages(
       position: i + 1,
       isThumbnail: i === 0,
       removedFromOffer: undefined,
+      leftByAllegro: leftByAllegro?.has(url) || undefined,
     };
   });
   const gone: AnalyzedImage[] = offer.images
-    .filter((im) => !inTarget.has(im.url))
+    .filter((im) => !inTarget.has(fileKey(im.url)))
     .map((im) => ({ ...im, isThumbnail: false, removedFromOffer: true }));
 
   const live = kept.filter((im) => !im.skipped && !im.notAnalyzed);
@@ -1153,15 +1161,20 @@ export function OfferCleanup() {
         }
         // Pokaż nowe zdjęcie od razu w siatce — bez tego trzeba by wczytywać ponownie.
         const newUrl = r.newUrl;
-        // Allegro ułożyło galerię po swojemu (np. zostawiło stare zdjęcie na końcu) —
-        // siatka ma pokazać to, co FAKTYCZNIE jest w ofercie, a nie to, co wysłaliśmy.
-        const actual = r.warning && r.images && r.images.length > 0 ? r.images : null;
+        // Siatka ZAWSZE z galerii zwróconej przez serwer (odczyt po zapisie, gdy Allegro
+        // ułożyło ją po swojemu; inaczej lista wysłana) — przy zmienionych adresach
+        // kolejna podmiana dostawała `stale_position`.
+        const actual = r.images && r.images.length > 0 ? r.images : null;
+        const oldFile = imageId(target.oldUrl) ?? target.oldUrl;
+        const leftByAllegro = new Set(
+          (actual ?? []).filter((u, i) => i !== target.position - 1 && (imageId(u) ?? u) === oldFile),
+        );
         setResults((prev) =>
           prev.map((row) =>
             row.offerId !== target.offerId
               ? row
               : actual
-                ? { ...rebuildOfferImages(row, actual), thumbnail: actual[0] }
+                ? { ...rebuildOfferImages(row, actual, leftByAllegro), thumbnail: actual[0] }
                 : {
                   ...row,
                   thumbnail: target.position === 1 ? newUrl : row.thumbnail,
@@ -1335,8 +1348,18 @@ export function OfferCleanup() {
     const confirmed = new Map<string, ImageRemovalResult>();
     const dropFromSelection = new Map<string, Set<string>>();
     for (const r of batch) {
-      if (r.status === "ok" && r.keptUrls) confirmed.set(r.offerId, r);
-      const drop = [...(r.removedUrls ?? []), ...(r.notFound ?? [])];
+      // Siatka ZAWSZE z galerii odczytanej po zapisie, gdy ją mamy — także przy
+      // „niepotwierdzone", bo wtedy widać zdjęcie, które Allegro przywróciło.
+      if ((r.status === "ok" || r.status === "pending") && (r.actualImages ?? (r.status === "ok" ? r.keptUrls : undefined))) {
+        confirmed.set(r.offerId, r);
+      }
+      const drop = [
+        ...(r.removedUrls ?? []),
+        ...(r.notFound ?? []),
+        // Zaznaczone zdjęcie, które Allegro przywraca, nie zostaje zaznaczone —
+        // kolejne „Usuń" niczego by nie zmieniło.
+        ...(r.retryUseless ? (r.stillPresent ?? []) : []),
+      ];
       if (drop.length > 0) dropFromSelection.set(r.offerId, new Set(drop));
       if (typeof r.backupTimestamp === "number") {
         const name = results.find((o) => o.offerId === r.offerId)?.name ?? "";
@@ -1347,7 +1370,16 @@ export function OfferCleanup() {
       setResults((prev) =>
         prev.map((offer) => {
           const r = confirmed.get(offer.offerId);
-          return r?.keptUrls ? rebuildOfferImages(offer, r.keptUrls) : offer;
+          if (!r) return offer;
+          const actual = r.actualImages ?? r.keptUrls;
+          if (!actual) return offer;
+          const sent = new Set((r.keptUrls ?? []).map((u) => imageId(u) ?? u));
+          // Oznaczamy tylko tam, gdzie wiemy, co się stało (sukces albo zdjęcie przywracane przez Allegro).
+          const left =
+            r.status === "ok" || r.retryUseless
+              ? new Set(actual.filter((u) => !sent.has(imageId(u) ?? u)))
+              : undefined;
+          return rebuildOfferImages(offer, actual, left);
         }),
       );
     }
@@ -1499,8 +1531,9 @@ export function OfferCleanup() {
   const retryFailed = async () => {
     // Niepotwierdzone są najważniejszym kandydatem do ponowienia — to przy nich
     // zdjęcia zostają w ofercie mimo „przyjętego" zapisu.
+    // Oferty, w których Allegro samo przywraca zdjęcie, pomijamy — ponowienie nic nie da.
     const failed = (removalResults ?? [])
-      .filter((r) => r.status === "error" || r.status === "pending")
+      .filter((r) => (r.status === "error" || r.status === "pending") && !r.retryUseless)
       .map((r) => r.offerId);
     if (failed.length === 0) return;
     setSelectedImages((prev) => {
@@ -2397,6 +2430,15 @@ export function OfferCleanup() {
                                     </Badge>
                                   )}
                                 </div>
+                                {img.leftByAllegro && (
+                                  <Badge
+                                    variant="warning"
+                                    className="text-[9.5px]"
+                                    title="Allegro zostawiło to zdjęcie w galerii po naszym zapisie — zwykle to zdjęcie z karty produktu, którego z poziomu oferty nie da się usunąć."
+                                  >
+                                    ZOSTAWIONE PRZEZ ALLEGRO (KARTA PRODUKTU)
+                                  </Badge>
+                                )}
                                 <div className="flex items-center justify-between gap-1">
                                   {img.notAnalyzed ? (
                                     <Badge variant="outline">BEZ OCENY</Badge>
@@ -2731,7 +2773,7 @@ export function OfferCleanup() {
               ))}
             </ul>
             {removalResults.some(
-              (r) => r.status === "error" || r.status === "pending",
+              (r) => (r.status === "error" || r.status === "pending") && !r.retryUseless,
             ) && (
               <Button variant="outline" size="sm" onClick={() => void retryFailed()}>
                 <RotateCcw className="mr-1.5 h-4 w-4" />

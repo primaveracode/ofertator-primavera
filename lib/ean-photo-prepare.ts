@@ -42,6 +42,12 @@ export interface PreparedOffer {
   images: string[];
   /** Zdjęcia karty produktu doklejone do galerii (liczą się do limitu 16). */
   catImgs: number;
+  /**
+   * Adresy zdjęć KARTY PRODUKTU (z `productSet` odczytanej oferty — bez
+   * dodatkowego żądania). Krok 3 oznacza je pieczątką: to zwykle one wracają
+   * na koniec galerii po zmianie zdjęć (logi 13–14.10).
+   */
+  catalogImages: string[];
   pid: string | null;
   trust: TrustState;
   /** Ścieżki `trustedContent` karty (null — karta ich nie ma albo nie czytano). */
@@ -122,6 +128,22 @@ async function readOffer(accountId: string, offerId: string): Promise<Read> {
   }
 }
 
+/** Adresy zdjęć karty produktu z `productSet` oferty (string albo `{ url }`). */
+function catalogImagesOf(raw: unknown): string[] {
+  const set = (raw as { productSet?: unknown })?.productSet;
+  if (!Array.isArray(set)) return [];
+  const out: string[] = [];
+  for (const entry of set) {
+    const images = (entry as { product?: { images?: unknown } })?.product?.images;
+    if (!Array.isArray(images)) continue;
+    for (const img of images) {
+      const url = typeof img === "string" ? img : (img as { url?: unknown })?.url;
+      if (typeof url === "string" && url) out.push(url);
+    }
+  }
+  return out;
+}
+
 /** `trustedContent` bywa też w samym wpisie `productSet` oferty — wtedy bez dodatkowego żądania. */
 function trustInOffer(raw: unknown): string[] | null {
   const set = (raw as { productSet?: unknown })?.productSet;
@@ -179,6 +201,7 @@ export async function prepareOffers(refs: Array<{ accountId: string; offerId: st
       ean: null,
       images: [],
       catImgs: 0,
+      catalogImages: [] as string[],
       pid: null,
       trust: "none" as TrustState,
       trustPaths: null,
@@ -206,6 +229,7 @@ export async function prepareOffers(refs: Array<{ accountId: string; offerId: st
       ean: rec.ean,
       images: rec.imgs,
       catImgs: rec.catImgs,
+      catalogImages: catalogImagesOf(res.raw),
       pid: rec.pid,
       trust: trust.trust,
       trustPaths: trust.paths,

@@ -141,6 +141,10 @@ const mockOptions = {
     ]);
     const cat = res.offers.find((o) => o.offerId === "50100000003");
     assert.strictEqual(cat.catImgs, 1);
+    // P2.4: adresy zdjęć karty produktu idą do kroku 3 (pieczątka „K”), bez dodatkowego żądania.
+    assert.deepStrictEqual(cat.catalogImages, [img("ee", "06")]);
+    const free = res.offers.find((o) => o.offerId === "50100000001");
+    assert.deepStrictEqual(free.catalogImages, []);
   });
 
   await test("5. brak dostępu do katalogu (403) → „niesprawdzone”, nie błąd oferty", async () => {

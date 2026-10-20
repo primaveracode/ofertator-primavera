@@ -208,14 +208,16 @@ export async function POST(req: NextRequest) {
 
         if (!out.confirmed) {
           status = "pending";
-          message =
-            out.stillPresent.length > 0
+          message = out.retryUseless
+            ? `Allegro przywraca ${out.stillPresent.length === 1 ? "to zdjęcie" : `te zdjęcia (${out.stillPresent.length})`} na koniec galerii (zwykle zdjęcie z karty produktu, którego z oferty nie da się usunąć) — ponawianie nic nie da.`
+            : out.stillPresent.length > 0
               ? `Allegro przyjęło zmianę, ale po zapisie ${out.stillPresent.length} z zaznaczonych zdjęć NADAL jest w ofercie. Sprawdź ofertę i w razie potrzeby ponów.`
               : (out.note ??
                 "Allegro nie potwierdziło zmiany — sprawdź ofertę przed ponowieniem.");
         } else if (out.removed > 0) {
           status = "ok";
           const parts = [
+            out.warning,
             out.note,
             out.notFound.length > 0
               ? `${out.notFound.length} z zaznaczonych zdjęć nie było już w ofercie (usunięte wcześniej).`
@@ -238,6 +240,9 @@ export async function POST(req: NextRequest) {
           removedUrls: out.removedUrls.length > 0 ? out.removedUrls : undefined,
           backupTimestamp: out.backupTimestamp,
           message,
+          actualImages: out.actualImages,
+          warning: out.warning,
+          retryUseless: out.retryUseless,
         });
       } catch (err) {
         // Błąd jednej oferty nie może zatrzymać pozostałych — raport per oferta.

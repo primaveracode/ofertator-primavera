@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-20** (plan napraw: P0, P1, P2, P3a i P3b WDROŻONE; został P3c — blok niżej).
-Produkcja: **`c9c573d` (kod, pakiet P3 etap b) = `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy`, fra1** (20.10 ~09:14 UTC; logi builda: prebuild ORT, `Compiled successfully`,
-`/api/allegro/copy`, `/api/allegro/publication`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-20-drobne-braki-01-03`.
-Do wycofania (od najnowszego): `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-20** (plan napraw: P0–P3 WDROŻONE w całości; P4–P6 czekają na osobne „wdrażaj” — blok niżej).
+Produkcja: **`fc28e5b` (kod, pakiet P3 etap c) = `dpl_3knuLsixBAck5R8ctRoEazaEYVt3`, fra1** (20.10 ~09:34 UTC; logi builda: prebuild ORT, `Compiled successfully`,
+`/api/ean-photos/apply`, `/api/thumbnails/classify`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-20-drobne-braki-08-09`.
+Do wycofania (od najnowszego): `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -14,7 +14,7 @@ Do wycofania (od najnowszego): `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 20.10 — CZYTAJ NAJPIERW: PLAN NAPRAW W TOKU (został P3c)
+## ▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 20.10 — CZYTAJ NAJPIERW: PLAN NAPRAW — P0–P3 GOTOWE, P4–P6 CZEKAJĄ
 
 Użytkownik 19.10: **„Wdrażaj p0,p1,p2,p3”** (zgoda na P0–P3 z wdrożeniami; P4–P6 NIE zlecone — czekają na osobne „wdrażaj”).
 20.10 użytkownik: **„Rozbij to na etapy”** — P3 dzielony na etapy a/b/c, każdy osobno: kod → testy → build → przeglądarka
@@ -27,18 +27,16 @@ w izolacji → wpis „Co nowego” → commit → wdrożenie (przepis B) → po
 | P2 mniej fałszywych „niepotwierdzone” przy zdjęciach | ✅ 20.10 | `f4be393` = `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` |
 | P3a drobne braki 04, 05, 06, 07 | ✅ 20.10 | `8ee401f` = `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` |
 | P3b — 01, 02, 03 | ✅ 20.10 | `c9c573d` = `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` |
-| **P3c — 08, 09** | ⏳ NASTĘPNY | — |
+| P3c — 08, 09 | ✅ 20.10 | `fc28e5b` = `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` |
+| P4 bezpieczeństwo · P5 Upstash · P6 porządki | ⏳ NIE ZLECONE | czekają na osobne „wdrażaj” użytkownika |
 
-**Jak wznowić (po `/clear`, gdy użytkownik napisze „wdrażaj” / „kontynuuj”):**
-1. Przeczytaj `docs/PLAN_NAPRAW_2026-10.md` — sekcja 0 (zgoda i jej granice), sekcja P3 (punkty dla 01–03 i 08–09)
-   i tabela „Postęp” na dole (wiersze P3b i P3c mają listę punktów do zrobienia). Najpierw potwierdź znalezisko w kodzie.
-2. Rób **P3c** (08, 09 — lista punktów w wierszu P3c tabeli „Postęp” planu). Eksport tabel: gotowe `lib/export-table.ts`
-   (`exportTableCsv`, `exportTableXlsx`). Potem pełny cykl i wdrożenie.
-3. Po P3c: wiersz „P3” w planie ✅, ten blok skrócić, raport końcowy dla użytkownika (patrz „Pytania otwarte”).
+**Nic nie rób bez prośby użytkownika.** Gdy napisze „wdrażaj” dla P4 (albo P4–P6): przeczytaj `docs/PLAN_NAPRAW_2026-10.md`
+(sekcja 0 — granice zgody, sekcja P4…, tabela „Postęp”), potwierdzaj każde znalezisko w kodzie, rób pakiet po pakiecie
+(dzielenie na etapy jak P3 — preferencja użytkownika). Raport końcowy P0–P3 przekazany 20.10 (pytania otwarte niżej).
 
 **Testy:** skrypt `run-tests.sh` leżał w scratchpadzie (znika) — odtwórz: dwie kompilacje (`tests/tsconfig.json`,
-`tests/tsconfig.server.json`) i pętla po plikach; listy plików = polecenia w README → „Testy” (aktualne: **2029 w 36 plikach
-+ `dedup-regression`**; nowy czysty plik `write-reports`). `dedup-regression` musi przejść BEZ `--update`.
+`tests/tsconfig.server.json`) i pętla po plikach; listy plików = polecenia w README → „Testy” (aktualne: **2037 w 36 plikach
++ `dedup-regression`**; czysty plik `write-reports` od P3b). `dedup-regression` musi przejść BEZ `--update`.
 **Izolacja w przeglądarce:** `.env.development.local` (APP_PASSWORD puste, ALLEGRO_ENV=sandbox, `UPSTASH_*` PUSTE, ANTHROPIC puste)
 + `.data/allegro-accounts.json` z kontem `atrapa`; odpowiedzi tras podstawiane przez nadpisanie `window.fetch` w `javascript_tool`;
 po teście usuń oba pliki, zatrzymaj serwer PRZED `rm -rf .next && npm run build`.
@@ -46,13 +44,17 @@ po teście usuń oba pliki, zatrzymaj serwer PRZED `rm -rf .next && npm run buil
 `vercel inspect <url> --logs` (prebuild ORT, `Compiled successfully`, `Build Completed`, `Deployment completed`), `vercel inspect ofertator-primavera.vercel.app`
 = ten sam `dpl_`, `curl` `/` 307, `/login` 200. Po wdrożeniu: nagłówek tego pliku (produkcja, „Do wycofania”), tabela wyżej, plan „Postęp”, commit dokumentacji.
 
-**Zmiany zachowania z P1–P3a (ważne przy dalszej pracy):** `/api/allegro/save`, `/api/descriptions/restore`, `/api/dedup/restore`
+**Zmiany zachowania z P1–P3 (ważne przy dalszej pracy):** `/api/allegro/save`, `/api/descriptions/restore`, `/api/dedup/restore`
 domyślnie tryb próbny (`dryRun !== false`); 5xx / brak odpowiedzi na PUT polecenia publikacji = stan NIEZNANY (decyduje odczyt
-kontrolny), nie „odrzucone”; atrapa testowa: ACTIVATE ustawia ACTIVE.
+kontrolny), nie „odrzucone”; atrapa testowa: ACTIVATE ustawia ACTIVE, `endTaskStatus` = wynik tylko poleceń publikacji.
+P3b: `PublicationResult.offers` (wynik per oferta) i `endUnconfirmed` (HARD_END); `runOfferCommand(…, { pollBudgetMs })`.
+P3c: stan publikacji 08 w `useSessionState` (`thumbnails:pub:*`), wspólne `lib/upload-blob.ts` (08 i 09), serwer `validateApplyItem`
+odmawia galerii > `MAX_OFFER_IMAGES` (16).
 
 **Pytania otwarte do użytkownika (NIE zmieniać bez decyzji):** (1) domyślny model pełnej analizy w 04 = Sonnet 5, reszta Haiku 5.5;
 (2) migracja do Next 15; (3) D-12 (job aktualizujący bloki) i etap 3 zakładki 08; (4) czy ustawiony limit budżetu Upstash (Pay as You Go od 19.10).
-**Po stronie użytkownika:** F5 po każdym wdrożeniu; pierwsze realne użycia nowych ścieżek (przywracanie w 06, ponowne sprawdzenie w 07)
+**Po stronie użytkownika:** F5 po każdym wdrożeniu; pierwsze realne użycia nowych ścieżek (przywracanie w 06, ponowne sprawdzenie w 07,
+„Ponów nieudane” i kolumna END w 03, „Sprawdź bez zapisu” przy „Cofnij” w 08/09)
 — logi `vercel logs https://ofertator-primavera.vercel.app --json` od razu (Hobby trzyma ~1 h).
 
 ## ▶▶▶▶▶▶▶▶▶▶▶ (historia) PO `/clear` 19.10 — PLAN NAPRAW CZEKAŁ NA „wdrażaj”

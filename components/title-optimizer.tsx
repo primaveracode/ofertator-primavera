@@ -11,6 +11,7 @@ import {
   PencilLine,
   Save,
   Sparkles,
+  Square,
 } from "lucide-react";
 
 import {
@@ -56,6 +57,11 @@ import { runWithConcurrency } from "@/lib/concurrency";
 import { toCsv } from "@/lib/csv";
 import { countChars, isValidForSave } from "@/lib/title";
 import {
+  TITLE_COST_CONFIRM_ABOVE,
+  estimateTitleCost,
+  formatUsd,
+} from "@/lib/title-cost";
+import {
   DEFAULT_SYSTEM_PROMPT,
   DEFAULT_SYSTEM_PROMPT_VERSION,
 } from "@/lib/prompt";
@@ -80,6 +86,12 @@ const LS_PROMPT_VERSION = "op_system_prompt_version";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Wynik optymalizacji jednego wiersza — do podsumowania przebiegu. */
+type RowOutcome = "done" | "error" | "aborted";
+const ABORTED_NOT_SENT = "Przerwano — tego tytułu nie wysłano do modelu (bez kosztu).";
+const ABORTED_IN_FLIGHT =
+  "Przerwano w trakcie — model mógł już przetworzyć ten tytuł, ale wyniku nie odebrano.";
+
 const PLACEHOLDER = `18467972677\tJESSUP Makeup Tool Kit Mua Blushing zestaw pędzli do makijażu T292 15szt
 18467972783\tSOLVERX Sensitive Skin for Women krem do twarzy skóra wrażliwa 50ml`;
 
@@ -92,6 +104,9 @@ export function TitleOptimizer() {
   const [isOptimizing, setIsOptimizing] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  /** Dialog kosztu przed dużym przebiegiem AI (null = zamknięty). */
+  const [costConfirm, setCostConfirm] = React.useState<{ count: number } | null>(null);
+  const abortRef = React.useRef<AbortController | null>(null);
   const hydrated = React.useRef(false);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
@@ -129,7 +144,14 @@ export function TitleOptimizer() {
       originalTitle: string,
       modelId: string,
       prompt: string,
-    ) => {
+      signal?: AbortSignal,
+    ): Promise<RowOutcome> => {
+      // „Przerwij”: wiersz, do którego nie doszliśmy, NIE był wysłany do modelu
+      // — nic za niego nie zapłacono; zostaje do ponowienia.
+      if (signal?.aborted) {
+        updateRow(key, { status: "error", error: ABORTED_NOT_SENT });
+        return "aborted";
+      }
       updateRow(key, { status: "loading", error: undefined });
       const body: OptimizeRequestBody = {
         title: originalTitle,
@@ -148,13 +170,18 @@ export function TitleOptimizer() {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(body),
+            signal,
           });
         } catch {
+          if (signal?.aborted) {
+            updateRow(key, { status: "error", error: ABORTED_IN_FLIGHT });
+            return "aborted";
+          }
           updateRow(key, {
             status: "error",
             error: "Błąd połączenia. Spróbuj ponownie.",
           });
-          return;
+          return "error";
         }
 
         const data = await res.json().catch(() => ({}));
@@ -164,7 +191,7 @@ export function TitleOptimizer() {
             status: "done",
             newTitle: (data as OptimizeResponseBody).title,
           });
-          return;
+          return "done";
         }
 
         const errBody = data as ApiErrorBody;
@@ -180,6 +207,11 @@ export function TitleOptimizer() {
               ? errBody.retryAfter
               : Math.min(30, 4 * 2 ** (rateLimitHits - 1));
           await sleep(baseSeconds * 1000 + Math.floor(Math.random() * 1000));
+          // Po odczekaniu limitu nie wysyłamy już nic, jeśli użytkownik przerwał.
+          if (signal?.aborted) {
+            updateRow(key, { status: "error", error: ABORTED_NOT_SENT });
+            return "aborted";
+          }
           continue;
         }
 
@@ -187,13 +219,18 @@ export function TitleOptimizer() {
           status: "error",
           error: errBody?.error || "Nie udało się zoptymalizować tytułu.",
         });
-        return;
+        return "error";
       }
     },
     [updateRow],
   );
 
-  const handleOptimize = async () => {
+  /**
+   * „Optymalizuj tytuły (AI)”. Każdy tytuł to płatne zapytanie, więc powyżej
+   * `TITLE_COST_CONFIRM_ABOVE` pokazujemy najpierw dialog z liczbą tytułów
+   * i szacunkiem kosztu (pakiet P3b) — bez potwierdzenia nic nie leci.
+   */
+  const handleOptimize = () => {
     const parsed = parseInput(inputText);
     if (parsed.length === 0) {
       toast.error(
@@ -201,7 +238,14 @@ export function TitleOptimizer() {
       );
       return;
     }
+    if (parsed.length > TITLE_COST_CONFIRM_ABOVE) {
+      setCostConfirm({ count: parsed.length });
+      return;
+    }
+    void startOptimize(parsed);
+  };
 
+  const startOptimize = async (parsed: ReturnType<typeof parseInput>) => {
     warnDuplicateIds(parsed);
     // Wiersz bez numeru oferty to dozwolony tryb (same tytuły do skopiowania), ale
     // płatny i bez zapisu w Allegro — mówimy to wprost (audyt 07.10.2026).
@@ -227,19 +271,42 @@ export function TitleOptimizer() {
 
     const currentModel = model;
     const currentPrompt = systemPrompt;
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      await runWithConcurrency(newRows, CONCURRENCY_LIMIT, (row) =>
+      const outcomes = await runWithConcurrency(newRows, CONCURRENCY_LIMIT, (row) =>
         runOptimizeForRow(
           row.key,
           row.originalTitle,
           currentModel,
           currentPrompt,
+          controller.signal,
         ),
       );
-      toast.success(`Zoptymalizowano ${newRows.length} ${plTitles(newRows.length)}.`);
+      // Gotowe i błędy liczone OSOBNO — wcześniej toast mówił „Zoptymalizowano N”
+      // także wtedy, gdy część tytułów skończyła się błędem (audyt 19.10).
+      const done = outcomes.filter((o) => o === "done").length;
+      const failed = outcomes.filter((o) => o === "error").length;
+      const aborted = outcomes.filter((o) => o === "aborted").length;
+      const parts = [`gotowe: ${done}`];
+      if (failed > 0) parts.push(`z błędem: ${failed}`);
+      if (aborted > 0) parts.push(`przerwane: ${aborted}`);
+      const summary = `${controller.signal.aborted ? "Przerwano" : "Zakończono"} optymalizację — ${parts.join(", ")}.`;
+      if (failed === 0 && aborted === 0) {
+        toast.success(`Zoptymalizowano ${done} ${plTitles(done)}.`);
+      } else if (done === 0) {
+        toast.error(`${summary} Nieudane ponowisz przyciskiem ponowienia przy wierszu.`);
+      } else {
+        toast.warning(`${summary} Nieudane ponowisz przyciskiem ponowienia przy wierszu.`);
+      }
     } finally {
+      abortRef.current = null;
       setIsOptimizing(false);
     }
+  };
+
+  const handleAbortOptimize = () => {
+    abortRef.current?.abort();
   };
 
   /**
@@ -668,6 +735,12 @@ export function TitleOptimizer() {
                 <PencilLine className="mr-1.5 h-4 w-4" />
                 Edytuj ręcznie (bez AI)
               </Button>
+              {isOptimizing && (
+                <Button variant="outline" onClick={handleAbortOptimize}>
+                  <Square className="mr-1.5 h-4 w-4" />
+                  Przerwij
+                </Button>
+              )}
               <Button onClick={handleOptimize} disabled={isOptimizing}>
                 {isOptimizing ? (
                   <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
@@ -769,6 +842,67 @@ export function TitleOptimizer() {
           </CardContent>
         </Card>
       )}
+
+      {/* Okno kosztu przed dużym przebiegiem AI (pakiet P3b) */}
+      <Dialog
+        open={costConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setCostConfirm(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Zoptymalizować {costConfirm?.count ?? 0}{" "}
+              {plTitles(costConfirm?.count ?? 0)} modelem?
+            </DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  Każdy tytuł to osobne, płatne zapytanie do modelu{" "}
+                  <strong>{models.find((m) => m.id === model)?.label ?? model}</strong>.
+                </p>
+                {costConfirm && (
+                  <p>
+                    Szacowany koszt:{" "}
+                    <strong>
+                      ~
+                      {formatUsd(
+                        estimateTitleCost(model, costConfirm.count, systemPrompt.length)
+                          .totalUsd,
+                      )}
+                    </strong>{" "}
+                    (ok.{" "}
+                    {formatUsd(
+                      estimateTitleCost(model, 1, systemPrompt.length).perTitleUsd,
+                    )}{" "}
+                    za tytuł). To szacunek z zapasem, nie górna granica — tytuły
+                    za długie model poprawia dodatkowym zapytaniem.
+                  </p>
+                )}
+                <p>
+                  W trakcie możesz kliknąć <strong>„Przerwij”</strong> — tytuły,
+                  do których jeszcze nie doszło, nie zostaną wysłane.
+                </p>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCostConfirm(null)}>
+              Anuluj
+            </Button>
+            <Button
+              onClick={() => {
+                setCostConfirm(null);
+                void startOptimize(parseInput(inputText));
+              }}
+            >
+              <Sparkles className="mr-1.5 h-4 w-4" />
+              Optymalizuj {costConfirm?.count ?? 0} {plTitles(costConfirm?.count ?? 0)}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Okno potwierdzenia zapisu na Allegro */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>

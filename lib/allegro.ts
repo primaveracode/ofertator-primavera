@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 
 import { runWithConcurrency } from "@/lib/concurrency";
 import {
+  offerResultsFromTasks,
   readCommandProgress,
   readCommandTasks,
   readTasksTotalCount,
@@ -1597,6 +1598,22 @@ async function copyOneOffer(args: {
 
 /** Ile ofert wolno skopiować w JEDNYM żądaniu (klient dzieli na paczki). */
 export const COPY_MAX_OFFERS_PER_REQUEST = 20;
+/**
+ * Zapas czasu ponad budżet kopiowania, który wolno zużyć na czekanie na
+ * aktywację. Trasa ma budżet 265 s pod `maxDuration = 300`, więc 25 s mieści się
+ * w różnicy z marginesem na odpowiedź.
+ */
+const ACTIVATION_GRACE_MS = 25_000;
+
+/**
+ * Ile wolno czekać na potwierdzenie aktywacji po kopiowaniu: to, co zostało
+ * z budżetu trasy, plus zapas `ACTIVATION_GRACE_MS`; nie mniej niż 5 s i nie
+ * więcej niż zwykłe 90 s. Bez budżetu (`Infinity`) — domyślne 90 s.
+ */
+export function activationPollBudgetMs(remainingMs: number): number | undefined {
+  if (!Number.isFinite(remainingMs)) return undefined;
+  return Math.min(90_000, Math.max(5_000, remainingMs + ACTIVATION_GRACE_MS));
+}
 
 /**
  * Kopiuje WIELE ofert z konta źródłowego na docelowe.
@@ -1725,6 +1742,13 @@ export async function copyOffers(opts: {
   // Dobicie aktywacją — JEDNO zbiorcze polecenie dla wszystkich ofert, które
   // powstały nieaktywne, choć poproszono o publikację i nie ma błędów walidacji.
   if (!opts.dryRun && toActivate.length > 0) {
+    /*
+     * Czekanie na aktywację dostaje TYLKO to, co zostało z budżetu trasy
+     * (+ zapas, który budżet zostawia pod `maxDuration`), zamiast stałych 90 s.
+     * Kopiowanie bliskie końca budżetu + 90 s czekania przekraczało 300 s —
+     * żądanie ginęło, a z nim numery JUŻ UTWORZONYCH ofert (pakiet P3b).
+     */
+    const pollBudgetMs = activationPollBudgetMs(budget - (Date.now() - startedAt));
     let outcome: BatchOutcome;
     try {
       outcome = await runOfferCommand(
@@ -1735,6 +1759,7 @@ export async function copyOffers(opts: {
           publication: { action: "ACTIVATE" },
           offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
         }),
+        { pollBudgetMs },
       );
     } catch (err) {
       // 🔴 Wyjątek przy aktywacji NIE może zwrócić 500 — oferty są już
@@ -1757,12 +1782,12 @@ export async function copyOffers(opts: {
       const item = results.find((r) => r.offerId === t.sourceOfferId);
       if (!item) continue;
       const err = failedById.get(t.newOfferId);
-      if (err) {
+      if (err && outcome.tasks.get(t.newOfferId)?.status !== "SUCCESS") {
         item.status = "INACTIVE";
         item.warnings.push(`Nie udało się aktywować oferty: ${err}`);
-      } else if (outcome.pending > 0) {
-        // `waitForCommand` nie dobiegł do końca w swoim budżecie. Nie wiemy
-        // per oferta, które już weszły, więc meldujemy stan słabszy —
+      } else if (outcome.tasks.get(t.newOfferId)?.status !== "SUCCESS") {
+        // Allegro nie potwierdziło aktywacji TEJ oferty w budżecie czasu (wynik
+        // per oferta z zadań, nie z sumy). Meldujemy stan słabszy —
         // niedoszacowanie użytkownik zweryfikuje, przeszacowanie by go oszukało.
         item.status = "ACTIVATING";
         item.warnings.push(
@@ -2952,12 +2977,16 @@ interface BatchOutcome {
  * z `buildBody`, a w ramach budżetu czasu odpytuje o status i zbiera błędy per
  * oferta. PUT-y idą zawsze (są szybkie); po wyczerpaniu budżetu resztę zgłaszamy
  * jako „w toku".
+ *
+ * `pollBudgetMs` (domyślnie 90 s) skraca czekanie, gdy wywołujący ma mniej
+ * czasu do `maxDuration` trasy (aktywacja po kopiowaniu — pakiet P3b).
  */
 async function runOfferCommand(
   token: string,
   ids: string[],
   resource: CommandResource,
   buildBody: (offers: { id: string }[]) => Record<string, unknown>,
+  opts?: { pollBudgetMs?: number },
 ): Promise<BatchOutcome> {
   const batches: string[][] = [];
   for (let i = 0; i < ids.length; i += PUBLICATION_BATCH) {
@@ -2970,7 +2999,7 @@ async function runOfferCommand(
   const errors: PublicationErrorItem[] = [];
   const tasks = new Map<string, OfferTaskRecord>();
   const startedAt = Date.now();
-  const POLL_BUDGET_MS = 90_000;
+  const POLL_BUDGET_MS = opts?.pollBudgetMs ?? 90_000;
 
   /*
    * Paczki idą RÓWNOLEGLE (wcześniej: PUT → czekanie do 30 s → zadania → dopiero
@@ -3192,9 +3221,10 @@ async function backupOffersStock(
  */
 function summarizeOutcome(
   action: PublicationRequestAction,
-  requested: number,
+  ids: string[],
   o: BatchOutcome,
 ): PublicationResult {
+  const requested = ids.length;
   const errors = [...o.errors];
   if (o.pending > 0) {
     errors.push({
@@ -3220,6 +3250,7 @@ function summarizeOutcome(
     failed: o.failed,
     pending: o.pending + Math.max(0, unaccounted),
     errors,
+    offers: offerResultsFromTasks(ids, o.tasks, o.errors),
     message: ok
       ? undefined
       : `Potwierdzone: ${o.success}/${requested}, błędy ${o.failed}${
@@ -3254,7 +3285,7 @@ export async function changeOffersPublicationDetailed(
       offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
     }),
   );
-  return { result: summarizeOutcome(action, ids.length, outcome), tasks: outcome.tasks };
+  return { result: summarizeOutcome(action, ids, outcome), tasks: outcome.tasks };
 }
 
 /** Kończy (END) lub przywraca (ACTIVATE) publikację wielu ofert. */
@@ -3300,13 +3331,26 @@ export async function hardEndOffers(
 
   // 2) Dobij statusem END (pewność zakończenia). Best-effort: jeśli oferta już
   //    zakończyła się po wyzerowaniu, polecenie może nic nie zmienić — i to OK.
-  await runOfferCommand(token, ids, "offer-publication-commands", (offers) => ({
-    publication: { action: "END" },
-    offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
-  }));
+  //    Wynik END NIE jest jednak ignorowany (audyt 19.10, pakiet P3b): oferty,
+  //    których zakończenia Allegro nie potwierdziło, liczymy i pokazujemy osobno.
+  let endTasks: Map<string, OfferTaskRecord> = new Map();
+  try {
+    const ended = await runOfferCommand(token, ids, "offer-publication-commands", (offers) => ({
+      publication: { action: "END" },
+      offerCriteria: [{ type: "CONTAINS_OFFERS", offers }],
+    }));
+    endTasks = ended.tasks;
+  } catch {
+    // Wyjątek END nie może przykryć wyniku zerowania — wszystkie END = niepotwierdzone.
+  }
 
-  const result = summarizeOutcome("HARD_END", ids.length, zeroed);
-  return { ...result, stockBackup };
+  const result = summarizeOutcome("HARD_END", ids, zeroed);
+  const offers = (result.offers ?? []).map((o) => ({
+    ...o,
+    endConfirmed: endTasks.get(o.offerId)?.status === "SUCCESS",
+  }));
+  const endUnconfirmed = offers.filter((o) => !o.endConfirmed).length;
+  return { ...result, offers, endUnconfirmed, stockBackup };
 }
 
 /**
@@ -3340,15 +3384,20 @@ export async function restoreOfferQuantities(
   const saved = await getLatestStockBackups(ids, accountId);
 
   const errors: PublicationErrorItem[] = [];
+  const allTasks = new Map<string, OfferTaskRecord>();
+  /** Odmowa po naszej stronie — w raporcie per oferta ma być błędem, nie „bez potwierdzenia”. */
+  const failLocally = (id: string, message: string) => {
+    errors.push({ offerId: id, message });
+    allTasks.set(id, { offerId: id, status: "FAIL", message });
+  };
   const groups = new Map<number, string[]>();
   for (const id of ids) {
     const available = saved.get(id);
     if (available === undefined) {
-      errors.push({
-        offerId: id,
-        message:
-          "Brak zapisanej kopii stanu magazynowego — nie ma z czego przywrócić ilości. Uzupełnij stan ręcznie w Allegro.",
-      });
+      failLocally(
+        id,
+        "Brak zapisanej kopii stanu magazynowego — nie ma z czego przywrócić ilości. Uzupełnij stan ręcznie w Allegro.",
+      );
       continue;
     }
     const list = groups.get(available);
@@ -3359,7 +3408,6 @@ export async function restoreOfferQuantities(
   let success = 0;
   let failed = errors.length;
   let pending = 0;
-  const allTasks = new Map<string, OfferTaskRecord>();
   /*
    * Grupy (po jednej na ilość) lecą RESTORE_GROUP_CONCURRENCY naraz, ze WSPÓLNYM
    * budżetem czasu. Wcześniej szły po kolei bez limitu — setki różnych stanów
@@ -3374,10 +3422,7 @@ export async function restoreOfferQuantities(
       if (Date.now() > deadline) {
         failed += groupIds.length;
         for (const id of groupIds) {
-          errors.push({
-            offerId: id,
-            message: "Nie podjęto próby (limit czasu żądania) — ponów przywracanie dla tej oferty.",
-          });
+          failLocally(id, "Nie podjęto próby (limit czasu żądania) — ponów przywracanie dla tej oferty.");
         }
         return;
       }
@@ -3398,7 +3443,7 @@ export async function restoreOfferQuantities(
     },
   );
 
-  return summarizeOutcome("RESTORE_STOCK", ids.length, {
+  return summarizeOutcome("RESTORE_STOCK", ids, {
     success,
     failed,
     pending,

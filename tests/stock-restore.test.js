@@ -78,6 +78,43 @@ async function main() {
       assert.strictEqual(mock.quantityLog().length, 0);
     }));
 
+  await test("HARD_END: stan wyzerowany, ale END odrzucony → endUnconfirmed i wynik per oferta (P3b)", () =>
+    scenario(
+      [
+        { id: "500000021", stockAvailable: 5 },
+        { id: "500000022", stockAvailable: 2, endTaskStatus: "FAIL", taskMessage: "Oferta w trakcie zmian" },
+      ],
+      async (mock) => {
+        const r = await hardEndOffers(env.accountId, ["500000021", "500000022"]);
+        // Zerowanie (etap kluczowy) potwierdzone dla obu.
+        assert.strictEqual(r.success, 2, JSON.stringify(r.errors));
+        assert.strictEqual(mock.offerStock("500000022"), 0);
+        assert.strictEqual(r.endUnconfirmed, 1);
+        const byId = new Map(r.offers.map((o) => [o.offerId, o]));
+        assert.strictEqual(byId.get("500000021").status, "ok");
+        assert.strictEqual(byId.get("500000021").endConfirmed, true);
+        assert.strictEqual(byId.get("500000022").status, "ok");
+        assert.strictEqual(byId.get("500000022").endConfirmed, false);
+      },
+    ));
+
+  await test("RESTORE_STOCK: wynik per oferta — przywrócona ok, bez kopii = błąd (nie „bez potwierdzenia”)", () =>
+    scenario(
+      [
+        { id: "500000031", stockAvailable: 6 },
+        { id: "500000032", stockAvailable: 1 },
+      ],
+      async () => {
+        await hardEndOffers(env.accountId, ["500000031"]);
+        const r = await restoreOfferQuantities(env.accountId, ["500000031", "500000032"]);
+        const byId = new Map(r.offers.map((o) => [o.offerId, o]));
+        assert.strictEqual(byId.get("500000031").status, "ok");
+        assert.strictEqual(byId.get("500000032").status, "error");
+        assert.match(byId.get("500000032").message, /Brak zapisanej kopii/);
+        assert.strictEqual(r.offers.length, 2);
+      },
+    ));
+
   await test("3 × 2000 ofert w kopiach → żadna kopia nie wypada", async () => {
     resetStore(env.dataDir);
     for (let batch = 0; batch < 3; batch++) {

@@ -15,6 +15,7 @@ import {
   Upload,
   XCircle,
   Lightbulb,
+  Download,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
@@ -63,11 +64,32 @@ import {
 import type {
   ListOffersResponse,
   OfferListItem,
+  PublicationOfferResult,
   PublicationRequestAction,
   PublicationResult,
 } from "@/types";
+import { exportTableCsv, exportTableXlsx, type TableCell } from "@/lib/export-table";
 
 const PAGE_SIZE = 100;
+/**
+ * Od tylu ofert END / HARD_END / RESTORE_STOCK wymaga wpisania liczby ofert
+ * w dialogu — jak w pozostałych zakładkach zapisujących (pakiet P3b). Wcześniej
+ * 2000 ofert dało się trwale wyłączyć jednym kliknięciem.
+ */
+const TYPE_TO_CONFIRM_MIN = 25;
+
+const ACTION_LABELS: Record<PublicationRequestAction, string> = {
+  END: "Zakończenie",
+  ACTIVATE: "Przywrócenie publikacji",
+  HARD_END: "Trwałe wyłączenie",
+  RESTORE_STOCK: "Przywrócenie stanów",
+};
+
+const OFFER_STATUS_LABELS: Record<PublicationOfferResult["status"], string> = {
+  ok: "potwierdzone",
+  error: "błąd",
+  pending: "bez potwierdzenia",
+};
 
 const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "ACTIVE", label: "Aktywne" },
@@ -75,6 +97,13 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "INACTIVE", label: "Nieaktywne (szkice)" },
   { value: "ALL", label: "Wszystkie" },
 ];
+
+/** „zostanie 1 / 5 ofert” vs „zostaną 2–4 oferty”. */
+function pluralVerb(n: number): string {
+  const d = n % 10;
+  const h = n % 100;
+  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? "zostaną" : "zostanie";
+}
 
 function statusBadge(status: string) {
   const s = status.toUpperCase();
@@ -97,6 +126,14 @@ export function OfferDisable() {
   const [text, setText] = React.useState("");
   const [confirmAction, setConfirmAction] =
     React.useState<PublicationRequestAction | null>(null);
+  /**
+   * ID, których dotyczy otwarty dialog: całe pole albo — przy „Ponów nieudane”
+   * — tylko oferty z błędem / bez potwierdzenia. Pole ID zostaje nietknięte.
+   */
+  const [runIds, setRunIds] = React.useState<string[]>([]);
+  const [isRetryRun, setIsRetryRun] = React.useState(false);
+  /** Potwierdzenie wpisaniem liczby ofert (od `TYPE_TO_CONFIRM_MIN`). */
+  const [confirmText, setConfirmText] = React.useState("");
   const [lastMode, setLastMode] =
     React.useState<PublicationRequestAction | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -240,13 +277,81 @@ export function OfferDisable() {
       );
       return;
     }
+    setRunIds(validIds);
+    setIsRetryRun(false);
+    setConfirmText("");
     setConfirmAction(action);
+  };
+
+  /** Oferty z ostatniego wyniku, które warto ponowić: błąd albo brak potwierdzenia. */
+  const retryIds = React.useMemo(
+    () =>
+      result && !result.dryRun
+        ? (result.offers ?? [])
+            .filter((o) => o.status !== "ok")
+            .map((o) => o.offerId)
+        : [],
+    [result],
+  );
+
+  /**
+   * „Ponów nieudane” — ta sama akcja na ofertach z błędem / bez potwierdzenia.
+   * Przechodzi przez ten sam dialog (zapis do Allegro), a pole ID zostaje
+   * nietknięte — zasada domu nr 6.
+   */
+  const requestRetry = () => {
+    if (!lastMode || retryIds.length === 0) return;
+    if (!allegro?.connected || !activeId) {
+      toast.error("Wybierz połączone konto Allegro.");
+      return;
+    }
+    setRunIds(retryIds);
+    setIsRetryRun(true);
+    setConfirmText("");
+    setConfirmAction(lastMode);
+  };
+
+  const exportRows = (): TableCell[][] =>
+    (result?.offers ?? []).map((o) => {
+      const row: TableCell[] = [
+        o.offerId,
+        ACTION_LABELS[result?.action ?? "END"],
+        OFFER_STATUS_LABELS[o.status],
+      ];
+      if (result?.action === "HARD_END") {
+        row.push(o.endConfirmed ? "tak" : "NIE POTWIERDZONO");
+      }
+      row.push(o.message ?? "");
+      return row;
+    });
+
+  const exportHeaders = (): string[] =>
+    result?.action === "HARD_END"
+      ? ["ID oferty", "Akcja", "Wynik (stan wyzerowany)", "Zakończenie (END)", "Komunikat"]
+      : ["ID oferty", "Akcja", "Wynik", "Komunikat"];
+
+  const exportName = (ext: string) =>
+    `wylaczanie-${(result?.action ?? "wynik").toLowerCase()}-${new Date()
+      .toISOString()
+      .slice(0, 10)}.${ext}`;
+
+  const handleExportCsv = () => {
+    if (!result?.offers?.length) return;
+    exportTableCsv(exportHeaders(), exportRows(), exportName("csv"));
+  };
+
+  const handleExportXlsx = () => {
+    if (!result?.offers?.length) return;
+    void exportTableXlsx(exportHeaders(), exportRows(), exportName("xlsx"), "Wyłączanie").catch(
+      () => toast.error("Nie udało się zapisać pliku XLSX."),
+    );
   };
 
   const runAction = async () => {
     const action = confirmAction;
+    const ids = runIds;
     setConfirmAction(null);
-    if (!action || !activeId) return;
+    if (!action || !activeId || ids.length === 0) return;
     setLastMode(action);
     setLoading(true);
     setResult(null);
@@ -257,12 +362,19 @@ export function OfferDisable() {
         // `dryRun: false` świadomie — trasa domyślnie NIC nie zmienia.
         body: JSON.stringify({
           accountId: activeId,
-          offerIds: validIds,
+          offerIds: ids,
           action,
           dryRun: false,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (data === null) {
+        // Odpowiedź nie-JSON (np. 504 platformy): polecenia mogły dojść do Allegro.
+        toast.error(
+          "Stan nieznany — serwer nie oddał raportu (limit czasu?). Polecenia mogły zostać wykonane; sprawdź oferty w Allegro przed ponowieniem.",
+        );
+        return;
+      }
       if (!res.ok) {
         toast.error(data?.error || "Operacja nie powiodła się.");
         return;
@@ -283,7 +395,13 @@ export function OfferDisable() {
               : action === "RESTORE_STOCK"
                 ? "Przywrócono stany magazynowe"
                 : "Zakończono";
-        toast.success(`${verb} ${r.success} ${plOffers(r.success)}.`);
+        if (action === "HARD_END" && (r.endUnconfirmed ?? 0) > 0) {
+          toast.warning(
+            `${verb} ${r.success} ${plOffers(r.success)} (stan wyzerowany), ale zakończenia (END) Allegro nie potwierdziło dla ${r.endUnconfirmed} — szczegóły w wyniku.`,
+          );
+        } else {
+          toast.success(`${verb} ${r.success} ${plOffers(r.success)}.`);
+        }
       } else {
         toast.warning(r.message || "Zakończono z problemami.");
       }
@@ -317,6 +435,12 @@ export function OfferDisable() {
   const isActivate = confirmAction === "ACTIVATE";
   const isHard = confirmAction === "HARD_END";
   const isRestoreStock = confirmAction === "RESTORE_STOCK";
+  // Od TYPE_TO_CONFIRM_MIN ofert zapis wymaga wpisania liczby (ACTIVATE to
+  // naprawa — wystarczy zwykłe potwierdzenie).
+  const needsTypedCount =
+    confirmAction !== null &&
+    confirmAction !== "ACTIVATE" &&
+    runIds.length >= TYPE_TO_CONFIRM_MIN;
 
   return (
     <div className="space-y-7">
@@ -570,6 +694,23 @@ export function OfferDisable() {
               </div>
             )}
 
+            {/* HARD_END: wynik END nie jest już ignorowany (pakiet P3b). */}
+            {result.action === "HARD_END" && (result.endUnconfirmed ?? 0) > 0 && (
+              <div className="rounded-md border border-warning/40 bg-warning/5 p-2.5 text-xs">
+                <p className="font-medium text-warning-ink">
+                  Zakończenie (END) bez potwierdzenia: {result.endUnconfirmed}{" "}
+                  {plOffers(result.endUnconfirmed ?? 0)}.
+                </p>
+                <p className="mt-1 text-muted-foreground">
+                  Stan magazynowy tych ofert wyzerowano (patrz „Potwierdzone”), ale
+                  Allegro nie potwierdziło ich zakończenia. Oferta z zerowym stanem
+                  zwykle kończy się sama — sprawdź ją w Allegro albo użyj „Zakończ
+                  oferty” dla tych numerów (lista w eksporcie, kolumna „Zakończenie
+                  (END)”).
+                </p>
+              </div>
+            )}
+
             {result.errors.length > 0 && (
               <div>
                 <p className="font-medium text-destructive">
@@ -586,6 +727,31 @@ export function OfferDisable() {
                     </li>
                   ))}
                 </ul>
+              </div>
+            )}
+
+            {/* Akcje na wyniku: eksport per oferta i ponowienie nieudanych (pakiet P3b). */}
+            {!result.dryRun && (result.offers?.length ?? 0) > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button variant="outline" size="sm" onClick={handleExportCsv}>
+                  <Download className="mr-1.5 h-4 w-4" />
+                  Eksport CSV
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleExportXlsx}>
+                  <Download className="mr-1.5 h-4 w-4" />
+                  Eksport XLSX
+                </Button>
+                {retryIds.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={loading}
+                    onClick={requestRetry}
+                  >
+                    <RotateCcw className="mr-1.5 h-4 w-4" />
+                    Ponów nieudane i niepotwierdzone ({retryIds.length})
+                  </Button>
+                )}
               </div>
             )}
           </CardContent>
@@ -618,13 +784,16 @@ export function OfferDisable() {
                       : isRestoreStock
                         ? "Objętych przywróceniem stanów"
                         : "Zakończonych"}{" "}
-                  zostanie{" "}
+                  {pluralVerb(runIds.length)}{" "}
                   <strong>
-                    {validIds.length} {plOffers(validIds.length)}
+                    {runIds.length} {plOffers(runIds.length)}
                   </strong>{" "}
-                  na koncie <strong>{activeLabel}</strong>.
+                  na koncie <strong>{activeLabel}</strong>
+                  {isRetryRun
+                    ? " — ponowienie ofert z błędem albo bez potwierdzenia z poprzedniego wyniku (pole ID bez zmian)."
+                    : "."}
                 </p>
-                {invalidCount > 0 && (
+                {!isRetryRun && invalidCount > 0 && (
                   <p className="text-warning">
                     Pominięto {invalidCount}{" "}
                     {invalidCount === 1 ? "linię" : "linii"} bez poprawnego ID
@@ -668,6 +837,21 @@ export function OfferDisable() {
               </div>
             </DialogDescription>
           </DialogHeader>
+          {needsTypedCount && (
+            <div className="space-y-1.5">
+              <Label htmlFor="disable-confirm-count" className="text-sm">
+                Wpisz liczbę ofert (<strong>{runIds.length}</strong>), żeby potwierdzić:
+              </Label>
+              <Input
+                id="disable-confirm-count"
+                inputMode="numeric"
+                autoComplete="off"
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                className="w-40 font-mono"
+              />
+            </div>
+          )}
           <Separator />
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmAction(null)}>
@@ -678,6 +862,7 @@ export function OfferDisable() {
               // nie może wyglądać jak operacja destrukcyjna.
               variant={isActivate || isRestoreStock ? "success" : "destructive"}
               onClick={runAction}
+              disabled={needsTypedCount && confirmText.trim() !== String(runIds.length)}
             >
               {isActivate ? (
                 <RotateCcw className="mr-1.5 h-4 w-4" />

@@ -306,6 +306,28 @@ export interface PublicationResult {
     saved: number; // dla ilu ofert zapisano stan
     missing: number; // dla ilu nie udało się go odczytać / zapisać
   };
+  /**
+   * Wynik PER OFERTA (pakiet P3b) — do eksportu raportu i „Ponów nieudane”.
+   * Dla HARD_END status dotyczy wyzerowania stanu (etapu kluczowego), a
+   * `endConfirmed` mówi, czy Allegro potwierdziło także zakończenie (END).
+   */
+  offers?: PublicationOfferResult[];
+  /**
+   * Tylko HARD_END: dla ilu ofert Allegro NIE potwierdziło END. Wcześniej wynik
+   * END był ignorowany — oferta z wyzerowanym stanem i niezakończona wyglądała
+   * jak w pełni wyłączona.
+   */
+  endUnconfirmed?: number;
+}
+
+/** Wynik jednej oferty w raporcie zakładki 03. */
+export interface PublicationOfferResult {
+  offerId: string;
+  /** ok = Allegro potwierdziło; error = odrzuciło / nie podjęto próby; pending = bez potwierdzenia. */
+  status: "ok" | "error" | "pending";
+  message?: string;
+  /** Tylko HARD_END: czy Allegro potwierdziło zakończenie (END). */
+  endConfirmed?: boolean;
 }
 
 /**

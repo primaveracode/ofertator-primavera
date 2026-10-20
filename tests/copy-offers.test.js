@@ -168,6 +168,18 @@ async function main() {
       assert.ok(results[0].skipped.some((s) => /nie udało się pobrać listy/.test(s)));
     }));
 
+  await test("aktywacja dostaje pozostały budżet czasu, nie stałe 90 s (P3b)", () => {
+    const { activationPollBudgetMs } = env.allegro;
+    // Bez budżetu — zwykłe czekanie.
+    assert.strictEqual(activationPollBudgetMs(Number.POSITIVE_INFINITY), undefined);
+    // Dużo czasu → sufit 90 s.
+    assert.strictEqual(activationPollBudgetMs(200_000), 90_000);
+    // Budżet prawie wyczerpany → reszta + zapas 25 s (mieści się pod maxDuration).
+    assert.strictEqual(activationPollBudgetMs(10_000), 35_000);
+    // Budżet przekroczony → minimum 5 s, nie zero (polecenie i tak trzeba rozliczyć).
+    assert.strictEqual(activationPollBudgetMs(-60_000), 5_000);
+  });
+
   console.log(`\ncopy-offers: ${passed} testów OK, ${failures.length} nie przeszło`);
   if (failures.length > 0) process.exit(1);
 }

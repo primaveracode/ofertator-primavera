@@ -29,6 +29,8 @@ const http = require("node:http");
  * @property {number} [httpStatus]        wymuszony kod odpowiedzi GET oferty
  * @property {'SUCCESS'|'FAIL'|'PROCEEDING'} [taskStatus]  wynik zadania polecenia
  * @property {string} [taskMessage]
+ * @property {'SUCCESS'|'FAIL'|'PROCEEDING'} [endTaskStatus] wynik zadania TYLKO w poleceniach publikacji
+ *   (np. HARD_END: zerowanie stanu SUCCESS, a END nie — pakiet P3b); domyślnie = taskStatus
  * @property {boolean} [applyEnd]         czy END ma REALNIE zmienić status (domyślnie: taskStatus==='SUCCESS')
  * @property {string[]} [patchScript]     zachowanie KOLEJNYCH PATCH-y (po wyczerpaniu: "sync"):
  *   "sync"         — zapis od razu, 200,
@@ -505,7 +507,7 @@ async function startAllegroMock(options) {
           // Przy „znikającej paczce" polecenie nie robi NIC — bo taki jest sens
           // tego scenariusza: Allegro odpowiada, ale nie wykonuje.
           if (command.omitTaskCount) continue;
-          const applies = spec.applyEnd ?? (spec.taskStatus ?? "SUCCESS") === "SUCCESS";
+          const applies = spec.applyEnd ?? (spec.endTaskStatus ?? spec.taskStatus ?? "SUCCESS") === "SUCCESS";
           if (applies) spec.status = /"ACTIVATE"/.test(body) ? "ACTIVE" : "ENDED";
         }
         send(202, { id: cmdMatch[1] });
@@ -525,7 +527,7 @@ async function startAllegroMock(options) {
       let failed = 0;
       for (const id of ids) {
         const spec = offers.get(id);
-        const st = spec?.taskStatus ?? "SUCCESS";
+        const st = (!isQuantityCmd && spec?.endTaskStatus) || spec?.taskStatus || "SUCCESS";
         if (st === "FAIL") failed++;
         else if (st === "SUCCESS") success++;
       }
@@ -549,9 +551,10 @@ async function startAllegroMock(options) {
         return send(200, { tasks: [], count: 0, totalCount: 0 });
       }
       const ids = commands.get(tasksMatch[1]) ?? [];
+      const tasksOfQuantity = pathname.startsWith("/sale/offer-quantity-change-commands/");
       const tasks = ids.map((id) => {
         const spec = offers.get(id);
-        const status = spec?.taskStatus ?? "SUCCESS";
+        const status = (!tasksOfQuantity && spec?.endTaskStatus) || spec?.taskStatus || "SUCCESS";
         return {
           offer: { id },
           status,

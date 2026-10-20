@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-20-drobne-braki-01-03",
+    date: "2026-10-20",
+    area: "01 · Optymalizacja tytułów, 02 · Kopiowanie ofert, 03 · Wyłączanie ofert",
+    title: "Drobne braki uzupełnione (tytuły, kopiowanie, wyłączanie)",
+    items: [
+      "01: przed optymalizacją modelem ponad 25 tytułów pojawia się okno z liczbą tytułów i szacowanym kosztem. W trakcie można kliknąć „Przerwij” — tytuły, do których jeszcze nie doszło, nie są wysyłane (i nic za nie nie płacisz). Na koniec komunikat podaje osobno gotowe, nieudane i przerwane.",
+      "03: zakończenie, trwałe wyłączenie i przywracanie stanów dla 25 ofert lub więcej wymaga wpisania liczby ofert w oknie potwierdzenia.",
+      "03: wynik można wyeksportować (CSV/XLSX) — z wynikiem dla każdej oferty — a oferty z błędem albo bez potwierdzenia ponowić jednym przyciskiem (pole z numerami zostaje bez zmian).",
+      "03: „Trwałe wyłączenie” mówi osobno, dla ilu ofert Allegro nie potwierdziło zakończenia (stan wyzerowano, ale oferta mogła nie zostać zakończona).",
+      "02: wynik kopiowania można wyeksportować do CSV — numer oferty źródłowej obok numeru nowej oferty. Przy dużej paczce aktywacja nie przekracza już limitu czasu, więc numery utworzonych ofert nie giną z raportu.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-20-drobne-braki-04-07",
     date: "2026-10-20",
     area: "04 · Analiza zdjęć, 05 · Edycja opisów, 06 · Duplikaty, 07 · Dodatkowe akapity",

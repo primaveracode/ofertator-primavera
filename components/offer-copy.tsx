@@ -7,6 +7,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   FileUp,
   ListChecks,
@@ -19,6 +20,7 @@ import {
 
 import { useSettings } from "@/components/settings-provider";
 import { useSessionState } from "@/lib/session-state";
+import { exportTableCsv } from "@/lib/export-table";
 import {
   Card,
   CardContent,
@@ -160,6 +162,17 @@ function statusBadge(status?: string) {
   return <Badge variant="warning">Szkic</Badge>;
 }
 
+/** Status oferty słowami — do eksportu (te same znaczenia co pieczątki). */
+function statusText(status?: string): string {
+  const s = (status ?? "").toUpperCase();
+  if (s === "ACTIVE") return "aktywna";
+  if (s === "ACTIVATING") return "aktywuje się";
+  if (s === "DRY-RUN") return "tryb próbny";
+  if (s === "ERROR") return "błąd";
+  if (s === "UNKNOWN") return "status nieznany — sprawdź ofertę";
+  return "szkic";
+}
+
 function describeResolved(r?: ResolvedSetting): string {
   if (!r) return "—";
   if (r.id) return `${r.name || r.id} (${r.how})`;
@@ -286,6 +299,31 @@ export function OfferCopy() {
 
   const sourceLabel = accounts.find((a) => a.id === sourceId)?.label ?? "—";
   const targetLabel = accounts.find((a) => a.id === targetId)?.label ?? "—";
+
+  const handleExportCsv = () => {
+    if (results.length === 0) return;
+    exportTableCsv(
+      [
+        "ID oferty źródłowej",
+        "Konto źródłowe",
+        "ID nowej oferty",
+        "Konto docelowe",
+        "Status",
+        "Nazwa",
+        "Ostrzeżenia / błąd",
+      ],
+      results.map((r) => [
+        r.offerId,
+        sourceLabel,
+        r.newOfferId ?? "",
+        targetLabel,
+        lastDryRun ? "tryb próbny — nic nie utworzono" : statusText(r.status),
+        r.name ?? "",
+        [r.message, ...r.warnings].filter(Boolean).join(" | "),
+      ]),
+      `kopiowanie-${lastDryRun ? "proba-" : ""}${new Date().toISOString().slice(0, 10)}.csv`,
+    );
+  };
   const selectedFields = FIELD_DEFS.filter((d) => fields[d.key]).map((d) => d.label);
 
   const canCopy =
@@ -923,12 +961,20 @@ export function OfferCopy() {
               )}
             </div>
 
-            {errCount > 0 && !lastDryRun && (
-              <Button variant="outline" size="sm" onClick={retryFailed}>
-                <RotateCcw className="mr-1.5 h-4 w-4" />
-                Ponów tylko nieudane ({errCount})
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Eksport „źródłowa → nowa oferta” (pakiet P3b) — przy kilkudziesięciu
+                  kopiach numery nowych ofert są potrzebne poza aplikacją. */}
+              <Button variant="outline" size="sm" onClick={handleExportCsv}>
+                <Download className="mr-1.5 h-4 w-4" />
+                Eksport CSV
               </Button>
-            )}
+              {errCount > 0 && !lastDryRun && (
+                <Button variant="outline" size="sm" onClick={retryFailed}>
+                  <RotateCcw className="mr-1.5 h-4 w-4" />
+                  Ponów tylko nieudane ({errCount})
+                </Button>
+              )}
+            </div>
 
             {/* Lista per oferta */}
             <div className="space-y-2">

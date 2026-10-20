@@ -53,6 +53,8 @@
     "../lib/ean-index.ts",
     "../lib/ean-search.ts",
     "../lib/ean-photo-plan.ts",
-    "../lib/ean-photo-publish.ts"
+    "../lib/ean-photo-publish.ts",
+    "../lib/title-cost.ts",
+    "../lib/publication-outcome.ts"
   ]
 }

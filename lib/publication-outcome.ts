@@ -426,3 +426,47 @@ export function describeCloseCounts(counts: CloseStateCounts, dryRun: boolean): 
   if (counts.failed > 0) parts.push(`błędy ${counts.failed}`);
   return parts.length > 0 ? `${parts.join(", ")}.` : "Nic nie zostało zmienione.";
 }
+
+// ===================== WYNIK PER OFERTA (zakładka 03) =====================
+
+/** Wynik jednej oferty w raporcie „Wyłączania ofert” (zgodny z `PublicationOfferResult`). */
+export interface OfferCommandResult {
+  offerId: string;
+  status: "ok" | "error" | "pending";
+  message?: string;
+}
+
+/**
+ * Składa wynik PER OFERTA z zadań polecenia (pakiet P3b: eksport raportu
+ * i „Ponów nieudane” w zakładce 03).
+ *
+ * „ok” wyłącznie przy zadaniu SUCCESS; FAIL = błąd; cała reszta (brak zadania,
+ * zadanie w toku, 5xx na PUT) = „bez potwierdzenia” — nigdy sukces. Komunikat
+ * bierzemy z zadania, a gdy go nie ma — z błędu przypisanego do tej oferty.
+ */
+export function offerResultsFromTasks(
+  ids: readonly string[],
+  tasks: ReadonlyMap<string, OfferTaskRecord>,
+  errors: ReadonlyArray<{ offerId: string; message: string }>,
+): OfferCommandResult[] {
+  const messages = new Map<string, string>();
+  for (const e of errors) {
+    if (e.offerId && !messages.has(e.offerId)) messages.set(e.offerId, e.message);
+  }
+  return ids.map((offerId) => {
+    const task = tasks.get(offerId);
+    if (task?.status === "SUCCESS") return { offerId, status: "ok" };
+    if (task?.status === "FAIL") {
+      return {
+        offerId,
+        status: "error",
+        message: task.message || messages.get(offerId) || "Allegro odrzuciło operację dla tej oferty.",
+      };
+    }
+    return {
+      offerId,
+      status: "pending",
+      message: messages.get(offerId) ?? "Allegro nie potwierdziło wyniku — sprawdź ofertę za chwilę.",
+    };
+  });
+}

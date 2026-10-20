@@ -62,6 +62,7 @@ const offers = [
   const sync = require(path.join(OUT_DIR, "lib", "ean-index-sync.js"));
   const store = require(path.join(OUT_DIR, "lib", "ean-index-store.js"));
   const backups = require(path.join(OUT_DIR, "lib", "image-backup-store.js"));
+  const apply = require(path.join(OUT_DIR, "lib", "ean-photo-apply.js"));
   const R = (name) => require(path.join(OUT_DIR, "app", "api", "ean-photos", name, "route.js"));
   const uploadRoute = R("upload");
   const applyRoute = R("apply");
@@ -338,6 +339,23 @@ const offers = [
       items: [{ accountId: A, offerId: "70100000010", expected: g, target: [g[2], g[0], g[1]] }],
     });
     assert.notStrictEqual(r.body.results[0].status, "ok", "sam zgodny ZBIÓR zdjęć nie może dać sukcesu przy zmianie kolejności");
+  });
+
+  await test("20. galeria docelowa > 16 zdjęć → odmowa serwera, NIC nie zapisano (P3c)", async () => {
+    const g = [img("ee", "01"), img("ee", "02")];
+    mock.putOffer({ id: "70100000011", token: TA, name: "Szampon (limit 16)", ean: EAN, images: g });
+    const target = Array.from({ length: 17 }, (_, i) => img("ee", String(10 + i)));
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { id: "op-test-limit-16", note: "", ean: null, title: "Limit", mode: "Nowe zdjęcie główne", files: [] },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000011", expected: g, target }],
+    });
+    const res = r.body.results[0];
+    assert.notStrictEqual(res.status, "ok");
+    assert.match(res.message, /najwyżej 16/);
+    assert.deepStrictEqual(mock.offerImages("70100000011"), g, "galeria w Allegro bez zmian");
+    // 16 zdjęć to jeszcze dozwolone (walidacja wejścia).
+    assert.strictEqual(apply.validateApplyItem({ accountId: A, offerId: "70100000011", expected: g, target: target.slice(0, 16) }), null);
   });
 
   await mock.close();

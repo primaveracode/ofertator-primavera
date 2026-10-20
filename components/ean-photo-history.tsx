@@ -10,7 +10,7 @@
  */
 import * as React from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, ExternalLink, History, Loader2, RefreshCw, Undo2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, History, Loader2, RefreshCw, ShieldCheck, Undo2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -80,6 +80,8 @@ export function EanPhotoHistory() {
   const [detail, setDetail] = React.useState<OpRecord | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [confirm, setConfirm] = React.useState<{ op: OpRecord; items: OpItem[] } | null>(null);
+  /** Wynik „Sprawdź bez zapisu” w oknie cofania (pakiet P3c) — nic nie zapisuje ani nie trafia do historii. */
+  const [checkResult, setCheckResult] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
     try {
@@ -112,25 +114,53 @@ export function EanPhotoHistory() {
     else setDetail(null);
   }, [open, loadDetail, version]);
 
+  /** Paczki do trasy „Cofnij”; zwraca liczby wg statusu. */
+  const undoChunks = async (op: OpRecord, items: OpItem[], dryRun: boolean): Promise<Record<string, number>> => {
+    const tally: Record<string, number> = {};
+    for (let i = 0; i < items.length; i += APPLY_MAX_OFFERS) {
+      const chunk = items.slice(i, i + APPLY_MAX_OFFERS);
+      const res = await fetch("/api/ean-photos/undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          opId: op.id,
+          dryRun,
+          items: chunk.map((it) => ({ accountId: it.accountId, offerId: it.offerId })),
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body) {
+        throw new Error(body?.error ?? `HTTP ${res.status}${dryRun ? "" : " — sprawdź oferty (stan nieznany)"}`);
+      }
+      for (const r of body.results as Array<{ undo: { status: UndoStatus } }>) tally[r.undo.status] = (tally[r.undo.status] ?? 0) + 1;
+    }
+    return tally;
+  };
+
+  /** „Sprawdź bez zapisu”: świeży odczyt każdej oferty, bez zmiany w Allegro i bez wpisu w historii. */
+  const checkUndo = async (op: OpRecord, items: OpItem[]) => {
+    setBusy(true);
+    setCheckResult(null);
+    try {
+      const tally = await undoChunks(op, items, true);
+      setCheckResult(
+        `Można cofnąć: ${tally["dry-run"] ?? 0} z ${items.length}.` +
+          (tally.stale ? ` Zostaną pominięte (galeria zmieniona po publikacji): ${tally.stale}.` : "") +
+          (tally.error ? ` Błędy odczytu: ${tally.error}.` : "") +
+          (tally.skipped ? ` Nie dotyczy: ${tally.skipped}.` : "") +
+          " Nic nie zostało zmienione.",
+      );
+    } catch (err) {
+      setCheckResult(`Sprawdzenie nie powiodło się: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const runUndo = async (op: OpRecord, items: OpItem[]) => {
     setBusy(true);
-    const tally: Record<string, number> = {};
     try {
-      for (let i = 0; i < items.length; i += APPLY_MAX_OFFERS) {
-        const chunk = items.slice(i, i + APPLY_MAX_OFFERS);
-        const res = await fetch("/api/ean-photos/undo", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            opId: op.id,
-            dryRun: false,
-            items: chunk.map((it) => ({ accountId: it.accountId, offerId: it.offerId })),
-          }),
-        });
-        const body = await res.json().catch(() => null);
-        if (!res.ok || !body) throw new Error(body?.error ?? `HTTP ${res.status} — sprawdź oferty (stan nieznany)`);
-        for (const r of body.results as Array<{ undo: { status: UndoStatus } }>) tally[r.undo.status] = (tally[r.undo.status] ?? 0) + 1;
-      }
+      const tally = await undoChunks(op, items, false);
       const ok = tally.ok ?? 0;
       const msg = `Cofnięto ${ok} z ${items.length}.${tally.stale ? ` Pominięto (galeria zmieniona później): ${tally.stale}.` : ""}${tally.pending ? ` Niepotwierdzone: ${tally.pending}.` : ""}${tally.error ? ` Błędy: ${tally.error}.` : ""}`;
       if (ok === items.length) toast.success(msg);
@@ -264,7 +294,15 @@ export function EanPhotoHistory() {
         );
       })}
 
-      <Dialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
+      <Dialog
+        open={confirm !== null}
+        onOpenChange={(o) => {
+          if (!o) {
+            setConfirm(null);
+            setCheckResult(null);
+          }
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
@@ -276,14 +314,28 @@ export function EanPhotoHistory() {
               stare.
             </DialogDescription>
           </DialogHeader>
+          {checkResult && (
+            <p className="rounded-[10px] border border-hairline/60 bg-surface/50 px-3 py-2 text-[13px]">{checkResult}</p>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(null)}>
               Anuluj
             </Button>
             <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                if (confirm) void checkUndo(confirm.op, confirm.items);
+              }}
+            >
+              {busy ? <Loader2 className="animate-spin" /> : <ShieldCheck />} Sprawdź bez zapisu
+            </Button>
+            <Button
+              disabled={busy}
               onClick={() => {
                 const c = confirm;
                 setConfirm(null);
+                setCheckResult(null);
                 if (c) void runUndo(c.op, c.items);
               }}
             >

@@ -6,6 +6,23 @@ import { REPORT_HEADERS, reportRow, type ScanOffer } from "@/lib/thumbnail-repor
 
 type Cell = string | number;
 
+/**
+ * Wynik publikacji oferty w tej sesji (etap 4) — dwie dodatkowe kolumny eksportu
+ * (pakiet P3c). Brak wyniku = oferty nie publikowano w tej sesji.
+ */
+export type PublishInfo = (o: ScanOffer) => { status: string; message: string } | undefined;
+
+const PUBLISH_HEADERS = ["Publikacja — status", "Publikacja — komunikat"] as const;
+
+function headers(): string[] {
+  return [...(REPORT_HEADERS as unknown as string[]), ...PUBLISH_HEADERS];
+}
+
+function row(o: ScanOffer, publish?: PublishInfo): Cell[] {
+  const p = publish?.(o);
+  return [...reportRow(o), p?.status ?? "", p?.message ?? ""];
+}
+
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -23,15 +40,23 @@ function csvCell(value: Cell): string {
 }
 
 /** CSV z separatorem `;` i BOM — Excel PL otwiera go poprawnie. */
-export function exportThumbnailsToCsv(offers: ScanOffer[], filename = "poprawa-miniatur.csv"): void {
-  const lines = [REPORT_HEADERS.join(";"), ...offers.map((o) => reportRow(o).map(csvCell).join(";"))];
+export function exportThumbnailsToCsv(
+  offers: ScanOffer[],
+  publish?: PublishInfo,
+  filename = "poprawa-miniatur.csv",
+): void {
+  const lines = [headers().join(";"), ...offers.map((o) => row(o, publish).map(csvCell).join(";"))];
   triggerDownload(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" }), filename);
 }
 
 /** XLSX przez SheetJS (ładowany dynamicznie, by nie obciążać bundla). */
-export async function exportThumbnailsToXlsx(offers: ScanOffer[], filename = "poprawa-miniatur.xlsx"): Promise<void> {
+export async function exportThumbnailsToXlsx(
+  offers: ScanOffer[],
+  publish?: PublishInfo,
+  filename = "poprawa-miniatur.xlsx",
+): Promise<void> {
   const XLSX = await import("xlsx");
-  const ws = XLSX.utils.aoa_to_sheet([REPORT_HEADERS as unknown as string[], ...offers.map(reportRow)]);
+  const ws = XLSX.utils.aoa_to_sheet([headers(), ...offers.map((o) => row(o, publish))]);
   ws["!cols"] = [
     { wch: 16 },
     { wch: 14 },

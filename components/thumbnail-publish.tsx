@@ -38,11 +38,11 @@ import { runWithConcurrency } from "@/lib/concurrency";
 import {
   PUBLISH_STATUS_LABEL,
   TYPED_CONFIRM_FROM,
-  UPLOAD_MAX_BYTES,
   type PublishStatus,
 } from "@/lib/ean-photo-publish";
 import { plOffers } from "@/lib/parse-offer-ids";
-import { useSessionState } from "@/lib/session-state";
+import { useSessionRef, useSessionState } from "@/lib/session-state";
+import { prepareUploadBlob } from "@/lib/upload-blob";
 import { FIX_PATH_LABEL } from "@/lib/thumbnail-fix-plan";
 import {
   DRY_RUN_PLACEHOLDER,
@@ -88,13 +88,13 @@ export function pubLabel(r: PubResult): string {
 
 const sk = (k: string) => `thumbnails:pub:${k}`;
 
-/** Bajty obrobionego zdjęcia z tej karty przeglądarki. */
-async function blobOf(previewUrl: string): Promise<Blob> {
+/**
+ * Bajty obrobionego zdjęcia z tej karty przeglądarki. Plik ponad limit jest
+ * zmniejszany tak samo jak w zakładce 09 (pakiet P3c), zamiast odmowy.
+ */
+async function blobOf(previewUrl: string, offerId: string): Promise<Blob> {
   const blob = await (await fetch(previewUrl)).blob();
-  if (blob.size > UPLOAD_MAX_BYTES) {
-    throw new Error(`plik ma ${(blob.size / 1_000_000).toFixed(1)} MB — limit ${UPLOAD_MAX_BYTES / 1_000_000} MB`);
-  }
-  return blob;
+  return prepareUploadBlob(blob, `nowa miniatura oferty ${offerId}`);
 }
 
 async function uploadTo(accountId: string, blob: Blob): Promise<string> {
@@ -115,6 +115,8 @@ export interface ThumbnailPublish {
   toggle: (key: string) => void;
   /** Rośnie po każdej prawdziwej publikacji — historia przeładowuje się wtedy sama. */
   revision: number;
+  /** Nowy skan: czyści zaznaczenie i wyniki publikacji (nie w trakcie publikacji). */
+  reset: () => void;
   panel: React.ReactNode;
 }
 
@@ -125,27 +127,43 @@ export interface ThumbnailPublish {
 export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): ThumbnailPublish {
   const [selectedArr, setSelectedArr] = useSessionState<string[]>(sk("selected"), []);
   const [results, setResults] = useSessionState<Record<string, PubResult>>(sk("results"), {});
-  const [publishing, setPublishing] = React.useState(false);
-  const [revision, setRevision] = React.useState(0);
-  const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
+  /*
+   * Stan trwającej publikacji w pamięci SESJI (pakiet P3c): zakładka jest
+   * odmontowywana przy przełączeniu, a publikacja biegnie dalej — po powrocie
+   * „Przerwij” i postęp muszą nadal działać.
+   */
+  const [publishing, setPublishing] = useSessionState<boolean>(sk("publishing"), false);
+  const [revision, setRevision] = useSessionState<number>(sk("revision"), 0);
+  const [progress, setProgress] = useSessionState<{ done: number; total: number } | null>(sk("progress"), null);
   const [open, setOpen] = React.useState(false);
   const [note, setNote] = React.useState("");
   const [typed, setTyped] = React.useState("");
-  const abortRef = React.useRef<AbortController | null>(null);
+  const abortRef = useSessionRef<AbortController | null>(sk("abort"), null);
 
   const selected = React.useMemo(() => new Set(selectedArr), [selectedArr]);
   const byKey = React.useMemo(() => new Map(offers.map((o) => [o.key, o])), [offers]);
 
+  /** Opublikowana albo właśnie publikowana oferta nie wraca do wyboru. */
+  const settledOrRunning = React.useCallback(
+    (key: string) => results[key]?.status === "ok" || results[key]?.status === "running",
+    [results],
+  );
   /** Gotowe do publikacji i jeszcze nieopublikowane. */
   const ready = React.useMemo(
-    () => offers.filter((o) => publishBlock(o) === null && results[o.key]?.status !== "ok"),
-    [offers, results],
+    () => offers.filter((o) => publishBlock(o) === null && !settledOrRunning(o.key)),
+    [offers, settledOrRunning],
   );
   /** Zaznaczone, które nadal wolno opublikować (poprawka mogła się zmienić). */
   const chosen = React.useMemo(
-    () => selectedArr.map((k) => byKey.get(k)).filter((o): o is ScanOffer => !!o && publishBlock(o) === null && results[o.key]?.status !== "ok"),
-    [selectedArr, byKey, results],
+    () => selectedArr.map((k) => byKey.get(k)).filter((o): o is ScanOffer => !!o && publishBlock(o) === null && !settledOrRunning(o.key)),
+    [selectedArr, byKey, settledOrRunning],
   );
+
+  const reset = React.useCallback(() => {
+    if (publishing) return;
+    setSelectedArr([]);
+    setResults({});
+  }, [publishing, setSelectedArr, setResults]);
   const summary = React.useMemo(() => publishSummary(chosen), [chosen]);
 
   const toggle = React.useCallback(
@@ -199,7 +217,7 @@ export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): Thumbna
           if (ac.signal.aborted) break;
           const o = accOffers.find((x) => uploadKey(x) === key)!;
           try {
-            urls.set(key, await uploadTo(accountId, await blobOf(o.fix!.processed!.previewUrl)));
+            urls.set(key, await uploadTo(accountId, await blobOf(o.fix!.processed!.previewUrl, o.offerId)));
           } catch (err) {
             failedUploads.set(key, err instanceof Error ? err.message : String(err));
           }
@@ -388,6 +406,12 @@ export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): Thumbna
                 </>
               )}
             </li>
+            {summary.shrink > 0 && (
+              <li className="text-muted-foreground">
+                {summary.shrink} {summary.shrink === 1 ? "plik przekracza" : "pliki przekraczają"} 4 MB — przed
+                wgraniem zostanie zmniejszony do 2560 px (JPEG), tak jak w zakładce 09.
+              </li>
+            )}
           </ul>
           <div className="space-y-1.5">
             <Label htmlFor="thumb-pub-note">Notatka do historii (opcjonalnie)</Label>
@@ -417,5 +441,5 @@ export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): Thumbna
     </SubPanel>
   );
 
-  return { selected, results, publishing, toggle, revision, panel };
+  return { selected, results, publishing, toggle, revision, reset, panel };
 }

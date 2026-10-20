@@ -676,6 +676,12 @@ export function ThumbnailFix() {
         a.o.offerId.localeCompare(b.o.offerId),
     );
     const toClassify = rows.filter((r) => needsClassification(r.o, deep));
+    /**
+     * Ile z nich doszło WYŁĄCZNIE przez „Tryb dokładny” (miniatura na białym
+     * tle, piksele by ich nie skierowały) — pakiet P3c: użytkownik nie wiedział,
+     * skąd tysiące ofert w szacunku.
+     */
+    const viaDeep = deep ? toClassify.filter((r) => !needsClassification(r.o, false)).length : 0;
     // Etap 2: oferty z werdyktem A/B/C, dla których nie ma jeszcze poprawki.
     const fixTargets: ScanOffer[] = [];
     const fixByPath: Record<FixPath, number> = { A: 0, B: 0, C: 0 };
@@ -698,7 +704,7 @@ export function ThumbnailFix() {
         fixByPath[path]++;
       }
     }
-    return { rows, counts, toClassify, fixTargets, fixByPath, failedFixes, reviewWithoutModel, catalogToClassify };
+    return { rows, counts, toClassify, viaDeep, fixTargets, fixByPath, failedFixes, reviewWithoutModel, catalogToClassify };
   }, [version, offersRef, deep]);
 
   const filteredRows = React.useMemo(() => {
@@ -711,6 +717,14 @@ export function ThumbnailFix() {
   const allOffers = React.useMemo(() => report.rows.map((r) => r.o), [report]);
   const pub = useThumbnailPublish(allOffers, busy);
   const hasFixes = report.rows.some((r) => r.o.fix);
+  /** Status publikacji oferty do eksportu (pakiet P3c). */
+  const pubInfo = React.useCallback(
+    (o: ScanOffer) => {
+      const r = pub.results[o.key];
+      return r ? { status: pubLabel(r), message: r.message } : undefined;
+    },
+    [pub.results],
+  );
 
   const count = (b: ReportBucket) => report.counts.get(b) ?? 0;
   const total = report.rows.length;
@@ -1451,9 +1465,16 @@ export function ThumbnailFix() {
 
           <div className="flex flex-wrap items-center gap-3">
             <Button
-              onClick={() => void runScan()}
+              onClick={() => {
+                // Nowy skan = nowe oferty: stare zaznaczenie i wyniki publikacji
+                // dotyczyłyby poprzedniego raportu (pakiet P3c).
+                pub.reset();
+                void runScan();
+              }}
               disabled={
                 busy ||
+                // W trakcie publikacji skan podmieniłby oferty, na których ona pracuje.
+                pub.publishing ||
                 (mode === "accounts" ? chosenAccounts.length === 0 : idsParsed.length === 0 || accounts.length === 0)
               }
             >
@@ -1469,6 +1490,11 @@ export function ThumbnailFix() {
                 <X className="mr-1.5 h-4 w-4" />
                 Przerwij
               </Button>
+            )}
+            {pub.publishing && (
+              <span className="text-xs text-muted-foreground">
+                Trwa publikacja poprawek — nowy skan będzie dostępny po jej zakończeniu.
+              </span>
             )}
           </div>
 
@@ -1515,11 +1541,11 @@ export function ThumbnailFix() {
               description={`${total} ${plOffers(total)} w skanie.${spentUsd > 0 ? ` Koszt modelu w tej sesji: ${fmtUsd(spentUsd)}.` : ""}`}
               actions={
                 <>
-                  <Button variant="outline" size="sm" onClick={() => exportThumbnailsToCsv(report.rows.map((r) => r.o))}>
+                  <Button variant="outline" size="sm" onClick={() => exportThumbnailsToCsv(report.rows.map((r) => r.o), pubInfo)}>
                     <Download className="mr-1.5 h-4 w-4" />
                     CSV
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => void exportThumbnailsToXlsx(report.rows.map((r) => r.o))}>
+                  <Button variant="outline" size="sm" onClick={() => void exportThumbnailsToXlsx(report.rows.map((r) => r.o), pubInfo)}>
                     <FileSpreadsheet className="mr-1.5 h-4 w-4" />
                     XLSX
                   </Button>
@@ -1533,7 +1559,16 @@ export function ThumbnailFix() {
               <Stat label="Zła kolejność" value={count("ZLA_KOLEJNOSC")} tone="warning" hint="dobry packshot dalej w galerii" />
               <Stat label="Do obróbki" value={count("DO_OBROBKI")} tone="warning" hint="packshot z tłem do wymiany" />
               <Stat label="Brak packshotu" value={count("BRAK_PACKSHOTU")} hint="etap 2: katalog Allegro" />
-              <Stat label="Do oceny modelem" value={count("DO_KLASYFIKACJI")} hint="piksele nie rozstrzygają" />
+              {/* Ta sama liczba co w banerze kosztu niżej (pakiet P3c). */}
+              <Stat
+                label="Do oceny modelem"
+                value={report.toClassify.length}
+                hint={
+                  report.viaDeep > 0
+                    ? `w tym ${report.viaDeep} z „Trybu dokładnego”`
+                    : "piksele nie rozstrzygają"
+                }
+              />
               <Stat
                 label="Nie sprawdzono"
                 value={count("NIE_SPRAWDZONO") + count("BLAD") + count("W_TOKU")}
@@ -1547,7 +1582,15 @@ export function ThumbnailFix() {
                 <Sparkles className="h-4 w-4 text-champagne-ink" aria-hidden />
                 <p className="min-w-0 flex-1 text-sm">
                   <strong>{report.toClassify.length}</strong> {plOffers(report.toClassify.length)} (
-                  {toClassifyImages.reduce((a, b) => a + b, 0)} zdjęć) czeka na ocenę modelem. Szacunek:{" "}
+                  {toClassifyImages.reduce((a, b) => a + b, 0)} zdjęć) czeka na ocenę modelem
+                  {report.viaDeep > 0 && (
+                    <>
+                      {" "}
+                      — w tym <strong>{report.viaDeep}</strong> z białą miniaturą, dołączonych przez „Tryb
+                      dokładny” (bez niego: {report.toClassify.length - report.viaDeep})
+                    </>
+                  )}
+                  . Szacunek:{" "}
                   <strong>
                     {fmtUsd(fullRange.low)}–{fmtUsd(fullRange.high)}
                   </strong>{" "}
@@ -1600,6 +1643,17 @@ export function ThumbnailFix() {
               <Stat label="Wymaga zdjęcia" value={count("FIX_NEEDS_PHOTO")} hint="nie ma z czego zrobić miniatury" />
               <Stat label="Wymaga decyzji" value={count("FIX_NEEDS_DECISION") + count("FIX_FAILED")} hint="kilka produktów pod EAN, pełna galeria, błąd" />
             </StatGrid>
+
+            {/* Pakiet P3c: „wymaga zdjęcia” prowadzi do zakładki, która umie wgrać zdjęcie z dysku. */}
+            {count("FIX_NEEDS_PHOTO") > 0 && (
+              <p className="rounded-[12px] border border-hairline/60 bg-surface/50 p-3 text-xs text-muted-foreground">
+                <strong className="text-foreground">Wymaga zdjęcia ({count("FIX_NEEDS_PHOTO")}):</strong> tu nie ma z
+                czego zrobić miniatury. Nowe zdjęcie z dysku wgrasz w zakładce{" "}
+                <strong className="text-foreground">09 · Zmiana zdjęć po EAN</strong> — w kroku 2 wklej numer oferty
+                (z listy niżej albo z eksportu — kolumna „Poprawka — status”), potem „Zmień zdjęcia” i tryb „Nowe zdjęcie
+                główne”. Zmiana obejmie od razu wszystkie oferty z tym EAN-em na wszystkich kontach.
+              </p>
+            )}
 
             <SubPanel title="Wymiana tła (ścieżka B)">
               <div className="space-y-3">
@@ -1747,7 +1801,11 @@ export function ThumbnailFix() {
                     }
                     busy={busy}
                     onPrepare={prepareOne}
-                    pubSelectable={publishBlock(r.o) === null && pub.results[r.o.key]?.status !== "ok"}
+                    pubSelectable={
+                      publishBlock(r.o) === null &&
+                      pub.results[r.o.key]?.status !== "ok" &&
+                      pub.results[r.o.key]?.status !== "running"
+                    }
                     pubSelected={pub.selected.has(r.o.key)}
                     pubResult={pub.results[r.o.key]}
                     pubLocked={pub.publishing}

@@ -15,11 +15,16 @@
  *  - P-3 A: bez oznaczenia „AI” (trasa wgrywania nie wysyła `isAiCoCreated`),
  *  - zakaz NIVEA: oferta wykluczona nie ma poprawki i nie przejdzie.
  */
+import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
+import { MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
 import { NEW_IMAGE, type FixPath } from "@/lib/thumbnail-fix-plan";
 import type { ScanOffer } from "@/lib/thumbnail-report";
 
-/** Allegro: najwięcej zdjęć w galerii oferty (konto firmowe). */
-export const MAX_GALLERY_IMAGES = 16;
+/**
+ * Allegro: najwięcej zdjęć w galerii oferty (konto firmowe). Jedna stała dla
+ * podglądu 09, publikacji 08 i serwera (`validateApplyItem`) — pakiet P3c.
+ */
+export const MAX_GALLERY_IMAGES = MAX_OFFER_IMAGES;
 
 /** Adres zastępczy nowego zdjęcia w trybie próbnym (nic nie jest wgrywane ani zapisywane). */
 export const DRY_RUN_PLACEHOLDER = "https://a.allegroimg.com/original/00/proba-nowej-miniatury";
@@ -109,23 +114,36 @@ export function buildPublishItem(
   };
 }
 
+/**
+ * Czy obrobiony plik przekracza limit wgrywania i zostanie zmniejszony przed
+ * wysłaniem (`lib/upload-blob.ts`, jak w zakładce 09) — pakiet P3c. Wcześniej
+ * taki plik kończył się odmową dopiero przy wgrywaniu.
+ */
+export function willShrinkUpload(o: ScanOffer): boolean {
+  return needsUpload(o) && (o.fix?.processed?.bytes ?? 0) > UPLOAD_MAX_BYTES;
+}
+
 /** Podsumowanie do dialogu: liczby wg ścieżki, kont i plików do wgrania. */
 export function publishSummary(offers: ScanOffer[]): {
   total: number;
   byPath: Record<FixPath, number>;
   accounts: number;
   uploads: number;
+  /** Ile plików do wgrania zostanie zmniejszonych (ponad limit rozmiaru). */
+  shrink: number;
 } {
   const byPath: Record<FixPath, number> = { A: 0, B: 0, C: 0 };
   const accounts = new Set<string>();
   const uploads = new Set<string>();
+  const shrink = new Set<string>();
   for (const o of offers) {
     if (o.fix) byPath[o.fix.path]++;
     accounts.add(o.accountId);
     const k = uploadKey(o);
     if (k) uploads.add(k);
+    if (k && willShrinkUpload(o)) shrink.add(k);
   }
-  return { total: offers.length, byPath, accounts: accounts.size, uploads: uploads.size };
+  return { total: offers.length, byPath, accounts: accounts.size, uploads: uploads.size, shrink: shrink.size };
 }
 
 /** Identyfikator operacji w historii (wspólnej z zakładką 09). */

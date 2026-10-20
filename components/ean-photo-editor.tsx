@@ -74,13 +74,10 @@ import {
   type GalleryPlan,
   type NewImage,
   type PhotoMode,
-  UPLOAD_TYPES,
 } from "@/lib/ean-photo-plan";
 import {
   PUBLISH_STATUS_LABEL,
   TYPED_CONFIRM_FROM,
-  UPLOAD_MAX_BYTES,
-  UPLOAD_MAX_SIDE,
   descriptionPairs,
   fitSide,
   resolveTarget,
@@ -95,6 +92,7 @@ import { ENGINE_LABEL } from "@/lib/thumbnail-process";
 import { QC_LABEL } from "@/lib/thumbnail-qc";
 import { ORT_WASM_BYTES, SEGMENTATION_MODEL } from "@/lib/thumbnail-segmentation";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
+import { prepareUploadBlob } from "@/lib/upload-blob";
 
 // ---- Cel edytora (ustawiany przez panel wyszukiwania) -------------------------------------------
 
@@ -330,33 +328,11 @@ const DESCRIPTION_LABEL: Record<string, string> = {
   error: "nie udało się podmienić zdjęcia w opisie.",
 };
 
-/** Bajty pliku do wysłania: wersja z białym tłem albo oryginał; za duży → zmniejszenie do 2560 px (JPEG 92). */
+/** Bajty pliku do wysłania: wersja z białym tłem albo oryginał; za duży → zmniejszenie (`lib/upload-blob.ts`). */
 async function uploadBlob(f: NewFile): Promise<Blob> {
-  let blob: Blob =
+  const blob: Blob =
     f.useWhite && f.white?.state === "ok" && f.white.blob ? f.white.blob : await (await fetch(f.url)).blob();
-  if (blob.size <= UPLOAD_MAX_BYTES && (UPLOAD_TYPES as readonly string[]).includes(blob.type)) return blob;
-  const bitmap = await createImageBitmap(blob);
-  try {
-    const size = fitSide(bitmap.width, bitmap.height, UPLOAD_MAX_SIDE);
-    const canvas = document.createElement("canvas");
-    canvas.width = size.width;
-    canvas.height = size.height;
-    const g = canvas.getContext("2d");
-    if (!g) throw new Error("brak kontekstu 2D");
-    g.fillStyle = "#fff"; // przezroczystość PNG → biel (JPEG nie ma kanału alfa)
-    g.fillRect(0, 0, size.width, size.height);
-    g.imageSmoothingQuality = "high";
-    g.drawImage(bitmap, 0, 0, size.width, size.height);
-    blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("nie udało się zakodować JPEG"))), "image/jpeg", 0.92),
-    );
-  } finally {
-    bitmap.close();
-  }
-  if (blob.size > UPLOAD_MAX_BYTES) {
-    throw new Error(`„${f.name}” nawet po zmniejszeniu ma ${fmtKb(blob.size)} — za dużo (limit ${fmtKb(UPLOAD_MAX_BYTES)}).`);
-  }
-  return blob;
+  return prepareUploadBlob(blob, f.name);
 }
 
 // ---- Kafel zdjęcia ---------------------------------------------------------------------------------

@@ -24,6 +24,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-20-drobne-braki-08-09",
+    date: "2026-10-20",
+    area: "08 · Poprawa miniatur, 09 · Zmiana zdjęć po EAN",
+    title: "Drobne braki uzupełnione (miniatury i zdjęcia po EAN)",
+    items: [
+      "08: publikacja poprawek trwa dalej po przełączeniu zakładki — po powrocie widać postęp i działa „Przerwij”. Oferta w trakcie publikacji nie da się zaznaczyć drugi raz, a nowy skan jest zablokowany do końca publikacji.",
+      "08: nowy skan czyści zaznaczenie i wyniki publikacji z poprzedniego raportu.",
+      "08: obrobione zdjęcie większe niż 4 MB jest przed wgraniem zmniejszane (jak w zakładce 09), zamiast kończyć się błędem.",
+      "08: eksport (CSV/XLSX) ma kolumny ze statusem i komunikatem publikacji.",
+      "08: kafelek „Do oceny modelem” i baner kosztu pokazują tę samą liczbę; baner mówi, ile ofert doszło przez „Tryb dokładny”.",
+      "08: przy ofertach „wymaga zdjęcia” jest wskazówka, jak wgrać nowe zdjęcie w zakładce 09.",
+      "08 i 09: okno „Cofnij” ma przycisk „Sprawdź bez zapisu” — pokazuje, ile ofert da się cofnąć, nic nie zmieniając. Serwer odmawia zapisu galerii z więcej niż 16 zdjęciami.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-20-drobne-braki-01-03",
     date: "2026-10-20",
     area: "01 · Optymalizacja tytułów, 02 · Kopiowanie ofert, 03 · Wyłączanie ofert",

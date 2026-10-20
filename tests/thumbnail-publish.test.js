@@ -111,6 +111,17 @@ check("ten sam plik, inne konto → osobne wgranie", tp.uploadKey(bOffer) === tp
 const sum = tp.publishSummary([offer(), bOffer, bOther, bAcc2]);
 check("podsumowanie: oferty, ścieżki, konta, pliki", [sum.total, sum.byPath, sum.accounts, sum.uploads], [4, { A: 1, B: 3, C: 0 }, 2, 2]);
 
+// ---- plik ponad limit wgrywania: zmniejszany, nie odrzucany (P3c) ----
+check("limit galerii z jednej stałej konfiguracji = 16", tp.MAX_GALLERY_IMAGES, 16);
+const bigProc = { ...proc, previewUrl: "blob:http://localhost/duzy", bytes: 5_200_000 };
+const bBig = offer({ offerId: "100000003", fix: { path: "B", order: [NEW, IMG(1)], newImage: NEW, processed: bigProc } });
+check("plik 5,2 MB → zostanie zmniejszony przed wgraniem", tp.willShrinkUpload(bBig), true);
+check("plik 5,2 MB nie blokuje publikacji", tp.publishBlock(bBig), null);
+check("plik bez rozmiaru / mały → bez zmniejszania", tp.willShrinkUpload(bOffer), false);
+check("ścieżka A (bez pliku) → bez zmniejszania", tp.willShrinkUpload(offer()), false);
+check("podsumowanie liczy pliki do zmniejszenia (raz na plik i konto)", tp.publishSummary([bOffer, bBig, bBig]).shrink, 1);
+check("podsumowanie bez dużych plików → 0", sum.shrink, 0);
+
 // ---- identyfikator operacji (historia wspólna z zakładką 09) ----
 const id = tp.newPublishOpId(1760000000000, 0.123456);
 check("id operacji spełnia format historii", /^[a-z0-9-]{6,64}$/i.test(id), true);

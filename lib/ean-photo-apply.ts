@@ -44,6 +44,7 @@ import { saveImageBackup } from "@/lib/image-backup-store";
 import { collectImageUrls, getOfferDescription, replaceDescriptionImage } from "@/lib/offer-description";
 import { listAccounts } from "@/lib/token-store";
 import { runWithConcurrency } from "@/lib/concurrency";
+import { MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
 
 /** Ile kont zapisujemy naraz w jednej paczce (oferty jednego konta — po kolei). */
 const ACCOUNT_CONCURRENCY = 4;
@@ -98,6 +99,10 @@ export function validateApplyItem(it: ApplyItemInput): string | null {
   const bad = it.target.find((u) => typeof u !== "string" || !isAllegroImageUrl(u));
   if (bad !== undefined) return `Nieprawidłowy adres zdjęcia w galerii: ${String(bad).slice(0, 80)}`;
   if (new Set(it.target).size !== it.target.length) return "To samo zdjęcie dwa razy w galerii.";
+  // Limit Allegro (pakiet P3c) — ta sama stała co w podglądzie 09 i publikacji 08.
+  if (it.target.length > MAX_OFFER_IMAGES) {
+    return `Galeria miałaby ${it.target.length} zdjęć — Allegro przyjmuje najwyżej ${MAX_OFFER_IMAGES}. Nic nie zapisano.`;
+  }
   if (it.description?.some((d) => !isAllegroImageUrl(d.newUrl))) return "Nieprawidłowy adres zdjęcia do opisu.";
   return null;
 }

@@ -2,10 +2,10 @@
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
 Ostatnia aktualizacja: **2026-10-19** (plan napraw: wykonywane pakiety P0–P3 na „Wdrażaj p0,p1,p2,p3”; postęp — `docs/PLAN_NAPRAW_2026-10.md` sekcja „Postęp”).
-Produkcja: **`e26d4bb` (kod, pakiet P1) = `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU`, fra1** (19.10 ~12:25 UTC; logi builda: prebuild ORT, `Compiled successfully`,
-`/api/allegro/save`, `/api/dedup/end`, `/api/descriptions/restore`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-19-bezpieczniejsze-zapisy`.
-Do wycofania (od najnowszego): `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Produkcja: **`f4be393` (kod, pakiet P2) = `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL`, fra1** (20.10 ~07:56 UTC; logi builda: prebuild ORT, `Compiled successfully`,
+`/api/cleanup/remove`, `/api/ean-photos/apply`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-20-zdjecia-mniej-niepotwierdzonych`.
+Do wycofania (od najnowszego): `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),

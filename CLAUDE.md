@@ -14,7 +14,32 @@ Do wycofania (od najnowszego): `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 20.10 — CZYTAJ NAJPIERW: PLAN NAPRAW — P0–P3 GOTOWE, P4–P6 CZEKAJĄ
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 21.10 — CZYTAJ NAJPIERW: ZLECENIE „WDRAŻAJ RESZTĘ” W TOKU
+
+Użytkownik 21.10: **„Wdrażaj resztę pakietów”** = zgoda na P4, P5, P6 z `docs/PLAN_NAPRAW_2026-10.md` (granice — sekcja 0 planu)
+oraz odpowiedzi na pytania otwarte:
+1. **Pełna analiza w 04 → domyślnie Haiku 5.5** (zamiast Sonnet 5) — zrobić i wdrożyć (z wpisem „Co nowego”).
+2. **Next 15** — „nie wiem, musisz wytłumaczyć” → TYLKO wyjaśnienie w raporcie (bez migracji). Aktualizacja 14.2.x w ramach P4 zostaje.
+3. **D-12 (job aktualizujący bloki w 07) i etap 3 zakładki 08 — „Tak”** → budować PO P4–P6, każde jako osobny etap
+   (najpierw przeczytać `docs/blocks/{CONTEXT,DECISIONS,PROGRESS}.md` i `docs/THUMBNAIL_FIX_ZLECENIE.md` + `docs/THUMBNAIL_FIX.md` §15.9).
+4. **Upstash: limit budżetu ustawiony, 20 $** — nic do zrobienia, tylko zapisane.
+
+Kolejność i etapy (każdy: kod → testy → `tsc`/lint/build → przeglądarka w izolacji → changelog → commit → wdrożenie przepisem B →
+potwierdzenie logami → odhaczenie w planie „Postęp” + commit dokumentacji):
+
+| Etap | Zakres | Stan |
+|---|---|---|
+| P4a | logowanie: limit prób, podpisane ciasteczko HMAC, otwarte przekierowanie, wyjątek middleware tylko dla crona | ⏳ |
+| P4b | Next 14.2.35, nagłówki, martwe trasy, `identifyAccount`, `settings-store` pod blokadą, `.env.example`; + decyzja 1 (Haiku w 04) | ⏳ |
+| P5 | Upstash: mniej zapisów indeksu EAN, TTL kopii, sprzątanie przy usunięciu konta, odstęp blokad | ⏳ |
+| P6 | testy, `npm test`, martwy kod, README, blok podsumowania w CLAUDE.md | ⏳ |
+| D-12 | aktualizacja bloku w ofertach (07) | ⏳ |
+| 08-E3 | etap 3 „Poprawy miniatur” | ⏳ |
+
+Po wszystkim: raport dla użytkownika + wyjaśnienie Next 15 (czym jest, co by dało, ryzyka: ORT/webpack, `fetch` cache domyślnie
+wyłączony w 15, async `cookies()/headers()`, React 19; rekomendacja).
+
+## ▶▶▶▶▶▶▶▶▶▶▶▶ (historia) PO `/clear` 20.10 — PLAN NAPRAW — P0–P3 GOTOWE, P4–P6 CZEKAJĄ
 
 Użytkownik 19.10: **„Wdrażaj p0,p1,p2,p3”** (zgoda na P0–P3 z wdrożeniami; P4–P6 NIE zlecone — czekają na osobne „wdrażaj”).
 20.10 użytkownik: **„Rozbij to na etapy”** — P3 dzielony na etapy a/b/c, każdy osobno: kod → testy → build → przeglądarka

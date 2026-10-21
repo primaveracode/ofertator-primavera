@@ -32,7 +32,7 @@ async function main() {
 
   const auth = require(path.join(OUT_DIR, "lib", "auth.js"));
   const loginRoute = require(path.join(OUT_DIR, "app", "api", "login", "route.js"));
-  const { middleware } = require(path.join(OUT_DIR, "middleware.js"));
+  const { proxy: middleware } = require(path.join(OUT_DIR, "proxy.js"));
   const { NextRequest } = require("next/server");
 
   const login = (password, ip = "203.0.113.7") =>

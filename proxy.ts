@@ -9,12 +9,16 @@ import { AUTH_COOKIE, verifySessionToken } from "@/lib/auth";
  *  - Jest APP_PASSWORD   → bez ważnej sesji:
  *      • żądania stron  → przekierowanie na /login (ładna strona logowania),
  *      • żądania /api/* → 401 JSON (front sobie z tym poradzi).
+ *
+ * Next 16: dawny `middleware.ts` (konwencja przemianowana na `proxy`). Proxy
+ * działa w środowisku Node, nie Edge — `lib/auth.ts` używa Web Crypto, które
+ * jest w obu.
  */
 export const config = {
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
 
-export async function middleware(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   const password = process.env.APP_PASSWORD;
   if (!password) return NextResponse.next();
 

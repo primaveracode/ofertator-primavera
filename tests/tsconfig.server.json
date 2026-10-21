@@ -58,6 +58,6 @@
     "../app/api/blocks/remove/route.ts",
     "../app/api/blocks/update/route.ts",
     "../app/api/login/route.ts",
-    "../middleware.ts"
+    "../proxy.ts"
   ]
 }

@@ -1,5 +1,5 @@
 /**
- * Pomocnik logowania — bezpieczny dla środowiska Edge (middleware) i Node.
+ * Pomocnik logowania — bezpieczny dla środowiska Edge i Node (bramka `proxy.ts`).
  * Używa wyłącznie Web Crypto + TextEncoder, więc działa w obu runtime'ach.
  *
  * SESJA (pakiet P4a, 21.10): ciasteczko httpOnly niesie PODPISANY token

@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
   }
 
   // Sprzątanie kopii starszych niż 90 dni robimy przy okazji odczytu — nie ma
-  // tu crona (middleware zwraca 401 bez sesji), a ten widok i tak jest jedynym
+  // tu crona (proxy zwraca 401 bez sesji), a ten widok i tak jest jedynym
   // miejscem, z którego kopie są czytane.
   await pruneOldSnapshots(blockId);
 

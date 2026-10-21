@@ -11,7 +11,7 @@ const CRON_BUDGET_MS = 270_000;
 /**
  * GET /api/cron/ean-index — Vercel Cron (plan Hobby: raz na dobę, `vercel.json`).
  *
- * Ta trasa jest WYJĄTKIEM w bramce hasła (`middleware.ts` przepuszcza
+ * Ta trasa jest WYJĄTKIEM w bramce hasła (`proxy.ts` przepuszcza
  * `/api/cron/`), więc sama pilnuje dostępu: Vercel wysyła
  * `Authorization: Bearer <CRON_SECRET>`. Bez ustawionego `CRON_SECRET` trasa
  * odmawia zawsze — brak sekretu nie może znaczyć „otwarte".

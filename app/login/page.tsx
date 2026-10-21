@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Overline, Rule } from "@/components/ui/section";
+import { safeNextPath } from "@/lib/auth";
 
 /**
  * Brama hasła. Logika bez zmian: POST /api/login, obsługa parametru `next`
@@ -53,10 +54,8 @@ export default function LoginPage() {
         return;
       }
       const params = new URLSearchParams(window.location.search);
-      const next = params.get("next");
-      const dest =
-        next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
-      window.location.href = dest;
+      // Tylko ścieżka w tej samej witrynie — bez otwartego przekierowania (P4a).
+      window.location.href = safeNextPath(params.get("next"), window.location.origin);
     } catch {
       setError("Błąd połączenia. Spróbuj ponownie.");
       setLoading(false);

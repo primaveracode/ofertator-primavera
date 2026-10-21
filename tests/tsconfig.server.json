@@ -55,6 +55,8 @@
     "../app/api/allegro/save/route.ts",
     "../app/api/allegro/copy/route.ts",
     "../app/api/blocks/apply/route.ts",
-    "../app/api/blocks/remove/route.ts"
+    "../app/api/blocks/remove/route.ts",
+    "../app/api/login/route.ts",
+    "../middleware.ts"
   ]
 }

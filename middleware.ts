@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { AUTH_COOKIE, hashToken } from "@/lib/auth";
+import { AUTH_COOKIE, verifySessionToken } from "@/lib/auth";
 
 /**
  * Bramka dostępu dla całej aplikacji (wspólne hasło + sesja w ciasteczku).
@@ -25,15 +25,16 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  // Vercel Cron nie ma sesji — trasy `/api/cron/*` same sprawdzają nagłówek
-  // `Authorization: Bearer <CRON_SECRET>` i bez ustawionego sekretu odmawiają.
-  if (pathname.startsWith("/api/cron/")) {
+  // Vercel Cron nie ma sesji — trasa crona sama sprawdza nagłówek
+  // `Authorization: Bearer <CRON_SECRET>` i bez ustawionego sekretu odmawia.
+  // Wyjątek DOKŁADNIE dla tej jednej ścieżki (pakiet P4a) — wcześniej cały
+  // prefiks `/api/cron/`, więc każda nowa trasa tam byłaby publiczna.
+  if (pathname === "/api/cron/ean-index") {
     return NextResponse.next();
   }
 
-  const token = req.cookies.get(AUTH_COOKIE)?.value;
-  const expected = await hashToken(password);
-  if (token && token === expected) {
+  // Podpisany token z datą ważności (`lib/auth.ts`, pakiet P4a).
+  if (await verifySessionToken(req.cookies.get(AUTH_COOKIE)?.value, password)) {
     return NextResponse.next();
   }
 

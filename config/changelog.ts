@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-21-bezpieczenstwo-logowania",
+    date: "2026-10-21",
+    area: "Cała aplikacja",
+    title: "Bezpieczeństwo logowania",
+    items: [
+      "Po 10 nieudanych próbach wpisania hasła logowanie z tego samego adresu jest blokowane na 15 minut.",
+      "Sesja jest teraz zapisana w podpisanym ciasteczku, które wygasa po 30 dniach. Zmiana hasła aplikacji wylogowuje wszystkich.",
+      "Po zalogowaniu aplikacja wraca tylko na własne strony — link z obcym adresem nie przekieruje nigdzie indziej.",
+    ],
+    note: "Po tej aktualizacji każdy musi raz zalogować się ponownie.",
+  },
+  {
     id: "2026-10-20-drobne-braki-08-09",
     date: "2026-10-20",
     area: "08 · Poprawa miniatur, 09 · Zmiana zdjęć po EAN",

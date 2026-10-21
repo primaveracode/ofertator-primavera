@@ -232,15 +232,25 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
-/** Wyznacza stabilny identyfikator i nazwę konta z tokenu dostępu Allegro. */
+/**
+ * Wyznacza stabilny identyfikator i nazwę konta z tokenu dostępu Allegro.
+ *
+ * Pakiet P4b: identyfikator WYŁĄCZNIE z `sub` / `user_name` (stałe dla konta).
+ * Wcześniej awaryjnie brany był `jti` (inny przy każdym tokenie) albo liczba
+ * losowa — każde ponowne zalogowanie tego samego konta tworzyło wtedy NOWE konto
+ * w magazynie (duplikat ze starym, martwym tokenem). Lepiej odmówić zapisu.
+ */
 function identifyAccount(accessToken: string): { id: string; label: string } {
   const p = decodeJwtPayload(accessToken) ?? {};
-  const id = String(
-    p.sub ||
-      p.user_name ||
-      p.jti ||
-      `acc_${Math.random().toString(16).slice(2, 10)}`,
-  );
+  const raw = p.sub || p.user_name;
+  if (!raw) {
+    throw new AllegroError(
+      "Allegro zwróciło token bez identyfikatora konta (sub / user_name) — nie zapisano konta, żeby nie powstał duplikat. Spróbuj zalogować się ponownie.",
+      502,
+      "account_id_missing",
+    );
+  }
+  const id = String(raw);
   const loginLike =
     typeof p.login === "string"
       ? p.login

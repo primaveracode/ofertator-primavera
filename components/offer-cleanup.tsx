@@ -2041,6 +2041,14 @@ export function OfferCleanup() {
                     przejrzyj je przed usunięciem.
                   </p>
                 )}
+                {!isInfographicMode && selectedModel.id === "claude-haiku-5-5" && (
+                  <p className="text-xs text-warning-ink">
+                    Domyślny — najtańszy (ok. 15× taniej niż Sonnet 5). Pełnej analizy na tym
+                    modelu nie sprawdzano jeszcze na zbiorze testowym: przejrzyj zdjęcia
+                    oznaczone jako naruszenie przed usunięciem. Przy trudnych ofertach
+                    (drobny tekst na planszach) wybierz Sonnet 5.
+                  </p>
+                )}
                 {isInfographicMode && selectedModel.id.startsWith("claude-haiku-4-5") && (
                   <p className="text-xs text-warning-ink">
                     Niezalecany w tym trybie: w teście na żywych zdjęciach Haiku 4.5

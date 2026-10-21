@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-21-haiku-w-04-i-zabezpieczenia",
+    date: "2026-10-21",
+    area: "04 · Analiza zdjęć, cała aplikacja",
+    title: "Tańsza pełna analiza zdjęć i dodatkowe zabezpieczenia",
+    items: [
+      "04: pełna analiza zdjęć (nie tylko infografiki) domyślnie używa modelu Claude Haiku 5.5 — ok. 15× taniej niż Sonnet 5. Sonnet 5 nadal można wybrać. Przejrzyj zdjęcia oznaczone jako naruszenie, zanim je usuniesz.",
+      "Aplikacji nie da się już osadzić w ramce na obcej stronie (ochrona przed podszywaniem się pod przyciski).",
+      "Aktualizacja silnika aplikacji z poprawkami bezpieczeństwa; usunięte dwa nieużywane, ryzykowne adresy (m.in. ten, który jednym wywołaniem kasował wszystkie konta).",
+      "Ponowne zalogowanie konta Allegro nie tworzy już jego duplikatu, gdy Allegro nie poda identyfikatora konta — pojawi się komunikat zamiast.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-21-bezpieczenstwo-logowania",
     date: "2026-10-21",
     area: "Cała aplikacja",

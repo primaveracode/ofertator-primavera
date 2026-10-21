@@ -4,7 +4,7 @@
  * jest trzymany w przeglądarce. Backend (pliki .data/ lub Redis) wybiera
  * automatycznie lib/storage.ts.
  */
-import { readJson, usesSharedStore, writeJson } from "@/lib/storage";
+import { readJson, usesSharedStore, withLock, writeJson } from "@/lib/storage";
 
 interface AppSettings {
   anthropicApiKey?: string;
@@ -41,14 +41,26 @@ export async function getStoredAnthropicKey(): Promise<string | undefined> {
   return key || undefined;
 }
 
+/**
+ * Zmiana ustawień: ŚWIEŻY odczyt (nie z pamięci) i zapis pod blokadą (pakiet P4b) —
+ * dwa równoległe zapisy nie nadpiszą sobie nawzajem pól.
+ */
+async function updateSettings(change: (s: AppSettings) => void): Promise<void> {
+  await withLock(STORE_KEY, async () => {
+    const settings = (await readJson<AppSettings>(STORE_KEY)) ?? {};
+    change(settings);
+    await writeSettings(settings);
+  });
+}
+
 export async function setStoredAnthropicKey(key: string): Promise<void> {
-  const settings = await readSettings();
-  settings.anthropicApiKey = key.trim();
-  await writeSettings(settings);
+  await updateSettings((s) => {
+    s.anthropicApiKey = key.trim();
+  });
 }
 
 export async function clearStoredAnthropicKey(): Promise<void> {
-  const settings = await readSettings();
-  delete settings.anthropicApiKey;
-  await writeSettings(settings);
+  await updateSettings((s) => {
+    delete s.anthropicApiKey;
+  });
 }

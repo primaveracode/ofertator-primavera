@@ -180,8 +180,14 @@ export const VISION_MODELS: VisionModelOption[] = [
   },
 ];
 
-/** Domyślny model analizy zdjęć. */
-export const DEFAULT_VISION_MODEL_ID = "claude-sonnet-5";
+/**
+ * Domyślny model PEŁNEJ analizy zdjęć (zakładka 04). Od 21.10 Haiku 5.5 —
+ * decyzja użytkownika („Haiku”), tak jak we wszystkich innych płatnych funkcjach.
+ * Pełnego rulesetu na Haiku 5.5 nie mierzono na zbiorze testowym (pomiar 08.10
+ * dotyczył trybu infografik) — UI prosi o przejrzenie zaznaczonych przed usunięciem.
+ * Sonnet 5 zostaje do wyboru.
+ */
+export const DEFAULT_VISION_MODEL_ID = "claude-haiku-5-5";
 
 /** Czy podany identyfikator jest dozwolonym modelem analizy zdjęć. */
 export function isAllowedVisionModel(id: string): boolean {

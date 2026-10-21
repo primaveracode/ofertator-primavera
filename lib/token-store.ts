@@ -188,7 +188,3 @@ export async function renameAccount(id: string, label: string): Promise<void> {
     }
   });
 }
-
-export async function clearAllAccounts(): Promise<void> {
-  await writeStore({ accounts: [], activeId: null });
-}

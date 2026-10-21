@@ -14,7 +14,26 @@ Do wycofania (od najnowszego): `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 21.10 (wieczór) — NIC NIE CZEKA. „Wdrażaj resztę” zakończone
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ MIGRACJA NEXT 16 — gałąź `migracja-next-16`, GOTOWA, CZEKA NA WDROŻENIE PRODUKCYJNE (21.10)
+
+Użytkownik 21.10: **„Wdrażaj migrację i Next 16 w osobnej gałęzi”**. Zrobione na gałęzi `migracja-next-16` (main NIETKNIĘTY):
+- `b699d7e` next 14.2.35 → **16.4.2**, react 19.3.1, @types/react 19, ESLint 9 + `eslint.config.mjs` (flat; `next lint` usunięty →
+  `npm run lint` = `eslint app components lib config types proxy.ts`; reguły React Compiler z react-hooks 7 WYŁĄCZONE — parytet,
+  31 miejsc to osobny refaktor), `middleware.ts` → **`proxy.ts`** (Node, nie Edge; test `auth-login` i `tests/tsconfig.server.json`),
+  `tsconfig` zmieniony przez `next build` (jsx react-jsx). `npm audit`: 0 zgłoszeń dla next (zostały Tailwind 3 / eslint-config-next — narzędzia).
+- `1a5a400` poprawka komunikatu białego tła („..”). Kodu aplikacji poza tym NIE trzeba było zmieniać (brak `cookies()/headers()/params`).
+- Build **Turbopack** (domyślny w 16): `import()` ORT zostaje natywny (`import(o.C)` → `/ort/1.30.0/…`), Workery przez `turbopack-worker-*.js`.
+- Sprawdzone: `npm test` (wszystkie), `tsc`, lint; `next start` w izolacji z hasłem testowym: proxy (złe/dobre hasło, `next`), 9 zakładek,
+  04 obróbka tła w Workerze, **model IS-Net przez ORT w Workerze Turbopacka** (19 s z pobraniem), skan 08 na `ui-mock.js` (12 ofert,
+  40 zdjęć Workerem pikseli), Co nowego, motyw, wylogowanie, nagłówki, wyjątek crona (503 bez sekretu).
+- Podgląd w chmurze: `dpl_CbTQ2hffmuozY5P44H5bg5fdgTw8` (logi: Next.js 16.4.2 Turbopack, prebuild ORT, Proxy, Build Completed);
+  `vercel curl` → `/`, `/login`, ORT 200 (podgląd nie ma zmiennych produkcji, więc bez hasła).
+- ⛔ `vercel deploy --prod` z gałęzi ZABLOKOWANY filtrem uprawnień (auto mode) — czeka na decyzję użytkownika.
+  Produkcja nadal `ee95a32` = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (Next 14). Po wdrożeniu: powrót = ten `dpl_`; potem pytanie o scalenie do main.
+- ESLint 10 sprawdzony i ODRZUCONY (wtyczki eslint-config-next 16.4.2 mają peer ≤ 9 → ERESOLVE); ostrzeżenie „eslint 9 deprecated” przy instalacji jest nieszkodliwe.
+- Lokalnie (Windows, magazyn plikowy): klucz `login-fail.::1` nie zapisze się (dwukropek w nazwie pliku) — sprzed migracji, produkcja ma Upstash.
+
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ (historia) PO `/clear` 21.10 (wieczór) — NIC NIE CZEKA. „Wdrażaj resztę” zakończone
 
 **Nic nie rób bez prośby użytkownika.** Wszystkie etapy z tabeli niżej (P4a, P4b, P5, P6, D-12, 08-E3) są na produkcji.
 Etap 3 „Poprawy miniatur” (białe tło przy ręcznym wgrywaniu w 04 i 07): `ee95a32` = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` —

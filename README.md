@@ -447,7 +447,7 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **2049 testami w 37 plikach + testem regresji Duplikatów, bez żadnego
+Logika jest pokryta **2052 testami w 37 plikach + testem regresji Duplikatów, bez żadnego
 frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
 `npm test`; są dwie kompilacje.
 
@@ -457,7 +457,7 @@ Czysta logika (1752 testy):
 npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (297 scenariuszy + regresja):
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (300 scenariuszy + regresja):
 
 ```bash
 npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js && node tests/speedup.test.js && node tests/storage-cache.test.js && node tests/descriptions-write.test.js && node tests/title-save.test.js && node tests/stock-restore.test.js && node tests/copy-offers.test.js && node tests/auth-login.test.js

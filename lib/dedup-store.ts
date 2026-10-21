@@ -21,6 +21,8 @@ import type { DedupAllowlist, DedupAuditEntry, OfferCloseState } from "@/types";
 const ALLOWLIST_KEY = "dedup-allowlist";
 const AUDIT_KEY = "dedup-audit";
 const SNAPSHOT_PREFIX = "dedup-snapshot";
+/** Czas życia zrzutu oferty przed zamknięciem (pakiet P5): 90 dni. */
+const SNAPSHOT_TTL_S = 90 * 24 * 60 * 60;
 
 /** Trzymamy ostatnie N decyzji — starsze wypadają. */
 const MAX_AUDIT_ENTRIES = 500;
@@ -144,21 +146,13 @@ export async function saveDedupSnapshot(
   offer: unknown,
 ): Promise<boolean> {
   try {
-    await writeJson(snapshotKey(accountId, offerId), {
-      offerId,
-      accountId,
-      timestamp: Date.now(),
-      offer,
-    });
+    await writeJson(
+      snapshotKey(accountId, offerId),
+      { offerId, accountId, timestamp: Date.now(), offer },
+      SNAPSHOT_TTL_S, // pakiet P5: zrzut do diagnozy, nie trzymamy go bez końca
+    );
     return true;
   } catch {
     return false;
   }
-}
-
-export async function getDedupSnapshot(
-  accountId: string,
-  offerId: string,
-): Promise<unknown | null> {
-  return readJson<unknown>(snapshotKey(accountId, offerId));
 }

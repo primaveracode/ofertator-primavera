@@ -17,6 +17,7 @@ import {
   EAN_INDEX_BUCKETS,
   EAN_INDEX_VERSION,
   bucketOf,
+  recordHash,
   toRow,
   type EanIndexRecord,
   type EanIndexRow,
@@ -196,33 +197,58 @@ export async function applyIndexChanges(
   for (const r of upserts) slot(bucketOf(r.id)).up.push(r);
   for (const id of removals) slot(bucketOf(id)).rm.push(id);
 
-  // Pełne rekordy — osobne klucze (jeden rekord = jedna oferta).
-  await writeChunked(upserts.map((r) => ({ key: recordKey(acc, r.id), value: r })));
-  await deleteKeys(removals.map((id) => recordKey(acc, id)));
-
+  /*
+   * Pakiet P5 (mniej operacji Upstash): najpierw czytamy dotknięte kubełki
+   * i porównujemy odcisk treści (`h`). Rekord, którego treść się nie zmieniła,
+   * NIE jest zapisywany (rolowane odświeżanie i zdarzenia ofert czytają tysiące
+   * ofert bez zmian). Wiersz kubełka odświeżamy wtedy tylko, gdy jego `at` jest
+   * starszy niż ROW_AT_REFRESH_MS — inaczej rolowane odświeżanie wybierałoby
+   * w kółko te same „stare” oferty. Kubełek bez żadnej zmiany nie jest zapisywany.
+   */
   const ks = [...byBucket.keys()];
   const current = await readBuckets(acc, ks);
   let delta = 0;
+  const recordWrites: Array<{ key: string; value: EanIndexRecord }> = [];
   const writes: Array<{ key: string; value: Bucket }> = [];
   for (const k of ks) {
     const ch = byBucket.get(k)!;
     const rows = { ...(current.get(k) ?? {}) };
+    let changed = false;
     for (const r of ch.up) {
-      if (!rows[r.id]) delta++;
-      rows[r.id] = toRow(r);
+      const prev = rows[r.id];
+      const row = toRow(r);
+      if (prev && prev.h === row.h) {
+        if (r.at - prev.at < ROW_AT_REFRESH_MS) continue; // nic nowego
+        rows[r.id] = { ...prev, at: r.at }; // tylko znacznik odczytu
+        changed = true;
+        continue;
+      }
+      if (!prev) delta++;
+      rows[r.id] = row;
+      recordWrites.push({ key: recordKey(acc, r.id), value: r });
+      changed = true;
     }
     for (const id of ch.rm) {
       if (rows[id]) {
         delete rows[id];
         delta--;
+        changed = true;
       }
     }
+    if (!changed) continue;
     writes.push({ key: bucketKey(acc, k), value: { rows } });
     state.bucketVer[k] = (state.bucketVer[k] ?? 0) + 1;
   }
+
+  // Pełne rekordy — osobne klucze (jeden rekord = jedna oferta).
+  await writeChunked(recordWrites);
+  await deleteKeys(removals.map((id) => recordKey(acc, id)));
   await writeChunked(writes);
   state.count = Math.max(0, state.count + delta);
 }
+
+/** Co ile najwyżej odświeżamy znacznik `at` niezmienionego wiersza (rolowane odświeżanie bierze > 7 dni). */
+const ROW_AT_REFRESH_MS = 3 * 24 * 3600 * 1000;
 
 /** Pełne rekordy wskazanych ofert (z listami zdjęć). */
 export async function readIndexRecords(
@@ -250,6 +276,24 @@ export async function readListPages(accountId: string, pages: number): Promise<L
     for (const v of vals) if (v?.items) out.push(...v.items);
   }
   return out;
+}
+
+/**
+ * Usuwa CAŁY indeks konta (stan, kubełki, rekordy, strony listy) — po usunięciu
+ * konta z aplikacji (pakiet P5). Wcześniej klucze zostawały w Upstash na zawsze.
+ * Zwraca liczbę usuniętych kluczy (do logu).
+ */
+export async function deleteAccountIndex(accountId: string): Promise<number> {
+  const state = await readJson<EanIndexState>(stateKey(accountId));
+  const rows = await readAccountRows(accountId);
+  const keys = [
+    stateKey(accountId),
+    ...Array.from({ length: EAN_INDEX_BUCKETS }, (_, k) => bucketKey(accountId, k)),
+    ...[...rows.keys()].map((id) => recordKey(accountId, id)),
+    ...Array.from({ length: state?.listPages ?? 0 }, (_, n) => listPageKey(accountId, n)),
+  ];
+  await deleteKeys(keys);
+  return keys.length;
 }
 
 export async function clearListPages(accountId: string, pages: number): Promise<void> {

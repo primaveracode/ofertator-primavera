@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getConnectionStatus, isAllegroConfigured } from "@/lib/allegro";
+import { deleteAccountIndex } from "@/lib/ean-index-store";
 import {
   removeAccount,
   renameAccount,
@@ -47,6 +48,14 @@ export async function POST(req: NextRequest) {
       break;
     case "remove":
       await removeAccount(id);
+      // Indeks EAN usuniętego konta tylko zajmował miejsce i trafiał do wyszukiwania
+      // (pakiet P5). Sprzątanie nie może zablokować usunięcia konta.
+      try {
+        const n = await deleteAccountIndex(id);
+        console.log(`[ean-index] usunięto indeks konta ${id}: ${n} kluczy`);
+      } catch (err) {
+        console.error(`[ean-index] nie udało się usunąć indeksu konta ${id}`, err);
+      }
       break;
     case "rename":
       if (!label || !label.trim()) {

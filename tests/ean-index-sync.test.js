@@ -268,12 +268,14 @@ console.log = (...a) => {
   const fsp = require("node:fs").promises;
   const origWrite = fsp.writeFile;
   let bucketWrites = 0;
+  let recordWrites = 0;
   let failBuckets = false;
   fsp.writeFile = function (file, ...rest) {
     if (String(file).includes("ean-idx.b.")) {
       if (failBuckets) return Promise.reject(new Error("symulowana awaria magazynu"));
       bucketWrites++;
     }
+    if (String(file).includes("ean-idx.o.")) recordWrites++;
     return origWrite.call(this, file, ...rest);
   };
   try {
@@ -303,6 +305,43 @@ console.log = (...a) => {
       // 300 ofert w 64 kubełkach; przy zapisie po każdej porcji 48 ofert byłoby ~7 × do 48 zapisów.
       // Hurtowo: ≤ 64 zapisów na jeden zapis bufora (tu 1 bufor ≤ 400 ofert).
       assert.ok(bucketWrites <= 64, `zapisów kubełków: ${bucketWrites}`);
+    });
+
+    const fullRebuild = async () => {
+      let r = await sync.syncAccountStep(ACC, { budgetMs: 30_000, restart: true });
+      for (let steps = 0; steps < 10 && !r.done; steps++) r = await sync.syncAccountStep(ACC, { budgetMs: 30_000 });
+      return r;
+    };
+
+    await test("17. P5: ponowny odczyt 300 ofert bez zmian → 0 zapisów rekordów i kubełków", async () => {
+      bucketWrites = 0;
+      recordWrites = 0;
+      const r = await fullRebuild();
+      assert.strictEqual(r.done, true);
+      assert.strictEqual(r.count, 300);
+      assert.strictEqual(recordWrites, 0, `zapisów rekordów: ${recordWrites}`);
+      assert.strictEqual(bucketWrites, 0, `zapisów kubełków: ${bucketWrites}`);
+    });
+
+    await test("18. P5: zmiana zdjęć jednej oferty → dokładnie 1 zapis rekordu i 1 kubełka", async () => {
+      const id = String(50000000000 + 7);
+      mock3.putOffer({ ...many[7], images: [`${H}/original/ff/nowe`] });
+      bucketWrites = 0;
+      recordWrites = 0;
+      await fullRebuild();
+      assert.strictEqual(recordWrites, 1);
+      assert.strictEqual(bucketWrites, 1);
+      const [rec] = await store.readIndexRecords([{ accountId: ACC, offerId: id }]);
+      assert.deepStrictEqual(rec.imgs, [`${H}/original/ff/nowe`]);
+    });
+
+    await test("19. P5: usunięcie konta sprząta cały indeks (stan, kubełki, rekordy)", async () => {
+      const n = await store.deleteAccountIndex(ACC);
+      assert.ok(n >= 300 + 64 + 1, `usunięto kluczy: ${n}`);
+      assert.strictEqual((await store.readAccountRows(ACC)).size, 0);
+      const [rec] = await store.readIndexRecords([{ accountId: ACC, offerId: String(50000000000 + 7) }]);
+      assert.strictEqual(rec, null);
+      assert.strictEqual((await store.readIndexState(ACC)).phase, "new");
     });
   } finally {
     fsp.writeFile = origWrite;

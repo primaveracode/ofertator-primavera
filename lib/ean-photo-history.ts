@@ -100,7 +100,7 @@ export async function recordApplyResults(meta: OpMeta, items: OpItem[]): Promise
     const byKey = new Map(rec.items.map((i) => [itemKey(i), i]));
     for (const it of items) byKey.set(itemKey(it), it);
     rec.items = [...byKey.values()];
-    await writeJson(opKey(meta.id), rec);
+    await writeJson(opKey(meta.id), rec, RETENTION_MS / 1000);
     saved = rec;
   });
   if (saved) await writeSummary(saved);
@@ -115,7 +115,7 @@ export async function recordUndo(opId: string, results: Array<{ accountId: strin
     if (!rec) return;
     const byKey = new Map(results.map((r) => [itemKey(r), r.undo]));
     rec.items = rec.items.map((i) => (byKey.has(itemKey(i)) ? { ...i, undo: byKey.get(itemKey(i)) } : i));
-    await writeJson(opKey(opId), rec);
+    await writeJson(opKey(opId), rec, RETENTION_MS / 1000);
     saved = rec;
   });
   if (saved) await writeSummary(saved);

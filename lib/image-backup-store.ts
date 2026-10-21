@@ -65,7 +65,8 @@ export async function saveImageBackup(entry: ImageBackupEntry): Promise<number> 
     const entries = [entry, ...existing]
       .filter((e) => now - e.timestamp <= RETENTION_MS)
       .slice(0, MAX_ENTRIES_PER_OFFER);
-    await writeJson(key, { entries });
+    // TTL = okres przechowywania (pakiet P5): klucz znika sam, gdy oferty nikt nie rusza.
+    await writeJson(key, { entries }, RETENTION_MS / 1000);
     return entry.timestamp;
   });
 }
@@ -76,10 +77,12 @@ export async function listOfferImageBackups(
   accountId: string,
 ): Promise<ImageBackupEntry[]> {
   const own = await readEntries(offerKey(accountId, offerId));
-  const legacy = (await readEntries(LEGACY_STORE_KEY)).filter(
-    (e) => e.offerId === offerId && e.accountId === accountId,
-  );
-  return [...own, ...legacy].sort((a, b) => b.timestamp - a.timestamp);
+  // Stary wspólny magazyn (jeden duży klucz) czytamy tylko, gdy oferta nie ma
+  // jeszcze kopii per oferta (pakiet P5) — wcześniej przy KAŻDYM odczycie.
+  if (own.length > 0) return own.sort((a, b) => b.timestamp - a.timestamp);
+  return (await readEntries(LEGACY_STORE_KEY))
+    .filter((e) => e.offerId === offerId && e.accountId === accountId)
+    .sort((a, b) => b.timestamp - a.timestamp);
 }
 
 /**

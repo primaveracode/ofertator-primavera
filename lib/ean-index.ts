@@ -76,6 +76,12 @@ export interface EanIndexRow {
   n: number;
   fp: string;
   at: number;
+  /**
+   * Odcisk całej treści rekordu bez `at` (`recordHash`, pakiet P5). Pozwala
+   * pominąć zapis, gdy ponowny odczyt oferty nic nie zmienił. Starsze wiersze
+   * go nie mają — taki wiersz raz zostanie zapisany i dostanie odcisk.
+   */
+  h?: string;
 }
 
 // ---- Zdjęcia -----------------------------------------------------------------
@@ -241,6 +247,22 @@ export function extractIndexRecord(raw: unknown, accountId: string, now: number)
   };
 }
 
+/**
+ * Odcisk treści rekordu (bez znacznika `at`) — dwa 32-bitowe FNV-1a z różnymi
+ * ziarnami. Rekordy buduje zawsze ta sama funkcja, więc kolejność pól jest stała.
+ */
+export function recordHash(r: EanIndexRecord): string {
+  const text = JSON.stringify({ ...r, at: 0 });
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x01000193 + 0x2c) >>> 0;
+  }
+  return a.toString(36) + b.toString(36);
+}
+
 export function toRow(r: EanIndexRecord): EanIndexRow {
   return {
     id: r.id,
@@ -256,6 +278,7 @@ export function toRow(r: EanIndexRecord): EanIndexRow {
     n: r.imgs.length,
     fp: r.fp,
     at: r.at,
+    h: recordHash(r),
   };
 }
 

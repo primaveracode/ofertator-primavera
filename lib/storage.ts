@@ -52,9 +52,14 @@ export async function readJson<T>(key: string): Promise<T | null> {
   }
 }
 
-export async function writeJson(key: string, value: unknown): Promise<void> {
+/**
+ * Zapis jednego klucza. `ttlSeconds` (pakiet P5) — czas życia w Redisie, żeby
+ * kopie i historia nie rosły w nieskończoność; w trybie plikowym ignorowany.
+ */
+export async function writeJson(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
   if (hasRedis) {
-    await getRedis().set(REDIS_PREFIX + key, value);
+    if (ttlSeconds && ttlSeconds > 0) await getRedis().set(REDIS_PREFIX + key, value, { ex: ttlSeconds });
+    else await getRedis().set(REDIS_PREFIX + key, value);
     return;
   }
   if (isServerless()) {
@@ -161,13 +166,17 @@ export async function withLock<T>(
   const deadline = Date.now() + (opts.waitMs ?? 8_000);
 
   let acquired = false;
+  // Odstęp wykładniczy 120 → 1000 ms (pakiet P5): stały odstęp 120 ms przy
+  // długo zajętej blokadzie dawał do ~65 zapytań SET na jedno czekanie.
+  let wait = 120;
   while (Date.now() < deadline) {
     const ok = await redis.set(key, token, { nx: true, px: ttlMs });
     if (ok === "OK") {
       acquired = true;
       break;
     }
-    await delay(120);
+    await delay(wait + Math.floor(Math.random() * 40));
+    wait = Math.min(1000, Math.round(wait * 1.6));
   }
 
   try {

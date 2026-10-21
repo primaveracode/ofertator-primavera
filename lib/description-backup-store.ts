@@ -50,7 +50,8 @@ export async function saveDescriptionBackup(
     const entries = [entry, ...(await readEntries(key))]
       .filter((e) => now - e.timestamp <= RETENTION_MS)
       .slice(0, MAX_ENTRIES_PER_OFFER);
-    await writeJson(key, { entries });
+    // TTL = okres przechowywania (pakiet P5).
+    await writeJson(key, { entries }, RETENTION_MS / 1000);
   });
 }
 

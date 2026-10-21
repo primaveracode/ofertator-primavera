@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-21-next-16",
+    date: "2026-10-21",
+    area: "Cała aplikacja",
+    title: "Nowa wersja silnika aplikacji",
+    items: [
+      "Aplikacja działa na nowej generacji silnika (Next.js 16, React 19) — z bieżącymi poprawkami bezpieczeństwa.",
+      "Działanie wszystkich narzędzi bez zmian; sesje logowania pozostają ważne.",
+      "Drobna poprawka tekstu w panelu „Białe tło”, gdy wersja na białym nie wyjdzie.",
+    ],
+    note: "Przeładuj stronę (F5). Gdyby coś działało inaczej niż wcześniej — daj znać od razu.",
+  },
+  {
     id: "2026-10-21-biale-tlo-przy-wgrywaniu",
     date: "2026-10-21",
     area: "04 · Analiza zdjęć, 07 · Dodatkowe akapity",

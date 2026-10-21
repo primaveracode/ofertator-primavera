@@ -258,7 +258,7 @@ export function useWhiteBackgroundChoice(
             )}
             {white.state === "failed" && (
               <div className="space-y-1.5">
-                <p className="text-warning-ink">Wersja na białym nie wyszła: {white.error}. Zostaje oryginał.</p>
+                <p className="text-warning-ink">Wersja na białym nie wyszła: {white.error.replace(/[.\s]+$/, "")}. Zostaje oryginał.</p>
                 {white.needsModel && (
                   <Button type="button" size="sm" variant="outline" onClick={() => start(true)}>
                     Spróbuj z modelem segmentacji{modelCached ? "" : " (jednorazowo ~205 MB)"}

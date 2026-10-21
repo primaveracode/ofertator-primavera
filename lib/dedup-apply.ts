@@ -392,6 +392,8 @@ export interface EndDuplicatesOptions {
   expectedEans?: Record<string, string>;
   /** Ile ofert objął skan — do progu udziału w koncie. */
   scannedOfferCount?: number;
+  /** Ile ofert obejmuje cały przebieg wysyłany paczkami (D-28) — do progu udziału. */
+  runOfferCount?: number;
   /** Świadoma zgoda na przekroczenie progu udziału. */
   acknowledgeLargeShare?: boolean;
   /**
@@ -450,15 +452,18 @@ export async function endDuplicateOffers(
 
   // 🔴 Próg udziału w koncie — bariera przed AWARIĄ ALGORYTMU, nie przed człowiekiem.
   const scanned = opts.scannedOfferCount ?? 0;
+  // Przebieg wysyłany paczkami po 20 (D-28): bez tego każda paczka z osobna
+  // mieściłaby się pod progiem, choć cały przebieg go przekracza.
+  const runCount = Math.max(ids.length, Math.floor(Number(opts.runOfferCount) || 0));
   if (
     !opts.dryRun &&
     !opts.acknowledgeLargeShare &&
     scanned >= DEDUP_SHARE_GUARD_MIN_OFFERS &&
-    ids.length > scanned * DEDUP_MAX_ACCOUNT_SHARE
+    runCount > scanned * DEDUP_MAX_ACCOUNT_SHARE
   ) {
-    const pct = Math.round((ids.length / scanned) * 100);
+    const pct = Math.round((runCount / scanned) * 100);
     throw new AllegroError(
-      `Wstrzymano: zaznaczono ${ids.length} z ${scanned} przeskanowanych ofert (${pct} %), ` +
+      `Wstrzymano: zaznaczono ${runCount} z ${scanned} przeskanowanych ofert (${pct} %), ` +
         `a próg ostrzegawczy to ${Math.round(DEDUP_MAX_ACCOUNT_SHARE * 100)} %. ` +
         "Tak duży udział zwykle oznacza błąd wykrywania, nie tyle duplikatów. " +
         "Przejrzyj zaznaczenie i potwierdź świadomie.",

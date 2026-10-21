@@ -1112,6 +1112,11 @@ export interface DedupEndRequest {
   expectedEans?: Record<string, string>;
   /** Ile ofert objął skan — podstawa progu udziału w koncie. */
   scannedOfferCount?: number;
+  /**
+   * Ile ofert obejmuje CAŁY przebieg, gdy przeglądarka wysyła go paczkami po 20
+   * (D-28) — próg udziału liczy się od tej liczby, nie od wielkości paczki.
+   */
+  runOfferCount?: number;
   /** Świadoma zgoda na przekroczenie progu udziału w koncie. */
   acknowledgeLargeShare?: boolean;
   /**

@@ -9,9 +9,9 @@
  * Duplikat = dwie lub więcej ofert na TEN SAM poprawny EAN, będące tym samym
  * POJEDYNCZYM produktem. Zestawy i komplety są chronione — patrz `detectSetSignals`.
  *
- * Moduł NIE wybiera oferty „do zachowania" i NIE proponuje, którą wygasić.
- * Ustalenie z użytkownikiem (D-7 w docs/dedup/DECISIONS.md): aplikacja pokazuje
- * grupy po EAN wraz z kontekstem, a decyzję podejmuje człowiek.
+ * Moduł NIE wybiera oferty „do zachowania" i NIE proponuje, którą wygasić —
+ * to robi osobno `lib/dedup-suggest.ts` (D-28, 21.10: podpowiedź na podstawie
+ * sprzedaży, wizyt i obserwujących; zastąpiła D-7/D-12).
  */
 import type {
   DedupOfferInput,

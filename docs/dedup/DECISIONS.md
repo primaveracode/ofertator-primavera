@@ -50,7 +50,7 @@ Wzorzec z `app/api/cleanup/remove` i `app/api/descriptions/apply`: `const dryRun
 — czyli brak pola, `null`, `undefined` czy literówka **zawsze** znaczą „tryb próbny".
 Realne wygaszenie wymaga jawnego `dryRun: false`. UI nie jest zabezpieczeniem, tylko wygodą.
 
-## D-7. BRAK automatycznego „keepera" — decyzja zawsze ręczna — [PRZYJĘTE 2026-08-12]
+## D-7. BRAK automatycznego „keepera" — decyzja zawsze ręczna — [PRZYJĘTE 2026-08-12, ZASTĄPIONE przez D-28 21.10]
 **Odpowiedź użytkownika (dosłownie):** „Zależy mi, żeby aplikacja pobierała sobie oferty
 z Allegro a następnie dawała znać, które oferty mają ten sam EAN z Allegro, żeby można było to
 sprawdzić i ewentualnie usunąć poszczególne oferty ręcznie z poziomu ofertatora."
@@ -90,7 +90,7 @@ specjalnych, sortowanie tokenów), próg konfigurowalny w UI. Tytuły poniżej p
 EAN → `DO_WERYFIKACJI`, nigdy `KANDYDAT_DO_USUNIĘCIA`. Kalibracja na realnych danych po
 pierwszym dry-runie — dopiero wtedy próg da się uczciwie dostroić.
 
-## D-12. NIC nie jest zaznaczone domyślnie — [PRZYJĘTE 2026-08-12, konsekwencja D-7]
+## D-12. NIC nie jest zaznaczone domyślnie — [PRZYJĘTE 2026-08-12, ZASTĄPIONE przez D-28 21.10]
 W raporcie **żaden checkbox nie jest wstępnie zaznaczony**, także przy ofertach z podpowiedzią
 `KANDYDAT_DO_USUNIĘCIA`. Użytkownik musi zaznaczyć każdą ofertę świadomie.
 **Powód:** wstępne zaznaczenie zamienia „ręczną decyzję" w „kliknięcie Zatwierdź" — dokładnie
@@ -234,6 +234,25 @@ Wpisy `result: "ok"` sprzed audytu mapują się przy odczycie na `CLOSE_REQUESTE
 wysłane — stanu oferty nikt nie sprawdzał. Przepisanie ich na `CLOSE_CONFIRMED` utrwaliłoby
 to samo kłamstwo pod nową nazwą. Rzeczywisty stan ustala `scripts/dedup-audit-recheck.mjs`
 (odczyt z Allegro, uruchamiany ręcznie, domyślnie podgląd).
+
+## D-28. Podpowiedź i wstępne zaznaczenie słabszych ofert; zamykanie paczkami — [PRZYJĘTE 2026-10-21, ZASTĘPUJE D-7 i D-12]
+**Prośba użytkownika (dosłownie):** „niech ofertator od razu zaznacza ofertę mniej atrakcyjną
+checkboxem, żebym mógł jednym kliknięciem to usunąć. […] jak coś ma 1 wyświetlenie a coś 0, to
+niech zaznacza tą ofertę z 0”. Odpowiedzi na pytania (21.10): kryterium **sprzedane → wizyty →
+obserwujący**; limit 20 → **paczki po 20 pod jednym potwierdzeniem**.
+- `lib/dedup-suggest.ts` (czysty, test `dedup-suggest`): w grupie `DUPLIKAT` zostaje oferta
+  z najlepszymi wynikami, reszta jest zaznaczana po skanie (raz na skan; „Zaznacz podpowiedzi”
+  ponawia). **Bez podpowiedzi**: grupa `DO_WERYFIKACJI`, zestaw, brak którejkolwiek z trzech
+  liczb u którejkolwiek oferty, remis najlepszych. Nigdy cała grupa.
+- Zamykanie: `planEndBatches` dzieli zaznaczenie na paczki ≤ 20 BEZ rozcinania grup (blokada
+  „cała grupa” działa w obrębie żądania); żądanie niesie `runOfferCount`, a serwer liczy próg
+  udziału (D-26) od całego przebiegu. Pułap jednego kliknięcia 500; od 25 ofert wpisanie liczby;
+  „Przerwij” zatrzymuje kolejne paczki. Wszystkie bramki serwera (D-25, zestawy, aukcje, odczyt
+  kontrolny) bez zmian.
+**Powód zmiany:** użytkownik ocenił, że ręczne zaznaczanie przy setkach grup to strata czasu,
+a dane handlowe wystarczają do jednoznacznego wyboru. Ryzyko D-12 („kliknięcie Zatwierdź”)
+ograniczają: brak podpowiedzi przy niepewności, pieczątka z uzasadnieniem przy każdej ofercie,
+tryb próbny, wpisanie liczby, odwracalność END.
 
 ---
 

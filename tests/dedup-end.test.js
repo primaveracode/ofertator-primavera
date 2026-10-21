@@ -617,6 +617,41 @@ async function main() {
     );
   });
 
+  await test("3F: przebieg paczkami (D-28) — prog udzialu liczony od CALEGO przebiegu", async () => {
+    const ids = ["730000001", "730000002", "730000003"];
+    await scenario(
+      { offers: ids.map((id) => ({ id, ean: "5901234123457" })) },
+      async (mock) => {
+        // Paczka 3 ofert z 100 przeskanowanych to 3 % — ale caly przebieg to 40 (40 %).
+        await assert.rejects(
+          () =>
+            endDuplicateOffers({
+              accountId: env.accountId,
+              groupMembers: {},
+              offerIds: ids,
+              scannedOfferCount: 100,
+              runOfferCount: 40,
+              dryRun: false,
+              allowSetRemoval: false,
+            }),
+          (err) => err && err.code === "large_share" && /zaznaczono 40 z 100/.test(err.message),
+        );
+        assert.strictEqual(mock.countCalls("PUT "), 0);
+        // Ten sam przebieg ponizej progu (15 z 100) idzie bez tarcia.
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          groupMembers: {},
+          offerIds: ids,
+          scannedOfferCount: 100,
+          runOfferCount: 15,
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(r.confirmed, 3);
+      },
+    );
+  });
+
   // ======================================================================
   // GRUPA 4 — limity zapytan (sekcja 8 zadania)
   // ======================================================================

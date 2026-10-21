@@ -1117,7 +1117,7 @@ NIEsprawdzone na koncie · 🟡 tylko w gicie, wdrożenie niepotwierdzone · ⚙
 Serwerowego limitu wydatków Anthropic · limitu prób logowania · nagłówków bezpieczeństwa (CSP itd.) ·
 CI i skryptu `npm test` · zdalnego repozytorium · trybu Batch API · cache analizy po treści zdjęcia ·
 zmniejszania zdjęć przed analizą (`sharp`) · trwałego usuwania ofert (Allegro na to nie pozwala) ·
-automatycznego wyboru, którą ofertę-duplikat zostawić (decyzja użytkownika: zawsze ręcznie).
+~~automatycznego wyboru ofert-duplikatów~~ — od 21.10 jest (podpowiedź + wstępne zaznaczenie, D-28).
 
 ---
 
@@ -2750,7 +2750,7 @@ tu tylko mapa, żeby nie czytać całego pliku.
 **Preferencje użytkownika (potwierdzone w rozmowie):**
 - **„Wolę testować na żywym organizmie"** — akceptuje wdrażanie na produkcję zamiast długiego testowania lokalnie. Zgoda na wdrożenie jest jednak **za każdym razem osobna**, nie stała.
 - Przy funkcjach masowych liczy się, żeby **działały mimo wszystko**: dodatkowe zabezpieczenia (kopie, walidacje) nie mogą blokować głównej operacji. Stąd best-effort kopia stanów przy HARD_END.
-- Decyzje o wygaszaniu/usuwaniu ofert chce podejmować **ręcznie** — bez automatycznego typowania (patrz D-7 w `docs/dedup/DECISIONS.md`).
+- Od 21.10 (D-28): w Duplikatach ofertator SAM zaznacza słabsze oferty (sprzedane → wizyty → obserwujący), zamyka paczkami po 20 pod jednym potwierdzeniem; przy niepewności nie zaznacza nic (D-7/D-12 zastąpione).
 
 **Uwagi:**
 - ⚠️ **Git i produkcja NAJPEWNIEJ się rozjechały** — ostatnie potwierdzone zrównanie: `5caa474` = `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` (17.09); po nim `bca2638` (21.09) bez zapisu o wdrożeniu. Repozytorium **nie ma zdalnego remote'u**: `git push` nie ma dokąd pójść, a wdrożenia idą z katalogu przez Vercel CLI — dlatego te dwa stany trzeba sprawdzać osobno i potrafią się rozjechać w obie strony.

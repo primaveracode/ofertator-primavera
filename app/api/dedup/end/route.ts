@@ -84,6 +84,7 @@ export async function POST(req: NextRequest) {
           : undefined,
       scannedOfferCount:
         typeof body.scannedOfferCount === "number" ? body.scannedOfferCount : undefined,
+      runOfferCount: typeof body.runOfferCount === "number" ? body.runOfferCount : undefined,
       acknowledgeLargeShare: body.acknowledgeLargeShare === true,
       groupMembers: sanitizeGroupMembers(body.groupMembers),
       extraSetWords: Array.isArray(body.extraSetWords)

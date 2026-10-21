@@ -29,6 +29,7 @@ import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { exportTableCsv, exportTableXlsx, type TableCell } from "@/lib/export-table";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
+import { planEndBatches, suggestInGroup, suggestOffersToEnd, type GroupSuggestion } from "@/lib/dedup-suggest";
 import {
   Card,
   CardContent,
@@ -99,8 +100,15 @@ import type {
 const FETCH_BATCH = 200;
 /** Ile porcji skanu pobieramy naraz (serwer w porcji czyta oferty równolegle). */
 const FETCH_PARALLEL = 3;
-/** Limit bezpieczeństwa wygaszeń na jedno uruchomienie (serwer wymusza to samo). */
+/** Limit bezpieczeństwa wygaszeń na jedno ŻĄDANIE (serwer wymusza to samo) — wielkość paczki. */
 const MAX_PER_RUN = 20;
+/**
+ * Pułap jednego kliknięcia (D-28, 21.10): zaznaczenie idzie paczkami po
+ * `MAX_PER_RUN`, a powyżej tej liczby trzeba je podzielić — jak w 07.
+ */
+const MAX_PER_CLICK = 500;
+/** Od tylu ofert okno potwierdzenia wymaga wpisania ich liczby. */
+const TYPE_CONFIRM_FROM = 25;
 
 /**
  * Ile grup renderujemy naraz. Wszystkie grupy w DOM to przy 5000 ofert 96 tys.
@@ -141,10 +149,9 @@ function fmtCount(n: number | undefined): string {
 /**
  * Które oferty w grupie mają NAJWIĘCEJ sprzedanych sztuk.
  *
- * 🔴 To jest INFORMACJA, nie rekomendacja. Moduł świadomie nie typuje oferty
- * „do zachowania" (D-7) i nic nie zaznacza z góry (D-12) — ale bez pokazania,
- * która oferta jest ROZKRĘCONA, człowiek nie ma na czym oprzeć decyzji i może
- * zamknąć tę ze sprzedażą zamiast martwego bliźniaka.
+ * Pokazywane tylko tam, gdzie NIE MA podpowiedzi D-28 (`lib/dedup-suggest.ts`,
+ * np. grupa do weryfikacji) — bez wskazania, która oferta jest ROZKRĘCONA,
+ * człowiek mógłby zamknąć tę ze sprzedażą zamiast martwego bliźniaka.
  *
  * Zwracamy pustą listę, gdy KTÓRAKOLWIEK oferta w grupie nie ma tej danej —
  * „najwięcej" policzone z niepełnych danych wskazałoby złą ofertę, a to gorsze
@@ -276,6 +283,13 @@ export function OfferDuplicates() {
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [allowSetRemoval, setAllowSetRemoval] = React.useState(false);
   const [allowWholeGroup, setAllowWholeGroup] = React.useState(false);
+  /** Wpisana liczba ofert — potwierdzenie przebiegu od `TYPE_CONFIRM_FROM` ofert. */
+  const [typedCount, setTypedCount] = React.useState("");
+  /** Postęp zamykania paczkami (D-28). */
+  const [endProgress, setEndProgress] = useSessionState(sk("endProgress"), () => ({ done: 0, total: 0 }));
+  const endAbortRef = useSessionRef<AbortController | null>(sk("endAbort"), null);
+  /** Po zakończeniu skanu zaznacz podpowiedzi (D-28) — raz na skan. */
+  const [autoSelectPending, setAutoSelectPending] = useSessionState(sk("autoSelectPending"), false);
   // Wynik zamykania MUSI przetrwać wyjście z zakładki — to on mówi, które oferty
   // Allegro potwierdziło jako zakończone, a które czekają na weryfikację.
   const [applying, setApplying] = useSessionState(sk("applying"), false);
@@ -356,6 +370,44 @@ export function OfferDuplicates() {
   );
   const verifyCount = report.groups.length - cleanCount;
 
+  /**
+   * Podpowiedź „którą ofertę zamknąć” (D-28, prośba użytkownika 21.10): w czystej
+   * grupie zostaje oferta z najlepszymi wynikami (sprzedane → wizyty →
+   * obserwujący), resztę zaznaczamy. Remis, brak danych albo grupa do
+   * weryfikacji = nic nie zaznaczamy (`lib/dedup-suggest.ts`).
+   */
+  const suggestions = React.useMemo(() => suggestOffersToEnd(report.groups), [report.groups]);
+
+  const selectSuggestions = React.useCallback(
+    (announce: boolean) => {
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const id of suggestions.endIds) next.add(id);
+        return next;
+      });
+      if (!announce) return;
+      const without = report.groups.length - suggestions.suggestedGroups;
+      if (suggestions.endIds.length > 0) {
+        toast.info(
+          `Zaznaczono ${suggestions.endIds.length} ${plOffersAcc(suggestions.endIds.length)} ze słabszymi wynikami ` +
+            `w ${suggestions.suggestedGroups} ${suggestions.suggestedGroups === 1 ? "grupie" : "grupach"}.` +
+            (without > 0 ? ` W ${without} ${without === 1 ? "grupie" : "grupach"} wybierz ręcznie.` : ""),
+          { duration: 8000 },
+        );
+      } else if (report.groups.length > 0) {
+        toast.info("Brak jednoznacznych podpowiedzi — w każdej grupie wybierz ofertę ręcznie.");
+      }
+    },
+    [report.groups.length, setSelected, suggestions],
+  );
+
+  // Koniec skanu (także w tle, po powrocie do zakładki) → zaznacz podpowiedzi raz.
+  React.useEffect(() => {
+    if (scanning || !autoSelectPending) return;
+    setAutoSelectPending(false);
+    selectSuggestions(true);
+  }, [scanning, autoSelectPending, setAutoSelectPending, selectSuggestions]);
+
   const selectedOffers = React.useMemo(() => {
     const map = new Map<string, DuplicateOffer>();
     for (const g of report.groups) {
@@ -376,7 +428,9 @@ export function OfferDuplicates() {
       ),
     [report, selected],
   );
-  const overLimit = selectedOffers.length > MAX_PER_RUN;
+  const overLimit = selectedOffers.length > MAX_PER_CLICK;
+  const typedOk =
+    selectedOffers.length < TYPE_CONFIRM_FROM || typedCount.trim() === String(selectedOffers.length);
 
   /** Ile ofert z ostatniej operacji czeka na rozstrzygnięcie stanu. */
   const recheckable = React.useMemo(
@@ -502,6 +556,7 @@ export function OfferDuplicates() {
     setOffers([]);
     setFetchErrors([]);
     setSelected(new Set());
+    setAutoSelectPending(true);
     setVisibleGroups(GROUPS_PAGE);
     setApplyResult(null);
     setProgress({ done: 0, total: ids.length });
@@ -637,6 +692,14 @@ export function OfferDuplicates() {
 
   // --- Wygaszanie -----------------------------------------------------------
 
+  /**
+   * Zamyka zaznaczone oferty PACZKAMI po `MAX_PER_RUN` (limit serwera na jedno
+   * żądanie) pod jednym potwierdzeniem (D-28). Paczki nie rozcinają grup
+   * (`planEndBatches`), a serwer dostaje liczbę ofert całego przebiegu, więc
+   * próg udziału w koncie i blokada „cała grupa” działają jak dla jednego żądania.
+   * Błąd albo „Przerwij” zatrzymuje kolejne paczki — niewysłane oferty zostają
+   * zaznaczone.
+   */
   const callEnd = async (dryRun: boolean, acknowledgeLargeShare = false) => {
     if (!activeId || selectedOffers.length === 0) return;
     setApplying(true);
@@ -648,73 +711,147 @@ export function OfferDuplicates() {
      * `finally` zamykało dialog i klik „Zakończ" po cichu nic nie robił.
      */
     let keepDialogOpen = false;
+    const controller = new AbortController();
+    endAbortRef.current = controller;
+
+    // Do serwera idzie też PRZESŁANKA: do której grupy raport przypisał każdą
+    // ofertę. Serwer odczyta EAN z Allegro i porówna — niezgodność znaczy, że
+    // raport na ekranie jest nieaktualny, a wtedy oferty NIE kończymy.
+    const groupOf = new Map<string, DuplicateGroup>();
+    for (const g of report.groups) for (const o of g.offers) groupOf.set(o.offerId, g);
+    const allIds = selectedOffers.map((o) => o.offerId);
+    const batches = planEndBatches(allIds, report.groups, MAX_PER_RUN);
+
+    const merged: DedupEndResponse = {
+      results: [],
+      dryRun,
+      requested: 0,
+      detected: 0,
+      confirmed: 0,
+      closeRequested: 0,
+      verificationPending: 0,
+      inconsistent: 0,
+      failed: 0,
+      skippedBlocked: 0,
+      skippedUncertain: 0,
+    };
+    let sent = 0;
+    let stopReason: string | null = null;
+    let lastMessage: string | undefined;
+    setEndProgress({ done: 0, total: allIds.length });
+
     try {
-      // Do serwera idzie też PRZESŁANKA: do której grupy raport przypisał każdą
-      // ofertę. Serwer odczyta EAN z Allegro i porówna — niezgodność znaczy, że
-      // raport na ekranie jest nieaktualny, a wtedy oferty NIE kończymy.
-      const expectedEans: Record<string, string> = {};
-      // Skład grup z zaznaczeniem — serwer odmówi zakończenia CAŁEJ grupy bez zgody.
-      const groupMembers: Record<string, string[]> = {};
-      for (const g of report.groups) {
-        let touched = false;
-        for (const o of g.offers) {
-          if (selected.has(o.offerId)) {
-            expectedEans[o.offerId] = g.key;
-            touched = true;
+      for (const batch of batches) {
+        if (controller.signal.aborted) {
+          stopReason = "Przerwano";
+          break;
+        }
+        const expectedEans: Record<string, string> = {};
+        // Skład grup z zaznaczeniem — serwer odmówi zakończenia CAŁEJ grupy bez zgody.
+        const groupMembers: Record<string, string[]> = {};
+        for (const id of batch) {
+          const g = groupOf.get(id);
+          if (!g) continue;
+          expectedEans[id] = g.key;
+          groupMembers[g.key] = g.offers.map((o) => o.offerId);
+        }
+        const res = await fetch("/api/dedup/end", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            accountId: activeId,
+            offerIds: batch,
+            dryRun,
+            // Tryb próbny NIE podnosi tej flagi na siłę. Ma pokazać dokładnie to,
+            // co się stanie przy zatwierdzeniu — a domyślnie zestawy są pomijane.
+            allowSetRemoval,
+            expectedEans,
+            scannedOfferCount: offers.length,
+            runOfferCount: allIds.length,
+            acknowledgeLargeShare,
+            groupMembers,
+            acknowledgeWholeGroup: allowWholeGroup,
+            extraSetWords: config.set.setWords.slice(DEFAULT_DEDUP_CONFIG.set.setWords.length),
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) {
+          // Próg udziału w koncie nie jest odmową na stałe, tylko wymogiem
+          // świadomego potwierdzenia — odmowa bez drogi dalej zablokowałaby
+          // uprawnioną pracę na małym koncie. Liczony od CAŁEGO przebiegu, więc
+          // zapala się już przy pierwszej paczce, zanim cokolwiek poleci.
+          if (data?.code === "large_share") {
+            setLargeShareWarning(String(data.error));
+            toast.warning("Przebieg wstrzymany — przeczytaj ostrzeżenie w oknie i potwierdź świadomie.");
+            keepDialogOpen = true;
+            stopReason = sent > 0 ? "Wstrzymano (próg udziału w koncie)" : null;
+            break;
           }
-        }
-        if (touched) groupMembers[g.key] = g.offers.map((o) => o.offerId);
-      }
-      const res = await fetch("/api/dedup/end", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          accountId: activeId,
-          offerIds: selectedOffers.map((o) => o.offerId),
-          dryRun,
-          // Tryb próbny NIE podnosi tej flagi na siłę. Ma pokazać dokładnie to,
-          // co się stanie przy zatwierdzeniu — a domyślnie zestawy są pomijane.
-          allowSetRemoval,
-          expectedEans,
-          scannedOfferCount: offers.length,
-          acknowledgeLargeShare,
-          groupMembers,
-          acknowledgeWholeGroup: allowWholeGroup,
-          extraSetWords: config.set.setWords.slice(DEFAULT_DEDUP_CONFIG.set.setWords.length),
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data) {
-        // Próg udziału w koncie nie jest odmową na stałe, tylko wymogiem
-        // świadomego potwierdzenia — odmowa bez drogi dalej zablokowałaby
-        // uprawnioną pracę na małym koncie.
-        if (data?.code === "large_share") {
-          setLargeShareWarning(String(data.error));
-          toast.warning("Przebieg wstrzymany — przeczytaj ostrzeżenie w oknie i potwierdź świadomie.");
-          keepDialogOpen = true;
-          return;
-        }
-        if (data?.code === "whole_group") {
-          toast.warning(String(data.error), { duration: 12000 });
-          keepDialogOpen = true;
-          return;
-        }
-        toast.error(
-          data?.error ||
+          if (data?.code === "whole_group") {
+            toast.warning(String(data.error), { duration: 12000 });
+            keepDialogOpen = true;
+            stopReason = sent > 0 ? "Wstrzymano (cała grupa)" : null;
+            break;
+          }
+          stopReason =
+            data?.error ||
             (dryRun
               ? "Nie udało się wykonać operacji."
-              : "Serwer nie odpowiedział poprawnie — NIE WIADOMO, czy oferty zakończono. Użyj „Sprawdź stan” albo zeskanuj ponownie."),
-        );
+              : "Serwer nie odpowiedział poprawnie — NIE WIADOMO, czy oferty tej paczki zakończono. Użyj „Sprawdź stan” albo zeskanuj ponownie.");
+          break;
+        }
+        const r = data as DedupEndResponse;
+        merged.results.push(...r.results);
+        merged.dryRun = merged.dryRun || r.dryRun;
+        for (const k of [
+          "requested",
+          "detected",
+          "confirmed",
+          "closeRequested",
+          "verificationPending",
+          "inconsistent",
+          "failed",
+          "skippedBlocked",
+          "skippedUncertain",
+        ] as const) {
+          merged[k] += r[k];
+        }
+        lastMessage = r.message;
+        sent += batch.length;
+        setEndProgress({ done: sent, total: allIds.length });
+      }
+    } catch (err) {
+      stopReason =
+        (err as Error)?.name === "AbortError"
+          ? "Przerwano"
+          : "Błąd połączenia — NIE WIADOMO, czy ostatnią paczkę zakończono. Użyj „Sprawdź stan” albo zeskanuj ponownie.";
+    } finally {
+      endAbortRef.current = null;
+    }
+
+    try {
+      if (sent === 0) {
+        if (stopReason) toast.error(stopReason);
         return;
       }
-      const r = data as DedupEndResponse;
-      setApplyResult(r);
+      const notSent = allIds.length - sent;
+      merged.message =
+        (batches.length === 1 && !stopReason
+          ? lastMessage
+          : merged.dryRun
+            ? `Tryb próbny (${batches.length} ${batches.length === 1 ? "paczka" : "paczki"} po ${MAX_PER_RUN}) — nic nie wysłano.`
+            : `Wysłano ${sent} ${plOffersAcc(sent)} w paczkach po ${MAX_PER_RUN}.`) +
+        (stopReason ? ` ${stopReason} — ${notSent} ${plOffersAcc(notSent)} nie wysłano (zostają zaznaczone).` : "");
+      setApplyResult(merged);
+      const r = merged;
       // O tym, czy cokolwiek poleciało, rozstrzyga ODPOWIEDŹ SERWERA, nie nasz
       // własny parametr żądania. Serwer i tak wymusza tryb próbny przy
       // `dryRun !== false`, więc to on wie, co się stało — a raport ma opisywać
       // rzeczywistość, nie nasz zamiar.
       if (dryRun || r.dryRun) {
-        toast.info(r.message || "Tryb próbny zakończony — nic nie wysłano.");
+        if (stopReason) toast.warning(r.message);
+        else toast.info(r.message || "Tryb próbny zakończony — nic nie wysłano.");
         return;
       }
 
@@ -740,23 +877,23 @@ export function OfferDuplicates() {
           `ROZBIEŻNOŚĆ: dla ${r.inconsistent} ${plOffers(r.inconsistent)} Allegro zgłosiło ` +
             "zakończenie, a odczyt kontrolny pokazuje je jako AKTYWNE. Szczegóły w raporcie.",
         );
-      } else if (r.confirmed > 0 && unresolved === 0 && r.failed === 0) {
+      } else if (r.confirmed > 0 && unresolved === 0 && r.failed === 0 && !stopReason) {
         toast.success(`Zakończono i potwierdzono ${r.confirmed} ${plOffers(r.confirmed)}.`);
       } else if (r.confirmed > 0) {
         toast.warning(
-          `Potwierdzono ${r.confirmed} ${plOffers(r.confirmed)}, ale ${unresolved + r.failed} ` +
-            "wymaga sprawdzenia — szczegóły w raporcie poniżej.",
+          `Potwierdzono ${r.confirmed} ${plOffers(r.confirmed)}, ale ${unresolved + r.failed + notSent} ` +
+            "wymaga sprawdzenia albo nie wysłano — szczegóły w raporcie poniżej.",
         );
       } else {
         toast.warning(r.message || "Nic nie zostało potwierdzone jako zakończone.");
       }
-    } catch {
-      toast.error("Błąd połączenia. Spróbuj ponownie.");
     } finally {
       setApplying(false);
       if (!keepDialogOpen) setConfirmOpen(false);
     }
   };
+
+  const stopEnd = () => endAbortRef.current?.abort();
 
   /**
    * Ponowne sprawdzenie stanu ofert niepotwierdzonych — SAM ODCZYT.
@@ -1399,6 +1536,15 @@ export function OfferDuplicates() {
               · czyste: {cleanCount} · do weryfikacji: {verifyCount}
             </span>
           </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => selectSuggestions(true)}
+            disabled={scanning || applying || suggestions.endIds.length === 0}
+            title="W czystych grupach zostaje oferta z najlepszymi wynikami (sprzedane → wizyty → obserwujący); pozostałe zostaną zaznaczone. Remis albo brak danych — nic nie zaznaczam."
+          >
+            Zaznacz podpowiedzi ({suggestions.endIds.length})
+          </Button>
           <div className="flex items-center gap-2">
             <Label htmlFor="dup-sort" className="whitespace-nowrap text-xs text-muted-foreground">
               Sortuj
@@ -1469,12 +1615,28 @@ export function OfferDuplicates() {
               {overLimit && (
                 <p className="flex items-center gap-1.5 text-xs text-destructive">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  Limit bezpieczeństwa to {MAX_PER_RUN} ofert na jedno
-                  uruchomienie — odznacz {selectedOffers.length - MAX_PER_RUN}.
+                  Jednym kliknięciem zamkniesz najwyżej {MAX_PER_CLICK} ofert — odznacz{" "}
+                  {selectedOffers.length - MAX_PER_CLICK}.
+                </p>
+              )}
+              {!overLimit && selectedOffers.length > MAX_PER_RUN && !applying && (
+                <p className="text-xs text-muted-foreground">
+                  Pójdą paczkami po {MAX_PER_RUN} pod jednym potwierdzeniem.
+                </p>
+              )}
+              {applying && endProgress.total > 0 && (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Wysłano {endProgress.done} z {endProgress.total}…
                 </p>
               )}
             </div>
             <div className="flex flex-wrap gap-2">
+              {applying && endProgress.total > MAX_PER_RUN && (
+                <Button variant="outline" onClick={stopEnd}>
+                  Przerwij
+                </Button>
+              )}
               <Button variant="ghost" onClick={clearSelection} disabled={applying}>
                 Odznacz wszystko
               </Button>
@@ -1494,6 +1656,7 @@ export function OfferDuplicates() {
                 variant="destructive"
                 onClick={() => {
                   setAllowSetRemoval(false);
+                  setTypedCount("");
                   // Zgoda na duży udział NIE przechodzi na kolejny przebieg —
                   // wygasa razem z zamknięciem dialogu.
                   setLargeShareWarning(null);
@@ -1744,22 +1907,57 @@ export function OfferDuplicates() {
                 variant="destructive"
                 size="sm"
                 onClick={() => void callEnd(false, true)}
-                disabled={applying}
+                disabled={applying || !typedOk}
               >
                 Sprawdziłem zaznaczenie — kończ mimo to
               </Button>
             </div>
           )}
 
+          {selectedOffers.length > MAX_PER_RUN && (
+            <p className="text-xs text-muted-foreground">
+              Oferty pójdą paczkami po {MAX_PER_RUN}; zakończenie każdej oferty jest potwierdzane odczytem
+              z Allegro. „Przerwij” zatrzymuje kolejne paczki.
+            </p>
+          )}
+          {selectedOffers.length >= TYPE_CONFIRM_FROM && (
+            <div className="space-y-1.5">
+              <Label htmlFor="dup-typed" className="text-xs">
+                Wpisz liczbę ofert do zakończenia (<strong>{selectedOffers.length}</strong>), żeby potwierdzić:
+              </Label>
+              <Input
+                id="dup-typed"
+                inputMode="numeric"
+                value={typedCount}
+                onChange={(e) => setTypedCount(e.target.value)}
+                className="w-32 font-mono"
+                autoComplete="off"
+              />
+            </div>
+          )}
+          {applying && endProgress.total > 0 && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Wysłano {endProgress.done} z {endProgress.total}…
+            </p>
+          )}
+
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
-              Anuluj
-            </Button>
+            {applying && endProgress.total > MAX_PER_RUN ? (
+              <Button variant="outline" onClick={stopEnd}>
+                Przerwij
+              </Button>
+            ) : (
+              <Button variant="outline" onClick={() => setConfirmOpen(false)}>
+                Anuluj
+              </Button>
+            )}
             <Button
               variant="destructive"
               onClick={() => void callEnd(false)}
               disabled={
                 applying ||
+                !typedOk ||
                 (selectedSets.length > 0 && !allowSetRemoval) ||
                 (wholeGroups.length > 0 && !allowWholeGroup)
               }
@@ -2040,6 +2238,12 @@ function GroupCardInner({
     group.offers.length > 0 && group.offers.every((o) => selected.has(o.offerId));
   // Liczone RAZ na grupę, nie per oferta — porównanie ma sens tylko wewnątrz grupy.
   const bestSellers = React.useMemo(() => bestSellersInGroup(group.offers), [group.offers]);
+  // Podpowiedź D-28 — ta sama funkcja, z której korzysta zaznaczanie po skanie.
+  const suggestion: GroupSuggestion = React.useMemo(() => suggestInGroup(group), [group]);
+  const endReason = React.useMemo(
+    () => new Map(suggestion.kind === "suggest" ? suggestion.end.map((e) => [e.offerId, e.reason]) : []),
+    [suggestion],
+  );
   return (
     <Card className={verify ? "border-warning/50" : undefined}>
       <CardHeader className="space-y-2">
@@ -2061,6 +2265,9 @@ function GroupCardInner({
               {r}
             </CardDescription>
           ))}
+          {suggestion.kind === "none" && group.offers.length > 1 && (
+            <CardDescription className="text-xs">Bez podpowiedzi: {suggestion.why}.</CardDescription>
+          )}
         </div>
       </CardHeader>
       <CardContent className="space-y-2">
@@ -2150,10 +2357,26 @@ function GroupCardInner({
                     <span className="text-muted-foreground">obserwujący: </span>
                     <strong className="font-semibold">{fmtCount(o.watchersCount)}</strong>
                   </span>
-                  {isBestSeller && (
+                  {suggestion.kind === "suggest" && suggestion.keepId === o.offerId && (
                     <Badge
                       variant="success"
-                      title="Ta oferta ma w grupie najwięcej sprzedanych sztuk. To informacja do Twojej decyzji, nie podpowiedź, którą ofertę zostawić."
+                      title="Najlepsze wyniki w grupie (sprzedane → wizyty → obserwujący) — ofertator jej nie zaznacza."
+                    >
+                      zostaje — najlepsze wyniki
+                    </Badge>
+                  )}
+                  {endReason.has(o.offerId) && (
+                    <Badge
+                      variant="warning"
+                      title="Podpowiedź ofertatora: słabsze wyniki niż oferta, która zostaje. Możesz ją odznaczyć."
+                    >
+                      do zamknięcia — {endReason.get(o.offerId)}
+                    </Badge>
+                  )}
+                  {suggestion.kind !== "suggest" && isBestSeller && (
+                    <Badge
+                      variant="success"
+                      title="Ta oferta ma w grupie najwięcej sprzedanych sztuk. To informacja do Twojej decyzji."
                     >
                       najwięcej sprzedanych w grupie
                     </Badge>
@@ -2189,7 +2412,9 @@ function GroupCardInner({
         )}
         <Separator />
         <p className="text-xs text-muted-foreground">
-          Nic nie jest zaznaczone z góry — wybierz sama, które oferty zakończyć.
+          {suggestion.kind === "suggest"
+            ? "Ofertator zaznaczył oferty ze słabszymi wynikami — każdą możesz odznaczyć przed zakończeniem."
+            : "Tu ofertator niczego nie zaznaczył — zdecyduj, które oferty zakończyć."}{" "}
           Zakończenie (END) jest odwracalne.
         </p>
       </CardContent>

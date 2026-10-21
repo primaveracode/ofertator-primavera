@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-21-duplikaty-podpowiedzi",
+    date: "2026-10-21",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: słabsze oferty zaznaczone od razu",
+    items: [
+      "Po skanie ofertator sam zaznacza w każdej grupie oferty o słabszych wynikach — zostaje ta z największą sprzedażą, przy remisie z większą liczbą wizyt, potem obserwujących.",
+      "Przy każdej ofercie widać pieczątkę „zostaje — najlepsze wyniki” albo „do zamknięcia” z powodem (np. „wizyty: 0 (zostaje oferta z 1)”). Każde zaznaczenie można odznaczyć.",
+      "Nic nie jest zaznaczane, gdy wybór nie jest jednoznaczny: remis, brak danych sprzedażowych, zestaw albo grupa do weryfikacji — wtedy decyzja należy do Ciebie.",
+      "„Zakończ zaznaczone” zamyka wszystko jednym potwierdzeniem, paczkami po 20, z postępem i przyciskiem „Przerwij”. Od 25 ofert trzeba wpisać ich liczbę.",
+      "Przycisk „Zaznacz podpowiedzi” przywraca zaznaczenie ofertatora po ręcznych zmianach.",
+    ],
+    note: "Przeładuj stronę (F5). Zanim zamkniesz dużo ofert, użyj „Tryb próbny” i przejrzyj kilka grup.",
+  },
+  {
     id: "2026-10-21-next-16",
     date: "2026-10-21",
     area: "Cała aplikacja",

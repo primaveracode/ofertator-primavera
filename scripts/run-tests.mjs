@@ -18,6 +18,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const PURE_TESTS = [
   "description-logic",
   "dedup-logic",
+  "dedup-suggest",
   "content-blocks",
   "image-cost",
   "image-dimensions",

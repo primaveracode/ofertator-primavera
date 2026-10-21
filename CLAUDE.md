@@ -1,8 +1,8 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-21** (migracja na Next 16 WDROŻONA z gałęzi `migracja-next-16`; scalenie do main — decyzja użytkownika).
-Produkcja: **`d0eccaf` (gałąź `migracja-next-16`, Next 16.4.2 + React 19.3, Turbopack) = `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr`, fra1** (21.10 ~09:58 UTC; logi builda:
+Ostatnia aktualizacja: **2026-10-21** (migracja na Next 16 WDROŻONA i scalona do `main`; nic nie czeka).
+Produkcja: **`d0eccaf` (`main`, Next 16.4.2 + React 19.3, Turbopack) = `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr`, fra1** (21.10 ~09:58 UTC; logi builda:
 prebuild ORT, `Next.js 16.4.2 (Turbopack)`, `Compiled successfully`, `Proxy (Middleware)`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200, API bez sesji 401, cron „Brak dostępu”).
 Ostatni wpis „Co nowego”: `2026-10-21-next-16`.
 Do wycofania (od najnowszego): `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OSTATNIA NA NEXT 14 — powrót z migracji), `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
@@ -16,7 +16,8 @@ Do wycofania (od najnowszego): `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OS
 
 ## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ MIGRACJA NEXT 16 — WDROŻONA 21.10 z gałęzi `migracja-next-16` (`d0eccaf` = `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr`)
 
-**Stan:** produkcja = gałąź `migracja-next-16`; `main` jest na Next 14 (`8f5cd25`) — ⏳ pytanie do użytkownika o scalenie (fast-forward).
+**Stan:** ✅ 21.10 `migracja-next-16` scalona do `main` (fast-forward, za zgodą użytkownika) — produkcja = `main` (`d0eccaf` w kodzie).
+Gałąź `migracja-next-16` zostawiona jako ślad (można usunąć). Dalsza praca normalnie na `main`.
 Użytkownik 21.10: „Wdrażaj” (zgoda na produkcję). Po F5 użytkownik — pierwsze realne użycia; logi `vercel logs … --json` od razu.
 Powrót: `vercel promote dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` albo ponowne wdrożenie `main`.
 

@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-21** (zlecenie „wdrażaj resztę”: P4 WDROŻONY, dalej P5 → P6 → D-12 → 08-E3 — blok niżej).
-Produkcja: **`a56d7db` (kod, pakiet P4 etap b) = `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa`, fra1, Next 14.2.35** (21.10 ~07:23 UTC; logi builda: prebuild ORT, `Next.js 14.2.35`,
-`Compiled successfully`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200 z nagłówkami X-Frame-Options/CSP/nosniff/Referrer-Policy).
-Wpis „Co nowego” wdrożenia produkcyjnego: `2026-10-21-haiku-w-04-i-zabezpieczenia`.
-Do wycofania (od najnowszego): `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-21** (zlecenie „wdrażaj resztę”: P4, P5 WDROŻONE, dalej P6 → D-12 → 08-E3 — blok niżej).
+Produkcja: **`688f62a` (kod, pakiet P5) = `dpl_64sawX6miHhhxmfce7Mtt6UJQke2`, fra1, Next 14.2.35** (21.10 ~07:36 UTC; logi builda: prebuild ORT,
+`Compiled successfully`, `/api/allegro/accounts`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+Ostatni wpis „Co nowego”: `2026-10-21-haiku-w-04-i-zabezpieczenia` (P5 niewidoczny dla użytkownika — bez wpisu).
+Do wycofania (od najnowszego): `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -31,7 +31,7 @@ potwierdzenie logami → odhaczenie w planie „Postęp” + commit dokumentacji
 |---|---|---|
 | P4a | logowanie: limit prób, podpisane ciasteczko HMAC, otwarte przekierowanie, wyjątek middleware tylko dla crona | ✅ `827c21a` = `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` |
 | P4b | Next 14.2.35, nagłówki, martwe trasy, `identifyAccount`, `settings-store` pod blokadą, `.env.example`; + decyzja 1 (Haiku w 04) | ✅ `a56d7db` = `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` |
-| P5 | Upstash: mniej zapisów indeksu EAN, TTL kopii, sprzątanie przy usunięciu konta, odstęp blokad | ⏳ |
+| P5 | Upstash: mniej zapisów indeksu EAN, TTL kopii, sprzątanie przy usunięciu konta, odstęp blokad | ✅ `688f62a` = `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` |
 | P6 | testy, `npm test`, martwy kod, README, blok podsumowania w CLAUDE.md | ⏳ |
 | D-12 | aktualizacja bloku w ofertach (07) | ⏳ |
 | 08-E3 | etap 3 „Poprawy miniatur” | ⏳ |

@@ -28,6 +28,7 @@ import {
 
 import { DEFAULT_VISION_MODEL_ID, VISION_MODELS } from "@/config/models";
 import { useSettings } from "@/components/settings-provider";
+import { useWhiteBackgroundChoice } from "@/components/white-background-choice";
 import {
   Card,
   CardContent,
@@ -496,6 +497,16 @@ export function OfferCleanup() {
     null,
   );
   const [confirmThumbReplace, setConfirmThumbReplace] = React.useState(false);
+  /*
+   * Etap 3 „Poprawy miniatur” (21.10): przy tle niebiałym propozycja wersji na
+   * białym z podglądem przed/po; użytkownik wybiera. Dla miniatury (pozycja 1
+   * galerii) domyślnie białe tło — tego wymaga Allegro; dla pozostałych oryginał.
+   */
+  const whiteChoice = useWhiteBackgroundChoice(replaceFile, {
+    preferWhite: replaceTarget?.kind === "gallery" && replaceTarget.position === 1,
+    // Ciało żądania na Vercelu: najwyżej 4,5 MB — wersja na białym zmniejszana do 4 MB.
+    maxBytes: 4_000_000,
+  });
 
 
   // Modal „Wybierz z listy"
@@ -1198,7 +1209,8 @@ export function OfferCleanup() {
 
   const runReplace = async () => {
     const target = replaceTarget;
-    if (!target || !replaceFile || !activeId) return;
+    const fileToSend = whiteChoice.chosenFile;
+    if (!target || !replaceFile || !fileToSend || !activeId) return;
 
     setReplaceBusy(true);
     setReplaceResult(null);
@@ -1208,7 +1220,7 @@ export function OfferCleanup() {
       form.set("accountId", activeId);
       form.set("offerId", target.offerId);
       form.set("dryRun", dryRun ? "true" : "false");
-      form.set("image", replaceFile);
+      form.set("image", fileToSend);
       if (isDescription) {
         form.set("index", String(target.position));
         // Serwer odmówi, gdy pod tą pozycją w opisie stoi dziś inne zdjęcie.
@@ -3452,7 +3464,7 @@ export function OfferCleanup() {
               {replacePreview ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={replacePreview}
+                  src={whiteChoice.chosenPreview ?? replacePreview}
                   alt=""
                   className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain"
                 />
@@ -3467,6 +3479,7 @@ export function OfferCleanup() {
           {replaceNote && (
             <p className="text-xs text-muted-foreground">{replaceNote}</p>
           )}
+          {whiteChoice.panel}
           {replaceError && (
             <p className="rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive">
               {replaceError}
@@ -3551,6 +3564,7 @@ export function OfferCleanup() {
               disabled={
                 replaceBusy ||
                 !replaceFile ||
+                whiteChoice.busy ||
                 Boolean(replaceError) ||
                 (replaceTarget?.kind === "gallery" &&
                   replaceTarget?.position === 1 &&

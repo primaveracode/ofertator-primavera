@@ -46,3 +46,37 @@ export async function prepareUploadBlob(source: Blob, name: string): Promise<Blo
   }
   return blob;
 }
+
+/**
+ * Zmniejsza obraz, aż zmieści się w `maxBytes` (etap 3 zakładki 08: wersja na
+ * białym tle dla zdjęcia bloku 07, limit 700 kB). Kolejno mniejszy dłuższy bok
+ * i niższa jakość JPEG; tło białe (JPEG bez alfy). Rzuca, gdy nawet najmniejszy
+ * wariant się nie mieści.
+ */
+export async function shrinkToBytes(source: Blob, maxBytes: number, name: string): Promise<Blob> {
+  if (source.size <= maxBytes && (UPLOAD_TYPES as readonly string[]).includes(source.type)) return source;
+  const bitmap = await createImageBitmap(source);
+  try {
+    for (const side of [2000, 1600, 1280, 1024, 800]) {
+      for (const quality of [0.9, 0.82, 0.75]) {
+        const size = fitSide(bitmap.width, bitmap.height, side);
+        const canvas = document.createElement("canvas");
+        canvas.width = size.width;
+        canvas.height = size.height;
+        const g = canvas.getContext("2d");
+        if (!g) throw new Error("brak kontekstu 2D");
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, size.width, size.height);
+        g.imageSmoothingQuality = "high";
+        g.drawImage(bitmap, 0, 0, size.width, size.height);
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("nie udało się zakodować JPEG"))), "image/jpeg", quality),
+        );
+        if (blob.size <= maxBytes) return blob;
+      }
+    }
+  } finally {
+    bitmap.close();
+  }
+  throw new Error(`„${name}” nie mieści się w ${fmtSize(maxBytes)} nawet po zmniejszeniu.`);
+}

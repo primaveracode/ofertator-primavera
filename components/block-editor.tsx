@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { RichText } from "@/components/description-visual-editor";
+import { useWhiteBackgroundChoice } from "@/components/white-background-choice";
 import { DescriptionPreview } from "@/components/description-preview";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -91,6 +92,16 @@ export function BlockEditor({
   const [saving, setSaving] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const fileRef = React.useRef<HTMLInputElement>(null);
+  /**
+   * Etap 3 „Poprawy miniatur” (21.10): wybrany plik czeka tu, aż rozpoznamy jego
+   * tło. Białe tło → wgrywamy od razu (jak dotąd). Inne → propozycja wersji na
+   * białym (zmieszczona w limicie 700 kB) i użytkownik wybiera, co wgrać.
+   */
+  const [pendingFile, setPendingFile] = React.useState<File | null>(null);
+  const whiteChoice = useWhiteBackgroundChoice(pendingFile, {
+    preferWhite: false,
+    maxBytes: MAX_IMAGE_BYTES,
+  });
 
   /** Id bloku po pierwszym zapisie — zdjęcie da się wgrać dopiero do istniejącego. */
   const [blockId, setBlockId] = React.useState(block?.id ?? "");
@@ -152,7 +163,27 @@ export function BlockEditor({
    * więc nowy blok zapisujemy najpierw — użytkownik nie powinien musieć
    * pamiętać o kolejności.
    */
-  const handleFile = async (file: File) => {
+  const handleFile = (file: File) => {
+    setPendingFile(file);
+  };
+
+  // Tło białe (albo nierozpoznane) — bez wyboru, wgrywamy od razu.
+  React.useEffect(() => {
+    if (!pendingFile || !whiteChoice.checked || whiteChoice.needsChoice) return;
+    const file = pendingFile;
+    setPendingFile(null);
+    void uploadFile(file);
+    // uploadFile zależy od stanu formularza; efekt ma reagować tylko na wynik rozpoznania.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingFile, whiteChoice.checked, whiteChoice.needsChoice]);
+
+  const uploadChosen = () => {
+    const file = whiteChoice.chosenFile;
+    setPendingFile(null);
+    if (file) void uploadFile(file);
+  };
+
+  const uploadFile = async (file: File) => {
     if (file.size > MAX_IMAGE_BYTES) {
       toast.error(
         `Plik waży ${(file.size / 1024).toFixed(0)} kB — limit to ${Math.round(MAX_IMAGE_BYTES / 1024)} kB. Oryginał musi zmieścić się w magazynie, żeby dało się go wgrać ponownie, gdy Allegro skasuje nieużywane zdjęcie.`,
@@ -329,10 +360,37 @@ export function BlockEditor({
                       if (file) void handleFile(file);
                     }}
                   />
+                  {pendingFile && whiteChoice.panel && (
+                    <div className="space-y-2">
+                      {whiteChoice.panel}
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={whiteChoice.busy || uploading || saving}
+                          onClick={uploadChosen}
+                        >
+                          <Upload className="mr-1.5 h-4 w-4" />
+                          Wgraj wybraną wersję
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setPendingFile(null);
+                            if (fileRef.current) fileRef.current.value = "";
+                          }}
+                        >
+                          Anuluj
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={uploading || saving}
+                    disabled={uploading || saving || Boolean(pendingFile)}
                     onClick={() => fileRef.current?.click()}
                   >
                     {uploading ? (

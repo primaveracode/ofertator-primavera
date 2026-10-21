@@ -14,7 +14,39 @@ Do wycofania (od najnowszego): `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 21.10 — CZYTAJ NAJPIERW: ZLECENIE „WDRAŻAJ RESZTĘ” W TOKU
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 21.10 (po południu) — JEDYNE NIEDOKOŃCZONE: ETAP 3 ZAKŁADKI 08 (kod w commicie WIP, NIEWDROŻONY)
+
+Wszystko inne z „wdrażaj resztę” jest na produkcji (tabela niżej: P4a, P4b, P5, P6, D-12 ✅). Produkcja = `87f70d4` (D-12).
+**Etap 3 „Poprawy miniatur” (zdjęcia dodawane ręcznie)** — kod napisany, `tsc` i lint zielone, commit WIP (patrz `git log`), NIE wdrożony:
+- `components/white-background-choice.tsx` (NOWY): hook `useWhiteBackgroundChoice(file, { preferWhite, maxBytes })` — rozpoznaje tło
+  pliku (`analyzeBackground` z 08 na 128 px), przy tle niebiałym od razu obróbka w Workerze `lib/thumbnail-fix-worker.ts` (bez modelu;
+  przy „mixed” i braku modelu → przycisk „Spróbuj z modelem ~205 MB”), panel przed/po z wyborem „Oryginał”/„Białe tło”; zwraca
+  `chosenFile`, `chosenPreview`, `busy`, `checked`, `needsChoice`, `panel`. Plik/limit czytane przez refy (Worker tworzony raz).
+- `lib/upload-blob.ts`: + `shrinkToBytes(blob, maxBytes, name)` (zmniejszanie do limitu; 700 kB dla bloku, 4 MB dla 04 — limit ciała Vercela 4,5 MB).
+- `components/offer-cleanup.tsx` (04): podmiana w galerii i opisie wysyła `whiteChoice.chosenFile`; `preferWhite` = miniatura (galeria, poz. 1);
+  podgląd „Nowe” = wybrana wersja; przycisk zablokowany, gdy `whiteChoice.busy`.
+- `components/block-editor.tsx` (07): wybór pliku → `pendingFile`; tło białe → wgranie od razu (jak dawniej, efekt na `checked`/`needsChoice`);
+  niebiałe → panel + „Wgraj wybraną wersję” / „Anuluj”.
+**Sprawdzone w przeglądarce (07, atrapy fetch):** różowe i ciemne tło → panel „Tło zdjęcia: kolorowe/ciemne jednolite”, QC przeszła
+(„bez modelu (wypełnienie tła)”), nic nie wgrane przed wyborem; wybór „Białe tło” → wgrany JPEG 10 kB, róg 255,255,255, produkt bez zmian.
+**DO ZROBIENIA (następny agent):**
+1. 🔴 Ostatni test po poprawce nazwy pliku dał `uploads: []` w OBU przypadkach (także plik z białym tłem, który ma iść od razu) —
+   najpewniej przeładowanie na gorąco (HMR) zgubiło atrapę `window.fetch`, ale NIE potwierdzone. Powtórzyć test na świeżo
+   (izolacja + atrapa fetch: `/api/blocks/library` GET/POST, `/api/blocks/image` zapisuje `{name,type,size}`; plik podawany przez
+   `DataTransfer` na `main input[type=file]` po wpisaniu nazwy bloku). Oczekiwane: białe → upload od razu bez panelu; ciemne → panel,
+   po wyborze „Białe tło” upload z nazwą `serum-…-biale-tlo.jpg`.
+2. Sprawdzić 04 (okno podmiany): panel pod plikiem, miniatura domyślnie „Białe tło”, w `FormData` idzie wybrany plik.
+3. Wpis „Co nowego” (na górę `config/changelog.ts`, np. `2026-10-21-biale-tlo-przy-wgrywaniu`, obszar „04 · Analiza zdjęć, 07 · Dodatkowe akapity”, `note`: F5).
+4. `npm test`, `npx tsc --noEmit`, `npx next lint`, stop serwera, `rm -rf .next && npm run build`, commit, wdrożenie przepisem B,
+   potwierdzenie logami; nagłówek tego pliku + tabela niżej (`08-E3` ✅) + `docs/THUMBNAIL_FIX.md` (§12/§15.9: etap 3 zrobiony) + commit dokumentacji.
+5. Raport końcowy dla użytkownika (patrz niżej: „Po wszystkim”) — w tym WYJAŚNIENIE Next 15 (pytanie 2), zebrane fakty:
+   14.2.35 to ostatnia linia 14.x; `npm audit` dla next: 31 → 23 zgłoszeń po aktualizacji, pozostałe naprawione dopiero w 15/16
+   (`fixAvailable` 16.4.2 = zmiana główna); ryzyka migracji: async `cookies()/headers()/params`, domyślnie wyłączony cache `fetch`
+   (u nas i tak `no-store`), React 19, ORT/webpack w Workerze (obejście `scripts/copy-onnxruntime.mjs`) do ponownego sprawdzenia,
+   middleware. Rekomendacja do przedstawienia: osobny etap migracji na 15 (albo 16) w gałęzi, z pełnym testem — za zgodą.
+   Pozostałe odpowiedzi użytkownika już wykonane: Haiku w 04 (P4b), D-12 (zrobione), Upstash limit 20 $ (zapisane).
+
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶ (historia) PO `/clear` 21.10 — ZLECENIE „WDRAŻAJ RESZTĘ”
 
 Użytkownik 21.10: **„Wdrażaj resztę pakietów”** = zgoda na P4, P5, P6 z `docs/PLAN_NAPRAW_2026-10.md` (granice — sekcja 0 planu)
 oraz odpowiedzi na pytania otwarte:
@@ -34,7 +66,7 @@ potwierdzenie logami → odhaczenie w planie „Postęp” + commit dokumentacji
 | P5 | Upstash: mniej zapisów indeksu EAN, TTL kopii, sprzątanie przy usunięciu konta, odstęp blokad | ✅ `688f62a` = `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` |
 | P6 | testy, `npm test`, martwy kod, README, blok podsumowania w CLAUDE.md | ✅ `f70c30b` = `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` |
 | D-12 | aktualizacja bloku w ofertach (07) | ✅ `87f70d4` = `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` — `updateBlockInOffer` + `POST /api/blocks/update` + „Zaktualizuj w ofertach” w Zastosowaniach; bramka `replace` |
-| 08-E3 | etap 3 „Poprawy miniatur” | ⏳ |
+| 08-E3 | etap 3 „Poprawy miniatur” | ⏳ kod w commicie WIP, niewdrożony — blok wyżej |
 
 Po wszystkim: raport dla użytkownika + wyjaśnienie Next 15 (czym jest, co by dało, ryzyka: ORT/webpack, `fetch` cache domyślnie
 wyłączony w 15, async `cookies()/headers()`, React 19; rekomendacja).

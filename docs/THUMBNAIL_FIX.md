@@ -1,5 +1,9 @@
 # Poprawa miniatur — dokumentacja funkcji
 
+> **Stan 2026-10-21: etapy 1–4 NA PRODUKCJI.** Etap 3 (białe tło przy ręcznym wgrywaniu w 04 i 07)
+> wdrożony 21.10 (`ee95a32` = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`) — §12 „Etap 3 — wykonanie”.
+> Etap 4 (publikacja) od 14.10 (`e859913`). Zostaje etap 5 (test na żywych ofertach — użytkownik).
+
 > **Stan 2026-10-07: ETAP 2 (propozycje poprawek A/B/C) WDROŻONY 07.10 (`dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH`)** — sekcja 15.
 > Etap 1 (wykrywanie) jest na produkcji od 06.10 (`892c0e5` = `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ`).
 > Zakładka 08 skanuje konta, ocenia galerie modelem (po dialogu kosztu) i przygotowuje poprawki:
@@ -586,6 +590,22 @@ i w opisie → `/api/descriptions/replace-image`; dziś walidacja typu i wymiar�
 Pipeline: heurystyka tła na pliku → przy tle przezroczystym/ciemnym/kolorowym/szarym propozycja
 wersji na białym z podglądem przed/po; użytkownik wybiera wersję do zapisu.
 
+**Etap 3 — wykonanie (21.10, WDROŻONE `ee95a32` = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`).**
+- `components/white-background-choice.tsx` — hook `useWhiteBackgroundChoice(file, { preferWhite, maxBytes, minSide })`:
+  `analyzeBackground` na podglądzie 128 px; tło niebiałe → od razu obróbka w Workerze `lib/thumbnail-fix-worker.ts`
+  (bez modelu; model tylko po kliknięciu „Spróbuj z modelem”, ~205 MB jednorazowo); panel „Oryginał / Białe tło”;
+  nieudana QC albo wynik < `minSide` → zostaje oryginał z wyjaśnieniem. Zwraca `chosenFile`, `chosenPreview`,
+  `busy`, `checked`, `needsChoice`, `panel`.
+- `lib/upload-blob.ts` `shrinkToBytes` — zmniejszanie do limitu (07: 700 kB, 04: 4 MB — limit ciała Vercela 4,5 MB).
+- 04 (`offer-cleanup.tsx`): podmiana w galerii i w opisie wysyła `chosenFile`; miniatura (galeria, poz. 1)
+  domyślnie „Białe tło”, reszta „Oryginał”; `minSide: 500` (ten sam próg co dla pliku z dysku — obróbka z 08
+  powiększa mały produkt tylko do 400 px); przycisk zablokowany, gdy `busy`.
+- 07 (`block-editor.tsx`): białe tło → wgranie od razu (jak dawniej); inne → panel + „Wgraj wybraną wersję” / „Anuluj”.
+  ⚠️ Nowy blok musi mieć treść, zanim zdjęcie się wgra (zapis bloku → 400 „musi mieć treść tekstową”) —
+  zachowanie sprzed etapu 3; to ono dawało `uploads: []` w pierwszym teście, nie błąd etapu.
+- Sprawdzone w przeglądarce (izolacja, atrapy `fetch`): wszystkie przypadki z listy wyżej. Atrapa `fetch` musi
+  obsługiwać `input` typu `URL` — inaczej odświeżenie na gorąco wywraca stronę i atrapa znika.
+
 **Etap 4 — publikacja.** Kolejka akceptacji (zatwierdź / odrzuć / zatwierdź zaznaczone; tryb
 automatyczny w konfiguracji `ofertator.publishing.autoPublish`, domyślnie `false`). Kopia przed
 każdą zmianą: `lib/image-backup-store.ts` (klucz `image-backup.{konto}.{oferta}`; typ `reason`
@@ -851,8 +871,7 @@ checkbox” + „drastycznie zmniejszyć koszty”.
 
 1. Decyzja o wdrożeniu etapu 2 (za zgodą; „wdrażaj” = testy, build, commit, wdrożenie wg §13).
 2. Skan konta sklepu → „Przygotuj poprawki” → przejrzeć gotowe i do weryfikacji (eksport ma kolumny poprawek).
-3. **Etap 3** — ten sam potok (Worker etapu 2) przy ręcznym wgrywaniu zdjęcia: `components/offer-cleanup.tsx`
-   → `handleReplaceFile` i `components/block-editor.tsx`; podgląd przed/po, wybór wersji.
+3. ✅ **Etap 3** — ZROBIONY i wdrożony 21.10 (`ee95a32` = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`), §12.
 4. **Etap 4** — kolejka akceptacji (zatwierdź/odrzuć/zaznaczone), kopia przed zmianą
    (`lib/image-backup-store.ts`, nowy `reason: "thumbnail"`), upload JPEG (`uploadOfferImageBinary`, bez
    `isAiCoCreated` — P-3), NOWY eksport w `lib/allegro.ts` z potwierdzeniem KOLEJNOŚCI (7.1), porównanie

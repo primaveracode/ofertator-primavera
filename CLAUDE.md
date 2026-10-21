@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-21** (plan napraw P0–P6 i D-12 WDROŻONE; został etap 3 zakładki 08 — blok niżej).
-Produkcja: **`87f70d4` (kod, D-12 aktualizacja bloku) = `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR`, fra1, Next 14.2.35** (21.10 ~08:19 UTC; logi builda:
-`Compiled successfully`, `/api/blocks/update`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-Ostatni wpis „Co nowego”: `2026-10-21-aktualizacja-bloku`.
-Do wycofania (od najnowszego): `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-21** (zlecenie „wdrażaj resztę” ZAKOŃCZONE: P0–P6, D-12 i etap 3 zakładki 08 na produkcji).
+Produkcja: **`ee95a32` (kod, etap 3 „Poprawy miniatur” — białe tło przy ręcznym wgrywaniu) = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`, fra1, Next 14.2.35** (21.10 ~08:46 UTC; logi builda:
+prebuild ORT, `Compiled successfully`, `/api/blocks/image`, `/api/cleanup/replace`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+Ostatni wpis „Co nowego”: `2026-10-21-biale-tlo-przy-wgrywaniu`.
+Do wycofania (od najnowszego): `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -14,37 +14,17 @@ Do wycofania (od najnowszego): `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 21.10 (po południu) — JEDYNE NIEDOKOŃCZONE: ETAP 3 ZAKŁADKI 08 (kod w commicie WIP, NIEWDROŻONY)
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 21.10 (wieczór) — NIC NIE CZEKA. „Wdrażaj resztę” zakończone
 
-Wszystko inne z „wdrażaj resztę” jest na produkcji (tabela niżej: P4a, P4b, P5, P6, D-12 ✅). Produkcja = `87f70d4` (D-12).
-**Etap 3 „Poprawy miniatur” (zdjęcia dodawane ręcznie)** — kod napisany, `tsc` i lint zielone, commit WIP (patrz `git log`), NIE wdrożony:
-- `components/white-background-choice.tsx` (NOWY): hook `useWhiteBackgroundChoice(file, { preferWhite, maxBytes })` — rozpoznaje tło
-  pliku (`analyzeBackground` z 08 na 128 px), przy tle niebiałym od razu obróbka w Workerze `lib/thumbnail-fix-worker.ts` (bez modelu;
-  przy „mixed” i braku modelu → przycisk „Spróbuj z modelem ~205 MB”), panel przed/po z wyborem „Oryginał”/„Białe tło”; zwraca
-  `chosenFile`, `chosenPreview`, `busy`, `checked`, `needsChoice`, `panel`. Plik/limit czytane przez refy (Worker tworzony raz).
-- `lib/upload-blob.ts`: + `shrinkToBytes(blob, maxBytes, name)` (zmniejszanie do limitu; 700 kB dla bloku, 4 MB dla 04 — limit ciała Vercela 4,5 MB).
-- `components/offer-cleanup.tsx` (04): podmiana w galerii i opisie wysyła `whiteChoice.chosenFile`; `preferWhite` = miniatura (galeria, poz. 1);
-  podgląd „Nowe” = wybrana wersja; przycisk zablokowany, gdy `whiteChoice.busy`.
-- `components/block-editor.tsx` (07): wybór pliku → `pendingFile`; tło białe → wgranie od razu (jak dawniej, efekt na `checked`/`needsChoice`);
-  niebiałe → panel + „Wgraj wybraną wersję” / „Anuluj”.
-**Sprawdzone w przeglądarce (07, atrapy fetch):** różowe i ciemne tło → panel „Tło zdjęcia: kolorowe/ciemne jednolite”, QC przeszła
-(„bez modelu (wypełnienie tła)”), nic nie wgrane przed wyborem; wybór „Białe tło” → wgrany JPEG 10 kB, róg 255,255,255, produkt bez zmian.
-**DO ZROBIENIA (następny agent):**
-1. 🔴 Ostatni test po poprawce nazwy pliku dał `uploads: []` w OBU przypadkach (także plik z białym tłem, który ma iść od razu) —
-   najpewniej przeładowanie na gorąco (HMR) zgubiło atrapę `window.fetch`, ale NIE potwierdzone. Powtórzyć test na świeżo
-   (izolacja + atrapa fetch: `/api/blocks/library` GET/POST, `/api/blocks/image` zapisuje `{name,type,size}`; plik podawany przez
-   `DataTransfer` na `main input[type=file]` po wpisaniu nazwy bloku). Oczekiwane: białe → upload od razu bez panelu; ciemne → panel,
-   po wyborze „Białe tło” upload z nazwą `serum-…-biale-tlo.jpg`.
-2. Sprawdzić 04 (okno podmiany): panel pod plikiem, miniatura domyślnie „Białe tło”, w `FormData` idzie wybrany plik.
-3. Wpis „Co nowego” (na górę `config/changelog.ts`, np. `2026-10-21-biale-tlo-przy-wgrywaniu`, obszar „04 · Analiza zdjęć, 07 · Dodatkowe akapity”, `note`: F5).
-4. `npm test`, `npx tsc --noEmit`, `npx next lint`, stop serwera, `rm -rf .next && npm run build`, commit, wdrożenie przepisem B,
-   potwierdzenie logami; nagłówek tego pliku + tabela niżej (`08-E3` ✅) + `docs/THUMBNAIL_FIX.md` (§12/§15.9: etap 3 zrobiony) + commit dokumentacji.
-5. Raport końcowy dla użytkownika (patrz niżej: „Po wszystkim”) — w tym WYJAŚNIENIE Next 15 (pytanie 2), zebrane fakty:
-   14.2.35 to ostatnia linia 14.x; `npm audit` dla next: 31 → 23 zgłoszeń po aktualizacji, pozostałe naprawione dopiero w 15/16
-   (`fixAvailable` 16.4.2 = zmiana główna); ryzyka migracji: async `cookies()/headers()/params`, domyślnie wyłączony cache `fetch`
-   (u nas i tak `no-store`), React 19, ORT/webpack w Workerze (obejście `scripts/copy-onnxruntime.mjs`) do ponownego sprawdzenia,
-   middleware. Rekomendacja do przedstawienia: osobny etap migracji na 15 (albo 16) w gałęzi, z pełnym testem — za zgodą.
-   Pozostałe odpowiedzi użytkownika już wykonane: Haiku w 04 (P4b), D-12 (zrobione), Upstash limit 20 $ (zapisane).
+**Nic nie rób bez prośby użytkownika.** Wszystkie etapy z tabeli niżej (P4a, P4b, P5, P6, D-12, 08-E3) są na produkcji.
+Etap 3 „Poprawy miniatur” (białe tło przy ręcznym wgrywaniu w 04 i 07): `ee95a32` = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` —
+opis w `docs/THUMBNAIL_FIX.md` §12 „Etap 3 — wykonanie”. Raport końcowy (z wyjaśnieniem Next 15) przekazany użytkownikowi 21.10.
+**Otwarte (decyzje użytkownika):** migracja na Next 15/16 — rekomendowana jako osobny etap w gałęzi z pełnym testem, czeka na zgodę;
+etap 5 zakładek 08/09 (pierwsze publikacje na żywych ofertach — robi użytkownik, agent czyta logi `vercel logs … --json` od razu).
+**Po stronie użytkownika:** F5; pierwsze użycie panelu „Białe tło” w 04/07 (zdjęcie z kolorowym tłem).
+Pułapka z tej sesji: atrapa `window.fetch` musi obsługiwać `input` typu `URL` (RSC przy odświeżeniu na gorąco) — inaczej strona
+przeładowuje się i atrapa znika; nowy blok w 07 musi mieć treść, zanim wgra się zdjęcie (zapis bloku → 400).
+Środowisko na koniec: `.env.local` na miejscu, `.data/` = `settings.json`, brak `.env.development.local`, port 3000 wolny.
 
 ## ▶▶▶▶▶▶▶▶▶▶▶▶▶ (historia) PO `/clear` 21.10 — ZLECENIE „WDRAŻAJ RESZTĘ”
 
@@ -66,7 +46,7 @@ potwierdzenie logami → odhaczenie w planie „Postęp” + commit dokumentacji
 | P5 | Upstash: mniej zapisów indeksu EAN, TTL kopii, sprzątanie przy usunięciu konta, odstęp blokad | ✅ `688f62a` = `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` |
 | P6 | testy, `npm test`, martwy kod, README, blok podsumowania w CLAUDE.md | ✅ `f70c30b` = `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` |
 | D-12 | aktualizacja bloku w ofertach (07) | ✅ `87f70d4` = `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` — `updateBlockInOffer` + `POST /api/blocks/update` + „Zaktualizuj w ofertach” w Zastosowaniach; bramka `replace` |
-| 08-E3 | etap 3 „Poprawy miniatur” | ⏳ kod w commicie WIP, niewdrożony — blok wyżej |
+| 08-E3 | etap 3 „Poprawy miniatur” | ✅ `ee95a32` = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` — białe tło przy ręcznym wgrywaniu (04, 07), `docs/THUMBNAIL_FIX.md` §12 |
 
 Po wszystkim: raport dla użytkownika + wyjaśnienie Next 15 (czym jest, co by dało, ryzyka: ORT/webpack, `fetch` cache domyślnie
 wyłączony w 15, async `cookies()/headers()`, React 19; rekomendacja).

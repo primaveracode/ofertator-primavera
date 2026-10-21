@@ -41,6 +41,7 @@ import {
   describeDescriptionSize,
   insertBlockSection,
   removeSectionAt,
+  replaceSectionAt,
   sectionFingerprint,
   verifyOnlyChange,
 } from "@/lib/content-blocks";
@@ -48,6 +49,7 @@ import { locateBlockSection } from "@/lib/content-blocks-locate";
 import {
   blocksReapply,
   getApplication,
+  isActiveApplication,
   getBlockSource,
   saveBlockSnapshot,
   upsertApplications,
@@ -393,6 +395,204 @@ export async function applyBlockToOffer(
     sectionIndex,
     message: confirmed
       ? `Blok dodany na pozycji ${sectionIndex + 1} z ${next.sections.length}.`
+      : `${note ?? "Brak potwierdzenia zapisu."} Sprawdź ofertę przed ponowieniem.`,
+  };
+}
+
+// ---- Aktualizacja bloku w ofertach (D-12) -----------------------------------
+
+export interface UpdateBlockOptions {
+  accountId: string;
+  /** Blok z AKTUALNĄ treścią (po edycji w bibliotece). */
+  block: ContentBlock;
+  offerId: string;
+  dryRun: boolean;
+}
+
+/**
+ * Podmienia w opisie JEDNEJ oferty starą wersję bloku na aktualną (D-12, 21.10).
+ *
+ * Do tej pory po edycji bloku, który już wisiał w ofertach, zostawało „wycofaj
+ * wszędzie i dodaj ponownie” (`block_stale`). Teraz sekcja jest odnajdywana TĄ
+ * SAMĄ kaskadą co przy wycofywaniu (fingerprint ze zastosowania → kotwica
+ * zdjęcia/tekstu), a zapis przechodzi przez bramkę `replace`: ta sama liczba
+ * sekcji, zmieniona DOKŁADNIE ta jedna, wszystkie inne bez zmian.
+ *
+ * Zasady jak w całym module:
+ *  - opis czytany świeżo; niejednoznaczne odnalezienie = opis NIETKNIĘTY,
+ *    oferta do ręcznej decyzji (status ewidencji BEZ zmian — dalej rozjechany),
+ *  - zapis potwierdzany odczytem; brak potwierdzenia = PENDING ze STARYM
+ *    odciskiem (ponowienie znajdzie którąkolwiek wersję i dokończy),
+ *  - galerii (pole `images`) nie ruszamy — dodawanie bloku też jej nie rusza.
+ */
+export async function updateBlockInOffer(opts: UpdateBlockOptions): Promise<BlockOperationOutcome> {
+  const { accountId, block, offerId, dryRun } = opts;
+  const warnings: string[] = [];
+
+  const record = await getApplication(block.id, offerId, accountId);
+  if (!record || !isActiveApplication(record.status)) {
+    return {
+      offerId,
+      offerName: record?.offerName,
+      result: "skipped",
+      warnings,
+      message: "Blok nie jest aktywny w tej ofercie — nie ma czego aktualizować.",
+    };
+  }
+  if (record.sectionFingerprint === block.fingerprint) {
+    return {
+      offerId,
+      offerName: record.offerName,
+      result: "skipped",
+      warnings,
+      message: "Oferta ma już aktualną wersję bloku.",
+    };
+  }
+
+  const current = await getOfferDescription(accountId, offerId);
+  const base: BlockOperationOutcome = {
+    offerId: current.offerId,
+    offerName: current.name || record.offerName,
+    result: "skipped",
+    warnings,
+  };
+  if (current.unsupported) return { ...base, message: current.unsupported };
+  const badStatus = statusProblem(current.status);
+  if (badStatus) return { ...base, message: badStatus };
+
+  const section = buildBlockSection(block);
+  const fingerprint = sectionFingerprint(section);
+  const newAlready = countSectionsWithFingerprint(current.description, fingerprint);
+
+  const found = locateBlockSection({
+    description: current.description,
+    expectedFingerprint: record.sectionFingerprint,
+    recordedIndex: record.sectionIndex,
+    imageUrl: record.anchorImageUrl,
+    contentHtml: record.anchorText,
+  });
+
+  // Ponowienie po niepotwierdzonym zapisie: starej wersji (po odcisku) już nie
+  // ma, a nowa jest w opisie — wystarczy poprawić ewidencję, bez zapisu do Allegro.
+  // Sprawdzane PRZED kaskadą wyniku: podobieństwo tekstu (≥ 0,9) uznałoby nową
+  // wersję za „zmodyfikowaną starą” i próbowało ją podmienić na samą siebie.
+  const oldStill = countSectionsWithFingerprint(current.description, record.sectionFingerprint);
+  const foundIsNew =
+    !found.manual && found.index >= 0 &&
+    sectionFingerprint((current.description?.sections ?? [])[found.index]) === fingerprint;
+  const foundOther = !found.manual && found.index >= 0 && !foundIsNew;
+  if (newAlready >= 1 && foundOther) {
+    // W opisie jest już nowa wersja ORAZ inna sekcja wyglądająca na starą —
+    // podmiana dałaby dwie kopie nowej wersji. Opisu nie ruszamy.
+    return {
+      ...base,
+      result: "manual",
+      strategy: found.strategy,
+      message: `W opisie jest już aktualna wersja bloku, a sekcja nr ${found.index + 1} wygląda na jego starszą wersję — przejrzyj ofertę ręcznie.`,
+    };
+  }
+  if (newAlready === 1 && (oldStill === 0 || foundIsNew)) {
+    const index = (current.description?.sections ?? []).findIndex((s) => sectionFingerprint(s) === fingerprint);
+    if (!dryRun) {
+      await upsertApplications(block.id, [
+        {
+          ...record,
+          sectionIndex: index,
+          sectionFingerprint: fingerprint,
+          ...anchorsFor(block, section),
+          status: "APPLIED",
+          lastError: undefined,
+        },
+      ]);
+    }
+    return {
+      ...base,
+      result: dryRun ? "dry-run" : "ok",
+      sectionIndex: index,
+      message: "Oferta ma już nową wersję bloku (np. po wcześniejszym, niepotwierdzonym zapisie) — poprawiono tylko ewidencję.",
+    };
+  }
+
+  if (found.manual || found.index < 0) {
+    // 🔴 OPISU NIE RUSZAMY — jak przy wycofywaniu.
+    return { ...base, result: "manual", strategy: found.strategy, message: found.note };
+  }
+  if (found.extraMatches.length > 0) {
+    warnings.push(
+      `W opisie są jeszcze ${found.extraMatches.length} sekcje o treści starej wersji (pozycje ${found.extraMatches.map((i) => i + 1).join(", ")}) — aktualizuję tylko jedną, przejrzyj ofertę.`,
+    );
+  }
+
+  const next = replaceSectionAt(current.description!, found.index, section);
+  const gate = verifyOnlyChange(current.description, next, { kind: "replace", index: found.index, fingerprint });
+  if (gate) return { ...base, result: "error", message: gate };
+
+  const problems = validateDescriptionPayload(next, [
+    ...collectImageUrls(current.description),
+    ...(block.imageUrl ? [block.imageUrl] : []),
+  ]);
+  if (problems.length > 0) {
+    return {
+      ...base,
+      result: "error",
+      message: `Opis nie przeszedłby walidacji Allegro: ${problems.slice(0, 3).join(" • ")}`,
+    };
+  }
+
+  if (dryRun) {
+    return {
+      ...base,
+      result: "dry-run",
+      strategy: found.strategy,
+      sectionIndex: found.index,
+      before: current.description,
+      after: next,
+      message: `${found.note} PATCH podmieniłby sekcję nr ${found.index + 1} na aktualną wersję bloku (${next.sections.length} sekcji bez zmian liczby).`,
+    };
+  }
+
+  const hasSnapshot = await saveBlockSnapshot({
+    blockId: block.id,
+    offerId: current.offerId,
+    accountId,
+    before: current.description,
+    after: next,
+    timestamp: Date.now(),
+  });
+
+  const { confirmed, note } = await patchAndConfirm(
+    accountId,
+    offerId,
+    next,
+    (after) =>
+      (after?.sections.length ?? -1) === next.sections.length &&
+      countSectionsWithFingerprint(after, fingerprint) === newAlready + 1,
+  );
+
+  await upsertApplications(block.id, [
+    confirmed
+      ? {
+          ...record,
+          sectionIndex: found.index,
+          sectionFingerprint: fingerprint,
+          ...anchorsFor(block, section),
+          status: "APPLIED",
+          hasSnapshot: hasSnapshot || record.hasSnapshot,
+          lastError: undefined,
+        }
+      : { ...record, status: "PENDING", hasSnapshot: hasSnapshot || record.hasSnapshot, lastError: note },
+  ]);
+  if (!confirmed) {
+    console.error("[blocks] PATCH opisu bez potwierdzenia (aktualizacja)", { offerId, blockId: block.id, note });
+  }
+
+  return {
+    ...base,
+    result: confirmed ? "ok" : "pending",
+    strategy: found.strategy,
+    sectionIndex: found.index,
+    message: confirmed
+      ? `Blok zaktualizowany (sekcja nr ${found.index + 1}). ${found.note}`
       : `${note ?? "Brak potwierdzenia zapisu."} Sprawdź ofertę przed ponowieniem.`,
   };
 }

@@ -362,9 +362,25 @@ export function removeSectionAt(
   return { sections };
 }
 
+/**
+ * Podmienia sekcję o wskazanym indeksie na nową (aktualizacja bloku, D-12).
+ * Pozostałe sekcje przechodzą BEZ DOTKNIĘCIA — te same obiekty, ta sama kolejność.
+ */
+export function replaceSectionAt(
+  description: AllegroDescription,
+  index: number,
+  section: DescriptionSection,
+): AllegroDescription {
+  const sections = [...(description?.sections ?? [])];
+  if (index >= 0 && index < sections.length) sections[index] = section;
+  return { sections };
+}
+
 export type SectionChange =
   | { kind: "insert"; index: number; fingerprint: string }
-  | { kind: "remove"; index: number };
+  | { kind: "remove"; index: number }
+  /** Aktualizacja bloku (D-12): ta sama liczba sekcji, zmieniona DOKŁADNIE jedna. */
+  | { kind: "replace"; index: number; fingerprint: string };
 
 /**
  * 🔴 BRAMKA MODUŁU. Potwierdza, że różnica między opisem PRZED i PO to
@@ -399,6 +415,22 @@ export function verifyOnlyChange(
     }
     const rest = afterSections.filter((_, i) => i !== change.index);
     return compareSectionLists(beforeSections, rest);
+  }
+
+  if (change.kind === "replace") {
+    if (afterSections.length !== beforeSections.length) {
+      return `Opis po zmianie ma ${afterSections.length} sekcji zamiast ${beforeSections.length} — zapis wstrzymany.`;
+    }
+    if (change.index < 0 || change.index >= afterSections.length) {
+      return `Pozycja podmienianej sekcji (${change.index}) jest poza opisem — zapis wstrzymany.`;
+    }
+    if (sectionFingerprint(afterSections[change.index]) !== change.fingerprint) {
+      return "Sekcja na wskazanej pozycji nie jest nową wersją bloku — zapis wstrzymany.";
+    }
+    return compareSectionLists(
+      beforeSections.filter((_, i) => i !== change.index),
+      afterSections.filter((_, i) => i !== change.index),
+    );
   }
 
   if (afterSections.length !== beforeSections.length - 1) {

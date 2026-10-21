@@ -144,7 +144,7 @@ export async function POST(req: NextRequest) {
     const warnings: string[] = [];
     if (counts.stale > 0) {
       warnings.push(
-        `Zmiana zdjęcia rozjeżdża ten blok z ${counts.stale} ${counts.stale === 1 ? "ofertą, w której" : "ofertami, w których"} już wisi. Wycofanie starej wersji nadal zadziała (każde zastosowanie ma własną kotwicę), ale żeby ujednolicić sklep, wycofaj blok z tych ofert i dodaj go ponownie.`,
+        `Zmiana zdjęcia rozjeżdża ten blok z ${counts.stale} ${counts.stale === 1 ? "ofertą, w której" : "ofertami, w których"} już wisi. Wycofanie starej wersji nadal zadziała (każde zastosowanie ma własną kotwicę); żeby ujednolicić sklep, użyj „Zastosowania” → „Zaktualizuj w ofertach”.`,
       );
     }
 

@@ -838,6 +838,45 @@ check(
   cb.removeSectionAt(atBottom.description, atBottom.sectionIndex),
 );
 
+/* ============================================================================
+ * D-12. AKTUALIZACJA BLOKU — podmiana DOKŁADNIE jednej sekcji (`replace`)
+ * ==========================================================================*/
+{
+  const withA = bottom.description; // [sprzedawca 1, sprzedawca 2, blok A]
+  const idx = withA.sections.length - 1;
+  const fpB = cb.sectionFingerprint(builtB);
+  const replaced = cb.replaceSectionAt(withA, idx, builtB);
+  check("D12: podmiana zachowuje liczbę sekcji", replaced.sections.length, withA.sections.length);
+  check("D12: pozostałe sekcje to TE SAME obiekty", replaced.sections[0] === withA.sections[0], true);
+  check("D12: wejście nietknięte", cb.sectionFingerprint(withA.sections[idx]), fpA);
+  check(
+    "D12: poprawna podmiana przechodzi bramkę",
+    cb.verifyOnlyChange(withA, replaced, { kind: "replace", index: idx, fingerprint: fpB }),
+    null,
+  );
+  checkTrue(
+    "D12: podmiana + zmiana cudzej sekcji ODRZUCONA",
+    cb.verifyOnlyChange(
+      withA,
+      desc(section(text("<p>INNE</p>")), withA.sections[1], builtB),
+      { kind: "replace", index: idx, fingerprint: fpB },
+    ) !== null,
+  );
+  checkTrue(
+    "D12: na wskazanej pozycji nie nowa wersja → ODRZUCONE",
+    cb.verifyOnlyChange(withA, withA, { kind: "replace", index: idx, fingerprint: fpB }) !== null,
+  );
+  checkTrue(
+    "D12: inna liczba sekcji → ODRZUCONE",
+    cb.verifyOnlyChange(withA, desc(...withA.sections, builtB), { kind: "replace", index: idx, fingerprint: fpB }) !== null,
+  );
+  checkTrue(
+    "D12: indeks poza opisem → ODRZUCONE",
+    cb.verifyOnlyChange(withA, replaced, { kind: "replace", index: 9, fingerprint: fpB }) !== null,
+  );
+  check("D12: indeks poza opisem w replaceSectionAt nic nie zmienia", cb.replaceSectionAt(withA, 9, builtB).sections.length, withA.sections.length);
+}
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

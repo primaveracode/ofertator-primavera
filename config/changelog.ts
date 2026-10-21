@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-21-aktualizacja-bloku",
+    date: "2026-10-21",
+    area: "07 · Dodatkowe akapity",
+    title: "Zmieniony blok można zaktualizować w ofertach",
+    items: [
+      "Po edycji bloku, który już jest w ofertach, w „Zastosowaniach” pojawia się „Zaktualizuj w ofertach” — w opisach podmienia się wyłącznie sekcja tego bloku, reszta opisu zostaje nietknięta.",
+      "Najpierw można kliknąć „Sprawdź aktualizację bez zapisywania” — raport pokaże, co by się zmieniło, nic nie zapisując.",
+      "Oferty z poprzednią wersją bloku mają przy sobie pieczątkę „poprzednia wersja bloku”. Gdy w opisie nie da się jednoznacznie odnaleźć bloku, oferta zostaje bez zmian i trafia do ręcznej decyzji.",
+      "Wcześniej trzeba było blok wycofać ze wszystkich ofert i dodać od nowa.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-21-haiku-w-04-i-zabezpieczenia",
     date: "2026-10-21",
     area: "04 · Analiza zdjęć, cała aplikacja",

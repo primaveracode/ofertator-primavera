@@ -230,10 +230,10 @@ export function BlockEditor({
                 Ten blok wisi w {staleCount} {staleCount === 1 ? "ofercie" : "ofertach"} z POPRZEDNIĄ treścią.
               </p>
               <p>
-                Wycofanie starej wersji nadal zadziała — każde zastosowanie ma
-                własną kotwicę zapisaną w chwili dodania. Ale dopóki nie
-                ujednolicisz ofert, bloku nie da się dodać do nowych: w sklepie
-                wisiałyby dwie różne wersje tego samego akapitu.
+                Po zapisaniu zmian otwórz „Zastosowania” i kliknij „Zaktualizuj
+                w ofertach” — w opisach podmieni się wyłącznie sekcja tego bloku.
+                Dopóki nie zaktualizujesz ofert, bloku nie da się dodać do nowych:
+                w sklepie wisiałyby dwie różne wersje tego samego akapitu.
               </p>
             </div>
           </div>

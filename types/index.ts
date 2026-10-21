@@ -1507,6 +1507,16 @@ export interface BlockApplyRequest {
   dryRun?: boolean;
 }
 
+/** Aktualizacja bloku w ofertach (D-12): podmiana starej wersji sekcji na aktualną. */
+export interface BlockUpdateRequest {
+  accountId?: string;
+  blockId: string;
+  /** Brak / pusta lista = kolejna paczka ofert z poprzednią wersją bloku. */
+  offerIds?: string[];
+  /** Serwer traktuje BRAK pola jak `true` — zapis wymaga jawnego `false`. */
+  dryRun?: boolean;
+}
+
 export interface BlockRemoveRequest {
   /**
    * Czy przy wycofywaniu zdjąć zdjęcie bloku także z GALERII oferty.

@@ -18,6 +18,7 @@ import {
   Plus,
   Trash2,
   RefreshCw,
+  RefreshCcw,
   Undo2,
   Upload,
   XCircle,
@@ -1058,6 +1059,8 @@ function ApplicationsPanel({
   const [lastDryRun, setLastDryRun] = React.useState(true);
   const [progress, setProgress] = React.useState({ done: 0, total: 0 });
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  /** Dialog aktualizacji bloku w ofertach (D-12). */
+  const [updateConfirmOpen, setUpdateConfirmOpen] = React.useState(false);
   const [typed, setTyped] = React.useState("");
   const [fatal, setFatal] = React.useState<string | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
@@ -1101,6 +1104,22 @@ function ApplicationsPanel({
     [items],
   );
 
+  /**
+   * Aktywne wpisy z POPRZEDNIĄ wersją bloku (inny odcisk niż bieżąca treść) —
+   * do „Zaktualizuj w ofertach” (D-12).
+   */
+  const staleIds = React.useMemo(
+    () =>
+      items
+        .filter(
+          (i) =>
+            (i.status === "APPLIED" || i.status === "PENDING") &&
+            i.sectionFingerprint !== block.fingerprint,
+        )
+        .map((i) => i.offerId),
+    [items, block.fingerprint],
+  );
+
   const shown = React.useMemo(() => {
     if (filter === "active") {
       return items.filter((i) => i.status === "APPLIED" || i.status === "PENDING");
@@ -1116,9 +1135,14 @@ function ApplicationsPanel({
     return items;
   }, [items, filter]);
 
-  const runRemove = async (ids: string[], dryRun: boolean) => {
+  /**
+   * Silnik wsadowy panelu: wycofywanie (`remove`) albo aktualizacja bloku
+   * w ofertach (`update`, D-12) — paczki po BATCH_SIZE, „Przerwij”, stan
+   * nieznany przy braku odpowiedzi, odmowa wstępna zatrzymuje przebieg.
+   */
+  const runBatch = async (op: "remove" | "update", ids: string[], dryRun: boolean) => {
     if (ids.length === 0) {
-      toast.error("Nie ma czego wycofywać.");
+      toast.error(op === "update" ? "Nie ma czego aktualizować." : "Nie ma czego wycofywać.");
       return;
     }
     const controller = new AbortController();
@@ -1137,14 +1161,10 @@ function ApplicationsPanel({
         const batch = ids.slice(i, i + BATCH_SIZE);
         try {
           const data = await postBatch(
-            "/api/blocks/remove",
-            {
-              accountId,
-              blockId: block.id,
-              offerIds: batch,
-              dryRun,
-              removeGalleryImage,
-            },
+            op === "update" ? "/api/blocks/update" : "/api/blocks/remove",
+            op === "update"
+              ? { accountId, blockId: block.id, offerIds: batch, dryRun }
+              : { accountId, blockId: block.id, offerIds: batch, dryRun, removeGalleryImage },
             controller.signal,
           );
           collected.push(...data.results);
@@ -1202,18 +1222,23 @@ function ApplicationsPanel({
     }
 
     const s = summarize(collected);
+    const verb = op === "update" ? "Zaktualizowano" : "Wycofano";
     if (fatalMessage) {
       toast.error(fatalMessage);
     } else if (dryRun) {
       toast.success(
-        `Tryb próbny: ${s.dryRun} do wycofania, ${s.manual} do ręcznej decyzji. Nic nie zapisano.`,
+        `Tryb próbny: ${s.dryRun} do ${op === "update" ? "aktualizacji" : "wycofania"}, ${s.manual} do ręcznej decyzji. Nic nie zapisano.`,
       );
     } else if (s.error > 0 || s.pending > 0 || s.manual > 0) {
       toast.warning(
-        `Wycofano: ${s.ok}. Do ręcznej decyzji: ${s.manual}. NIEPOTWIERDZONE: ${s.pending}. Błędy: ${s.error}.`,
+        `${verb}: ${s.ok}. Do ręcznej decyzji: ${s.manual}. NIEPOTWIERDZONE: ${s.pending}. Błędy: ${s.error}.`,
       );
     } else {
-      toast.success(`Blok wycofany z ${s.ok} ${plOffersGen(s.ok)}.`);
+      toast.success(
+        op === "update"
+          ? `Blok zaktualizowany w ${s.ok} ${plOffersLoc(s.ok)}.`
+          : `Blok wycofany z ${s.ok} ${plOffersGen(s.ok)}.`,
+      );
     }
   };
 
@@ -1297,12 +1322,51 @@ function ApplicationsPanel({
             />
           </StatGrid>
 
+          {/* D-12: blok zmieniono po dodaniu do ofert — aktualizacja na miejscu. */}
+          {staleIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3 rounded-[12px] border border-warning/40 bg-warning/10 p-3.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-warning-ink" />
+              <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-warning-ink">
+                Blok zmieniono po dodaniu do ofert: <strong>{staleIds.length}</strong>{" "}
+                {staleIds.length === 1
+                  ? "oferta ma"
+                  : staleIds.length % 10 >= 2 && staleIds.length % 10 <= 4 && (staleIds.length % 100 < 12 || staleIds.length % 100 > 14)
+                    ? "oferty mają"
+                    : "ofert ma"}{" "}
+                poprzednią wersję. Aktualizacja
+                podmienia w opisie WYŁĄCZNIE sekcję tego bloku — reszta opisu zostaje nietknięta.
+                Do czasu aktualizacji nie da się dodać bloku do nowych ofert.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={running}
+                onClick={() => void runBatch("update", staleIds, true)}
+              >
+                Sprawdź aktualizację bez zapisywania ({staleIds.length})
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={running}
+                onClick={() => {
+                  setTyped("");
+                  setUpdateConfirmOpen(true);
+                }}
+              >
+                <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
+                Zaktualizuj w ofertach ({staleIds.length})
+              </Button>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-3">
             <Button
               type="button"
               variant="outline"
               disabled={running || activeIds.length === 0}
-              onClick={() => void runRemove(activeIds, true)}
+              onClick={() => void runBatch("remove", activeIds, true)}
             >
               Sprawdź wycofanie bez zapisywania ({activeIds.length})
             </Button>
@@ -1427,6 +1491,10 @@ function ApplicationsPanel({
                       {item.offerId}
                     </a>
                     <Badge variant={badge.variant}>{badge.label}</Badge>
+                    {(item.status === "APPLIED" || item.status === "PENDING") &&
+                      item.sectionFingerprint !== block.fingerprint && (
+                        <Badge variant="warning">poprzednia wersja bloku</Badge>
+                      )}
                     <Badge variant="outline">
                       {POSITION_LABELS[item.position]} · sekcja {item.sectionIndex + 1}
                     </Badge>
@@ -1472,6 +1540,53 @@ function ApplicationsPanel({
       {results.length > 0 && (
         <ReportPanel results={results} warnings={[]} dryRun={lastDryRun} />
       )}
+
+      <Dialog open={updateConfirmOpen} onOpenChange={setUpdateConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Zaktualizować blok w {staleIds.length} {plOffersLoc(staleIds.length)}?
+            </DialogTitle>
+            <DialogDescription>
+              W każdym opisie poprzednia wersja tego bloku zostanie podmieniona na aktualną.
+              Pozostałe sekcje opisu zostają nietknięte, a po zapisie sprawdzamy odczytem,
+              czy zmiana się udała. Oferty, w których bloku nie da się jednoznacznie odnaleźć,
+              zostaną bez zmian i trafią do ręcznej decyzji.
+            </DialogDescription>
+          </DialogHeader>
+          {staleIds.length > TYPED_CONFIRM_THRESHOLD && (
+            <div className="space-y-2">
+              <Label htmlFor="potwierdz-aktualizacje">
+                Wpisz liczbę <strong>{staleIds.length}</strong>, żeby potwierdzić:
+              </Label>
+              <Input
+                id="potwierdz-aktualizacje"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder={String(staleIds.length)}
+                className="max-w-[10rem] font-mono"
+              />
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setUpdateConfirmOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              type="button"
+              disabled={
+                staleIds.length > TYPED_CONFIRM_THRESHOLD && typed.trim() !== String(staleIds.length)
+              }
+              onClick={() => {
+                setUpdateConfirmOpen(false);
+                void runBatch("update", staleIds, false);
+              }}
+            >
+              Zaktualizuj
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>
@@ -1534,7 +1649,7 @@ function ApplicationsPanel({
               disabled={!confirmOk}
               onClick={() => {
                 setConfirmOpen(false);
-                void runRemove(activeIds, false);
+                void runBatch("remove", activeIds, false);
               }}
             >
               Wycofaj wszędzie

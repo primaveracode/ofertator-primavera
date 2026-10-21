@@ -506,6 +506,8 @@ export function OfferCleanup() {
     preferWhite: replaceTarget?.kind === "gallery" && replaceTarget.position === 1,
     // Ciało żądania na Vercelu: najwyżej 4,5 MB — wersja na białym zmniejszana do 4 MB.
     maxBytes: 4_000_000,
+    // Ten sam próg co dla pliku z dysku (sprawdzenie wymiarów niżej).
+    minSide: 500,
   });
 
 

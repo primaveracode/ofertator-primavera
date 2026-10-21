@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-21-biale-tlo-przy-wgrywaniu",
+    date: "2026-10-21",
+    area: "04 · Analiza zdjęć, 07 · Dodatkowe akapity",
+    title: "Propozycja białego tła przy wgrywaniu własnego zdjęcia",
+    items: [
+      "Gdy wgrywasz zdjęcie z dysku (podmiana zdjęcia w 04, zdjęcie bloku w 07), a jego tło nie jest białe (kolorowe, ciemne, szare, przezroczyste), ofertator od razu przygotowuje wersję na białym tle i pokazuje obie obok siebie: „Oryginał” i „Białe tło”.",
+      "Ty wybierasz, którą wersję zapisać. Produkt zostaje piksel w piksel, zmienia się tylko tło — nic nie jest dorysowywane. Gdy kontrola jakości nie przejdzie, zostaje oryginał (z wyjaśnieniem).",
+      "Przy podmianie miniatury (zdjęcie nr 1) domyślnie zaznaczone jest białe tło, bo tego wymaga Allegro; przy pozostałych zdjęciach — oryginał.",
+      "Zdjęcia na tle sceny albo z cieniem może poprawić model segmentacji — przycisk „Spróbuj z modelem” pobiera go jednorazowo (ok. 205 MB). Wszystko dzieje się w przeglądarce, bez opłat.",
+      "Zdjęcie z białym tłem wgrywa się jak dotąd, bez dodatkowego pytania.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-10-21-aktualizacja-bloku",
     date: "2026-10-21",
     area: "07 · Dodatkowe akapity",

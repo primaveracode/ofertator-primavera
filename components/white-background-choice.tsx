@@ -82,10 +82,12 @@ export interface WhiteBackgroundChoice {
  * @param file        plik wybrany przez użytkownika (`null` = brak)
  * @param preferWhite domyślny wybór, gdy wersja na białym wyjdzie (np. miniatura = tak)
  * @param maxBytes    limit rozmiaru wersji na białym (np. 700 kB zdjęcia bloku)
+ * @param minSide     minimum dłuższego boku wersji na białym (04: 500 px jak dla
+ *                    pliku z dysku); mniejszej nie proponujemy — zostaje oryginał
  */
 export function useWhiteBackgroundChoice(
   file: File | null,
-  opts: { preferWhite: boolean; maxBytes?: number },
+  opts: { preferWhite: boolean; maxBytes?: number; minSide?: number },
 ): WhiteBackgroundChoice {
   const [bg, setBg] = React.useState<BackgroundClass | null>(null);
   /** Plik, dla którego zakończono rozpoznanie tła (chroni przed wyścigiem przy zmianie pliku). */
@@ -102,6 +104,8 @@ export function useWhiteBackgroundChoice(
   fileRef.current = file;
   const maxBytesRef = React.useRef<number | undefined>(opts.maxBytes);
   maxBytesRef.current = opts.maxBytes;
+  const minSideRef = React.useRef<number | undefined>(opts.minSide);
+  minSideRef.current = opts.minSide;
   const { preferWhite } = opts;
 
   // Worker tylko na czas życia komponentu (model w Cache Storage zostaje).
@@ -145,6 +149,20 @@ export function useWhiteBackgroundChoice(
         const name = jpgName(fileRef.current?.name ?? "zdjecie");
         const limit = maxBytesRef.current;
         const blob = limit ? await shrinkToBytes(r.blob, limit, name) : r.blob;
+        const minSide = minSideRef.current;
+        if (minSide) {
+          const bmp = await createImageBitmap(blob);
+          const longer = Math.max(bmp.width, bmp.height);
+          bmp.close();
+          if (longer < minSide) {
+            setWhite({
+              state: "failed",
+              error: `wersja na białym ma ${longer} px na dłuższym boku, a wymagane jest min. ${minSide} px (produkt na zdjęciu jest mały)`,
+              needsModel: false,
+            });
+            return;
+          }
+        }
         const out = new File([blob], name, { type: "image/jpeg" });
         setWhite({
           state: "ok",

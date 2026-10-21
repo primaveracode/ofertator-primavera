@@ -1411,32 +1411,6 @@ export interface BlockSnapshot {
   timestamp: number;
 }
 
-export type BlockJobAction = "APPLY" | "REMOVE" | "UPDATE";
-export type BlockJobMode = "DRY_RUN" | "LIVE";
-export type BlockJobStatus =
-  | "RUNNING"
-  | "COMPLETED"
-  | "COMPLETED_WITH_ERRORS"
-  | "ABORTED";
-
-export interface BlockJob {
-  id: string;
-  blockId: string;
-  blockName?: string;
-  accountId: string;
-  action: BlockJobAction;
-  mode: BlockJobMode;
-  total: number;
-  succeeded: number;
-  failed: number;
-  skipped: number;
-  /** Zapisy bez potwierdzenia odczytem — NIE liczą się do sukcesów. */
-  unconfirmed: number;
-  status: BlockJobStatus;
-  startedAt: number;
-  finishedAt?: number;
-}
-
 /** Wynik operacji na JEDNEJ ofercie. */
 export type BlockItemResult =
   | "ok"
@@ -1445,16 +1419,6 @@ export type BlockItemResult =
   | "skipped"
   | "manual" // wymaga ręcznej decyzji (ORPHANED / niejednoznaczne)
   | "error";
-
-export interface BlockJobItem {
-  offerId: string;
-  offerName?: string;
-  result: BlockItemResult;
-  message?: string;
-  strategy?: BlockLocateStrategy;
-  /** Indeks sekcji, której operacja dotyczyła (do raportu i eksportu). */
-  sectionIndex?: number;
-}
 
 /** Wynik operacji na JEDNEJ ofercie — wspólny kontrakt warstwy serwisowej, tras i UI. */
 /**
@@ -1541,8 +1505,6 @@ export interface BlockApplyRequest {
    * opisów wymaga jawnego `dryRun: false`.
    */
   dryRun?: boolean;
-  /** Identyfikator operacji wsadowej (raport zbiorczy z wielu paczek). */
-  jobId?: string;
 }
 
 export interface BlockRemoveRequest {
@@ -1559,14 +1521,12 @@ export interface BlockRemoveRequest {
   /** Brak / pusta lista = wycofaj ze WSZYSTKICH ofert z aktywnym wpisem. */
   offerIds?: string[];
   dryRun?: boolean;
-  jobId?: string;
 }
 
 export interface BlockOperationResponse {
   results: BlockOperationResult[];
   dryRun: boolean;
   blockId: string;
-  jobId?: string;
   /** Ostrzeżenia dotyczące CAŁEJ paczki (np. ponowny upload zdjęcia bloku). */
   warnings: string[];
 }

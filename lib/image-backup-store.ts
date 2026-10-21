@@ -103,11 +103,3 @@ export async function getImageBackup(
   }
   return all.find((e) => e.reason !== "before-restore") ?? null;
 }
-
-/** Najnowsza kopia dla danej oferty (zgodność wsteczna). */
-export async function getLatestImageBackup(
-  offerId: string,
-  accountId: string,
-): Promise<ImageBackupEntry | null> {
-  return getImageBackup(offerId, accountId);
-}

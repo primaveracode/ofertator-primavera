@@ -201,24 +201,6 @@ export type OfferCloseState =
   /** Allegro zgłosiło sukces, a odczyt kontrolny pokazuje ofertę aktywną. */
   | "INCONSISTENT";
 
-/** Stany, w których wolno powiedzieć użytkownikowi „zamknięte". Jest DOKŁADNIE jeden. */
-export const CONFIRMED_CLOSE_STATES: readonly OfferCloseState[] = ["CLOSE_CONFIRMED"];
-
-/** Stany wymagające ponownego sprawdzenia stanu oferty (sam ODCZYT, bez zapisu). */
-export const NEEDS_REVERIFICATION_STATES: readonly OfferCloseState[] = [
-  "CLOSE_REQUESTED",
-  "VERIFICATION_PENDING",
-  "INCONSISTENT",
-];
-
-export function isConfirmedClose(state: OfferCloseState): boolean {
-  return CONFIRMED_CLOSE_STATES.includes(state);
-}
-
-export function needsReverification(state: OfferCloseState): boolean {
-  return NEEDS_REVERIFICATION_STATES.includes(state);
-}
-
 export interface ClassifyCloseInput {
   /** Wynik zadania polecenia dla TEJ oferty. `null` = Allegro nic o niej nie powiedziało. */
   task: OfferTaskStatus | null;

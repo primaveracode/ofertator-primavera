@@ -27,6 +27,7 @@ const http = require("node:http");
  * @property {number} [price]
  * @property {string} [format]            sellingMode.format (domyślnie BUY_NOW)
  * @property {number} [httpStatus]        wymuszony kod odpowiedzi GET oferty
+ * @property {boolean} [readFailAfterCommand] po poleceniu publikacji GET oferty zwraca 500 (zapis poszedł, odczyt pada)
  * @property {'SUCCESS'|'FAIL'|'PROCEEDING'} [taskStatus]  wynik zadania polecenia
  * @property {string} [taskMessage]
  * @property {'SUCCESS'|'FAIL'|'PROCEEDING'} [endTaskStatus] wynik zadania TYLKO w poleceniach publikacji
@@ -509,6 +510,7 @@ async function startAllegroMock(options) {
           if (command.omitTaskCount) continue;
           const applies = spec.applyEnd ?? (spec.endTaskStatus ?? spec.taskStatus ?? "SUCCESS") === "SUCCESS";
           if (applies) spec.status = /"ACTIVATE"/.test(body) ? "ACTIVE" : "ENDED";
+          if (spec.readFailAfterCommand) spec.httpStatus = 500;
         }
         send(202, { id: cmdMatch[1] });
       });

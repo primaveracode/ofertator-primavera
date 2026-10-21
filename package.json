@@ -2,14 +2,15 @@
   "name": "ofertator-primavera",
   "version": "0.1.0",
   "private": true,
-  "description": "Optymalizacja tytułów ofert Allegro pod SEO z wykorzystaniem Anthropic API",
+  "description": "Ofertator Primavera — wewnętrzne narzędzie do masowej pracy na ofertach Allegro (tytuły, kopiowanie, publikacja, zdjęcia, opisy, duplikaty, bloki, miniatury, zdjęcia po EAN)",
   "scripts": {
     "predev": "node scripts/copy-onnxruntime.mjs",
     "dev": "next dev",
     "prebuild": "node scripts/copy-onnxruntime.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.1.3",

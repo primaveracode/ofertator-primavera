@@ -106,16 +106,6 @@ function rethrowAccountProblem(err: unknown): void {
 export const VISION_CONCURRENCY = 4;
 
 /**
- * Ile zdjęć w jednym wywołaniu modelu.
- *
- * ⚠️ Zostaje na 1 do czasu pomiaru na zbiorze złotym (etap 4 planu). Kontrakt
- * odpowiedzi jest już tablicowy, więc podniesienie tej liczby to zmiana jednej
- * stałej — ale grupowanie może obniżyć trafność, a trafność jest ważniejsza od
- * kosztu. Nie podnoś tego bez przemiaru.
- */
-export const IMAGES_PER_CALL = 1;
-
-/**
  * Ile razy wolno poprosić model o poprawienie odpowiedzi niezgodnej z kontraktem.
  * Dwie próby łącznie — potem `ANALYSIS_FAILED`. Zgodnie ze zleceniem: „po drugim
  * niepowodzeniu → ANALYSIS_FAILED, nigdy domyślne »czyste«".

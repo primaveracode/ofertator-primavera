@@ -43,9 +43,6 @@ import type { AnalysisMode } from "@/types";
 
 export type { AnalysisMode };
 
-/** Tryb domyślny — tańszy i odpowiadający temu, za co Allegro zdejmuje oferty. */
-export const DEFAULT_ANALYSIS_MODE: AnalysisMode = "infographic";
-
 /**
  * Wersja reguł TRYBU. Wchodzi do klucza cache — podbicie unieważnia stare
  * werdykty tego trybu (i tylko jego; pełny ruleset ma własną wersję).

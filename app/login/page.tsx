@@ -15,7 +15,7 @@ import { safeNextPath } from "@/lib/auth";
  * komunikat błędu i blokada przycisku na czas żądania.
  *
  * Warstwa wizualna: rozkładówka jak w magazynie — z lewej okładka pracowni
- * ze spisem sześciu narzędzi, z prawej sam formularz. Poniżej `lg` zostaje
+ * ze spisem dziewięciu narzędzi, z prawej sam formularz. Poniżej `lg` zostaje
  * wyłącznie formularz, żeby na telefonie nie przewijać okładki do pola hasła.
  */
 

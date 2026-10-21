@@ -5,7 +5,6 @@ import { runWithConcurrency } from "@/lib/concurrency";
 import { validateBlockDraft } from "@/lib/content-blocks";
 import { applyBlockToOffer, ensureBlockImage } from "@/lib/content-blocks-apply";
 import {
-  appendJobItems,
   countApplications,
   getBlock,
   saveBlock,
@@ -203,26 +202,11 @@ export async function POST(req: NextRequest) {
     // Raport w kolejności z żądania (oferty kończą się w dowolnej kolejności).
     const order = new Map(offerIds.map((x, i) => [x, i]));
     results.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
-    const jobId = String(body?.jobId ?? "").trim();
-    if (jobId && !dryRun) {
-      await appendJobItems(
-        jobId,
-        results.map((r) => ({
-          offerId: r.offerId,
-          offerName: r.offerName,
-          result: r.result,
-          message: r.message,
-          strategy: r.strategy,
-          sectionIndex: r.sectionIndex,
-        })),
-      );
-    }
 
     return NextResponse.json<BlockOperationResponse>({
       results,
       dryRun,
       blockId,
-      jobId: jobId || undefined,
       warnings,
     });
   } catch (err) {

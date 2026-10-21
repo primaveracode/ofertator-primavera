@@ -11,8 +11,8 @@
  *  1. `content-blocks`                     — biblioteka bloków (dziesiątki pozycji),
  *  2. `content-block-source:{blockId}`     — ORYGINAŁ pliku zdjęcia (base64),
  *  3. `block-applications:{blockId}`       — ewidencja zastosowań BEZ kopii opisów,
- *  4. `block-snapshot:{blockId}:{offerId}` — pełne kopie opisu przed i po,
- *  5. `block-jobs` + `block-job-items:{jobId}` — raporty operacji wsadowych.
+ *  4. `block-snapshot:{blockId}:{offerId}` — pełne kopie opisu przed i po.
+ *  (Raporty jobów `block-jobs` usunięte 21.10 jako martwy kod — klient ich nie wysyłał.)
  *
  * Punkty 3 i 4 są rozdzielone świadomie. Ewidencja 500 ofert to ~150 kB i mieści
  * się w jednym dokumencie; te same 500 ofert razem z opisami przed i po
@@ -23,8 +23,6 @@ import { deleteKey, readJson, withLock, writeJson } from "@/lib/storage";
 import type {
   BlockApplication,
   BlockApplicationStatus,
-  BlockJob,
-  BlockJobItem,
   BlockSnapshot,
   ContentBlock,
 } from "@/types";
@@ -33,13 +31,9 @@ const BLOCKS_KEY = "content-blocks";
 const SOURCE_PREFIX = "content-block-source";
 const APPLICATIONS_PREFIX = "block-applications";
 const SNAPSHOT_PREFIX = "block-snapshot";
-const JOBS_KEY = "block-jobs";
-const JOB_ITEMS_PREFIX = "block-job-items";
 
 /** Ile bloków wolno trzymać w bibliotece (sufit zdrowego rozsądku). */
 const MAX_BLOCKS = 200;
-/** Ile raportów jobów pamiętamy — starsze wypadają. */
-const MAX_JOBS = 100;
 
 /**
  * Limit rozmiaru ORYGINAŁU zdjęcia trzymanego w magazynie.
@@ -88,7 +82,6 @@ function makeId(prefix: string): string {
 }
 
 export const newBlockId = () => makeId("blk");
-export const newJobId = () => makeId("job");
 
 // ---- Biblioteka bloków -------------------------------------------------------
 
@@ -201,10 +194,6 @@ export async function getBlockSource(
   blockId: string,
 ): Promise<BlockImageSource | null> {
   return readJson<BlockImageSource>(sourceKey(blockId));
-}
-
-export async function deleteBlockSource(blockId: string): Promise<void> {
-  await deleteKey(sourceKey(blockId));
 }
 
 // ---- Ewidencja zastosowań ----------------------------------------------------
@@ -392,54 +381,4 @@ export async function pruneOldSnapshots(blockId: string): Promise<number> {
     stale.map((i) => ({ ...i, hasSnapshot: false })),
   );
   return stale.length;
-}
-
-// ---- Raporty operacji wsadowych ----------------------------------------------
-
-interface JobsStore {
-  jobs: BlockJob[];
-}
-
-function jobItemsKey(jobId: string): string {
-  return `${JOB_ITEMS_PREFIX}:${jobId}`;
-}
-
-export async function listJobs(accountId: string): Promise<BlockJob[]> {
-  const data = await readJson<JobsStore>(JOBS_KEY);
-  const jobs = Array.isArray(data?.jobs) ? data!.jobs : [];
-  return jobs.filter((j) => j.accountId === accountId);
-}
-
-/** Dopisuje albo aktualizuje raport joba (najnowsze pierwsze). */
-export async function saveJob(job: BlockJob): Promise<void> {
-  await withLock(JOBS_KEY, async () => {
-    const data = await readJson<JobsStore>(JOBS_KEY);
-    const jobs = Array.isArray(data?.jobs) ? data!.jobs : [];
-    const index = jobs.findIndex((j) => j.id === job.id);
-    if (index >= 0) jobs[index] = job;
-    else jobs.unshift(job);
-    await writeJson(JOBS_KEY, { jobs: jobs.slice(0, MAX_JOBS) });
-  });
-}
-
-/** Dokłada pozycje do raportu joba (klient wysyła paczkami, więc dokładamy). */
-export async function appendJobItems(
-  jobId: string,
-  newItems: BlockJobItem[],
-): Promise<void> {
-  if (newItems.length === 0) return;
-  await withLock(jobItemsKey(jobId), async () => {
-    const data = await readJson<{ items: BlockJobItem[] }>(jobItemsKey(jobId));
-    const items = Array.isArray(data?.items) ? data!.items : [];
-    const byOffer = new Map(items.map((i) => [i.offerId, i]));
-    for (const item of newItems) byOffer.set(item.offerId, item);
-    await writeJson(jobItemsKey(jobId), {
-      items: Array.from(byOffer.values()),
-    });
-  });
-}
-
-export async function getJobItems(jobId: string): Promise<BlockJobItem[]> {
-  const data = await readJson<{ items: BlockJobItem[] }>(jobItemsKey(jobId));
-  return Array.isArray(data?.items) ? data!.items : [];
 }

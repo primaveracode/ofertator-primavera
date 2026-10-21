@@ -43,8 +43,8 @@ optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
 | **Edycja opisów** | Masowa edycja opisów: tryb bez API (znajdź-i-zamień, sekcje, edytor wizualny „jak na Allegro") albo tryb AI, w obu z ochroną nazwy, nagłówków i nazw kolorów. | Tryb bez API: **0**. Tryb AI: 1 wywołanie na ofertę |
 | **Duplikaty ofert** | Grupuje oferty po EAN i pozwala **ręcznie** wygasić zbędne. Zero AI — wykrywanie to deterministyczny kod offline. | **0** |
 | **Dodatkowe akapity** | Dokleja jeden blok treści (zdjęcie + tekst albo sam komunikat) na początku lub końcu opisu wielu ofert naraz — i tak samo hurtowo go wycofuje. Reszta opisu nie jest ruszana ani przy dodawaniu, ani przy wycofywaniu. Zero AI. | **0** |
-| **Poprawa miniatur** | Szuka na wszystkich kontach ofert, których pierwsze zdjęcie łamie zasady Allegro (tło inne niż białe, sam efekt zamiast produktu, napisy) i przygotowuje propozycje poprawek z podglądem: zmiana kolejności (A), wymiana tła na białe w przeglądarce (B — bez modelu albo modelem IS-Net), zdjęcie z karty produktu Allegro (C). Etapy 1–2: nic nie zapisuje w Allegro. Opis: `docs/THUMBNAIL_FIX.md`. | Sito pikseli, galerie, wymiana tła, karty produktów: **0** (model tła pobierany raz, ~205 MB). Ocena modelem (po dialogu): ~$0,003 na ofertę (Haiku 4.5), kopie z innych kont z cache |
-| **Zmiana zdjęć po EAN** | Znajduje wszystkie oferty z tym samym EAN-em na wszystkich kontach i (kolejne etapy) podmienia w nich zdjęcia jednym przebiegiem. Allegro nie wyszukuje ofert po EAN, więc aplikacja buduje własny **indeks ofert** (aktywne i szkice): pierwsza budowa z przeglądarki, potem przyrost — cron raz na dobę i co 15 min przy otwartej zakładce. Etapy 1–2: indeks i wyszukiwanie (po numerze/linku oferty — wszystkie oferty z tym EAN-em, bez EAN-u osobno „prawdopodobnie ten sam” po karcie produktu lub sygnaturze; po linii — grupy po EAN z oznaczeniem różnych zdjęć), wyłącznie odczyt z Allegro. Opis: `docs/EAN_PHOTO_UPDATE.md`. | **0** (tylko Allegro API) |
+| **Poprawa miniatur** | Szuka na wszystkich kontach ofert, których pierwsze zdjęcie łamie zasady Allegro (tło inne niż białe, sam efekt zamiast produktu, napisy) i przygotowuje propozycje poprawek z podglądem: zmiana kolejności (A), wymiana tła na białe w przeglądarce (B — bez modelu albo modelem IS-Net), zdjęcie z karty produktu Allegro (C). Etapy 1–2: nic nie zapisuje w Allegro. Etap 4: zaznaczone poprawki „gotowe do akceptacji” publikuje w Allegro (próba bez zapisu, kopia galerii, odczyt potwierdzający, historia z „Cofnij”). Opis: `docs/THUMBNAIL_FIX.md`. | Sito pikseli, galerie, wymiana tła, karty produktów, publikacja: **0** (model tła pobierany raz, ~205 MB). Ocena modelem (po dialogu): grosze na ofertę (domyślnie Haiku 5.5), kopie z innych kont z cache |
+| **Zmiana zdjęć po EAN** | Znajduje wszystkie oferty z tym samym EAN-em na wszystkich kontach i podmienia w nich zdjęcia jednym przebiegiem (podgląd, publikacja z kopią i historią, „Cofnij”). Allegro nie wyszukuje ofert po EAN, więc aplikacja buduje własny **indeks ofert** (aktywne i szkice): pierwsza budowa z przeglądarki, potem przyrost — cron raz na dobę i co 15 min przy otwartej zakładce. Wyszukiwanie po numerze/linku oferty (wszystkie oferty z tym EAN-em, bez EAN-u osobno „prawdopodobnie ten sam” po karcie produktu lub sygnaturze) albo po linii (grupy po EAN z oznaczeniem różnych zdjęć). Opis: `docs/EAN_PHOTO_UPDATE.md`. | **0** (tylko Allegro API) |
 
 > 💰 **Analiza zdjęć jest jedyną funkcją, która potrafi kosztować dużo** — płacisz za każde
 > zdjęcie, a oferta ma ich zwykle ~6. Powyżej 5 ofert aplikacja pokazuje dialog z szacowanym
@@ -153,8 +153,8 @@ a ich zasady działania i ograniczenia są udokumentowane w `CLAUDE.md`.
    18467972677	JESSUP Makeup Tool Kit Mua Blushing zestaw pędzli do makijażu T292 15szt
    18467972783	SOLVERX Sensitive Skin for Women krem do twarzy skóra wrażliwa 50ml
    ```
-2. **Wybierz model** Anthropic (domyślnie Claude Sonnet — dobry stosunek jakości do kosztu). Model i klucz API ustawisz też w oknie **Ustawienia** (ikona koła zębatego).
-3. Kliknij **„Optymalizuj tytuły (AI)"**. Oferty przetwarzane są równolegle (limit współbieżności: 3), z automatycznym ponawianiem przy chwilowych błędach.
+2. **Wybierz model** Anthropic (domyślnie Claude Haiku 5.5 — najtańszy; strażnik pilnuje limitu 75 znaków). Powyżej 25 tytułów pojawi się okno z szacowanym kosztem, a w trakcie można kliknąć „Przerwij”. Model i klucz API ustawisz też w oknie **Ustawienia** (ikona koła zębatego).
+3. Kliknij **„Optymalizuj tytuły (AI)"**. Oferty przetwarzane są równolegle (limit współbieżności: 8), z automatycznym ponawianiem przy chwilowych błędach.
    - **„Edytuj ręcznie (bez AI)"** wczytuje oferty do tabeli bez żadnego wywołania API (koszt 0) — pole „Tytuł nowy" dostaje kopię starego do poprawienia.
    - **„Importuj z pliku"** (`.csv/.txt/.xlsx/.xls`) dokleja do pola pary „ID oferty + tytuł". Plik musi mieć **nagłówek** (np. „ID oferty"/„Numer oferty" i „Tytuł"/„Nazwa oferty") — bez nagłówka import jest odrzucany, żeby tytuł nie trafił do cudzej oferty.
 4. W **tabeli wyników** zobaczysz: ID, tytuł stary, tytuł nowy (edytowalny w miejscu), licznik znaków (kolorowany; ostrzeżenie powyżej 75) i status. Pojedynczą ofertę możesz ponowić ikoną odświeżenia.
@@ -169,13 +169,21 @@ Lista modeli jest w jednym, łatwym do edycji pliku:
 
 ```ts
 export const STATIC_MODELS: ModelOption[] = [
-  { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
-  { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
-  { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5" },
-  { id: "claude-fable-5", label: "Claude Fable 5" },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (najtańszy)" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+  // …
 ];
 
-export const DEFAULT_MODEL_ID = "claude-sonnet-4-6";
+export const DEFAULT_MODEL_ID = "claude-haiku-5-5";
+```
+
+W tym samym pliku są osobne listy dla analizy zdjęć (`VISION_MODELS`, domyślnie Haiku 5.5 — także w pełnej
+analizie od 21.10) i opisów (`DESCRIPTION_MODELS`, domyślnie Haiku 5.5). Każda lista ma białą listę sprawdzaną
+na serwerze.
+
+```ts
+// config/models.ts — fragment
+export const DEFAULT_VISION_MODEL_ID = "claude-haiku-5-5";
 ```
 
 Dodatkowo aplikacja próbuje pobrać listę modeli dynamicznie z `GET /v1/models` i **scala** ją ze statyczną. Jeśli się nie powiedzie (np. brak sieci), używana jest sama lista statyczna.
@@ -324,11 +332,10 @@ app/
   api/
     models/                     ← GET: statyczne + dynamiczne modele
     optimize/                   ← POST: optymalizacja 1 tytułu
-    login/, logout/, auth/status/ ← bramka hasła
+    login/, logout/, auth/status/ ← bramka hasła (podpisany token sesji, limit 10 prób / 15 min)
     settings/anthropic-key/     ← zapis/odczyt/usuwanie klucza API
     allegro/auth/, callback/    ← OAuth
     allegro/status/, accounts/  ← stan połączenia i akcje na kontach
-    allegro/offer/[offerId]/    ← GET tytułu oferty
     allegro/save/               ← PATCH tytułu + śledzenie operacji
     allegro/offers/             ← lista ofert konta („Wybierz z listy")
     allegro/copy/               ← kopiowanie ofert między kontami (tryb próbny domyślny)
@@ -447,20 +454,27 @@ docs/THUMBNAIL_FIX_ZLECENIE.md ← oryginalne zlecenie „Poprawy miniatur” (e
 
 ## Testy
 
-Logika jest pokryta **2052 testami w 37 plikach + testem regresji Duplikatów, bez żadnego
-frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie. Nie ma skryptu
-`npm test`; są dwie kompilacje.
-
-Czysta logika (1752 testy):
+Logika jest pokryta **2087 testami w 39 plikach + testem regresji Duplikatów, bez żadnego
+frameworka** (czysty Node) — to najtańszy sposób sprawdzenia rdzenia po zmianie.
 
 ```bash
-npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js
+npm test
 ```
 
-Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (300 scenariuszy + regresja):
+`npm test` (`scripts/run-tests.mjs`) robi obie kompilacje i uruchamia każdy plik osobno; lista plików
+jest TYLKO tam — nowy plik testów dopisz w tym skrypcie (`npm test -- --pure` / `-- --server` = jedna grupa).
+Poniżej te same polecenia ręcznie.
+
+Czysta logika (1779 testów):
 
 ```bash
-npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js && node tests/speedup.test.js && node tests/storage-cache.test.js && node tests/descriptions-write.test.js && node tests/title-save.test.js && node tests/stock-restore.test.js && node tests/copy-offers.test.js && node tests/auth-login.test.js
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js && node tests/publication-outcome.test.js
+```
+
+Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (308 scenariuszy + regresja):
+
+```bash
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/blocks-apply.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js && node tests/speedup.test.js && node tests/storage-cache.test.js && node tests/descriptions-write.test.js && node tests/title-save.test.js && node tests/stock-restore.test.js && node tests/copy-offers.test.js && node tests/auth-login.test.js
 ```
 
 Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.

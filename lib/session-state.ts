@@ -69,8 +69,3 @@ export function useSessionRef<T>(key: string, initial: T): { current: T } {
   ensure(refKey, () => ({ current: initial }));
   return values.get(refKey) as { current: T };
 }
-
-/** Tylko do testów i diagnostyki: liczba zapamiętanych wartości. */
-export function sessionStateSize(): number {
-  return values.size;
-}

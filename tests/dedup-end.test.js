@@ -155,7 +155,7 @@ async function main() {
   );
 
   await test(
-    "1D: odczyt kontrolny niedostepny -> VERIFICATION_PENDING, nie 'zamkniete'",
+    "1D: potwierdzenie zamkniecia pochodzi z ODCZYTU (GET przed i po zapisie)",
     async () => {
       await scenario(
         {
@@ -193,7 +193,7 @@ async function main() {
     },
   );
 
-  await test("1E: odmowa odczytu oferty PO zapisie -> VERIFICATION_PENDING", async () => {
+  await test("1E: odczyt oferty niemozliwy PRZED zapisem -> oferta nietknieta, nic nie potwierdzone", async () => {
     await scenario(
       {
         offers: [
@@ -217,6 +217,35 @@ async function main() {
         });
         // Oferta nie dala sie nawet ocenic przed zapisem — nie wolno jej tknac.
         assert.notStrictEqual(stateOf(r, "410000001"), "CLOSE_CONFIRMED");
+        assert.strictEqual(r.confirmed, 0);
+      },
+    );
+  });
+
+  await test("1G: zapis poszedl, odczyt PO nim zawiodl -> VERIFICATION_PENDING (P6)", async () => {
+    await scenario(
+      {
+        offers: [
+          {
+            id: "415000001",
+            ean: "5901234123457",
+            taskStatus: "SUCCESS",
+            applyEnd: true,
+            readFailAfterCommand: true,
+          },
+        ],
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          groupMembers: {},
+          offerIds: ["415000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        // Allegro faktycznie zakonczylo oferte, ale tego NIE WIEMY — odczyt padl.
+        assert.strictEqual(mock.offerStatus("415000001"), "ENDED");
+        assert.strictEqual(stateOf(r, "415000001"), "VERIFICATION_PENDING");
         assert.strictEqual(r.confirmed, 0);
       },
     );

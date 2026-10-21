@@ -2,7 +2,6 @@
 export const TITLE_MAX_LENGTH = 75; // twardy limit
 export const TITLE_TARGET_MIN = 64; // dolny próg „pełnego" tytułu — zachęcamy do wykorzystania limitu
 export const TITLE_TARGET_MAX = 75;
-export const TITLE_MOBILE_VISIBLE = 55; // tyle widać na mobile
 export const TITLE_MIN_LENGTH = 12;
 export const TITLE_MIN_WORDS = 3;
 

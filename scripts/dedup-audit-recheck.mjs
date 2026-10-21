@@ -39,7 +39,9 @@
  *   3) Zapis skorygowanych statusów (dopiero po przejrzeniu raportu):
  *        node scripts/dedup-audit-recheck.mjs --account=<ID_KONTA> --apply
  *
- * Zmienne środowiskowe brane są tak jak przez aplikację (`.env.local`).
+ * Zmienne środowiskowe: skrypt sam wczytuje `.env.local` z katalogu projektu
+ * (od 21.10 — wcześniej NIE wczytywał i bez Upstash czytał pusty `.data/`,
+ * meldując fałszywie „nic do korygowania”). Zmienne już ustawione w powłoce wygrywają.
  * ⚠️ Uruchomienie na tym komputerze pracuje na PRODUKCYJNYM Redisie, jeśli
  *    `UPSTASH_REDIS_REST_URL` jest wypełnione. Podgląd jest bezpieczny (czyta),
  *    ale `--apply` zapisuje do produkcyjnego dziennika.
@@ -51,6 +53,20 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(__dirname, "..", "tests", "out-server");
+
+// `.env.local` MUSI być wczytany przed załadowaniem `lib/storage.js` — magazyn
+// wybiera Upstash albo pliki przy pierwszym imporcie (pakiet P6).
+const ENV_FILE = path.join(__dirname, "..", ".env.local");
+if (fs.existsSync(ENV_FILE)) {
+  const before = { ...process.env };
+  process.loadEnvFile(ENV_FILE);
+  for (const [k, v] of Object.entries(before)) process.env[k] = v; // powłoka wygrywa
+}
+console.log(
+  process.env.UPSTASH_REDIS_REST_URL
+    ? "Magazyn: Upstash (z .env.local / powłoki) — to mogą być dane PRODUKCYJNE."
+    : "Magazyn: pliki .data/ (Upstash nieskonfigurowany).",
+);
 
 if (!fs.existsSync(OUT)) {
   console.error(
@@ -189,22 +205,27 @@ async function main() {
   }
 
   const byId = new Map(report.map((r) => [`${r.offerId}|${r.kiedy}`, r.nowyStatus]));
-  const updated = entries.map((e) => {
-    const key = `${e.offerId}|${new Date(e.timestamp).toISOString()}`;
-    const fresh = byId.get(key);
-    if (!fresh || e.accountId !== ACCOUNT_ID || e.result !== "ok") return e;
-    return {
-      ...e,
-      result: fresh,
-      legacy: true,
-      message:
-        `[korekta ${new Date().toISOString().slice(0, 10)}] status ustalony ponownym ` +
-        "odczytem z Allegro; pierwotny wpis nie był weryfikowany.",
-    };
-  });
 
+  // Blokada obejmuje ODCZYT i zapis (pakiet P6): dziennik czytamy na świeżo pod
+  // blokadą, żeby nie nadpisać wpisów dopisanych przez aplikację w trakcie
+  // sprawdzania (wcześniej zapisywana była lista sprzed kilku minut).
   await storage.withLock(AUDIT_KEY, async () => {
-    await storage.writeJson(AUDIT_KEY, { entries: updated });
+    const fresh = (await storage.readJson(AUDIT_KEY)) ?? { entries: [] };
+    const current = Array.isArray(fresh.entries) ? fresh.entries : [];
+    const updated = current.map((e) => {
+      const key = `${e.offerId}|${new Date(e.timestamp).toISOString()}`;
+      const corrected = byId.get(key);
+      if (!corrected || e.accountId !== ACCOUNT_ID || e.result !== "ok") return e;
+      return {
+        ...e,
+        result: corrected,
+        legacy: true,
+        message:
+          `[korekta ${new Date().toISOString().slice(0, 10)}] status ustalony ponownym ` +
+          "odczytem z Allegro; pierwotny wpis nie był weryfikowany.",
+      };
+    });
+    await storage.writeJson(AUDIT_KEY, { ...fresh, entries: updated });
   });
   console.log("\nDziennik zaktualizowany.");
 }

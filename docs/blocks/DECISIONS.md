@@ -86,12 +86,22 @@ komunikatem.
 Ponowne wstawienie mogłoby podwoić treść. Wyjściem jest jawna decyzja człowieka
 (`forgetApplication` — „Usuń wpis z ewidencji"), nie domyślne zachowanie automatu.
 
-## D-12. Edycja opublikowanego bloku: ostrzeżenie + job aktualizujący — [PRZYJĘTE]
+## D-12. Edycja opublikowanego bloku: ostrzeżenie + job aktualizujący — [PRZYJĘTE, ZBUDOWANE 21.10]
 Zadanie kazało wybrać jedno z dwóch (sekcja 5.4). Wybrano ostrzeżenie zamiast blokady:
 blokada z wymuszeniem duplikatu rozmnaża wpisy w bibliotece i przy poprawce literówki
 w komunikacie zmusza do dwóch jobów, a i tak chroni tylko przed NIEŚWIADOMYM rozjazdem —
 co robi już samo ostrzeżenie. **Do czasu wykonania joba aktualizującego blok jest oznaczony
 „treść rozjechana z N ofertami" i nie wolno go stosować do NOWYCH ofert.**
+
+> ✅ **ZBUDOWANE 21.10.2026** (decyzja użytkownika „Tak”; `87f70d4`): job aktualizujący = wsad z przeglądarki
+> (jak dodawanie), `POST /api/blocks/update` → `updateBlockInOffer` (`lib/content-blocks-apply.ts`). Sekcję starej
+> wersji odnajduje ta sama kaskada co wycofywanie; zapis przez bramkę `verifyOnlyChange` z rodzajem `replace`
+> (ta sama liczba sekcji, zmieniona dokładnie jedna). Niejednoznaczne → opis nietknięty, „do ręcznej decyzji”,
+> wpis w ewidencji bez zmian (blok dalej „rozjechany” — można wycofać albo usunąć wpis). Nowa wersja już w opisie →
+> tylko korekta ewidencji. Brak potwierdzenia → `PENDING` ze STARYM odciskiem (ponowienie dokończy). Galerii
+> (`images`) nie rusza. UI: „Zastosowania” → baner + „Sprawdź aktualizację bez zapisywania” / „Zaktualizuj w ofertach”.
+> Testy: `content-blocks` (bramka `replace`), `blocks-apply` (próba, podmiana, ręczna decyzja, niepotwierdzone +
+> ponowienie, korekta ewidencji, trasa). ⏳ Niesprawdzone na żywej ofercie.
 
 ## D-13. Pułapy: 500 ofert na przebieg, 10 na żądanie HTTP — [PRZYJĘTE]
 Wyżej niż 30 w kopiowaniu ofert, bo tamta operacja tworzy NIEODWRACALNE oferty, a ta jest

@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-21** (zlecenie „wdrażaj resztę” ZAKOŃCZONE: P0–P6, D-12 i etap 3 zakładki 08 na produkcji).
-Produkcja: **`ee95a32` (kod, etap 3 „Poprawy miniatur” — białe tło przy ręcznym wgrywaniu) = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`, fra1, Next 14.2.35** (21.10 ~08:46 UTC; logi builda:
-prebuild ORT, `Compiled successfully`, `/api/blocks/image`, `/api/cleanup/replace`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-Ostatni wpis „Co nowego”: `2026-10-21-biale-tlo-przy-wgrywaniu`.
-Do wycofania (od najnowszego): `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-21** (migracja na Next 16 WDROŻONA z gałęzi `migracja-next-16`; scalenie do main — decyzja użytkownika).
+Produkcja: **`d0eccaf` (gałąź `migracja-next-16`, Next 16.4.2 + React 19.3, Turbopack) = `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr`, fra1** (21.10 ~09:58 UTC; logi builda:
+prebuild ORT, `Next.js 16.4.2 (Turbopack)`, `Compiled successfully`, `Proxy (Middleware)`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200, API bez sesji 401, cron „Brak dostępu”).
+Ostatni wpis „Co nowego”: `2026-10-21-next-16`.
+Do wycofania (od najnowszego): `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OSTATNIA NA NEXT 14 — powrót z migracji), `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -14,7 +14,11 @@ Do wycofania (od najnowszego): `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ MIGRACJA NEXT 16 — gałąź `migracja-next-16`, GOTOWA, CZEKA NA WDROŻENIE PRODUKCYJNE (21.10)
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ MIGRACJA NEXT 16 — WDROŻONA 21.10 z gałęzi `migracja-next-16` (`d0eccaf` = `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr`)
+
+**Stan:** produkcja = gałąź `migracja-next-16`; `main` jest na Next 14 (`8f5cd25`) — ⏳ pytanie do użytkownika o scalenie (fast-forward).
+Użytkownik 21.10: „Wdrażaj” (zgoda na produkcję). Po F5 użytkownik — pierwsze realne użycia; logi `vercel logs … --json` od razu.
+Powrót: `vercel promote dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` albo ponowne wdrożenie `main`.
 
 Użytkownik 21.10: **„Wdrażaj migrację i Next 16 w osobnej gałęzi”**. Zrobione na gałęzi `migracja-next-16` (main NIETKNIĘTY):
 - `b699d7e` next 14.2.35 → **16.4.2**, react 19.3.1, @types/react 19, ESLint 9 + `eslint.config.mjs` (flat; `next lint` usunięty →
@@ -28,8 +32,7 @@ Użytkownik 21.10: **„Wdrażaj migrację i Next 16 w osobnej gałęzi”**. Zr
   40 zdjęć Workerem pikseli), Co nowego, motyw, wylogowanie, nagłówki, wyjątek crona (503 bez sekretu).
 - Podgląd w chmurze: `dpl_CbTQ2hffmuozY5P44H5bg5fdgTw8` (logi: Next.js 16.4.2 Turbopack, prebuild ORT, Proxy, Build Completed);
   `vercel curl` → `/`, `/login`, ORT 200 (podgląd nie ma zmiennych produkcji, więc bez hasła).
-- ⛔ `vercel deploy --prod` z gałęzi ZABLOKOWANY filtrem uprawnień (auto mode) — czeka na decyzję użytkownika.
-  Produkcja nadal `ee95a32` = `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (Next 14). Po wdrożeniu: powrót = ten `dpl_`; potem pytanie o scalenie do main.
+- Pierwsza próba `vercel deploy --prod` zablokowana filtrem uprawnień; po „Wdrażaj” użytkownika przeszła. `d0eccaf` = wpis „Co nowego” `2026-10-21-next-16`.
 - ESLint 10 sprawdzony i ODRZUCONY (wtyczki eslint-config-next 16.4.2 mają peer ≤ 9 → ERESOLVE); ostrzeżenie „eslint 9 deprecated” przy instalacji jest nieszkodliwe.
 - Lokalnie (Windows, magazyn plikowy): klucz `login-fail.::1` nie zapisze się (dwukropek w nazwie pliku) — sprzed migracji, produkcja ma Upstash.
 

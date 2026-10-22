@@ -1,5 +1,5 @@
 /**
- * Historia zmian widoczna w aplikacji (przycisk „Co nowego” obok Ustawień).
+ * Historia zmian widoczna w aplikacji (przycisk „AKTUALIZACJE” obok Ustawień; okno „Co nowego”).
  *
  * Piszemy dla OSÓB KORZYSTAJĄCYCH z narzędzia, nie dla programisty: co się zmieniło
  * w działaniu i na co uważać. Bez nazw plików, commitów i identyfikatorów wdrożeń.
@@ -23,6 +23,17 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    id: "2026-10-22-przycisk-aktualizacje",
+    date: "2026-10-22",
+    area: "Cała aplikacja",
+    title: "Przycisk „Aktualizacje” zamiast samej ikonki",
+    items: [
+      "Historię zmian otwiera teraz przycisk z napisem „AKTUALIZACJE” w prawym górnym rogu, obok Ustawień (wcześniej była tam sama ikonka gwiazdek).",
+      "Liczba przy napisie mówi, ile zmian pojawiło się od ostatniego otwarcia okna w tej przeglądarce. Po otwarciu okna znika, a nowe wpisy są oznaczone pieczątką „nowe”.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
   {
     id: "2026-10-22-duplikaty-podpowiedzi",
     date: "2026-10-22",

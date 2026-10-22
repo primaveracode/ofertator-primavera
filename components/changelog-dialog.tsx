@@ -61,7 +61,9 @@ function groupByDate(entries: ChangelogEntry[]) {
 
 /**
  * „Co nowego” — historia zmian dla wszystkich osób korzystających z aplikacji.
- * Kropka na przycisku = wpisy nowsze niż przy ostatnim otwarciu okna (w tej przeglądarce).
+ * Przycisk z napisem „AKTUALIZACJE” (prośba użytkownika 22.10: sama ikonka nie
+ * mówiła zespołowi, że tam są nowości). Licznik przy napisie = wpisy nowsze niż
+ * przy ostatnim otwarciu okna (w tej przeglądarce).
  */
 export function ChangelogDialog() {
   // Stan „nowe” znamy dopiero po montażu (localStorage nie istnieje na serwerze);
@@ -86,18 +88,22 @@ export function ChangelogDialog() {
     <Dialog onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button
-          variant="ghost"
-          size="icon"
-          aria-label={unseen > 0 ? `Co nowego — ${plNewChanges(unseen)}` : "Co nowego"}
-          title="Co nowego"
-          className="relative"
+          variant="foil"
+          size="sm"
+          aria-label={unseen > 0 ? `Aktualizacje — ${plNewChanges(unseen)}` : "Aktualizacje"}
+          title="Aktualizacje — co nowego w aplikacji"
+          className="gap-1.5 px-2 text-[11px] font-semibold uppercase tracking-[0.08em] sm:px-2.5"
         >
           <Sparkles />
+          {/* Na telefonie sam napis zjadałby nazwę bieżącej zakładki w nagłówku. */}
+          <span className="hidden sm:inline">Aktualizacje</span>
           {unseen > 0 && (
             <span
               aria-hidden
-              className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-champagne ring-2 ring-background"
-            />
+              className="num min-w-[18px] rounded-full bg-primary px-1.5 py-px text-center text-[10px] font-semibold leading-4 tracking-normal text-primary-foreground"
+            >
+              {unseen > 9 ? "9+" : unseen}
+            </span>
           )}
         </Button>
       </DialogTrigger>

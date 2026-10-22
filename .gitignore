@@ -36,6 +36,9 @@ next-env.d.ts
 # lokalne ustawienia Claude Code (nie współdzielimy w repo)
 .claude/settings.local.json
 .claude/skills/
+# skille instalowane przez `npx skills add` (pliki + plik blokady) — też tylko lokalnie
+.agents/
+skills-lock.json
 
 # Vercel (powstaje po `vercel link` / wdrożeniu)
 .vercel

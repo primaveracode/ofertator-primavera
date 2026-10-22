@@ -24,8 +24,8 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    id: "2026-10-21-duplikaty-podpowiedzi",
-    date: "2026-10-21",
+    id: "2026-10-22-duplikaty-podpowiedzi",
+    date: "2026-10-22",
     area: "06 · Duplikaty ofert",
     title: "Duplikaty: słabsze oferty zaznaczone od razu",
     items: [

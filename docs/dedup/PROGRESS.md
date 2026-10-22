@@ -3,7 +3,23 @@
 Checklista odporna na `/clear`. **Kontynuuj od pierwszego niezakończonego punktu.**
 Statusy: `[x]` zrobione · `[~]` w toku · `[ ]` nietknięte · `[!]` zablokowane (czeka na decyzję)
 
-Ostatnia aktualizacja: **2026-09-02**
+Ostatnia aktualizacja: **2026-10-22**
+
+---
+
+## 🆕 2026-10-22 — podpowiedzi i zamykanie paczkami (D-28) — NA PRODUKCJI
+
+`88082c2` + `1227d9b` = `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp` (22.10, Next 16.4.2). Prośba użytkownika
+21.10: ofertator sam zaznacza słabsze oferty (sprzedane → wizyty → obserwujący), zamyka jednym
+potwierdzeniem paczkami po 20. Szczegóły i zabezpieczenia: `DECISIONS.md` D-28; kod
+`lib/dedup-suggest.ts` (test `dedup-suggest` 27), `components/offer-duplicates.tsx`
+(`callEnd` paczkami, `runOfferCount` → próg udziału od całego przebiegu, test `dedup-end` 3F).
+- [x] logika podpowiedzi + paczki (czysta, testy)
+- [x] serwer: `runOfferCount`
+- [x] UI: zaznaczanie po skanie, pieczątki, „Zaznacz podpowiedzi”, postęp, „Przerwij”, wpisanie liczby od 25
+- [x] przeglądarka w izolacji (atrapy fetch): 61 ofert / 30 grup → 27 zaznaczonych, 4 grupy bez podpowiedzi
+- [ ] **pierwszy realny przebieg na koncie** (użytkownik): skan → przejrzeć kilka grup → „Tryb próbny” → zamknięcie;
+      od razu `vercel logs … --json` (`[dedup] ROZBIEŻNOŚĆ`, `completedAt bez rozpisanych zadań`)
 
 ---
 

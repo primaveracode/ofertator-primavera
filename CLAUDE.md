@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-21** (migracja na Next 16 WDROŻONA i scalona do `main`; nic nie czeka).
-Produkcja: **`d0eccaf` (`main`, Next 16.4.2 + React 19.3, Turbopack) = `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr`, fra1** (21.10 ~09:58 UTC; logi builda:
-prebuild ORT, `Next.js 16.4.2 (Turbopack)`, `Compiled successfully`, `Proxy (Middleware)`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200, API bez sesji 401, cron „Brak dostępu”).
-Ostatni wpis „Co nowego”: `2026-10-21-next-16`.
-Do wycofania (od najnowszego): `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OSTATNIA NA NEXT 14 — powrót z migracji), `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-22** (Duplikaty: podpowiedzi + zamykanie paczkami D-28 WDROŻONE; nic nie czeka).
+Produkcja: **`1227d9b` (`main`, Next 16.4.2 + React 19.3, Turbopack; D-28 w Duplikatach) = `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp`, fra1** (22.10 ~11:32 UTC; logi builda:
+prebuild ORT, `Next.js 16.4.2 (Turbopack)`, `Compiled successfully`, `/api/dedup/end`, `Proxy (Middleware)`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
+Ostatni wpis „Co nowego”: `2026-10-22-duplikaty-podpowiedzi`.
+Do wycofania (od najnowszego): `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr` (`d0eccaf`, Next 16 bez D-28 — stare zaznaczanie ręczne), `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OSTATNIA NA NEXT 14 — powrót z migracji), `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -14,7 +14,28 @@ Do wycofania (od najnowszego): `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OS
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ MIGRACJA NEXT 16 — WDROŻONA 21.10 z gałęzi `migracja-next-16` (`d0eccaf` = `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr`)
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ 22.10 — DUPLIKATY: PODPOWIEDZI I ZAMYKANIE PACZKAMI (D-28) — WDROŻONE, NIC NIE CZEKA
+
+**Nic nie rób bez prośby użytkownika.** Produkcja = `main` (`1227d9b`) = `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp`.
+Prośba użytkownika 21.10: „niech ofertator od razu zaznacza ofertę mniej atrakcyjną checkboxem, żebym mógł jednym kliknięciem
+to usunąć” → **D-28 zastępuje D-7/D-12** (`docs/dedup/DECISIONS.md`). Odpowiedzi: kryterium **sprzedane → wizyty → obserwujący**;
+limit 20 → **paczki po 20 pod jednym potwierdzeniem**. Użytkownik 22.10: „Wdrażaj”.
+- `lib/dedup-suggest.ts` (CZYSTY, test `dedup-suggest` 27): `suggestInGroup` (tylko `DUPLIKAT`; brak podpowiedzi przy zestawie,
+  brakujących danych którejkolwiek oferty, remisie najlepszych; nigdy cała grupa), `suggestOffersToEnd`, `planEndBatches`
+  (paczki ≤ 20 bez rozcinania grup — blokada „cała grupa” działa w obrębie żądania).
+- Serwer: `runOfferCount` w `DedupEndRequest` / `EndDuplicatesOptions` → próg udziału w koncie (D-26) liczony od CAŁEGO przebiegu
+  (`lib/dedup-apply.ts`, test `dedup-end` 3F). Reszta bramek bez zmian.
+- UI (`components/offer-duplicates.tsx`): zaznaczanie po skanie raz na skan (`autoSelectPending` w stanie sesji — działa też
+  po powrocie do zakładki), pieczątki „zostaje — najlepsze wyniki” / „do zamknięcia — powód”, „Bez podpowiedzi: …”,
+  „Zaznacz podpowiedzi (N)”, `callEnd` paczkami z postępem i „Przerwij” (`endAbortRef`), pułap jednego kliknięcia 500
+  (`MAX_PER_CLICK`), od 25 ofert wpisanie liczby (`TYPE_CONFIRM_FROM`); tekst karty bez formy rodzajowej.
+- Sprawdzone: `npm test`, `tsc`, lint, build; przeglądarka (izolacja, atrapy fetch): 61 ofert / 30 grup → 27 zaznaczonych
+  w 26 grupach, 4 bez podpowiedzi; próba i zamknięcie 20 + 7; „Przerwij”; próg udziału zatrzymuje 1. paczkę.
+- ⏳ Po stronie użytkownika: F5; pierwszy realny przebieg — skan → przejrzeć kilka grup → „Tryb próbny” → zamknięcie;
+  logi od razu (`vercel logs https://ofertator-primavera.vercel.app --json`: `[dedup] ROZBIEŻNOŚĆ`, `completedAt bez rozpisanych zadań`).
+- Pamięć (`user-preferences-ofertator.md`) zaktualizowana: automat tylko przy jednoznacznym wyborze, przy INNYCH operacjach pytać.
+
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ (historia) MIGRACJA NEXT 16 — WDROŻONA 21.10 z gałęzi `migracja-next-16` (`d0eccaf` = `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr`)
 
 **Stan:** ✅ 21.10 `migracja-next-16` scalona do `main` (fast-forward, za zgodą użytkownika) — produkcja = `main` (`d0eccaf` w kodzie).
 Gałąź `migracja-next-16` zostawiona jako ślad (można usunąć). Dalsza praca normalnie na `main`.

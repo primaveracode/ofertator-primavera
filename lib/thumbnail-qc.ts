@@ -52,6 +52,7 @@ export type QcWarningCode =
   | "touches_edge"
   | "light_product"
   | "soft_mask"
+  | "model_unsure"
   | "nonuniform_background";
 
 export interface QcIssue<C extends string = string> {
@@ -75,6 +76,11 @@ export interface QcMetrics {
   enclosedShare: number;
   /** Piksele półprzezroczyste maski / obwód — wysokie = szkło, włosy, folia. */
   softRatio: number;
+  /**
+   * Model: udział powierzchni produktu, przy którym był wyraźnie niepewny
+   * (rozstrzygnięty na produkt albo tło); `null` — maska nie z modelu.
+   */
+  unsureShare: number | null;
   /** Udział rdzenia produktu bliskiego bieli (produkt biały/jasny). */
   lightShare: number;
   /** Udział krawędzi oryginału zajętej przez produkt. */
@@ -111,6 +117,8 @@ export interface QcInput {
   /** Usunięta część leżała tuż przy produkcie — napis mógł przechodzić przez produkt. */
   detachedNearProduct: boolean;
   enclosedBackgroundPixels: number;
+  /** Model: piksele wyraźnie niepewne, zostawione jako produkt / usunięte z tłem. */
+  unsure: { kept: number; cut: number } | null;
   /**
    * Kolor tła oryginału, gdy tło jest jednolite (mediana pasa przy krawędzi) —
    * do wykrycia ucięcia produktu. `null` przy tle niejednolitym.
@@ -128,6 +136,14 @@ export interface ImageLimits {
 function pct(v: number): string {
   return `${(v * 100).toFixed(v < 0.01 ? 2 : 1).replace(".", ",")}%`;
 }
+
+/**
+ * Ostrzeżenie „model niepewny": fragmenty, przy których model był pewny tylko
+ * w ok. 30–70%, zajmują ponad 5% powierzchni produktu. Wynik i tak przechodzi
+ * (o tym, co jest produktem, rozstrzyga próg 50%), ale może mieć wycięty
+ * fragment produktu albo kawałek starego tła — do obejrzenia przed akceptacją.
+ */
+const MODEL_UNSURE_WARN_SHARE = 0.05;
 
 /** Kontrola wyniku przed kompresją. */
 export function qualityCheck(
@@ -425,6 +441,19 @@ export function qualityCheck(
       message: "Maska ma szerokie półprzezroczyste krawędzie (szkło, folia, włosy?) — sprawdź podgląd.",
     });
   }
+  const unsure = input.unsure;
+  const unsureShare = unsure ? (area > 0 ? (unsure.kept + unsure.cut) / area : 0) : null;
+  if (unsure && unsureShare !== null && unsureShare > MODEL_UNSURE_WARN_SHARE) {
+    const cut = area > 0 ? unsure.cut / area : 0;
+    warnings.push({
+      code: "model_unsure",
+      message:
+        `Model nie był pewny ${pct(Math.min(1, unsureShare))} powierzchni produktu (szkło, folia, cień, drugi przedmiot?)` +
+        (cut > 0.005
+          ? ` — ${pct(Math.min(1, cut))} usunięto razem z tłem, resztę zostawiono bez zmian. Sprawdź, czy nic nie zniknęło.`
+          : " — te fragmenty zostały bez zmian. Sprawdź podgląd."),
+    });
+  }
 
   return {
     passed: failures.length === 0,
@@ -440,6 +469,7 @@ export function qualityCheck(
       shadowKeptShare,
       enclosedShare,
       softRatio,
+      unsureShare,
       lightShare,
       touchesEdgeShare,
       side: S,
@@ -548,5 +578,6 @@ export const QC_LABEL: Record<QcFailureCode | QcWarningCode, string> = {
   touches_edge: "dotyka krawędzi",
   light_product: "jasny produkt",
   soft_mask: "miękka maska",
+  model_unsure: "model niepewny",
   nonuniform_background: "tło niejednolite",
 };

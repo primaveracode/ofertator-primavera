@@ -877,3 +877,42 @@ checkbox” + „drastycznie zmniejszyć koszty”.
    `isAiCoCreated` — P-3), NOWY eksport w `lib/allegro.ts` z potwierdzeniem KOLEJNOŚCI (7.1), porównanie
    pełnej oferty przed/po (7.2). Wyniki z etapu 2 są w pamięci sesji — publikacja musi działać w tej samej
    sesji albo ponowić obróbkę (deterministyczna dla silnika bez modelu).
+
+## 16. Model rozjaśniał produkt — poprawka (2026-10-23)
+
+**Zgłoszenie użytkownika (23.10, zrzut z 08: saszetka-uzupełnienie, „B · wymiana tła”, silnik „model
+w przeglądarce”, pieczątki „tło niejednolite”, „miękka maska”, kontrola „przeszła”):** „nie przejaśniaj
+tak tych zdjęć, bo widzę, że to jest notoryczne”. Nowa miniatura była wyraźnie bledsza niż oryginał.
+
+**Przyczyna.** Wyjście IS-Net to PEWNOŚĆ („to jest produkt”), a potok używał go jako PRZEZROCZYSTOŚCI:
+`matteToMask` rozciąga 0,1–0,9 na alfę 0–255 w CAŁYM kadrze, a `onWhite` dla piksela z alfą < 255 bez
+tła w promieniu 4 px mieszał go z bielą (`I·a + 255·(1−a)`). Fragment, którego model był pewny w 60%,
+dostawał 40% bieli — także w środku opakowania. Kontrola jakości sprawdzała „piksele bez zmian” tylko
+w rdzeniu z alfą 255, więc to przepuszczała (pieczątka „miękka maska” była jedynym śladem).
+Odtworzone na danych syntetycznych: część saszetki z pewnością 0,62 — średnio **+49 poziomów**
+(213,102,38 → 228,155,114) na 100% jej pikseli, kontrola „przeszła”, `productMaxDiff` 0.
+
+**Poprawka (tylko ścieżka modelu; silnik bez modelu i przezroczystość PNG bez zmian):**
+- `hardenModelMask` (`lib/thumbnail-mask.ts`): produkt = alfa ≥ 128 (model ≥ ok. 50%); niepewna
+  „dziura” zamknięta w produkcie i bez ani jednego piksela pewnego tła (alfa 0) = produkt (prawdziwy
+  prześwit, np. środek pierścienia, ma w środku pewne tło i zostaje); miękka alfa tylko w pasie
+  `bandPx` = `featherPx` (2) × powiększenie matowania (wejście modelu 1024 px) od granicy; dalej 255 / 0.
+- `firmProductEdge`: piksel pasa po stronie produktu, który kolorem jest wyraźnie produktem (tak daleko
+  od lokalnego tła jak rdzeń), dostaje alfę z koloru — zwykle 255. Bez tego na ciemnym tle zostawała
+  jasna obwódka 1 px (205,98,38 → 255,152,91). Prawdziwie zmieszany piksel krawędzi zostaje miękki.
+  Funkcja tylko podnosi alfę pikseli już po stronie produktu (para do `refineMaskEdges`, która tylko obniża).
+- `onWhite`: przy `local` bez tła w pobliżu piksel po stronie produktu (alfa ≥ 128) zostaje bez zmian.
+- Kontrola: metryka `unsureShare` (piksele z pewnością ok. 30–70% rozstrzygnięte progiem, w tym
+  wypełnione dziury, / powierzchnia produktu) i ostrzeżenie `model_unsure` („model niepewny”) powyżej 5%
+  — wynik przechodzi z „niską pewnością”, komunikat mówi, ile usunięto razem z tłem.
+- Dotyczy wszystkich miejsc z Workerem `lib/thumbnail-fix-worker.ts`: 08, „Białe tło” w 04/07
+  (`components/white-background-choice.tsx`) i krok 3 zakładki 09 (`components/ean-photo-editor.tsx`).
+
+**Wynik na tych samych danych:** niepewna część saszetki **0 poziomów zmiany**; krawędź na ciemnym tle
+bez obwódki; jasna butelka w tle z pewnością 0,40 — usunięta, a przy tle jednolitym kontrola zgłasza
+„maska ucina produkt” (do weryfikacji). Testy `thumbnail-fix` 176 → 203 (+27). Na prawdziwym modelu
+NIE sprawdzone (model nie był w pamięci panelu przeglądarki; pobranie 178,6 MB wymaga zgody użytkownika).
+
+**Granice:** próg 50% to decyzja modelu — gdy myli się na dużym obszarze, wynik ma wycięty fragment albo
+kawałek starego tła (zamiast wyblakłego produktu); dlatego ostrzeżenie `model_unsure`. Szkło lub folia na
+kolorowym tle pokażą stare tło przez produkt tak jak w oryginale (wcześniej były rozbielone).

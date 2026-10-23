@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-23-biale-tlo-bez-rozjasniania",
+    date: "2026-10-23",
+    area: "08 · Poprawa miniatur (także „Białe tło” w 04, 07 i 09)",
+    title: "Wymiana tła modelem nie rozjaśnia już produktu",
+    items: [
+      "Model, który rozpoznaje produkt na zdjęciu, nie zawsze jest go pewny — np. na błyszczącym opakowaniu. Dotąd takie fragmenty były mieszane z bielą i produkt wychodził wyblakły. Teraz o tym, co jest produktem, rozstrzyga próg 50%, a produkt zostaje piksel w piksel jak w oryginale; biel dochodzi tylko na samej krawędzi.",
+      "Na ciemnym tle zniknęła jasna obwódka wokół produktu.",
+      "Gdy model był niepewny na większym fragmencie zdjęcia, poprawka dostaje „niską pewność” i opis „model niepewny” — sprawdź wtedy w podglądzie, czy nic nie zniknęło (np. drugi produkt w tle).",
+    ],
+    note: "Przeładuj stronę (F5) i przygotuj poprawki „B · wymiana tła” jeszcze raz — te sprzed zmiany są rozjaśnione. Ponowna „Ocena modelem” tych samych ofert nie kosztuje drugi raz (oceny są zapamiętane).",
+  },
+  {
     id: "2026-10-22-przycisk-aktualizacje",
     date: "2026-10-22",
     area: "Cała aplikacja",

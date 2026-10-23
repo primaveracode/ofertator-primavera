@@ -145,6 +145,9 @@ export function onWhite(
       clampByte(d[i + 2] + (1 - f) * (255 - B[2])),
     ];
   }
+  // Brak tła w pobliżu: nie ma czego odejmować. Piksel po stronie produktu
+  // zostaje bez zmian — mieszanie go z bielą tylko rozjaśniało produkt (23.10).
+  if (bg.kind === "local" && a >= 128) return [d[i], d[i + 1], d[i + 2]];
   return [
     clampByte(d[i] * f + 255 * (1 - f)),
     clampByte(d[i + 1] * f + 255 * (1 - f)),

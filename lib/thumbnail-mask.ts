@@ -11,7 +11,9 @@
  *     nietknięty (liczymy go jako „prześwit" do kontroli jakości).
  *  2. KANAŁ ALFA (PNG z przezroczystością) — wystarczy nałożyć na biel.
  *  3. MODEL SEGMENTACJI w przeglądarce — dla teł niejednolitych; tu tylko
- *     przeliczenie jego matowania na maskę (sieć jest w Workerze).
+ *     przeliczenie jego matowania na maskę (sieć jest w Workerze). Matowanie
+ *     to pewność, nie przezroczystość — `hardenModelMask` zostawia miękką
+ *     alfę tylko w pasie krawędzi.
  *
  * 🔴 Zakaz modeli generatywnych (zlecenie): maska mówi wyłącznie, KTÓRE piksele
  * są produktem. Piksele produktu przechodzą do wyniku bez zmian.
@@ -260,6 +262,134 @@ export function matteToMask(
   return { data, width, height };
 }
 
+export interface HardenedMask {
+  mask: AlphaMask;
+  /**
+   * Piksele, przy których model był wyraźnie niepewny (ok. 30–70%), rozstrzygnięte
+   * poza pasem krawędzi: zostawione jako produkt (w tym wypełnione „dziury”)…
+   */
+  unsureKept: number;
+  /** …albo usunięte razem z tłem. */
+  unsureCut: number;
+}
+
+/** Alfa 64–191 po rozciągnięciu progów 0,1–0,9 ≈ pewność modelu 30–70%. */
+const UNSURE_MIN = 64;
+const UNSURE_MAX = 191;
+
+/**
+ * Matowanie modelu to PEWNOŚĆ („to jest produkt"), a nie przezroczystość. Użyte
+ * wprost jako alfa rozjaśniało produkt: piksel, którego model był pewny w 60%,
+ * dostawał 40% bieli — także w środku opakowania (zgłoszenie 23.10: „nie
+ * przejaśniaj tych zdjęć"). Tu rozstrzygamy, CO jest produktem; miękka alfa
+ * zostaje wyłącznie w pasie krawędzi (`bandPx`) — antyaliasing:
+ *  - produkt = alfa ≥ 128 (model ≥ ok. 50%),
+ *  - niepewna „dziura" w produkcie (otoczona produktem, bez ani jednego piksela
+ *    pewnego tła) = produkt; prawdziwy prześwit (np. środek pierścienia) ma
+ *    w środku pewne tło (alfa 0) i zostaje,
+ *  - dalej niż `bandPx` od granicy: produkt 255 (piksele bez zmian), tło 0.
+ */
+export function hardenModelMask(mask: AlphaMask, bandPx: number): HardenedMask {
+  const { data, width: w, height: h } = mask;
+  const n = w * h;
+  const product = new Uint8Array(n);
+  for (let p = 0; p < n; p++) product[p] = data[p] >= 128 ? 1 : 0;
+
+  // Tło połączone z krawędzią kadru (4-sąsiedztwo, jak w silniku bez modelu).
+  const outside = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  let head = 0;
+  let tail = 0;
+  const seed = (p: number) => {
+    if (product[p] === 0 && outside[p] === 0) {
+      outside[p] = 1;
+      queue[tail++] = p;
+    }
+  };
+  for (let x = 0; x < w; x++) {
+    seed(x);
+    seed((h - 1) * w + x);
+  }
+  for (let y = 0; y < h; y++) {
+    seed(y * w);
+    seed(y * w + w - 1);
+  }
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % w;
+    if (x > 0) seed(p - 1);
+    if (x < w - 1) seed(p + 1);
+    if (p >= w) seed(p - w);
+    if (p < n - w) seed(p + w);
+  }
+
+  // Obszary „nie-produktu" zamknięte w produkcie: bez pewnego tła → produkt.
+  const filled = new Uint8Array(n);
+  const seen = new Uint8Array(n);
+  for (let p0 = 0; p0 < n; p0++) {
+    if (product[p0] === 1 || outside[p0] === 1 || seen[p0] === 1) continue;
+    head = 0;
+    tail = 0;
+    seen[p0] = 1;
+    queue[tail++] = p0;
+    let certainBackground = false;
+    while (head < tail) {
+      const p = queue[head++];
+      if (data[p] === 0) certainBackground = true;
+      const x = p % w;
+      const left = p - 1;
+      const right = p + 1;
+      const up = p - w;
+      const down = p + w;
+      if (x > 0 && product[left] === 0 && seen[left] === 0) {
+        seen[left] = 1;
+        queue[tail++] = left;
+      }
+      if (x < w - 1 && product[right] === 0 && seen[right] === 0) {
+        seen[right] = 1;
+        queue[tail++] = right;
+      }
+      if (p >= w && product[up] === 0 && seen[up] === 0) {
+        seen[up] = 1;
+        queue[tail++] = up;
+      }
+      if (p < n - w && product[down] === 0 && seen[down] === 0) {
+        seen[down] = 1;
+        queue[tail++] = down;
+      }
+    }
+    if (!certainBackground) {
+      for (let k = 0; k < tail; k++) {
+        filled[queue[k]] = 1;
+        product[queue[k]] = 1;
+      }
+    }
+  }
+
+  // Pas krawędzi: w odległości (Czebyszew) ≤ bandPx od granicy produkt/tło.
+  const notProduct = new Uint8Array(n);
+  for (let p = 0; p < n; p++) notProduct[p] = product[p] === 1 ? 0 : 1;
+  const nearBackground = dilateBinary(notProduct, w, h, bandPx);
+  const nearProduct = dilateBinary(product, w, h, bandPx);
+
+  const out = new Uint8Array(n);
+  let unsureKept = 0;
+  let unsureCut = 0;
+  for (let p = 0; p < n; p++) {
+    const a = data[p];
+    let v: number;
+    if (product[p] === 1) v = filled[p] === 1 || nearBackground[p] === 0 ? 255 : a;
+    else v = nearProduct[p] === 0 ? 0 : a;
+    out[p] = v;
+    if (filled[p] === 1) unsureKept++;
+    else if (v !== a && a >= UNSURE_MIN && a <= UNSURE_MAX) {
+      if (v === 255) unsureKept++;
+      else unsureCut++;
+    }
+  }
+  return { mask: { data: out, width: w, height: h }, unsureKept, unsureCut };
+}
+
 /**
  * Doprecyzowanie krawędzi maski z modelu KOLOREM (ta sama zasada co w silniku
  * bez modelu): piksel przy granicy maski, który kolorem odpowiada lokalnemu
@@ -328,6 +458,73 @@ export function refineMaskEdges(
     }
     data.set(next);
     if (!changed) break;
+  }
+  return { data, width: w, height: h };
+}
+
+/**
+ * Odwrotność `refineMaskEdges` dla strony PRODUKTU pasa krawędzi (maska z modelu):
+ * piksel z alfą 128–254, który kolorem jest wyraźnie produktem — tak daleko od
+ * lokalnego tła jak sąsiedzi z rdzenia — dostaje alfę z koloru, czyli zwykle 255.
+ * Model bywa niepewny na OSTREJ krawędzi; kompozycja dodawała wtedy takiemu
+ * pikselowi bieli i na ciemnym tle zostawała jasna obwódka. Prawdziwie
+ * zmieszany piksel krawędzi (część tła) dostaje alfę proporcjonalną do
+ * odległości od tła — jak w silniku bez modelu. Funkcja WYŁĄCZNIE podnosi alfę
+ * pikseli, które już są po stronie produktu (nigdy nie dodaje produktu w tle).
+ */
+export function firmProductEdge(
+  img: RgbaImage,
+  mask: AlphaMask,
+  opts: { bgTolerance: number; fgTolerance: number; bandPx: number },
+): AlphaMask {
+  assertImage(img);
+  const { width: w, height: h } = mask;
+  const src = img.data;
+  const data = new Uint8Array(mask.data);
+  // Okno musi sięgnąć pewnego tła za pasem po drugiej stronie granicy.
+  const r = Math.min(2 * Math.max(1, opts.bandPx) + 1, 17);
+  for (let p = 0; p < data.length; p++) {
+    const a0 = mask.data[p];
+    if (a0 < 128 || a0 === 255) continue;
+    const x = p % w;
+    const y = (p - x) / w;
+    const x0 = Math.max(0, x - r);
+    const x1 = Math.min(w - 1, x + r);
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(h - 1, y + r);
+    let rr = 0;
+    let gg = 0;
+    let bb = 0;
+    let k = 0;
+    for (let yy = y0; yy <= y1; yy++) {
+      for (let xx = x0; xx <= x1; xx++) {
+        const q = yy * w + xx;
+        if (mask.data[q] !== 0) continue;
+        rr += src[q * 4];
+        gg += src[q * 4 + 1];
+        bb += src[q * 4 + 2];
+        k++;
+      }
+    }
+    if (k === 0) {
+      data[p] = 255; // brak pewnego tła w pobliżu — nie ma z czym mieszać
+      continue;
+    }
+    const B: Rgb = [rr / k, gg / k, bb / k];
+    const d = colorDistance(src, p * 4, B);
+    let ref = d;
+    for (let yy = y0; yy <= y1; yy++) {
+      for (let xx = x0; xx <= x1; xx++) {
+        const q = yy * w + xx;
+        if (mask.data[q] !== 255) continue;
+        const dq = colorDistance(src, q * 4, B);
+        if (dq > ref) ref = dq;
+      }
+    }
+    const denom = Math.max(ref, opts.fgTolerance) - opts.bgTolerance;
+    const a = denom > 0 ? (d - opts.bgTolerance) / denom : 1;
+    const byColor = a >= 1 ? 255 : a <= 0 ? 0 : Math.round(a * 255);
+    if (byColor > a0) data[p] = byColor;
   }
   return { data, width: w, height: h };
 }

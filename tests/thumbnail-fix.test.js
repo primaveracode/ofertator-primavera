@@ -199,6 +199,66 @@ const FILL = { bgTolerance: 10, bgGlobalTolerance: 32, fgTolerance: 48, featherP
   check("matowanie: rozciągnięcie progów", Array.from(mm.data), [0, 0, 128, 255]);
 }
 {
+  // Matowanie to PEWNOŚĆ, nie przezroczystość (23.10 „nie przejaśniaj tych zdjęć”):
+  // środek produktu twardy, miękka alfa tylko w pasie krawędzi, niepewne dziury wypełnione.
+  const W = 60;
+  const H = 40;
+  const m = { data: new Uint8Array(W * H), width: W, height: H };
+  const set = (x0, y0, x1, y1, v) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m.data[y * W + x] = v;
+  };
+  set(0, 0, W, H, 40); // słaby szum modelu w tle (pewność ok. 20%)
+  set(10, 5, 50, 35, 166); // produkt, model pewny w ok. 62%
+  set(20, 12, 30, 22, 255); // pewny rdzeń
+  set(34, 9, 40, 15, 60); // niepewna „dziura” w produkcie — bez pewnego tła
+  set(34, 21, 44, 29, 60); // prawdziwy prześwit…
+  set(37, 24, 41, 27, 0); // …z pewnym tłem w środku
+  const r = mk.hardenModelMask(m, 2);
+  const at = (x, y) => r.mask.data[y * W + x];
+  check("utwardzenie: niepewny środek produktu → 255 (piksele bez zmian)", at(15, 20), 255);
+  check("utwardzenie: szum modelu daleko od produktu → 0", at(3, 3), 0);
+  check("utwardzenie: pas krawędzi po stronie produktu zostaje miękki", at(10, 20), 166);
+  check("utwardzenie: pas krawędzi po stronie tła zostaje miękki", at(9, 20), 40);
+  check("utwardzenie: za pasem krawędzi tło → 0", at(7, 20), 0);
+  check("utwardzenie: niepewna dziura w produkcie → produkt", at(36, 11), 255);
+  check("utwardzenie: prześwit z pewnym tłem zostaje tłem", at(39, 25), 0);
+  let kept = 0;
+  for (let p = 0; p < m.data.length; p++) if (r.mask.data[p] === 255 && m.data[p] <= 191) kept++;
+  check("utwardzenie: liczniki (zostawione = niepewne → 255, w tym dziura 36 px)", [r.unsureKept, r.unsureCut], [kept, 0]);
+  checkTrue("utwardzenie: dziura policzona jako zostawiona", kept >= 36 + 500, `${kept}`);
+}
+{
+  // Niepewny fragment połączony z tłem (np. cień, model ok. 40%) → tło, policzony jako usunięty.
+  const W = 50;
+  const H = 30;
+  const m = { data: new Uint8Array(W * H), width: W, height: H };
+  for (let y = 5; y < 25; y++) for (let x = 5; x < 45; x++) m.data[y * W + x] = x < 25 ? 230 : 96;
+  const r = mk.hardenModelMask(m, 2);
+  check("utwardzenie: niepewny fragment przy produkcie (ok. 40%) → tło", r.mask.data[15 * W + 40], 0);
+  check("utwardzenie: pewny produkt (ok. 88%) → 255", r.mask.data[15 * W + 15], 255);
+  let cut = 0;
+  for (let p = 0; p < m.data.length; p++) if (r.mask.data[p] === 0 && m.data[p] >= 64 && m.data[p] <= 191) cut++;
+  check("utwardzenie: usunięte niepewne piksele policzone", [r.unsureCut, r.unsureKept], [cut, 0]);
+  checkTrue("utwardzenie: usunięto większość niepewnego fragmentu", cut > 300, `${cut}`);
+}
+{
+  // Ostra krawędź na ciemnym tle, model niepewny tuż przy niej: piksel w 100% produkt → alfa 255.
+  const W = 40;
+  const H = 20;
+  const img = rect(solid(W, H, [40, 44, 52, 255]), 15, 0, 40, 20, [205, 98, 38, 255]);
+  for (let y = 0; y < H; y++) img.data.set([123, 71, 45, 255], (y * W + 14) * 4); // pół na pół z tłem
+  const mask = { data: new Uint8Array(W * H), width: W, height: H };
+  const edge = { 13: 60, 14: 150, 15: 180, 16: 200 };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) mask.data[y * W + x] = x >= 17 ? 255 : edge[x] ?? 0;
+  const f = mk.firmProductEdge(img, mask, { bgTolerance: 10, fgTolerance: 48, bandPx: 2 });
+  check("krawędź: piksele w 100% produkt przy krawędzi → 255", [f.data[10 * W + 15], f.data[10 * W + 16]], [255, 255]);
+  check("krawędź: piksel zmieszany z tłem zostaje półprzezroczysty", f.data[10 * W + 14], 150);
+  check("krawędź: strona tła nietknięta", [f.data[10 * W + 13], f.data[10 * W + 5]], [60, 0]);
+  let lowered = 0;
+  for (let p = 0; p < mask.data.length; p++) if (f.data[p] < mask.data[p]) lowered++;
+  check("krawędź: nigdy nie obniża alfy", lowered, 0);
+}
+{
   // Model „zagarnął" 3 px tła — doprecyzowanie kolorem je zdejmuje, produktu nie rusza.
   const img = productOn(PINK);
   const mask = { data: new Uint8Array(600 * 800), width: 600, height: 800 };
@@ -269,6 +329,16 @@ const FILL = { bgTolerance: 10, bgGlobalTolerance: 32, fgTolerance: 48, featherP
   const none = cp.onWhite(img, { data: new Uint8Array([0, 128, 255]), width: 3, height: 1 }, 1, { kind: "none" });
   checkTrue("kompozycja: przezroczystość = zwykłe nałożenie na biel", none[0] > 200);
 }
+{
+  // Brak tła w pobliżu (miękka alfa w środku produktu): bez mieszania z bielą (23.10).
+  const img = solid(20, 20, [205, 98, 38, 255]);
+  const mask = { data: new Uint8Array(400).fill(255), width: 20, height: 20 };
+  mask.data[210] = 200;
+  check("kompozycja: miękki piksel produktu bez tła w pobliżu → bez zmian", cp.onWhite(img, mask, 210, { kind: "local" }), [205, 98, 38]);
+  mask.data[210] = 60;
+  const faint = cp.onWhite(img, mask, 210, { kind: "local" });
+  checkTrue("kompozycja: piksel po stronie tła bez tła w pobliżu → nadal ku bieli", faint[1] > 200, `${faint}`);
+}
 
 /* =========================================================================
  * POTOK + KONTROLA JAKOŚCI
@@ -314,6 +384,43 @@ function attempt(img, overrides = {}, engine = "fill") {
   const refined = pr.modelRawMask(img, Float32Array.from(wide.data, (v) => v / 255), 600, 800, cfg.FILL_CONFIG);
   const b = attempt(img, { raw: refined }, "model");
   check("kontrola: po doprecyzowaniu kolorem obwódka znika", b.qc.failures.map((f) => f.code), []);
+}
+{
+  // 23.10 „nie przejaśniaj tych zdjęć”: model pewny w ok. 62% na większości produktu.
+  // Wcześniej ten fragment dostawał 38% bieli (średnio +49 poziomów); teraz piksele bez zmian.
+  const img = productOn(GRAY);
+  const matte = new Float32Array(600 * 800);
+  for (let y = 100; y < 700; y++) {
+    for (let x = 150; x < 450; x++) matte[y * 600 + x] = x >= 200 && x < 400 && y >= 150 && y < 300 ? 0.97 : 0.62;
+  }
+  const a = attempt(img, { raw: pr.modelRawMask(img, matte, 600, 800, cfg.FILL_CONFIG) }, "model");
+  check("potok (model niepewny): kontrola przeszła, produkt nietknięty", [a.qc.passed, a.qc.metrics.productMaxDiff], [true, 0]);
+  check("potok (model niepewny): niepewna część produktu = oryginał (bez bieli)", px(a.canvas, 353, 453), [91, 42, 31]);
+  check("potok (model niepewny): ostrzeżenie do ręcznej oceny", a.qc.warnings.some((w) => w.code === "model_unsure"), true);
+  checkTrue("potok (model niepewny): udział niepewnych > 5%", a.qc.metrics.unsureShare > 0.05, `${a.qc.metrics.unsureShare}`);
+}
+{
+  // Model pewny (matowanie 0/1) → bez ostrzeżenia „model niepewny”.
+  const img = productOn(PINK);
+  const matte = new Float32Array(600 * 800);
+  for (let y = 100; y < 700; y++) for (let x = 150; x < 450; x++) matte[y * 600 + x] = 1;
+  const a = attempt(img, { raw: pr.modelRawMask(img, matte, 600, 800, cfg.FILL_CONFIG) }, "model");
+  check("potok (model pewny): bez ostrzeżenia, udział niepewnych 0", [a.qc.warnings.some((w) => w.code === "model_unsure"), a.qc.metrics.unsureShare], [false, 0]);
+  check("potok (silnik bez modelu): udział niepewnych nie dotyczy", attempt(productOn(GRAY)).qc.metrics.unsureShare, null);
+}
+{
+  // Ciemne tło, ostra krawędź, model niepewny tuż przy niej → bez jasnej obwódki.
+  const img = productOn([30, 32, 40, 255], [205, 98, 38, 255]);
+  const matte = new Float32Array(600 * 800);
+  for (let y = 100; y < 700; y++) {
+    for (let x = 147; x < 453; x++) {
+      const d = Math.min(x - 150, 449 - x); // odległość od krawędzi produktu (ujemna — poza nim)
+      matte[y * 600 + x] = d >= 3 ? 0.99 : d >= 0 ? 0.55 + 0.14 * d : Math.max(0, 0.45 + 0.13 * (d + 1));
+    }
+  }
+  const a = attempt(img, { raw: pr.modelRawMask(img, matte, 600, 800, cfg.FILL_CONFIG) }, "model");
+  check("potok (ciemne tło): krawędź produktu = oryginał (bez jasnej obwódki)", [px(a.canvas, 203, 400), px(a.canvas, 204, 400)], [[205, 98, 38], [205, 98, 38]]);
+  check("potok (ciemne tło): kontrola przeszła", [a.qc.passed, a.qc.metrics.productMaxDiff], [true, 0]);
 }
 {
   // Ucięcie: maska pomija dolną część produktu (wyraźnie inną niż tło).

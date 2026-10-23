@@ -312,7 +312,14 @@ async function processJob(job: FixJob): Promise<ProcessedImage> {
     try {
       const raw =
         engine === "model"
-          ? modelRawMask(img, await runModel(img), SEGMENTATION_MODEL.inputSize, SEGMENTATION_MODEL.inputSize, FILL_CONFIG)
+          ? modelRawMask(
+              img,
+              await runModel(img),
+              SEGMENTATION_MODEL.inputSize,
+              SEGMENTATION_MODEL.inputSize,
+              FILL_CONFIG,
+              COMPOSITION_CONFIG.featherPx,
+            )
           : rawMaskFor(engine, img, stats, FILL_CONFIG, COMPOSITION_CONFIG.featherPx);
       attempt = finishAttempt(engine, img, raw, pipeline);
     } catch (err) {

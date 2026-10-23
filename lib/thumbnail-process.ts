@@ -23,6 +23,8 @@ import type { BackgroundClass, BackgroundStats } from "@/lib/thumbnail-heuristic
 import {
   cleanMask,
   fillBackgroundMask,
+  firmProductEdge,
+  hardenModelMask,
   maskBBox,
   maskFromAlpha,
   matteToMask,
@@ -68,6 +70,8 @@ export interface RawMask {
   mask: AlphaMask;
   bg: BackgroundModel;
   enclosedBackgroundPixels: number;
+  /** Tylko model: piksele, przy których był wyraźnie niepewny (lib/thumbnail-mask.ts `hardenModelMask`). */
+  unsure?: { kept: number; cut: number };
 }
 
 /** Maska silnika bez modelu albo z kanału alfa (model liczy Worker). */
@@ -93,7 +97,14 @@ export function rawMaskFor(
 
 /**
  * Maska z modelu segmentacji: matowanie (0–1) → maska w rozmiarze zdjęcia →
- * doprecyzowanie krawędzi kolorem (model zagarnia 1–2 px tła).
+ * twardy środek produktu, miękka alfa tylko w pasie krawędzi (matowanie to
+ * pewność, nie przezroczystość — inaczej produkt wychodził rozjaśniony) →
+ * doprecyzowanie krawędzi kolorem: zdjęcie tła, które model zagarnął (1–2 px),
+ * i pełna alfa dla pikseli krawędzi, które kolorem są wyraźnie produktem
+ * (bez tego na ciemnym tle zostawała jasna obwódka).
+ *
+ * Pas krawędzi = `featherPx` w skali matowania: wejście modelu ma 1024 px, więc
+ * na zdjęciu 2048 px jego przejście jest dwa razy szersze.
  */
 export function modelRawMask(
   img: RgbaImage,
@@ -101,10 +112,21 @@ export function modelRawMask(
   matteWidth: number,
   matteHeight: number,
   fill: FillConfig,
+  featherPx = 2,
 ): RawMask {
-  const mask = matteToMask(matte, matteWidth, matteHeight, img.width, img.height);
-  const refined = refineMaskEdges(img, mask, { bgTolerance: fill.bgTolerance, fgTolerance: fill.fgTolerance });
-  return { mask: refined, bg: { kind: "local" }, enclosedBackgroundPixels: 0 };
+  const soft = matteToMask(matte, matteWidth, matteHeight, img.width, img.height);
+  const upscale = Math.max(img.width, img.height) / Math.max(matteWidth, matteHeight);
+  const bandPx = Math.max(1, Math.round(featherPx), Math.ceil(featherPx * upscale));
+  const hard = hardenModelMask(soft, bandPx);
+  const tol = { bgTolerance: fill.bgTolerance, fgTolerance: fill.fgTolerance };
+  const refined = refineMaskEdges(img, hard.mask, tol);
+  const firm = firmProductEdge(img, refined, { ...tol, bandPx });
+  return {
+    mask: firm,
+    bg: { kind: "local" },
+    enclosedBackgroundPixels: 0,
+    unsure: { kept: hard.unsureKept, cut: hard.unsureCut },
+  };
 }
 
 export interface PipelineContext {
@@ -147,6 +169,7 @@ function emptyAttempt(engine: BgEngine, message: string): EngineAttempt {
         shadowKeptShare: null,
         enclosedShare: 0,
         softRatio: 0,
+        unsureShare: null,
         lightShare: 0,
         touchesEdgeShare: 0,
         side: 0,
@@ -180,6 +203,7 @@ export function finishAttempt(engine: BgEngine, img: RgbaImage, raw: RawMask, ct
       detachedArea: cleaned.detachedArea,
       detachedNearProduct: cleaned.detachedNearProduct,
       enclosedBackgroundPixels: raw.enclosedBackgroundPixels,
+      unsure: raw.unsure ?? null,
       uniformBackground: FILLABLE.includes(ctx.bgClass) ? ctx.medianRgb : null,
       candidateHasOverlay: ctx.candidateHasOverlay,
     },

@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-22** (koniec sesji 21–22.10 przed `/clear`: wszystko na produkcji, nic nie czeka — blok niżej).
-Produkcja: **`18d02e4` (`main`, Next 16.4.2 + React 19.3, Turbopack; przycisk „AKTUALIZACJE”) = `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW`, fra1** (22.10 ~12:06 UTC; logi builda:
+Ostatnia aktualizacja: **2026-10-23** (poprawka rozjaśniania przy wymianie tła modelem — wdrożona, nic nie czeka — blok niżej).
+Produkcja: **`a5aa669` (`main`, Next 16.4.2 + React 19.3, Turbopack; wymiana tła modelem bez rozjaśniania) = `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`, fra1** (23.10 ~09:15 UTC; logi builda:
 prebuild ORT, `Next.js 16.4.2 (Turbopack)`, `Compiled successfully`, `Proxy (Middleware)`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-Ostatni wpis „Co nowego”: `2026-10-22-przycisk-aktualizacje`.
-Do wycofania (od najnowszego): `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp` (`1227d9b`, D-28 bez przycisku „AKTUALIZACJE”), `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr` (`d0eccaf`, Next 16 bez D-28 — stare zaznaczanie ręczne), `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OSTATNIA NA NEXT 14 — powrót z migracji), `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatni wpis „Co nowego”: `2026-10-23-biale-tlo-bez-rozjasniania`.
+Do wycofania (od najnowszego): `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW` (`18d02e4`, przycisk „AKTUALIZACJE”, wymiana tła modelem jeszcze rozjaśnia produkt), `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp` (`1227d9b`, D-28 bez przycisku „AKTUALIZACJE”), `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr` (`d0eccaf`, Next 16 bez D-28 — stare zaznaczanie ręczne), `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OSTATNIA NA NEXT 14 — powrót z migracji), `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -14,7 +14,31 @@ Do wycofania (od najnowszego): `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp` (`1227d9b`, D-
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ PO `/clear` 22.10 — STAN NA KONIEC SESJI 21–22.10 (CZYTAJ NAJPIERW)
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ 23.10 — POPRAWKA ROZJAŚNIANIA W 08 — WDROŻONA (CZYTAJ NAJPIERW)
+
+**Nic nie rób bez prośby użytkownika. Nic nie czeka na wdrożenie.** Produkcja = `main` (`a5aa669`) =
+`dpl_K135gDtvZBBquv9MJDtspyvy4kFw` (użytkownik 23.10: „Wdrażaj już teraz” — bez sprawdzania na prawdziwym modelu).
+
+Zgłoszenie (zrzut z 08): nowa miniatura „B · wymiana tła” z silnika „model w przeglądarce” wyraźnie bledsza niż
+oryginał, „notoryczne”; do tego pytanie, gdzie jest akceptacja (odpowiedź: pole „do publikacji” w górnym wierszu karty
+oferty + panel „Publikacja w Allegro (etap 4)” na górze karty „4 · Raport”; użytkownikowi doradzono wstrzymać
+publikację poprawek B do czasu wdrożenia, A wolno publikować).
+- Przyczyna i poprawka: **`docs/THUMBNAIL_FIX.md` §16** (matowanie IS-Net to pewność, nie przezroczystość;
+  `hardenModelMask`, `firmProductEdge`, `onWhite` bez bieli przy braku tła w pobliżu, ostrzeżenie `model_unsure`).
+  Dotyczy też „Białego tła” w 04/07 i kroku 3 zakładki 09 (ten sam Worker).
+- Commit `a5aa669`: `lib/thumbnail-{mask,process,compose,qc,fix-worker}.ts`, `tests/thumbnail-fix.test.js` (176 → 203),
+  `config/changelog.ts` (`2026-10-23-biale-tlo-bez-rozjasniania`), `docs/THUMBNAIL_FIX.md` §16.
+- Sprawdzone przed wdrożeniem: `npm test` (wszystko), `tsc`, lint, czysty build (nowy kod w chunku Workera). NIE sprawdzone
+  na prawdziwym modelu — nie było go w Cache Storage panelu przeglądarki; pobranie 178,6 MB z Hugging Face tylko za zgodą.
+- ⏳ Po stronie użytkownika: F5 (czyści bieżący stan 08 w karcie) → skan od nowa → „Ocena modelem” (z pamięci — bez
+  kosztu; w logach `fromCache` = `images`) → „Przygotuj poprawki” → obejrzeć B (pieczątka „model niepewny” = sprawdzić,
+  czy nic nie zniknęło) → publikacja. Pierwszy realny przebieg = test poprawki: pytać o wrażenia z podglądów B.
+- Logi 22.10: skan 08 12:03–12:13 UTC (2800× `galleries` 200), ocena 12:29–12:32 UTC (785 ofert, 3335 zdjęć, Haiku 5.5,
+  0,245 $; 11× zły kod od Haiku — np. „?” w polu WIELE — poprawione drugą próbą, 1 oferta bez oceny), przeładowanie
+  o 12:32 przerwało ocenę, nowy skan od ok. 12:45. `vercel logs` oddaje maks. 50 wpisów na wywołanie — stronicuj `--until`.
+- Propozycja bez odpowiedzi: ostrzeżenie przeglądarki przy F5/zamknięciu karty w trakcie skanu lub oceny (dziś cisza).
+
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ (historia — aktualny stan w bloku wyżej) PO `/clear` 22.10 — STAN NA KONIEC SESJI 21–22.10
 
 **Nic nie rób bez prośby użytkownika. Nic nie czeka na wdrożenie.** Produkcja = `main` (`18d02e4`) =
 `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW` (Next 16.4.2). HEAD różni się od produkcji wyłącznie dokumentacją. Drzewo czyste.

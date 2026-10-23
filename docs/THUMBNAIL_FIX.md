@@ -878,7 +878,7 @@ checkbox” + „drastycznie zmniejszyć koszty”.
    pełnej oferty przed/po (7.2). Wyniki z etapu 2 są w pamięci sesji — publikacja musi działać w tej samej
    sesji albo ponowić obróbkę (deterministyczna dla silnika bez modelu).
 
-## 16. Model rozjaśniał produkt — poprawka (2026-10-23)
+## 16. Model rozjaśniał produkt — poprawka (2026-10-23, wdrożona: `a5aa669` = `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`)
 
 **Zgłoszenie użytkownika (23.10, zrzut z 08: saszetka-uzupełnienie, „B · wymiana tła”, silnik „model
 w przeglądarce”, pieczątki „tło niejednolite”, „miękka maska”, kontrola „przeszła”):** „nie przejaśniaj

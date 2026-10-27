@@ -1,11 +1,11 @@
 # CLAUDE.md — Ofertator Primavera
 
 Kontekst dla Claude Code. Przeczytaj w całości przed pracą nad tym repo.
-Ostatnia aktualizacja: **2026-10-23** (poprawka rozjaśniania przy wymianie tła modelem — wdrożona, nic nie czeka — blok niżej).
-Produkcja: **`a5aa669` (`main`, Next 16.4.2 + React 19.3, Turbopack; wymiana tła modelem bez rozjaśniania) = `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`, fra1** (23.10 ~09:15 UTC; logi builda:
-prebuild ORT, `Next.js 16.4.2 (Turbopack)`, `Compiled successfully`, `Proxy (Middleware)`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200).
-Ostatni wpis „Co nowego”: `2026-10-23-biale-tlo-bez-rozjasniania`.
-Do wycofania (od najnowszego): `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW` (`18d02e4`, przycisk „AKTUALIZACJE”, wymiana tła modelem jeszcze rozjaśnia produkt), `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp` (`1227d9b`, D-28 bez przycisku „AKTUALIZACJE”), `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr` (`d0eccaf`, Next 16 bez D-28 — stare zaznaczanie ręczne), `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OSTATNIA NA NEXT 14 — powrót z migracji), `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
+Ostatnia aktualizacja: **2026-10-27** (Ofertator 2.0 — nowy wygląd — WDROŻONY, nic nie czeka — blok niżej).
+Produkcja: **`223a981` (`main`, Ofertator 2.0 „Framed sheet”, Next 16.4.2 + React 19.3, Turbopack) = `dpl_3aGXocwShk38eeUAybkQuiibvuvs`, fra1** (27.10 ~13:41 UTC; logi builda:
+prebuild ORT, `Next.js 16.4.2 (Turbopack)`, `Compiled successfully`, `Proxy (Middleware)`, `Build Completed`, `Deployment completed`; alias = ten sam `dpl_`; `/` 307, `/login` 200 z `op-theme-2`).
+Ostatni wpis „Co nowego”: `2026-10-27-ofertator-2-0`.
+Do wycofania (od najnowszego): `dpl_K135gDtvZBBquv9MJDtspyvy4kFw` (`a5aa669`, STARY WYGLĄD „Atelier Noir” — powrót z Ofertatora 2.0), `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW` (`18d02e4`, przycisk „AKTUALIZACJE”, wymiana tła modelem jeszcze rozjaśnia produkt), `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp` (`1227d9b`, D-28 bez przycisku „AKTUALIZACJE”), `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr` (`d0eccaf`, Next 16 bez D-28 — stare zaznaczanie ręczne), `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` (`ee95a32`, OSTATNIA NA NEXT 14 — powrót z migracji), `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` (`87f70d4`, D-12 bez etapu 3 zakładki 08), `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` (`f70c30b`, P6 bez D-12), `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` (`688f62a`, P5 bez P6), `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` (`a56d7db`, P4b bez P5), `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` (`827c21a`, P4a bez P4b — Next 14.2.23), `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` (`fc28e5b`, P3c bez P4a — UWAGA: powrót = stare ciasteczka, wszyscy wylogowani znów), `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` (`c9c573d`, P3b bez P3c), `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` (`8ee401f`, P3a bez P3b), `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` (`f4be393`, P2 bez P3a), `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` (`e26d4bb`, pakiet P1 bez P2), `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` (`032f16d`, przed planem napraw), `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` (`e859913`, bez poprawki podmiany w 04), `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` (`a1f05c3`, bez publikacji miniatur i bez pamięci odczytu), `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` (`39003c0`, tylko przyspieszenie 04), `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` (`100f847`, sprzed przyspieszenia 04),
 `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` (`786a8da`, etap 4 bez poprawki weryfikacji — fałszywe „niepotwierdzone”),
 `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` (`9e22521`, etap 3, bez publikacji), `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` (`bb6861f`, etap 2),
 `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` (`75b466f`, etap 1, region iad1 — wolna budowa indeksu),
@@ -14,10 +14,16 @@ Do wycofania (od najnowszego): `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW` (`18d02e4`, pr
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ 27.10 — OFERTATOR 2.0 (NOWY WYGLĄD) GOTOWY NA GAŁĘZI `ofertator-2-0`, CZEKA NA „WDRAŻAJ” (CZYTAJ NAJPIERW)
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ 27.10 — OFERTATOR 2.0 (NOWY WYGLĄD) — WDROŻONY (CZYTAJ NAJPIERW)
 
-**Produkcja bez zmian** (`a5aa669` = `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`). `main` nietknięty. Cała przebudowa UI = commit
-`223a981` na gałęzi **`ofertator-2-0`** (wychodzi z `main` po `b28570a`). Prośba użytkownika 27.10: „wykorzystaj te skille
+**Nic nie rób bez prośby użytkownika. Nic nie czeka na wdrożenie.** Użytkownik 27.10: „wdrażaj” → `ofertator-2-0` scalona
+do `main` fast-forward (`b28570a..099e493`), wdrożenie przepisem B = **`dpl_3aGXocwShk38eeUAybkQuiibvuvs`** (przed wdrożeniem:
+`npm test` wszystko, `tsc`, lint, czysty build — zielone). Powrót do starego wyglądu: `vercel promote dpl_K135gDtvZBBquv9MJDtspyvy4kFw`.
+Gałąź `ofertator-2-0` zostawiona jako ślad (można usunąć). Dalsza praca normalnie na `main`.
+⏳ Po stronie użytkownika: F5 (wszyscy startują od jasnego motywu — nowy klucz `op-theme-2`); pierwsze obejrzenie raportów
+Z DANYMI w 04/06/08/09 (niesprawdzone na atrapach) — uwagi do wyglądu zbierać od zespołu.
+
+Historia przygotowania: cała przebudowa UI = commit `223a981` (gałąź `ofertator-2-0`, wychodzi z `main` po `b28570a`). Prośba użytkownika 27.10: „wykorzystaj te skille
 i zredefiniuj całe UI… ofertator 2.0, nowocześnie, nie generycznie”. Decyzje użytkownika (pytanie A/B): styl **Framed sheet**
 (z `draw.mjs --app --kind commerce`, sheet w `.taste-skill/app-framed/`, seed 869382766), **jasny motyw domyślny**,
 **kolor marki = pomarańcz z ikony** (#F4611C; przyciski/tekst #C94A0E, 4,7:1). `design-md/` nadal NIE używany.
@@ -40,9 +46,7 @@ i zredefiniuj całe UI… ofertator 2.0, nowocześnie, nie generycznie”. Decyz
   Ustawień i „Co nowego”, tabela wyników tytułów z danymi, 768/390 px. Zrzuty: `.taste-skill/final-app`, `.taste-skill/final-login`.
 - **NIE sprawdzone:** widoki raportów z prawdziwymi danymi w 04/06/08/09 (atrapy nie zwracają ofert); przycisk „Aktualizacje”
   ma teraz zwykły zapis (był „AKTUALIZACJE” na prośbę z 22.10) — powiedzieć użytkownikowi.
-- **Gdy użytkownik napisze „wdrażaj”:** scal `ofertator-2-0` do `main` (fast-forward), wdrożenie przepisem B, logi builda + alias,
-  nagłówek tego pliku (produkcja, „Do wycofania”: `dpl_K135gDtvZBBquv9MJDtspyvy4kFw` na początek), commit dokumentacji.
-  Przypomnieć: F5; wszyscy startują od jasnego motywu.
+- ✅ Wdrożone 27.10 (`dpl_3aGXocwShk38eeUAybkQuiibvuvs`); użytkownikowi przekazano: F5, jasny motyw na start, zwykły zapis „Aktualizacje”.
 - Propozycja do rozważenia (bez decyzji): stan zakładki w adresie URL (wytyczne Vercela) — zmiana działania, nie wyglądu.
 
 ## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ (historia) 23.10 — POPRAWKA ROZJAŚNIANIA W 08 — WDROŻONA

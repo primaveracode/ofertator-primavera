@@ -14,7 +14,38 @@ Do wycofania (od najnowszego): `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW` (`18d02e4`, pr
 
 ---
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ 23.10 — POPRAWKA ROZJAŚNIANIA W 08 — WDROŻONA (CZYTAJ NAJPIERW)
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ 27.10 — OFERTATOR 2.0 (NOWY WYGLĄD) GOTOWY NA GAŁĘZI `ofertator-2-0`, CZEKA NA „WDRAŻAJ” (CZYTAJ NAJPIERW)
+
+**Produkcja bez zmian** (`a5aa669` = `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`). `main` nietknięty. Cała przebudowa UI = commit
+`223a981` na gałęzi **`ofertator-2-0`** (wychodzi z `main` po `b28570a`). Prośba użytkownika 27.10: „wykorzystaj te skille
+i zredefiniuj całe UI… ofertator 2.0, nowocześnie, nie generycznie”. Decyzje użytkownika (pytanie A/B): styl **Framed sheet**
+(z `draw.mjs --app --kind commerce`, sheet w `.taste-skill/app-framed/`, seed 869382766), **jasny motyw domyślny**,
+**kolor marki = pomarańcz z ikony** (#F4611C; przyciski/tekst #C94A0E, 4,7:1). `design-md/` nadal NIE używany.
+- **Co jest:** tokeny w `app/globals.css` (stare nazwy, nowe wartości; stare klasy `.foil/.glass/.mesh/.grain/.overline/.ordinal`
+  wygaszone — `.overline` musi zerować `text-decoration-line`, bo Tailwind ma własne `overline`!), `tailwind.config.ts` (cienie
+  spoczynkowe = none, `rounded-sheet`, kolory `pill-*`, `brand`, `leaf`), `layout.tsx` (IBM Plex Sans + Plex Mono, `defaultTheme`
+  light, NOWY `storageKey` `op-theme-2`), rama: `app-rail.tsx` (248 px, 3 grupy: Treść ofert / Zdjęcia / Oferty na kontach, bez
+  cyfr, `BrandMark` SVG z ikony), `app-header.tsx` (48 px, przełącznik konta od lg), `main-tabs.tsx` (arkusz z własnym przewijaniem
+  od lg, `scrollTo(0)` przy zmianie narzędzia), `account-bar.tsx` (`AccountSwitcher`, `AccountFooter`), NOWY `account-mark.tsx`
+  (monogram + stała barwa konta, też w Ustawieniach), przepisane `components/ui/*` (Button: nowy wariant `selected` dla
+  przełączników/filtrów; `success` = atrament; Badge = blade pary `pill-*`; `section.tsx`: SectionHeader = jedyny **h1**,
+  PanelHeader h2, `Ordinal`/`StepMark` nic nie rysują, `Stat` — zero zawsze neutralne, `StatGrid` = jeden kontener z liniami),
+  ekran logowania. W zakładkach: ujednolicone zaokrąglenia (4/6/8/16) i rozmiary (dno 11 px), usunięte rozmycia, **usunięte listy
+  kont z nagłówków 5 zakładek** (duplikat przełącznika), teksty „szyna po lewej” → nowe miejsca, opis Duplikatów zgodny z D-28.
+  Wpis „Co nowego” `2026-10-27-ofertator-2-0` (data = dzień wdrożenia — zmienić, jeśli wdrożenie później).
+- **Sprawdzone:** `npm test` (wszystko), `tsc`, `npm run lint`, czysty build; `inspect.mjs --app` (skill): aplikacja 0 FAIL / 1 WARN
+  (`panel-void` — puste miejsce pod pustym narzędziem, do obrony), logowanie 0/0; `lint.mjs` skilla: 11 „FAIL” = emoji 🔴
+  w KOMENTARZACH kodu (nie w UI), ostrzeżenia mono = ID/EAN (decyzja stylu); przegląd `web-design-guidelines` (poprawione:
+  `transition-all`, `name` w haśle, `touch-action`). Przeglądarka (izolacja, atrapy 4 kont): 9 zakładek, oba motywy, okna
+  Ustawień i „Co nowego”, tabela wyników tytułów z danymi, 768/390 px. Zrzuty: `.taste-skill/final-app`, `.taste-skill/final-login`.
+- **NIE sprawdzone:** widoki raportów z prawdziwymi danymi w 04/06/08/09 (atrapy nie zwracają ofert); przycisk „Aktualizacje”
+  ma teraz zwykły zapis (był „AKTUALIZACJE” na prośbę z 22.10) — powiedzieć użytkownikowi.
+- **Gdy użytkownik napisze „wdrażaj”:** scal `ofertator-2-0` do `main` (fast-forward), wdrożenie przepisem B, logi builda + alias,
+  nagłówek tego pliku (produkcja, „Do wycofania”: `dpl_K135gDtvZBBquv9MJDtspyvy4kFw` na początek), commit dokumentacji.
+  Przypomnieć: F5; wszyscy startują od jasnego motywu.
+- Propozycja do rozważenia (bez decyzji): stan zakładki w adresie URL (wytyczne Vercela) — zmiana działania, nie wyglądu.
+
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶▶ (historia) 23.10 — POPRAWKA ROZJAŚNIANIA W 08 — WDROŻONA
 
 **Nic nie rób bez prośby użytkownika. Nic nie czeka na wdrożenie.** Produkcja = `main` (`a5aa669`) =
 `dpl_K135gDtvZBBquv9MJDtspyvy4kFw` (użytkownik 23.10: „Wdrażaj już teraz” — bez sprawdzania na prawdziwym modelu).

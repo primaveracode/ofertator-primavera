@@ -121,7 +121,7 @@ const OffersTable = React.memo(function OffersTable({
   const setOf = React.useMemo(() => new Map(sets.map((s) => [s.fp, s])), [sets]);
   const mixed = sets.length > 1;
   return (
-    <div className="overflow-x-auto rounded-[12px] border border-hairline/60">
+    <div className="overflow-x-auto rounded-lg border border-hairline/60">
       <table className="w-full min-w-[760px] text-[13px]">
         <thead>
           <tr className="border-b border-hairline/60 text-left">
@@ -143,9 +143,9 @@ const OffersTable = React.memo(function OffersTable({
                 <td className="px-3 py-2">
                   {th ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={th} alt="" loading="lazy" className="h-12 w-12 rounded-[8px] bg-white object-contain" />
+                    <img src={th} alt="" loading="lazy" className="h-12 w-12 rounded-lg bg-white object-contain" />
                   ) : (
-                    <div className="flex h-12 w-12 items-center justify-center rounded-[8px] bg-surface-3 text-[10px] text-muted-foreground">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-surface-3 text-[11px] text-muted-foreground">
                       brak
                     </div>
                   )}
@@ -193,7 +193,7 @@ const OffersTable = React.memo(function OffersTable({
 function CoverageNote({ coverage }: { coverage: Coverage }) {
   if (coverage.notBuilt.length === 0) return null;
   return (
-    <p className="flex items-start gap-2 rounded-[10px] border border-warning/35 bg-warning/10 px-3 py-2 text-[12.5px] text-warning-ink">
+    <p className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-warning-ink">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
       Indeks nie jest jeszcze zbudowany na kontach: {coverage.notBuilt.join(", ")} — wyniki z nich mogą być niepełne.
     </p>
@@ -357,10 +357,10 @@ export function EanSearchPanel() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Rodzaj wyszukiwania">
-        <Button type="button" role="radio" aria-checked={mode === "offer"} variant={mode === "offer" ? "default" : "outline"} onClick={() => setMode("offer")}>
+        <Button type="button" role="radio" aria-checked={mode === "offer"} variant={mode === "offer" ? "selected" : "outline"} onClick={() => setMode("offer")}>
           <Search /> Po ofercie lub linku
         </Button>
-        <Button type="button" role="radio" aria-checked={mode === "line"} variant={mode === "line" ? "default" : "outline"} onClick={() => setMode("line")}>
+        <Button type="button" role="radio" aria-checked={mode === "line"} variant={mode === "line" ? "selected" : "outline"} onClick={() => setMode("line")}>
           <Layers /> Linia produktów
         </Button>
       </div>
@@ -404,7 +404,7 @@ export function EanSearchPanel() {
       )}
 
       {error && (
-        <p className="rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-ink" role="alert">
+        <p className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-ink" role="alert">
           {error}
         </p>
       )}
@@ -417,7 +417,7 @@ export function EanSearchPanel() {
             <div className="flex flex-wrap items-start gap-4">
               {thumbUrl(lookup.source.th, 360) && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={thumbUrl(lookup.source.th, 360) ?? ""} alt="" className="h-24 w-24 rounded-[10px] bg-white object-contain" />
+                <img src={thumbUrl(lookup.source.th, 360) ?? ""} alt="" className="h-24 w-24 rounded-lg bg-white object-contain" />
               )}
               <div className="min-w-0 flex-1 space-y-1.5 text-[13px]">
                 <p className="font-medium text-foreground">{lookup.source.t}</p>
@@ -437,7 +437,7 @@ export function EanSearchPanel() {
                   <span>· zdjęć: {lookup.source.n}</span>
                 </div>
                 {lookup.source.catImgs > 0 && (
-                  <p className="text-[12.5px] text-warning-ink">
+                  <p className="text-[13px] text-warning-ink">
                     Galeria tej oferty zawiera też {lookup.source.catImgs} zdjęć z karty produktu Allegro — tych nie da się zmienić z poziomu oferty.
                   </p>
                 )}
@@ -486,7 +486,7 @@ export function EanSearchPanel() {
 
           {lookup.probable.length > 0 && (
             <SubPanel title="Prawdopodobnie ten sam produkt — sprawdź" icon={AlertTriangle} hint={plOffersN(lookup.probable.length)}>
-              <p className="mb-3 text-[12.5px] text-muted-foreground">
+              <p className="mb-3 text-[13px] text-muted-foreground">
                 Te oferty nie mają EAN-u w Allegro, ale łączy je z wklejoną ta sama karta produktu albo ta sama sygnatura.
                 Nie będą zaznaczane automatycznie — zdecydujesz o nich ręcznie.
               </p>
@@ -505,7 +505,7 @@ export function EanSearchPanel() {
         <div className="space-y-4">
           <CoverageNote coverage={line.coverage} />
           {line.truncated ? (
-            <p className="rounded-[10px] border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-warning-ink">
+            <p className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-warning-ink">
               Fraza „{line.phrase}” pasuje do {fmtNum(line.total)} ofert — to za dużo, żeby pokazać pełne grupy. Dopisz słowo
               albo podaj markę.
             </p>
@@ -518,11 +518,11 @@ export function EanSearchPanel() {
                 <Stat label="Bez EAN-u" value={fmtNum(line.groups.filter((g) => g.kind !== "ean").reduce((s, g) => s + g.offers.length, 0))} hint="osobne grupy — do sprawdzenia" />
               </StatGrid>
 
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-[12.5px]">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-[13px]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-muted-foreground">Konta:</span>
                   {lineAccounts.map(([id, label]) => (
-                    <Button key={id} size="sm" variant={accFilter.includes(id) ? "default" : "outline"} onClick={() => setAccFilter(toggle(accFilter, id))}>
+                    <Button key={id} size="sm" variant={accFilter.includes(id) ? "selected" : "outline"} onClick={() => setAccFilter(toggle(accFilter, id))}>
                       {label}
                     </Button>
                   ))}
@@ -530,7 +530,7 @@ export function EanSearchPanel() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-muted-foreground">Status:</span>
                   {STATUS_FILTERS.map((s) => (
-                    <Button key={s} size="sm" variant={stFilter.includes(s) ? "default" : "outline"} onClick={() => setStFilter(toggle(stFilter, s))}>
+                    <Button key={s} size="sm" variant={stFilter.includes(s) ? "selected" : "outline"} onClick={() => setStFilter(toggle(stFilter, s))}>
                       {STATUS_LABEL[s]}
                     </Button>
                   ))}
@@ -581,17 +581,17 @@ const GroupRow = React.memo(function GroupRow({
   onEdit: (g: LineGroup) => void;
 }) {
   return (
-    <div className="inset-surface overflow-hidden rounded-[12px]">
+    <div className="inset-surface overflow-hidden rounded-lg">
       <button
         type="button"
         onClick={() => onToggle(g.key)}
         aria-expanded={open}
         className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-left hover:bg-surface-3/40"
       >
-        <span className="num text-[12.5px] text-champagne-ink">
+        <span className="num text-[13px] text-champagne-ink">
           {g.kind === "ean" ? `EAN ${g.ean}` : g.kind === "product" ? "bez EAN-u · wspólna karta" : "bez EAN-u"}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-foreground">{g.label}</span>
+        <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-foreground">{g.label}</span>
         <span className="text-[12px] text-muted-foreground">
           {plOffersN(g.offers.length)} · kont: {g.accounts}
         </span>
@@ -601,7 +601,7 @@ const GroupRow = React.memo(function GroupRow({
       {open && (
         <div className="space-y-3 border-t border-hairline/40 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => onEdit(g)}>
+            <Button size="sm" variant="outline" onClick={() => onEdit(g)}>
               <Images /> Zmień zdjęcia w tej grupie
             </Button>
             {g.kind !== "ean" && (

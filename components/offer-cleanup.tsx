@@ -376,7 +376,7 @@ const UNKNOWN_STATE_NOTE =
   "NIE WIADOMO, czy zmiana doszła do Allegro — wczytaj zdjęcia tej oferty ponownie („Wczytaj zdjęcia (bez analizy)”) przed ponowieniem.";
 
 export function OfferCleanup() {
-  const { allegro, selectAccount } = useSettings();
+  const { allegro } = useSettings();
   const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
   const activeId = allegro?.activeId ?? null;
   const activeLabel =
@@ -1824,7 +1824,7 @@ export function OfferCleanup() {
         <CardContent className="flex items-start gap-3.5 py-5 text-sm">
           <span
             aria-hidden
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-champagne/30 bg-champagne/10"
           >
             <AlertCircle className="h-4 w-4 text-champagne-ink" />
           </span>
@@ -1857,26 +1857,6 @@ export function OfferCleanup() {
               nie są przedmiotem tej oceny.
           </>
         }
-        actions={
-          /* Selektor konta — ten sam mechanizm co w szynie nawigacyjnej. */
-          <div className="w-56 shrink-0">
-            <Select
-              value={activeId ?? undefined}
-              onValueChange={(id) => void selectAccount(id)}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Wybierz konto" />
-              </SelectTrigger>
-              <SelectContent>
-                {accounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        }
       />
 
       <Card>
@@ -1890,7 +1870,7 @@ export function OfferCleanup() {
           </div>
 
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" onClick={openPicker}>
+            <Button type="button" variant="outline" onClick={openPicker}>
               <Search className="mr-1.5 h-4 w-4" />
               Wybierz z listy
             </Button>
@@ -2017,7 +1997,7 @@ export function OfferCleanup() {
 
           {/* Panel ustawień */}
           {settingsOpen && (
-            <div className="space-y-4 inset-surface rounded-[12px] p-4">
+            <div className="space-y-4 inset-surface rounded-lg p-4">
               {/* Model analizy — decyduje o koszcie (jedno wywołanie na zdjęcie). */}
               <div className="space-y-1.5">
                 <Label>Model analizy</Label>
@@ -2116,7 +2096,7 @@ export function OfferCleanup() {
                     {CRITERIA_OPTIONS.map((c) => (
                       <label
                         key={c.key}
-                        className="flex cursor-pointer items-center gap-2 rounded-[10px] border border-hairline/60 bg-surface-2/60 px-3 py-2 text-sm transition-colors hover:border-champagne/40"
+                        className="flex cursor-pointer items-center gap-2 rounded-lg border border-hairline/60 bg-surface-2/60 px-3 py-2 text-sm transition-colors hover:border-champagne/40"
                       >
                         <Checkbox
                           checked={settings.criteria[c.key]}
@@ -2208,7 +2188,7 @@ export function OfferCleanup() {
           {analyzing && progress.total > 0 && (
             <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
               <div
-                className="h-full bg-primary transition-all"
+                className="h-full bg-primary transition-[width,height,opacity,transform,color,background-color,border-color]"
                 style={{
                   width: `${Math.round((progress.done / progress.total) * 100)}%`,
                 }}
@@ -2540,13 +2520,13 @@ export function OfferCleanup() {
                               return (
                                 <div
                                   key={img.url}
-                                  className="space-y-2 rounded-[12px] border border-dashed border-hairline/70 bg-surface-2/40 p-2.5"
+                                  className="space-y-2 rounded-lg border border-dashed border-hairline/70 bg-surface-2/40 p-2.5"
                                 >
                                   {/* eslint-disable-next-line @next/next/no-img-element */}
                                   <img
                                     src={img.url}
                                     alt="Zdjęcie usunięte z oferty"
-                                    className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain opacity-40 grayscale"
+                                    className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain opacity-40 grayscale"
                                     loading="lazy"
                                   />
                                   <Badge variant="outline">USUNIĘTE Z OFERTY</Badge>
@@ -2562,7 +2542,7 @@ export function OfferCleanup() {
                               <div
                                 key={img.url}
                                 className={cn(
-                                  "space-y-2 rounded-[12px] border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40",
+                                  "space-y-2 rounded-lg border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40",
                                   img.verdict === "VIOLATION" && !img.skipped
                                     ? "border-destructive/55 bg-destructive/[0.07]"
                                     : img.verdict === "UNCERTAIN" && !img.skipped
@@ -2577,11 +2557,11 @@ export function OfferCleanup() {
                                   <img
                                     src={img.url}
                                     alt={`Zdjęcie ${img.position}`}
-                                    className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain"
+                                    className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain"
                                     loading="lazy"
                                   />
                                   {img.isThumbnail && (
-                                    <Badge className="absolute left-1.5 top-1.5 bg-primary/90 text-[9.5px] text-primary-foreground ring-primary/40 backdrop-blur-sm">
+                                    <Badge className="absolute left-1.5 top-1.5 bg-primary text-[11px] text-primary-foreground">
                                       MINIATURA
                                     </Badge>
                                   )}
@@ -2589,7 +2569,7 @@ export function OfferCleanup() {
                                 {img.leftByAllegro && (
                                   <Badge
                                     variant="warning"
-                                    className="text-[9.5px]"
+                                    className="text-[11px]"
                                     title="Allegro zostawiło to zdjęcie w galerii po naszym zapisie — zwykle to zdjęcie z karty produktu, którego z poziomu oferty nie da się usunąć."
                                   >
                                     ZOSTAWIONE PRZEZ ALLEGRO (KARTA PRODUKTU)
@@ -2618,7 +2598,7 @@ export function OfferCleanup() {
                                       <Badge
                                         key={code}
                                         variant="outline"
-                                        className="text-[9.5px]"
+                                        className="text-[11px]"
                                       >
                                         {CATEGORY_LABELS[code] ?? code}
                                       </Badge>
@@ -2692,13 +2672,13 @@ export function OfferCleanup() {
                             {offer.descriptionImages?.map((url, i) => (
                               <div
                                 key={`${url}-${i}`}
-                                className="space-y-2 rounded-[12px] border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40"
+                                className="space-y-2 rounded-lg border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40"
                               >
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
                                   src={url}
                                   alt={`Zdjęcie w opisie ${i + 1}`}
-                                  className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain"
+                                  className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain"
                                   loading="lazy"
                                 />
                                 <div className="flex items-center justify-between gap-1">
@@ -2753,7 +2733,7 @@ export function OfferCleanup() {
                                 <img
                                   src={url}
                                   alt="Zdjęcie z karty produktu"
-                                  className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain opacity-80"
+                                  className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain opacity-80"
                                   loading="lazy"
                                 />
                                 <Badge
@@ -2796,7 +2776,7 @@ export function OfferCleanup() {
             )}
 
             {/* Pasek akcji usuwania — przyklejony, zostaje w kadrze przy długich listach */}
-            <div className="sticky bottom-3 z-20 space-y-3 rounded-[12px] border border-champagne/25 bg-surface/92 p-4 shadow-panel backdrop-blur-xl">
+            <div className="sticky bottom-3 z-20 space-y-3 rounded-lg border border-border bg-card p-4 shadow-panel">
               <label className="flex cursor-pointer items-start gap-2 text-sm">
                 <Checkbox
                   checked={dryRun}
@@ -2975,7 +2955,7 @@ export function OfferCleanup() {
           </DialogHeader>
 
           <div className="space-y-4">
-            <div className="inset-surface rounded-[12px] p-3">
+            <div className="inset-surface rounded-lg p-3">
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div>
                   <p className="text-xs text-muted-foreground">Oferty</p>
@@ -3447,7 +3427,7 @@ export function OfferCleanup() {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <p className="text-[12px] font-medium text-muted-foreground">
                 Obecne
               </p>
               {replaceTarget && (
@@ -3455,12 +3435,12 @@ export function OfferCleanup() {
                 <img
                   src={replaceTarget.oldUrl}
                   alt=""
-                  className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain"
+                  className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain"
                 />
               )}
             </div>
             <div className="space-y-1">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <p className="text-[12px] font-medium text-muted-foreground">
                 Nowe
               </p>
               {replacePreview ? (
@@ -3468,7 +3448,7 @@ export function OfferCleanup() {
                 <img
                   src={whiteChoice.chosenPreview ?? replacePreview}
                   alt=""
-                  className="aspect-square w-full rounded-[8px] border border-hairline/40 bg-surface-3 object-contain"
+                  className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain"
                 />
               ) : (
                 <div className="flex aspect-square w-full items-center justify-center rounded border border-dashed border-hairline/70 text-xs text-muted-foreground">

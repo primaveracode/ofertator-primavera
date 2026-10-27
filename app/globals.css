@@ -3,140 +3,159 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   OFERTATOR PRIMAVERA — system wizualny „ATELIER NOIR"
+   OFERTATOR PRIMAVERA 2.0 — system wizualny „Framed sheet"
    --------------------------------------------------------------------------
-   Metafora: pracownia perfumeryjna po zmroku. Baza to głęboki bakłażan
-   przechodzący w tusz, powierzchnie to matowe szkło, a każdy akcent jest
-   foliowym drukiem w szampanie — jak sygnatura na etykiecie flakonu.
-   Motyw ciemny jest DOMYŚLNY; jasny („Editorial Porcelain") jest pełnoprawną,
-   równie dopracowaną wersją tego samego systemu, nie odwróceniem kolorów.
+   Rama i arkusz: boczna nawigacja i górny pasek to JEDNA lekko przyciemniona
+   rama (kształt litery L, bez linii między nimi), a praca leży na białym
+   arkuszu z cienką krawędzią i zaokrąglonymi rogami. Głębia to jeden krok
+   tonu, nigdy cień — cień mają tylko rzeczy, które naprawdę unoszą się nad
+   ekranem (menu, okno, podpowiedź, powiadomienie).
 
-   Warstwy powierzchni (rosnąca „bliskość" do użytkownika):
-     --background  → płótno aplikacji (nigdy nie nosi treści bezpośrednio)
-     --surface     → panel / karta (matowe szkło)
-     --surface-2   → element wpuszczony: pole, wiersz tabeli, wnęka
-     --surface-3   → element wyniesiony: hover, aktywna pozycja, popover
+   Kolor idzie na DANE i na jedną główną akcję, nie na oprawę. Pomarańcz
+   pochodzi z ikony aplikacji (#F4611C); na przyciski i tekst jest
+   przyciemniony do #C94A0E, żeby biały napis miał kontrast 4,7:1.
 
-   Tony „ink" (--*-ink) to WYŁĄCZNIE kolory TEKSTU na przygaszonym tle tej
-   samej rodziny (pieczątki statusów). Są jaśniejsze/ciemniejsze od barw
-   wypełnienia właśnie po to, żeby utrzymać kontrast 4.5:1 w obu motywach —
-   nie zamieniaj ich z --success / --warning / --destructive.
+   Motyw JASNY jest domyślny (decyzja użytkownika 27.10). Ciemny to czyste,
+   neutralne czernie (bez granatu i bakłażanu), głębia przez jasność.
+
+   Nazwy tokenów zostały z „Atelier Noir", żeby 24 tys. linii zakładek nie
+   trzeba było przepisywać naraz; zmieniły się WARTOŚCI:
+     --background  → rama (tło za nawigacją i górnym paskiem)
+     --surface     → arkusz i karty
+     --surface-2   → wnęka: grupa ustawień, pole „do wypełnienia”, hover wiersza
+     --surface-3   → zaznaczenie: aktywna pozycja nawigacji, wiersz wybrany
+     --champagne   → dawny akcent „foliowy” — teraz neutralny atrament
+     --*-ink       → kolor TEKSTU w danej rodzinie (≥ 4,5:1 na arkuszu)
+     --pill-*      → pary tło/tekst pieczątek statusu (≥ 6:1)
+   Kontrasty policzone skryptem przy zmianie palety (27.10).
    ========================================================================== */
 
 @layer base {
-  /* ---------- MOTYW JASNY: „Editorial Porcelain" ---------- */
+  /* ---------- MOTYW JASNY (DOMYŚLNY) ---------- */
   :root {
-    --background: 28 30% 96.5%;
-    --surface: 0 0% 100%;
-    --surface-2: 28 22% 97.5%;
-    --surface-3: 24 24% 99%;
+    --background: 40 13% 95.5%; /* #f5f4f2 rama */
+    --surface: 0 0% 100%; /* #ffffff arkusz */
+    --surface-2: 60 11.1% 96.5%; /* #f7f7f5 */
+    --surface-3: 45 11.1% 92.9%; /* #efeeeb */
 
-    --foreground: 315 28% 11%;
+    --foreground: 60 2.6% 7.6%; /* #141413 */
     --card: 0 0% 100%;
-    --card-foreground: 315 28% 11%;
-    --popover: 30 30% 99%;
-    --popover-foreground: 315 28% 11%;
+    --card-foreground: 60 2.6% 7.6%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 60 2.6% 7.6%;
 
-    --primary: 322 46% 35%;
-    --primary-foreground: 28 40% 98%;
-    --primary-ink: 322 52% 34%;
+    --primary: 19.3 87% 42.2%; /* #c94a0e */
+    --primary-foreground: 0 0% 100%;
+    --primary-ink: 19.2 87.6% 37.8%; /* #b5420c */
 
-    --secondary: 318 18% 93%;
-    --secondary-foreground: 316 26% 22%;
+    --secondary: 45 10% 92.2%; /* #edece9 */
+    --secondary-foreground: 60 3.6% 11%;
 
-    --muted: 26 18% 94%;
-    --muted-foreground: 316 10% 42%;
+    --muted: 45 13.3% 94.1%; /* #f2f1ee */
+    --muted-foreground: 48 2.8% 35.5%; /* #5d5c58 — 6,7:1 na bieli */
 
-    --accent: 320 24% 93%;
-    --accent-foreground: 322 46% 30%;
+    --accent: 45 11.1% 92.9%;
+    --accent-foreground: 60 2.6% 7.6%;
 
-    --destructive: 352 66% 45%;
+    --destructive: 357.8 69% 45.5%; /* #c4242a */
     --destructive-foreground: 0 0% 100%;
-    --destructive-ink: 352 70% 40%;
+    --destructive-ink: 357.8 70.3% 38.2%;
 
-    --success: 158 44% 32%;
+    --success: 151.6 60.8% 30%; /* #1e7b4f */
     --success-foreground: 0 0% 100%;
-    --success-ink: 158 56% 26%;
+    --success-ink: 151.5 60.6% 25.9%;
 
-    --warning: 30 80% 40%;
+    --warning: 26 90.5% 37.1%; /* #b45309 */
     --warning-foreground: 0 0% 100%;
-    --warning-ink: 26 84% 32%;
+    --warning-ink: 22.7 82.5% 31.4%;
 
-    --champagne: 28 52% 46%;
-    --champagne-foreground: 30 40% 98%;
-    --champagne-ink: 26 58% 34%;
+    --champagne: 45 3.6% 22%; /* neutralny atrament */
+    --champagne-foreground: 0 0% 100%;
+    --champagne-ink: 45 3.6% 22%;
 
-    --border: 26 18% 87%;
-    --hairline: 26 20% 82%;
-    --input: 26 18% 86%;
-    --ring: 28 52% 46%;
+    --border: 48 8.8% 88.8%; /* #e5e4e0 krawędź karty i arkusza */
+    --hairline: 50 6.8% 82.7%; /* #d6d5d0 (używane z przezroczystością) */
+    --input: 42.9 6.8% 79.8%; /* #cfcdc8 krawędź kontrolki */
+    --ring: 19.3 87% 42.2%;
 
-    --radius: 0.75rem;
+    --pill-positive-bg: 138 75% 92.2%;
+    --pill-positive-ink: 138.2 80.5% 8%;
+    --pill-negative-bg: 8.6 100% 95.9%;
+    --pill-negative-ink: 358.8 64.8% 31.2%;
+    --pill-warning-bg: 48 100% 96.1%;
+    --pill-warning-ink: 22.7 82.5% 31.4%;
+    --pill-warning-edge: 48 96.6% 76.7%;
+    --pill-neutral-bg: 45 10% 92.2%;
+    --pill-neutral-ink: 40 2.9% 20.2%;
+    --pill-brand-bg: 21.4 87.5% 93.7%;
+    --pill-brand-ink: 19.3 88.2% 29.8%;
 
-    /* Faktura i światło płótna */
-    --grain-opacity: 0.028;
-    --rules-alpha: 0.2;
-    --edge-light: 0 0% 100% / 0.9;
-    --edge-shadow: 315 30% 12% / 0.06;
-    --glass-blur: 14px;
-    --glass-tint: 0 0% 100% / 0.72;
+    --brand: 19.2 90.8% 53.3%; /* #f4611c — tylko znak marki */
+    --leaf: 142.2 55.2% 41.2%; /* #2fa35a — listek ze znaku */
+
+    --radius: 0.5rem; /* 8 px karta; kontrolka 6, pieczątka 4, arkusz 16 */
 
     color-scheme: light;
   }
 
-  /* ---------- MOTYW CIEMNY: „Atelier Noir" (DOMYŚLNY) ---------- */
+  /* ---------- MOTYW CIEMNY ---------- */
   .dark {
-    --background: 308 26% 5.5%;
-    --surface: 308 20% 9%;
-    --surface-2: 308 17% 12.5%;
-    --surface-3: 306 16% 16%;
+    --background: 0 0% 4.7%; /* #0c0c0c rama */
+    --surface: 0 0% 8.2%; /* #151515 arkusz */
+    --surface-2: 60 1.8% 10.8%;
+    --surface-3: 60 1.4% 14.3%;
 
-    --foreground: 30 22% 93%;
-    --card: 308 20% 9%;
-    --card-foreground: 30 22% 93%;
-    --popover: 308 22% 10.5%;
-    --popover-foreground: 30 22% 93%;
+    --foreground: 60 7.1% 94.5%;
+    --card: 0 0% 8.2%;
+    --card-foreground: 60 7.1% 94.5%;
+    --popover: 60 1.8% 10.8%;
+    --popover-foreground: 60 7.1% 94.5%;
 
-    --primary: 324 60% 60%;
-    --primary-foreground: 310 40% 8%;
-    --primary-ink: 324 74% 76%;
+    --primary: 19.1 85.6% 59%; /* #f0763d, ciemny napis */
+    --primary-foreground: 20 60% 4.9%;
+    --primary-ink: 21.5 89.3% 66.9%;
 
-    --secondary: 308 14% 17%;
-    --secondary-foreground: 30 18% 90%;
+    --secondary: 60 2.7% 14.5%;
+    --secondary-foreground: 60 5% 92.2%;
 
-    --muted: 308 13% 15%;
-    --muted-foreground: 314 10% 64%;
+    --muted: 60 1.8% 10.8%;
+    --muted-foreground: 50 3.3% 64.7%;
 
-    --accent: 308 16% 19%;
-    --accent-foreground: 30 20% 94%;
+    --accent: 60 1.4% 14.3%;
+    --accent-foreground: 60 7.1% 94.5%;
 
-    --destructive: 352 64% 52%;
-    --destructive-foreground: 0 0% 100%;
-    --destructive-ink: 352 84% 76%;
+    --destructive: 349.5 73.3% 61.8%;
+    --destructive-foreground: 352.9 63% 5.3%;
+    --destructive-ink: 350.4 77.9% 73.3%;
 
-    --success: 158 46% 42%;
-    --success-foreground: 310 40% 7%;
-    --success-ink: 158 56% 64%;
+    --success: 147.4 50.6% 50%;
+    --success-foreground: 145.7 53.8% 5.1%;
+    --success-ink: 147.4 56.9% 60%;
 
-    --warning: 34 82% 54%;
-    --warning-foreground: 310 40% 8%;
-    --warning-ink: 38 90% 70%;
+    --warning: 35.8 78.8% 57.5%;
+    --warning-foreground: 33.9 79.3% 5.7%;
+    --warning-ink: 36.7 82.7% 68.2%;
 
-    --champagne: 32 56% 66%;
-    --champagne-foreground: 310 40% 8%;
-    --champagne-ink: 34 66% 76%;
+    --champagne: 48 6% 83.7%;
+    --champagne-foreground: 0 0% 8.2%;
+    --champagne-ink: 48 6% 83.7%;
 
-    --border: 308 14% 18%;
-    --hairline: 306 14% 24%;
-    --input: 308 14% 20%;
-    --ring: 32 56% 66%;
+    --border: 60 1.3% 15.1%;
+    --hairline: 60 1.9% 20.8%;
+    --input: 60 1.7% 23.1%;
+    --ring: 19.1 85.6% 59%;
 
-    --grain-opacity: 0.055;
-    --rules-alpha: 0.55;
-    --edge-light: 32 60% 80% / 0.14;
-    --edge-shadow: 0 0% 0% / 0.5;
-    --glass-blur: 16px;
-    --glass-tint: 308 22% 10% / 0.66;
+    --pill-positive-bg: 138.9 29.2% 12.7%;
+    --pill-positive-ink: 147.4 56.9% 60%;
+    --pill-negative-bg: 340 25.7% 13.7%;
+    --pill-negative-ink: 350.4 77.9% 73.3%;
+    --pill-warning-bg: 37.5 40% 11.8%;
+    --pill-warning-ink: 36.7 82.7% 68.2%;
+    --pill-warning-edge: 39.1 57.9% 22.4%;
+    --pill-neutral-bg: 60 1.4% 14.3%;
+    --pill-neutral-ink: 60 4.1% 80.8%;
+    --pill-brand-bg: 20 48.4% 12.2%;
+    --pill-brand-ink: 21.5 89.3% 66.9%;
 
     color-scheme: dark;
   }
@@ -149,52 +168,47 @@
 
   html {
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    text-rendering: optimizeLegibility;
+    font-size: 14px;
+    line-height: 20px;
   }
 
-  /* Nagłówki: Fraunces z optycznym rozmiarem i ciaśniejszym światłem —
-     stąd wrażenie „druku", a nie „strony internetowej". */
   h1,
   h2,
-  h3,
-  .font-display {
-    font-optical-sizing: auto;
-    letter-spacing: -0.015em;
+  h3 {
+    letter-spacing: -0.01em;
   }
 
-  /* Liczby, ID ofert, licznik znaków — zawsze tej samej szerokości, żeby
-     kolumny w tabelach nie „tańczyły" przy przeliczaniu. */
+  /* Liczby, ID ofert, licznik znaków — zawsze tej samej szerokości. */
   .font-mono,
   code,
   kbd,
   samp {
     font-variant-numeric: tabular-nums;
-    font-feature-settings: "zero" 1;
   }
 
   ::selection {
-    background: hsl(var(--champagne) / 0.3);
+    background: hsl(var(--primary) / 0.18);
     color: hsl(var(--foreground));
   }
 
-  /* Jeden, spójny pierścień skupienia w szampanie — widoczny w obu motywach. */
+  /* Jeden pierścień skupienia w kolorze marki — widoczny w obu motywach. */
   :focus-visible {
-    outline: 2px solid hsl(var(--ring) / 0.85);
+    outline: 2px solid hsl(var(--ring));
     outline-offset: 2px;
   }
 
-  /* Pasek przewijania dopasowany do płótna (Chromium + Firefox). */
   * {
     scrollbar-width: thin;
     scrollbar-color: hsl(var(--hairline)) transparent;
   }
   ::-webkit-scrollbar {
-    width: 11px;
-    height: 11px;
+    width: 10px;
+    height: 10px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
@@ -205,171 +219,78 @@
     border-radius: 999px;
     background-clip: content-box;
   }
-  ::-webkit-scrollbar-thumb:hover {
-    background: hsl(var(--champagne) / 0.55);
-    background-clip: content-box;
-  }
   ::-webkit-scrollbar-corner {
     background: transparent;
   }
 }
 
 @layer utilities {
-  /* ---------- PŁÓTNO: mgławica, ziarno, siatka magazynowa ---------- */
-
-  /* Poświata perfumeryjna — dwa źródła światła: szampan z lewej, orchidea
-     z prawej. Trzecie, głębokie, dociąża dół kadru. */
-  .mesh {
-    background:
-      radial-gradient(
-        62% 78% at 12% -8%,
-        hsl(var(--champagne) / 0.16),
-        transparent 62%
-      ),
-      radial-gradient(
-        54% 70% at 96% -14%,
-        hsl(var(--primary) / 0.18),
-        transparent 58%
-      ),
-      radial-gradient(
-        80% 60% at 50% 108%,
-        hsl(var(--primary) / 0.07),
-        transparent 70%
-      );
-  }
-
-  /* Zgodność wstecz — poprzednia nazwa poświaty. */
-  .aura {
-    background:
-      radial-gradient(
-        60% 120% at 15% -10%,
-        hsl(var(--champagne) / 0.14),
-        transparent 60%
-      ),
-      radial-gradient(
-        50% 120% at 100% -20%,
-        hsl(var(--primary) / 0.12),
-        transparent 55%
-      );
-  }
-
-  /* Ziarno papieru / kliszy. Statyczny SVG w data-URI: zero żądań sieciowych,
-     zero zależności, a odbiera interfejsowi cyfrową „płaskość". */
-  .grain::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    opacity: var(--grain-opacity);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
-    mix-blend-mode: overlay;
-  }
-
-  /* Pionowe linie łamu — ledwo widoczna pamięć siatki drukarskiej. */
+  /* ---------- DAWNE OZDOBNIKI „ATELIER NOIR" — WYGASZONE ----------
+     Klasy zostają, bo używa ich kod zakładek; teraz nic nie rysują albo
+     rysują to, co w nowym systemie pełni tę samą funkcję. Nowy kod ich nie
+     używa. */
+  .mesh,
+  .aura,
   .rules {
-    background-image: repeating-linear-gradient(
-      90deg,
-      hsl(var(--hairline) / var(--rules-alpha)) 0 1px,
-      transparent 1px 132px
-    );
-    mask-image: linear-gradient(180deg, black, transparent 78%);
-    -webkit-mask-image: linear-gradient(180deg, black, transparent 78%);
+    background: none;
+  }
+  .grain::after {
+    content: none;
   }
 
-  /* ---------- FOLIA: sygnatura marki ---------- */
-
-  /* Napis w tłoczonej folii: szampan → orchidea → szampan. */
+  /* Dawny napis w folii → zwykły tekst. */
   .foil {
-    background-image: linear-gradient(
-      100deg,
-      hsl(var(--champagne)) 0%,
-      hsl(var(--primary)) 46%,
-      hsl(var(--champagne)) 92%
-    );
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    color: inherit;
   }
-
   .text-brand-gradient {
-    background-image: linear-gradient(
-      100deg,
-      hsl(var(--primary)),
-      hsl(var(--champagne))
-    );
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    color: hsl(var(--primary-ink));
   }
 
-  /* Nić foliowa: pozioma linia rozjaśniająca się w środku. */
+  /* Dawna nić foliowa → zwykła linia podziału w kolorze krawędzi. */
   .foil-line,
   .brand-thread {
-    background-image: linear-gradient(
-      90deg,
-      hsl(var(--champagne) / 0) 0%,
-      hsl(var(--champagne) / 0.85) 22%,
-      hsl(var(--primary) / 0.9) 50%,
-      hsl(var(--champagne) / 0.85) 78%,
-      hsl(var(--champagne) / 0) 100%
-    );
+    background-color: hsl(var(--border));
   }
 
-  /* ---------- POWIERZCHNIE ---------- */
-
-  /* Matowe szkło panelu: przezierność + rozmycie + światło na górnej krawędzi.
-     Górna krawędź to jedyny „reflex" w systemie — dzięki niej panel wygląda
-     jak fizyczna płytka, a nie jak prostokąt z obwódką. */
+  /* Dawne szkło → nieprzezroczysta powierzchnia. */
   .glass {
-    background-color: hsl(var(--glass-tint));
-    backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+    background-color: hsl(var(--surface));
   }
-
   .edge-light {
-    box-shadow: inset 0 1px 0 hsl(var(--edge-light));
+    box-shadow: none;
   }
 
-  /* Wnęka — pole formularza, wiersz danych, obszar „do wypełnienia". */
+  /* Wnęka: grupa ustawień, obszar „do wypełnienia". Krok tonu, bez obwódki. */
   .inset-surface {
     background-color: hsl(var(--surface-2));
-    box-shadow:
-      inset 0 1px 2px hsl(var(--edge-shadow)),
-      inset 0 0 0 1px hsl(var(--hairline) / 0.5);
   }
 
-  /* ---------- MIKROTYPOGRAFIA ---------- */
-
-  /* Nadlinia sekcji: mikrokapitaliki w szampanie. Nośnik hierarchii w całej
-     aplikacji — zawsze nad tytułem, nigdy samodzielnie. */
+  /* Dawna nadlinia (mikrokapitaliki) → mała etykieta w zdaniu, szara.
+     ⚠️ Tailwind ma własną klasę `overline` (linia NAD tekstem) — trzeba ją
+     wyzerować, inaczej każda taka etykieta dostaje kreskę u góry. */
   .overline {
-    font-size: 0.6875rem;
-    line-height: 1;
-    font-weight: 600;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
+    text-decoration-line: none;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: hsl(var(--muted-foreground));
   }
 
   .num {
     font-variant-numeric: tabular-nums;
-    font-feature-settings: "zero" 1;
   }
 
-  /* Cyfra porządkowa sekcji / zakładki — szeryfowa, foliowana. */
+  /* Dawna cyfra porządkowa (szeryfowa) → cyfry tabelaryczne w kroju tekstu. */
   .ordinal {
-    font-family: var(--font-display), Georgia, serif;
     font-variant-numeric: tabular-nums;
     letter-spacing: 0;
   }
 }
 
-/* ==========================================================================
-   RUCH
-   Wszystkie przejścia mieszczą się w 150–320 ms i działają wyłącznie na
-   transform / opacity / color. Przy „prefers-reduced-motion: reduce" ruch
-   jest wyłączany globalnie — także w bibliotekach (Radix, sonner), które
-   sterują animacjami przez klasy narzędziowe.
-   ========================================================================== */
+/* Ruch to wyłącznie informacja zwrotna (najechanie, wciśnięcie, otwarcie
+   okna). Przy „prefers-reduced-motion: reduce" wyłączany globalnie. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

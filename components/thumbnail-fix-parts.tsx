@@ -42,7 +42,7 @@ function SmallImage({
   const src = full || failed ? url : allegroThumbnailUrl(url) ?? url;
   return (
     <div
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-[8px] bg-white ${
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white ${
         highlight ? "ring-2 ring-champagne" : "ring-1 ring-hairline/70"
       }`}
       style={{ width: size, height: size }}
@@ -68,9 +68,9 @@ export function FixSection({ fix, currentThumb }: { fix: ScanFix; currentThumb: 
   const p = fix.processed;
   const proposed = fix.newImage === NEW_IMAGE ? p?.previewUrl ?? null : fix.newImage;
   return (
-    <div className="mt-3 space-y-2.5 rounded-[10px] border border-hairline/70 bg-surface/50 p-3">
+    <div className="mt-3 space-y-2.5 rounded-lg border border-hairline/70 bg-surface/50 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="overline text-[10.5px] text-muted-foreground">Poprawka · etap 2</span>
+        <span className="overline text-[11px] text-muted-foreground">Poprawka · etap 2</span>
         <Badge variant={FIX_BADGE[fix.status]}>
           {fix.status === "PENDING" ? (
             <>
@@ -95,14 +95,14 @@ export function FixSection({ fix, currentThumb }: { fix: ScanFix; currentThumb: 
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Otwórz w pełnym rozmiarze"
-                className="rounded-[8px] focus-visible:outline-none"
+                className="rounded-lg focus-visible:outline-none"
               >
                 <SmallImage url={proposed} size={160} alt="Proponowana miniatura" highlight full={!!p} />
               </a>
             </>
           )}
           {p && (
-            <dl className="min-w-0 space-y-0.5 text-[11.5px] text-muted-foreground">
+            <dl className="min-w-0 space-y-0.5 text-[12px] text-muted-foreground">
               <div>
                 <dt className="inline">Silnik: </dt>
                 <dd className="inline text-foreground">{ENGINE_LABEL[p.engine]}</dd>
@@ -139,12 +139,12 @@ export function FixSection({ fix, currentThumb }: { fix: ScanFix; currentThumb: 
                   p ? (
                     <SmallImage url={p.previewUrl} size={48} alt="Nowa miniatura" highlight full />
                   ) : (
-                    <div className="h-12 w-12 rounded-[8px] bg-muted" />
+                    <div className="h-12 w-12 rounded-lg bg-muted" />
                   )
                 ) : (
                   <SmallImage url={url} size={48} alt={`Zdjęcie ${i + 1}`} highlight={i === 0} />
                 )}
-                <figcaption className="text-center text-[10px] text-muted-foreground">
+                <figcaption className="text-center text-[11px] text-muted-foreground">
                   {i + 1}
                   {url === NEW_IMAGE ? " nowa" : ""}
                 </figcaption>

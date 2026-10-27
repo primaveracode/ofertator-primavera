@@ -7,8 +7,8 @@ import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * Pole wyboru. Zaznaczenie to nie płaski kwadrat, a wypełnienie gradientem
- * z rozjaśnioną górną krawędzią — ta sama logika światła co w przyciskach.
+ * Pole wyboru: 18 px, krawędź kontrolki, promień 4 px; zaznaczenie to płaskie
+ * wypełnienie atramentem (kolor marki zostaje dla danych i głównej akcji).
  *
  * Rysunek podniesiony z 16 na 18 px — przy zaznaczaniu kilkudziesięciu
  * pozycji w raportach (zdjęcia, duplikaty) to odczuwalna różnica.
@@ -23,11 +23,10 @@ const Checkbox = React.forwardRef<
   <CheckboxPrimitive.Root
     ref={ref}
     className={cn(
-      "peer h-[18px] w-[18px] shrink-0 cursor-pointer rounded-[5px] border border-hairline bg-surface-2",
-      "shadow-[inset_0_1px_2px_hsl(var(--edge-shadow))] transition-all duration-200 ease-atelier",
-      "hover:border-champagne/60",
-      "data-[state=checked]:border-primary data-[state=checked]:bg-gradient-to-b data-[state=checked]:from-primary data-[state=checked]:to-primary/85 data-[state=checked]:text-primary-foreground",
-      "data-[state=checked]:shadow-[inset_0_1px_0_hsl(0_0%_100%/0.25),0_2px_8px_-2px_hsl(var(--primary)/0.6)]",
+      "peer h-[18px] w-[18px] shrink-0 cursor-pointer rounded border border-input bg-card",
+      "transition-colors duration-150",
+      "hover:border-foreground/50",
+      "data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-background",
       "disabled:cursor-not-allowed disabled:opacity-40",
       className,
     )}

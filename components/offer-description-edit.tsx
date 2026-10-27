@@ -272,7 +272,7 @@ function diffLabel(kind: DescriptionItemDiff["kind"]) {
 }
 
 export function OfferDescriptionEdit() {
-  const { allegro, selectAccount } = useSettings();
+  const { allegro } = useSettings();
   const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
   const activeId = allegro?.activeId ?? null;
   const activeLabel =
@@ -1025,7 +1025,7 @@ export function OfferDescriptionEdit() {
         <CardContent className="flex items-start gap-3.5 py-5 text-sm">
           <span
             aria-hidden
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-champagne/30 bg-champagne/10"
           >
             <AlertCircle className="h-4 w-4 text-champagne-ink" />
           </span>
@@ -1051,26 +1051,6 @@ export function OfferDescriptionEdit() {
               linia i kolor są chronione przed nadpisaniem.
           </>
         }
-        actions={
-          /* Selektor konta — ten sam mechanizm co w szynie nawigacyjnej. */
-          <div className="w-56 shrink-0">
-            <Select
-              value={activeId ?? undefined}
-              onValueChange={(id) => void selectAccount(id)}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Wybierz konto" />
-              </SelectTrigger>
-              <SelectContent>
-                {accounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        }
       />
 
       <Card>
@@ -1089,7 +1069,7 @@ export function OfferDescriptionEdit() {
           </div>
 
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" onClick={openPicker}>
+            <Button type="button" variant="outline" onClick={openPicker}>
               <Search className="mr-1.5 h-4 w-4" />
               Wybierz z listy
             </Button>
@@ -1149,13 +1129,13 @@ export function OfferDescriptionEdit() {
           {/* --- Tryb --- */}
           <div className="space-y-2">
             <Label>Tryb edycji</Label>
-            <div className="inline-flex flex-wrap gap-1 inset-surface rounded-[12px] p-1">
+            <div className="inline-flex flex-wrap gap-1 inset-surface rounded-lg p-1">
               <button
                 type="button"
                 onClick={() => setMode("manual")}
                 aria-pressed={mode === "manual"}
                 className={cn(
-                  "flex cursor-pointer items-center gap-2 rounded-[9px] px-3.5 py-2 text-[13px] font-medium transition-all duration-200 ease-atelier",
+                  "flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-medium transition-[width,height,opacity,transform,color,background-color,border-color] duration-200 ease-atelier",
                   mode === "manual"
                     ? "bg-champagne/14 text-champagne-ink ring-1 ring-inset ring-champagne/40"
                     : "text-muted-foreground hover:bg-surface-3/70 hover:text-foreground",
@@ -1169,7 +1149,7 @@ export function OfferDescriptionEdit() {
                 onClick={() => setMode("ai")}
                 aria-pressed={mode === "ai"}
                 className={cn(
-                  "flex cursor-pointer items-center gap-2 rounded-[9px] px-3.5 py-2 text-[13px] font-medium transition-all duration-200 ease-atelier",
+                  "flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-medium transition-[width,height,opacity,transform,color,background-color,border-color] duration-200 ease-atelier",
                   mode === "ai"
                     ? "bg-champagne/14 text-champagne-ink ring-1 ring-inset ring-champagne/40"
                     : "text-muted-foreground hover:bg-surface-3/70 hover:text-foreground",
@@ -1188,7 +1168,7 @@ export function OfferDescriptionEdit() {
 
           {/* --- Tryb bez API --- */}
           {mode === "manual" && (
-            <div className="space-y-4 inset-surface rounded-[12px] p-4">
+            <div className="space-y-4 inset-surface rounded-lg p-4">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -1219,7 +1199,7 @@ export function OfferDescriptionEdit() {
                 rules.map((rule, idx) => (
                 <div
                   key={rule.key}
-                  className="space-y-2 rounded-[10px] border border-hairline/60 bg-surface-2/60 p-3"
+                  className="space-y-2 rounded-lg border border-hairline/60 bg-surface-2/60 p-3"
                 >
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div className="space-y-1">
@@ -1440,7 +1420,7 @@ export function OfferDescriptionEdit() {
                       dzięki nim jeden szablon nie ujednolica wariantów.
                     </p>
                     {htmlPreview && (
-                      <div className="space-y-1 rounded-[10px] border border-hairline/60 bg-surface-2/60 p-2">
+                      <div className="space-y-1 rounded-lg border border-hairline/60 bg-surface-2/60 p-2">
                         <p className="text-xs font-medium">
                           Po normalizacji poleci do Allegro:
                         </p>
@@ -1464,7 +1444,7 @@ export function OfferDescriptionEdit() {
 
           {/* --- Tryb AI --- */}
           {mode === "ai" && (
-            <div className="space-y-4 inset-surface rounded-[12px] p-4">
+            <div className="space-y-4 inset-surface rounded-lg p-4">
               <div className="space-y-1.5">
                 <Label>Model</Label>
                 <Select value={model} onValueChange={setModel}>
@@ -1552,7 +1532,7 @@ export function OfferDescriptionEdit() {
                   {PROTECTION_FLAGS.map(({ key, label }) => (
                     <label
                       key={key}
-                      className="flex cursor-pointer items-center gap-2 rounded-[10px] border border-hairline/60 bg-surface-2/60 px-3 py-2 text-sm transition-colors hover:border-champagne/40"
+                      className="flex cursor-pointer items-center gap-2 rounded-lg border border-hairline/60 bg-surface-2/60 px-3 py-2 text-sm transition-colors hover:border-champagne/40"
                     >
                       <Checkbox
                         checked={protection[key]}
@@ -1633,7 +1613,7 @@ export function OfferDescriptionEdit() {
           {previewing && progress.total > 0 && (
             <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
               <div
-                className="h-full bg-primary transition-all"
+                className="h-full bg-primary transition-[width,height,opacity,transform,color,background-color,border-color]"
                 style={{
                   width: `${Math.round((progress.done / progress.total) * 100)}%`,
                 }}
@@ -1677,7 +1657,7 @@ export function OfferDescriptionEdit() {
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">Podgląd:</span>
-              <div className="inline-flex gap-0.5 inset-surface rounded-[12px] p-0.5">
+              <div className="inline-flex gap-0.5 inset-surface rounded-lg p-0.5">
                 {(
                   [
                     ["visual", "Układ jak na Allegro"],
@@ -1690,7 +1670,7 @@ export function OfferDescriptionEdit() {
                     onClick={() => setPreviewMode(value)}
                     aria-pressed={previewMode === value}
                     className={cn(
-                      "cursor-pointer rounded-[8px] px-2.5 py-1.5 text-xs font-medium transition-all duration-200 ease-atelier",
+                      "cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium transition-[width,height,opacity,transform,color,background-color,border-color] duration-200 ease-atelier",
                       previewMode === value
                         ? "bg-champagne/14 text-champagne-ink ring-1 ring-inset ring-champagne/40"
                         : "text-muted-foreground hover:bg-surface-3/70 hover:text-foreground",
@@ -1827,7 +1807,7 @@ export function OfferDescriptionEdit() {
                       )}
 
                       {item.aiNote && (
-                        <p className="inset-surface rounded-[12px] px-3 py-2 text-xs">
+                        <p className="inset-surface rounded-lg px-3 py-2 text-xs">
                           <strong>Uwaga modelu:</strong> {item.aiNote}
                         </p>
                       )}
@@ -1843,13 +1823,13 @@ export function OfferDescriptionEdit() {
                       {previewMode === "visual" ? (
                         <div className="grid gap-3 lg:grid-cols-2">
                           <div className="space-y-1">
-                            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                            <p className="text-[12px] font-medium text-muted-foreground">
                               Przed
                             </p>
                             <DescriptionPreview description={item.original} />
                           </div>
                           <div className="space-y-1">
-                            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                            <p className="text-[12px] font-medium text-muted-foreground">
                               Po
                             </p>
                             <DescriptionPreview

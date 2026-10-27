@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-27-ofertator-2-0",
+    date: "2026-10-27",
+    area: "Cała aplikacja",
+    title: "Ofertator 2.0 — nowy wygląd",
+    items: [
+      "Jasny, spokojny wygląd: nawigacja i górny pasek leżą na jednym tle, a narzędzie na białym arkuszu. Pomarańcz z ikony aplikacji oznacza główną akcję ekranu i ważne liczby — reszta jest neutralna, żeby nic nie odciągało od pracy.",
+      "Narzędzia w nawigacji są w trzech grupach: Treść ofert, Zdjęcia, Oferty na kontach (zamiast numerów 01–09).",
+      "Konto Allegro wybiera się w jednym miejscu — w górnym pasku. Każde konto ma swój monogram i kolor (np. TM, DP), te same w Ustawieniach. Listy kont w nagłówkach zakładek zniknęły, bo robiły dokładnie to samo.",
+      "Wszystkie narzędzia i przyciski działają tak jak wcześniej.",
+    ],
+    note: "Przeładuj stronę (F5). Wszyscy zaczynają od jasnego motywu — kto woli ciemny, przełączy go raz ikoną księżyca w prawym górnym rogu.",
+  },
+  {
     id: "2026-10-23-biale-tlo-bez-rozjasniania",
     date: "2026-10-23",
     area: "08 · Poprawa miniatur (także „Białe tło” w 04, 07 i 09)",

@@ -22,11 +22,11 @@ export function AdvancedSettings({
   const [open, setOpen] = React.useState(false);
 
   return (
-    <div className="inset-surface rounded-[12px]">
+    <div className="inset-surface rounded-lg">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[12px] px-4 py-3 text-left text-[13px] font-medium transition-colors duration-200 hover:bg-surface-3/50"
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-4 py-3 text-left text-[13px] font-medium transition-colors duration-200 hover:bg-surface-3/50"
         aria-expanded={open}
       >
         <span className="flex items-center gap-2">

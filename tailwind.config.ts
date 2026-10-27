@@ -1,8 +1,8 @@
 import type { Config } from "tailwindcss";
 
 /**
- * Konfiguracja pod system „Atelier Noir" (opis metafory i warstw powierzchni
- * jest w nagłówku `app/globals.css` — to tam żyją same wartości).
+ * Konfiguracja pod system „Framed sheet” (Ofertator 2.0; opis ramy, arkusza
+ * i tokenów jest w nagłówku `app/globals.css` — to tam żyją same wartości).
  *
  * Wszystkie kolory są mapowane przez `hsl(var(--token) / <alpha-value>)`, więc
  * działają zarówno klasy pełne (`bg-surface`), jak i przygaszone
@@ -26,7 +26,8 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
-        display: ["var(--font-display)", "ui-serif", "Georgia", "serif"],
+        // Jeden krój na cały interfejs; dawne „display" (szeryf) to dziś ten sam krój.
+        display: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "ui-monospace", "monospace"],
       },
       colors: {
@@ -84,6 +85,23 @@ const config: Config = {
           foreground: "hsl(var(--warning-foreground))",
           ink: "hsl(var(--warning-ink) / <alpha-value>)",
         },
+        /* Pary tło/tekst pieczątek statusu (globals.css, ≥ 6:1). */
+        pill: {
+          "positive-bg": "hsl(var(--pill-positive-bg))",
+          "positive-ink": "hsl(var(--pill-positive-ink))",
+          "negative-bg": "hsl(var(--pill-negative-bg))",
+          "negative-ink": "hsl(var(--pill-negative-ink))",
+          "warning-bg": "hsl(var(--pill-warning-bg))",
+          "warning-ink": "hsl(var(--pill-warning-ink))",
+          "warning-edge": "hsl(var(--pill-warning-edge))",
+          "neutral-bg": "hsl(var(--pill-neutral-bg))",
+          "neutral-ink": "hsl(var(--pill-neutral-ink))",
+          "brand-bg": "hsl(var(--pill-brand-bg))",
+          "brand-ink": "hsl(var(--pill-brand-ink))",
+        },
+        /* Kolory znaku marki (z ikony aplikacji) — tylko znak, nie interfejs. */
+        brand: "hsl(var(--brand) / <alpha-value>)",
+        leaf: "hsl(var(--leaf) / <alpha-value>)",
         champagne: {
           DEFAULT: "hsl(var(--champagne) / <alpha-value>)",
           foreground: "hsl(var(--champagne-foreground))",
@@ -94,19 +112,20 @@ const config: Config = {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
+        // Arkusz roboczy i okna dialogowe (rzeczy „na wierzchu").
         panel: "1rem",
+        sheet: "1rem",
       },
-      /* Cienie „atelier": zamiast jednego rozmycia — twardy styk + głęboka
-         poświata. Dzięki temu panele na ciemnym tle mają masę, a nie aureolę. */
+      /* Bez cieni na rzeczach w spoczynku: dawne nazwy zostają (używa ich kod
+         zakładek), ale nic nie rysują. Cień ma tylko to, co naprawdę unosi się
+         nad ekranem: `shadow-panel` (okno, menu, podpowiedź, powiadomienie). */
       boxShadow: {
-        soft: "0 1px 2px -1px hsl(315 30% 4% / 0.28), 0 4px 14px -6px hsl(315 30% 4% / 0.22)",
-        card: "0 1px 3px hsl(315 30% 4% / 0.22), 0 12px 34px -14px hsl(315 30% 4% / 0.34)",
-        panel:
-          "0 1px 0 hsl(var(--hairline) / 0.55), 0 2px 6px -2px hsl(315 30% 4% / 0.30), 0 24px 60px -28px hsl(315 30% 4% / 0.55)",
-        lift: "0 4px 10px -4px hsl(322 40% 20% / 0.32), 0 20px 46px -14px hsl(322 40% 20% / 0.42)",
-        foil: "0 0 0 1px hsl(var(--champagne) / 0.32), 0 6px 22px -8px hsl(var(--champagne) / 0.38)",
-        /* Poświata pod aktywną pozycją nawigacji. */
-        rail: "inset 2px 0 0 hsl(var(--champagne)), 0 0 34px -12px hsl(var(--champagne) / 0.5)",
+        soft: "none",
+        card: "none",
+        panel: "0 1px 2px rgb(0 0 0 / 0.06), 0 12px 32px -8px rgb(0 0 0 / 0.14)",
+        lift: "none",
+        foil: "none",
+        rail: "none",
       },
       transitionTimingFunction: {
         atelier: "cubic-bezier(0.22, 1, 0.36, 1)",

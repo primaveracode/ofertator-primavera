@@ -19,10 +19,9 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-10 w-full cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-[10px] border border-hairline/70 bg-surface-2/60 px-3 py-2 text-sm text-foreground",
-      "shadow-[inset_0_1px_2px_hsl(var(--edge-shadow))]",
-      "transition-[border-color,background-color] duration-200 ease-atelier",
-      "hover:border-hairline data-[state=open]:border-champagne/60 data-[state=open]:bg-surface-2",
+      "flex h-9 w-full cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-card px-3 py-2 text-[14px] text-foreground",
+      "transition-colors duration-150",
+      "hover:border-foreground/30 data-[state=open]:border-foreground/40",
       "disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
       className,
     )}
@@ -79,7 +78,7 @@ const SelectContent = React.forwardRef<
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
-        "relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-[12px] border border-hairline/70 bg-popover/95 text-popover-foreground shadow-panel backdrop-blur-xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
+        "relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-panel data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
         position === "popper" &&
           "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
         className,
@@ -110,7 +109,7 @@ const SelectLabel = React.forwardRef<
   <SelectPrimitive.Label
     ref={ref}
     className={cn(
-      "px-2.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-champagne-ink",
+      "px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground",
       className,
     )}
     {...props}
@@ -125,8 +124,8 @@ const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex w-full cursor-pointer select-none items-center rounded-[8px] py-2 pl-2.5 pr-8 text-sm outline-none transition-colors duration-150",
-      "focus:bg-primary/12 focus:text-foreground data-[state=checked]:text-champagne-ink",
+      "relative flex w-full cursor-pointer select-none items-center rounded py-1.5 pl-2.5 pr-8 text-[14px] outline-none transition-colors duration-150",
+      "focus:bg-surface-3 focus:text-foreground data-[state=checked]:font-medium",
       "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       className,
     )}
@@ -148,7 +147,7 @@ const SelectSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <SelectPrimitive.Separator
     ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-hairline/60", className)}
+    className={cn("-mx-1 my-1 h-px bg-border", className)}
     {...props}
   />
 ));

@@ -64,7 +64,7 @@ function Thumbs({ urls }: { urls: string[] }) {
           src={allegroThumbnailUrl(u) ?? u}
           alt=""
           loading="lazy"
-          className="h-8 w-8 rounded-[5px] bg-white object-contain ring-1 ring-hairline/70"
+          className="h-8 w-8 rounded bg-white object-contain ring-1 ring-hairline/70"
         />
       ))}
       {urls.length > 8 && <span className="self-center text-[11px] text-muted-foreground">+{urls.length - 8}</span>}
@@ -176,7 +176,7 @@ export function EanPhotoHistory() {
 
   if (error) {
     return (
-      <p className="rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-ink">
+      <p className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-ink">
         Nie udało się wczytać historii: {error}
       </p>
     );
@@ -192,7 +192,7 @@ export function EanPhotoHistory() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[12.5px] text-muted-foreground">
+        <p className="text-[13px] text-muted-foreground">
           {ops.length === 0
             ? "Jeszcze nie opublikowano żadnej zmiany zdjęć."
             : `Ostatnie operacje: ${ops.length}. Kopie galerii są przechowywane 180 dni.`}
@@ -206,7 +206,7 @@ export function EanPhotoHistory() {
         const isOpen = open === op.id;
         const undoable = isOpen && detail?.id === op.id ? detail.items.filter((i) => canUndo(i)) : [];
         return (
-          <div key={op.id} className="inset-surface overflow-hidden rounded-[12px]">
+          <div key={op.id} className="inset-surface overflow-hidden rounded-lg">
             <button
               type="button"
               onClick={() => setOpen(isOpen ? null : op.id)}
@@ -215,7 +215,7 @@ export function EanPhotoHistory() {
             >
               {isOpen ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
               <span className="num text-[12px] text-muted-foreground">{fmtDate(op.at)}</span>
-              <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-foreground">{op.title}</span>
+              <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-foreground">{op.title}</span>
               <span className="text-[12px] text-muted-foreground">
                 {op.mode} · kont: {op.accounts}
               </span>
@@ -227,14 +227,14 @@ export function EanPhotoHistory() {
             {isOpen && (
               <div className="space-y-3 border-t border-hairline/40 p-3">
                 {op.note && (
-                  <p className="text-[12.5px]">
+                  <p className="text-[13px]">
                     <span className="text-muted-foreground">Notatka: </span>
                     {op.note}
                   </p>
                 )}
                 {op.files.length > 0 && <p className="text-[12px] text-muted-foreground">Nowe pliki: {op.files.join(", ")}</p>}
                 {!detail || detail.id !== op.id ? (
-                  <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+                  <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" /> Wczytywanie…
                   </p>
                 ) : (
@@ -246,7 +246,7 @@ export function EanPhotoHistory() {
                     </div>
                     <div className="space-y-2">
                       {detail.items.map((it) => (
-                        <div key={`${it.accountId}:${it.offerId}`} className="rounded-[10px] border border-hairline/60 p-2.5 text-[12.5px]">
+                        <div key={`${it.accountId}:${it.offerId}`} className="rounded-lg border border-hairline/60 p-2.5 text-[13px]">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="font-medium text-foreground">{it.accountLabel}</span>
                             <a
@@ -315,7 +315,7 @@ export function EanPhotoHistory() {
             </DialogDescription>
           </DialogHeader>
           {checkResult && (
-            <p className="rounded-[10px] border border-hairline/60 bg-surface/50 px-3 py-2 text-[13px]">{checkResult}</p>
+            <p className="rounded-lg border border-hairline/60 bg-surface/50 px-3 py-2 text-[13px]">{checkResult}</p>
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(null)}>

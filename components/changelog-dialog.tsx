@@ -61,9 +61,11 @@ function groupByDate(entries: ChangelogEntry[]) {
 
 /**
  * „Co nowego” — historia zmian dla wszystkich osób korzystających z aplikacji.
- * Przycisk z napisem „AKTUALIZACJE” (prośba użytkownika 22.10: sama ikonka nie
- * mówiła zespołowi, że tam są nowości). Licznik przy napisie = wpisy nowsze niż
- * przy ostatnim otwarciu okna (w tej przeglądarce).
+ * Przycisk z napisem „Aktualizacje” (prośba użytkownika 22.10: sama ikonka nie
+ * mówiła zespołowi, że tam są nowości; od 2.0 w zwykłym zapisie, bez
+ * rozstrzelonych wersalików). Licznik przy napisie = wpisy nowsze niż przy
+ * ostatnim otwarciu okna (w tej przeglądarce), w kolorze marki — to kolejka
+ * do przeczytania.
  */
 export function ChangelogDialog() {
   // Stan „nowe” znamy dopiero po montażu (localStorage nie istnieje na serwerze);
@@ -88,11 +90,11 @@ export function ChangelogDialog() {
     <Dialog onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button
-          variant="foil"
+          variant="outline"
           size="sm"
           aria-label={unseen > 0 ? `Aktualizacje — ${plNewChanges(unseen)}` : "Aktualizacje"}
           title="Aktualizacje — co nowego w aplikacji"
-          className="gap-1.5 px-2 text-[11px] font-semibold uppercase tracking-[0.08em] sm:px-2.5"
+          className="gap-1.5 px-2 sm:px-2.5"
         >
           <Sparkles />
           {/* Na telefonie sam napis zjadałby nazwę bieżącej zakładki w nagłówku. */}
@@ -100,7 +102,7 @@ export function ChangelogDialog() {
           {unseen > 0 && (
             <span
               aria-hidden
-              className="num min-w-[18px] rounded-full bg-primary px-1.5 py-px text-center text-[10px] font-semibold leading-4 tracking-normal text-primary-foreground"
+              className="num min-w-[18px] rounded-full bg-primary px-1.5 text-center text-[11px] font-semibold leading-[18px] text-primary-foreground"
             >
               {unseen > 9 ? "9+" : unseen}
             </span>
@@ -119,30 +121,30 @@ export function ChangelogDialog() {
         <div className="min-w-0 space-y-6">
           {groups.map((group) => (
             <section key={group.date} className="space-y-3">
-              <h3 className="overline text-[10.5px] text-champagne-ink">
+              <h3 className="text-[13px] font-semibold text-muted-foreground">
                 {formatChangelogDate(group.date)}
               </h3>
               {group.entries.map((entry) => (
                 <article
                   key={entry.id}
-                  className="space-y-2 rounded-lg border border-hairline/60 bg-surface-2/60 p-4"
+                  className="space-y-2 rounded-lg bg-surface-2 p-4"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="secondary" className="whitespace-normal text-left normal-case leading-snug tracking-normal">
+                    <Badge variant="secondary" className="whitespace-normal text-left">
                       {entry.area}
                     </Badge>
-                    {entry.index < highlight && <Badge variant="foil">nowe</Badge>}
+                    {entry.index < highlight && <Badge>Nowe</Badge>}
                   </div>
-                  <h4 className="text-[14px] font-semibold leading-snug text-foreground">
+                  <h4 className="text-[15px] font-semibold leading-[22px] text-foreground">
                     {entry.title}
                   </h4>
-                  <ul className="list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-muted-foreground">
+                  <ul className="list-disc space-y-1 pl-5 text-[14px] leading-[22px] text-foreground marker:text-muted-foreground">
                     {entry.items.map((item, i) => (
                       <li key={i}>{item}</li>
                     ))}
                   </ul>
                   {entry.note && (
-                    <p className="flex gap-2 rounded-md bg-warning/10 p-2.5 text-[12.5px] leading-relaxed text-warning-ink">
+                    <p className="flex gap-2 rounded-md bg-pill-warning-bg p-2.5 text-[13px] leading-5 text-pill-warning-ink shadow-[inset_0_0_0_1px_hsl(var(--pill-warning-edge))]">
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>{entry.note}</span>
                     </p>

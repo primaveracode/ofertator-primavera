@@ -946,7 +946,7 @@ export function TitleOptimizer() {
           </DialogHeader>
 
           {savableRows.length > 0 && (
-            <div className="max-h-48 overflow-auto inset-surface rounded-[12px] p-2 text-xs">
+            <div className="max-h-48 overflow-auto inset-surface rounded-lg p-2 text-xs">
               {savableRows.slice(0, 50).map((r) => (
                 <div
                   key={r.key}

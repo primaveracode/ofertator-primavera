@@ -58,3 +58,6 @@ scripts/perf/results/
 
 # silnik onnxruntime-web kopiowany z node_modules przed buildem (scripts/copy-onnxruntime.mjs)
 /public/ort/
+
+# Pliki robocze skilla design-taste-frontend (pomiary, zrzuty)
+.taste-skill/

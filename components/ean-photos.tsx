@@ -320,12 +320,12 @@ export function EanPhotos() {
 
           {accounts && accounts.length === 0 && (
             <p className="text-[13px] text-muted-foreground">
-              Brak zalogowanych kont Allegro — dodaj konto w stopce szyny po lewej.
+              Brak zalogowanych kont Allegro — dodaj konto: na dole nawigacji po lewej, „Zaloguj kolejne konto”.
             </p>
           )}
 
           {accounts && accounts.length > 0 && (
-            <div className="overflow-x-auto rounded-[12px] border border-hairline/60">
+            <div className="overflow-x-auto rounded-lg border border-hairline/60">
               <table className="w-full min-w-[640px] text-[13px]">
                 <thead>
                   <tr className="border-b border-hairline/60 text-left">
@@ -355,7 +355,7 @@ export function EanPhotos() {
                               </div>
                             )}
                             {a.errors.length > 0 && (
-                              <p className="max-w-[28ch] text-[11.5px] leading-snug text-warning-ink" title={a.errors.map((e) => `${e.offerId ? `${e.offerId}: ` : ""}${e.message}`).join("\n")}>
+                              <p className="max-w-[28ch] text-[12px] leading-snug text-warning-ink" title={a.errors.map((e) => `${e.offerId ? `${e.offerId}: ` : ""}${e.message}`).join("\n")}>
                                 {a.errors.length} {a.errors.length === 1 ? "błąd" : "błędy"} — ostatni:{" "}
                                 {a.errors[a.errors.length - 1].offerId || "konto"}
                               </p>

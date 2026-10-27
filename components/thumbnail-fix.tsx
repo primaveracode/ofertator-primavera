@@ -1350,7 +1350,7 @@ export function ThumbnailFix() {
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Zakres skanu">
             <Button
               type="button"
-              variant={mode === "accounts" ? "default" : "outline"}
+              variant={mode === "accounts" ? "selected" : "outline"}
               onClick={() => setMode("accounts")}
               disabled={busy}
               aria-pressed={mode === "accounts"}
@@ -1359,7 +1359,7 @@ export function ThumbnailFix() {
             </Button>
             <Button
               type="button"
-              variant={mode === "ids" ? "default" : "outline"}
+              variant={mode === "ids" ? "selected" : "outline"}
               onClick={() => setMode("ids")}
               disabled={busy}
               aria-pressed={mode === "ids"}
@@ -1372,7 +1372,7 @@ export function ThumbnailFix() {
             <SubPanel title="Konta do sprawdzenia">
               {accounts.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  Brak zalogowanych kont Allegro — dodaj konto w szynie po lewej.
+                  Brak zalogowanych kont Allegro — dodaj konto: na dole nawigacji po lewej, „Zaloguj kolejne konto”.
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-x-6 gap-y-3">
@@ -1512,7 +1512,7 @@ export function ThumbnailFix() {
           )}
 
           {notes.length > 0 && (
-            <div className="space-y-1 rounded-[10px] border border-warning/40 bg-warning/10 p-3 text-xs text-warning-ink">
+            <div className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning-ink">
               {notes.map((n, i) => (
                 <p key={i}>
                   <AlertTriangle className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" />
@@ -1522,7 +1522,7 @@ export function ThumbnailFix() {
             </div>
           )}
 
-          <p className="text-[11.5px] text-muted-foreground">
+          <p className="text-[12px] text-muted-foreground">
             <Info className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
             Zasady: tło miniaturki RGB 255 (Uroda bez wyjątków), bez napisów, logo, ramek i znaków
             wodnych; w Erotyce sam produkt w jednym ujęciu, bez ludzi. Sprawdzone u źródła{" "}
@@ -1578,7 +1578,7 @@ export function ThumbnailFix() {
             </StatGrid>
 
             {report.toClassify.length > 0 && (
-              <div className="flex flex-wrap items-center gap-3 rounded-[12px] border border-champagne/35 bg-champagne/8 p-4">
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-champagne/35 bg-champagne/8 p-4">
                 <Sparkles className="h-4 w-4 text-champagne-ink" aria-hidden />
                 <p className="min-w-0 flex-1 text-sm">
                   <strong>{report.toClassify.length}</strong> {plOffers(report.toClassify.length)} (
@@ -1646,7 +1646,7 @@ export function ThumbnailFix() {
 
             {/* Pakiet P3c: „wymaga zdjęcia” prowadzi do zakładki, która umie wgrać zdjęcie z dysku. */}
             {count("FIX_NEEDS_PHOTO") > 0 && (
-              <p className="rounded-[12px] border border-hairline/60 bg-surface/50 p-3 text-xs text-muted-foreground">
+              <p className="rounded-lg border border-hairline/60 bg-surface/50 p-3 text-xs text-muted-foreground">
                 <strong className="text-foreground">Wymaga zdjęcia ({count("FIX_NEEDS_PHOTO")}):</strong> tu nie ma z
                 czego zrobić miniatury. Nowe zdjęcie z dysku wgrasz w zakładce{" "}
                 <strong className="text-foreground">09 · Zmiana zdjęć po EAN</strong> — w kroku 2 wklej numer oferty
@@ -1698,7 +1698,7 @@ export function ThumbnailFix() {
                     </Button>
                   )}
                 </div>
-                <p className="text-[11.5px] text-muted-foreground">
+                <p className="text-[12px] text-muted-foreground">
                   Zasady: produkt piksel w piksel jak w oryginale (skala 1:1), tło dokładnie białe, kwadrat, produkt 85%
                   boku. Bez modeli generatywnych i bez oznaczenia „AI” (P-3). Oryginał zostaje w galerii (P-4); przy
                   pełnej galerii nowa wersja zastępuje swój oryginał.
@@ -1733,7 +1733,7 @@ export function ThumbnailFix() {
             )}
 
             {report.catalogToClassify.length > 0 && (
-              <div className="flex flex-wrap items-center gap-3 rounded-[12px] border border-champagne/35 bg-champagne/8 p-4">
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-champagne/35 bg-champagne/8 p-4">
                 <Sparkles className="h-4 w-4 text-champagne-ink" aria-hidden />
                 <p className="min-w-0 flex-1 text-sm">
                   <strong>{report.catalogToClassify.length}</strong> {plOffers(report.catalogToClassify.length)} ma kartę
@@ -1895,7 +1895,7 @@ export function ThumbnailFix() {
                 Pozostałe oferty zostają w raporcie — ocenisz je później.
               </p>
             </div>
-            <div className="rounded-[10px] border border-hairline/70 p-3 text-sm">
+            <div className="rounded-lg border border-hairline/70 p-3 text-sm">
               {limitNumber} {plOffers(limitNumber)},{" "}
               {costImages.slice(0, limitNumber).reduce((a, b) => a + b, 0)} zdjęć — szacunek{" "}
               {limitedRange.low === limitedRange.high ? (
@@ -1974,7 +1974,7 @@ function ProgressRow({ label, done, total, pct }: { label: string; done: number;
     <div className="flex items-center gap-3">
       <span className="w-36 shrink-0">{label}</span>
       <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-        <div className="h-full bg-primary transition-all" style={{ width: `${pct}%` }} />
+        <div className="h-full bg-primary transition-[width,height,opacity,transform,color,background-color,border-color]" style={{ width: `${pct}%` }} />
       </div>
       <span className="w-28 shrink-0 text-right font-mono">
         {done}/{total}
@@ -1993,7 +1993,7 @@ function FilterChip({
   children: React.ReactNode;
 }) {
   return (
-    <Button type="button" size="sm" variant={active ? "default" : "outline"} onClick={onClick} aria-pressed={active}>
+    <Button type="button" size="sm" variant={active ? "selected" : "outline"} onClick={onClick} aria-pressed={active}>
       {children}
     </Button>
   );
@@ -2004,7 +2004,7 @@ function Thumb({ url, alt, size, highlight }: { url: string | null; alt: string;
   const src = url ? (failed ? url : allegroThumbnailUrl(url) ?? url) : null;
   return (
     <div
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-[8px] bg-white ${
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white ${
         highlight ? "ring-2 ring-champagne" : "ring-1 ring-hairline/70"
       }`}
       style={{ width: size, height: size }}
@@ -2019,7 +2019,7 @@ function Thumb({ url, alt, size, highlight }: { url: string | null; alt: string;
           onError={() => setFailed(true)}
         />
       ) : (
-        <span className="text-[10px] text-neutral-500">brak</span>
+        <span className="text-[11px] text-neutral-500">brak</span>
       )}
     </div>
   );
@@ -2057,7 +2057,7 @@ const OfferCard = React.memo(
     const cand = decision?.candidateIndex ?? null;
     const thumbUrl = images[0]?.url ?? o.thumbUrl;
     return (
-      <article className="inset-surface rounded-[12px] p-4">
+      <article className="inset-surface rounded-lg p-4">
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex items-center gap-2">
             <Thumb url={thumbUrl} alt="Obecna miniatura" size={88} />
@@ -2098,7 +2098,7 @@ const OfferCard = React.memo(
               {o.title || `Oferta ${o.offerId}`}
               <ExternalLink className="ml-1 inline h-3 w-3 align-[-1px] text-muted-foreground" />
             </a>
-            <p className="font-mono text-[11.5px] text-muted-foreground">{o.offerId}</p>
+            <p className="font-mono text-[12px] text-muted-foreground">{o.offerId}</p>
             {(o.excluded || o.error) && (
               <p className="text-xs text-muted-foreground">{o.excluded ?? o.error}</p>
             )}
@@ -2133,7 +2133,7 @@ const OfferCard = React.memo(
               return (
                 <figure key={`${img.url}-${i}`} className="w-[64px] shrink-0 space-y-1">
                   <Thumb url={img.url} alt={`Zdjęcie ${i + 1}`} size={64} highlight={i === cand} />
-                  <figcaption className="text-[10px] leading-tight text-muted-foreground">
+                  <figcaption className="text-[11px] leading-tight text-muted-foreground">
                     {i + 1}. {img.bg === undefined ? "…" : img.bg === null ? "nieczyt." : BG_SHORT[img.bg]}
                     {ai && <span className="block">{IMAGE_TYPE_LABEL[ai.type]}</span>}
                     {img.code === null && <span className="block text-warning-ink">bez oceny</span>}

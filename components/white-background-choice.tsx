@@ -238,7 +238,7 @@ export function useWhiteBackgroundChoice(
 
   const panel =
     !file || (!detecting && (bg === null || bg === "white")) ? null : (
-      <div className="space-y-2 rounded-[10px] border border-champagne/35 bg-champagne/8 p-3 text-xs">
+      <div className="space-y-2 rounded-lg border border-champagne/35 bg-champagne/8 p-3 text-xs">
         {detecting ? (
           <p className="flex items-center gap-2 text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Sprawdzam tło zdjęcia…
@@ -279,13 +279,13 @@ export function useWhiteBackgroundChoice(
                       key={label}
                       type="button"
                       onClick={() => setUseWhite(isWhite)}
-                      className={`space-y-1 rounded-[8px] border p-1.5 text-left ${
+                      className={`space-y-1 rounded-lg border p-1.5 text-left ${
                         useWhite === isWhite ? "border-champagne ring-1 ring-champagne" : "border-hairline/60"
                       }`}
                       aria-pressed={useWhite === isWhite}
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={src ?? ""} alt="" className="aspect-square w-full rounded-[6px] bg-white object-contain" />
+                      <img src={src ?? ""} alt="" className="aspect-square w-full rounded-md bg-white object-contain" />
                       <span className="block text-[11px] font-medium">
                         {useWhite === isWhite ? "✓ " : ""}
                         {label}

@@ -3,19 +3,10 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Panel „Atelier Noir" — podstawowa powierzchnia aplikacji.
+ * Karta na arkuszu roboczym: biała, krawędź 1 px, promień 8 px, BEZ cienia.
+ * Głębię daje krok tonu (rama → arkusz → karta → wnęka), nigdy rozmycie.
  *
- * Nie jest „kartą z obwódką". Składa się z czterech warstw, które razem dają
- * wrażenie fizycznej płytki matowego szkła leżącej na płótnie:
- *   1. `glass`      — przezierne tło + rozmycie tego, co pod panelem
- *      (dlatego mgławica z płótna przebija przez zawartość i panele nie są
- *      martwymi prostokątami),
- *   2. `edge-light` — światło na GÓRNEJ krawędzi: jedyny reflex w systemie,
- *   3. `shadow-panel` — twardy styk + głęboka poświata pod spodem,
- *   4. nić foliowa u góry (`before`) — sygnatura marki, wcięta z obu stron
- *      i wygaszona na końcach, żeby nie kolidowała z zaokrągleniem narożnika.
- *
- * Świadomie BEZ `overflow-hidden`: panele zawierają przyklejone paski akcji
+ * Świadomie BEZ `overflow-hidden`: karty zawierają przyklejone paski akcji
  * (`position: sticky`), a przycięcie zawartości odcięłoby je od krawędzi okna.
  */
 const Card = React.forwardRef<
@@ -25,10 +16,7 @@ const Card = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "relative rounded-panel border border-hairline/60 bg-surface/80 text-card-foreground",
-      "glass edge-light shadow-panel",
-      "before:pointer-events-none before:absolute before:inset-x-6 before:top-0 before:h-px before:content-['']",
-      "before:bg-[linear-gradient(90deg,transparent,hsl(var(--champagne)/0.55),hsl(var(--primary)/0.5),transparent)]",
+      "relative rounded-lg border border-border bg-card text-card-foreground",
       className,
     )}
     {...props}
@@ -42,7 +30,7 @@ const CardHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex flex-col space-y-2 px-6 pb-4 pt-5", className)}
+    className={cn("flex flex-col space-y-1.5 px-6 pb-4 pt-5", className)}
     {...props}
   />
 ));
@@ -55,7 +43,7 @@ const CardTitle = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "font-display text-[1.2rem] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground",
+      "text-[16px] font-semibold leading-6 text-foreground",
       className,
     )}
     {...props}
@@ -69,10 +57,9 @@ const CardDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    // max-w w „ch" trzyma długość wiersza w czytelnym zakresie 65–75 znaków
-    // niezależnie od szerokości panelu.
+    // max-w w „ch" trzyma długość wiersza w czytelnym zakresie.
     className={cn(
-      "max-w-[74ch] text-[13px] leading-relaxed text-muted-foreground",
+      "max-w-[74ch] text-[14px] leading-[22px] text-muted-foreground",
       className,
     )}
     {...props}
@@ -95,7 +82,7 @@ const CardFooter = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "flex items-center gap-2 rounded-b-panel border-t border-hairline/50 bg-surface-2/40 px-6 py-4",
+      "flex items-center gap-2 rounded-b-lg border-t border-border px-6 py-4",
       className,
     )}
     {...props}

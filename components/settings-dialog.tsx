@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 
+import { AccountMark } from "@/components/account-mark";
 import { useSettings } from "@/components/settings-provider";
 import {
   Dialog,
@@ -105,7 +106,7 @@ export function SettingsDialog() {
         <section className="space-y-3">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-muted-foreground" />
-            <h3 className="overline text-champagne-ink">Klucz Anthropic API</h3>
+            <h3 className="text-[14px] font-semibold">Klucz Anthropic API</h3>
           </div>
 
           <div className="text-xs">
@@ -211,12 +212,12 @@ export function SettingsDialog() {
         {/* --- Konta Allegro --- */}
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="overline text-champagne-ink">Konta Allegro</h3>
+            <h3 className="text-[14px] font-semibold">Konta Allegro</h3>
             {allegro && (
               <Badge
                 variant={allegro.env === "production" ? "default" : "secondary"}
               >
-                {allegro.env === "production" ? "PRODUKCJA" : "SANDBOX"}
+                {allegro.env === "production" ? "Produkcja" : "Sandbox"}
               </Badge>
             )}
           </div>
@@ -226,7 +227,7 @@ export function SettingsDialog() {
           ) : !allegro.configured ? (
             <p className="text-xs text-muted-foreground">
               Integracja nieaktywna. Uzupełnij dane aplikacji Allegro w pliku
-              <code className="mx-1 rounded-[5px] border border-hairline/60 bg-surface-2 px-1.5 py-0.5 text-champagne-ink">.env.local</code>
+              <code className="mx-1 rounded bg-surface-2 px-1.5 py-0.5 text-foreground">.env.local</code>
               (szczegóły w README).
             </p>
           ) : (
@@ -237,7 +238,7 @@ export function SettingsDialog() {
                 </p>
               ) : (
                 <ul className="space-y-1.5">
-                  {allegro.accounts.map((acc) => (
+                  {allegro.accounts.map((acc, accIndex) => (
                     <li
                       key={acc.id}
                       className="flex items-center gap-2 rounded-md border px-2 py-1.5"
@@ -290,6 +291,7 @@ export function SettingsDialog() {
                             ) : (
                               <Circle className="h-4 w-4 shrink-0 text-muted-foreground" />
                             )}
+                            <AccountMark label={acc.label} index={accIndex} size="sm" />
                             <span className="truncate">{acc.label}</span>
                             {acc.active && (
                               <Badge variant="success" className="ml-auto">

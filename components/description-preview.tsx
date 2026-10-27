@@ -38,7 +38,7 @@ export function DescriptionPreview({
 }) {
   if (!description || description.sections.length === 0) {
     return (
-      <p className="rounded-[10px] border border-dashed border-hairline/70 p-5 text-center text-xs text-muted-foreground">
+      <p className="rounded-lg border border-dashed border-hairline/70 p-5 text-center text-xs text-muted-foreground">
         {emptyLabel}
       </p>
     );
@@ -47,7 +47,7 @@ export function DescriptionPreview({
   return (
     <div
       className={cn(
-        "space-y-3 rounded-[12px] border border-hairline/60 bg-surface-2/50 p-4",
+        "space-y-3 rounded-lg border border-hairline/60 bg-surface-2/50 p-4",
         className,
       )}
     >
@@ -66,7 +66,7 @@ export function DescriptionPreview({
                 key={ii}
                 src={item.url}
                 alt=""
-                className="max-h-48 w-full rounded-[8px] border border-hairline/50 object-contain"
+                className="max-h-48 w-full rounded-lg border border-hairline/50 object-contain"
                 loading="lazy"
               />
             ) : (

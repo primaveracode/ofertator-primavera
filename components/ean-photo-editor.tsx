@@ -366,26 +366,26 @@ function Tile({
           : "ring-1 ring-hairline/70";
   const body = (
     <span
-      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white ${ringCls}`}
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-white ${ringCls}`}
       style={{ width: size, height: size }}
     >
       {src && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setFailed(true)} />
       ) : (
-        <span className="text-[9px] text-neutral-500">brak</span>
+        <span className="text-[11px] text-neutral-500">brak</span>
       )}
       {label && (
-        <span className="absolute left-0 top-0 rounded-br-[5px] bg-black/60 px-1 text-[9px] leading-[14px] text-white">{label}</span>
+        <span className="absolute left-0 top-0 rounded-br bg-black/60 px-1 text-[11px] leading-[14px] text-white">{label}</span>
       )}
       {badge && (
-        <span className="absolute bottom-0 right-0 rounded-tl-[5px] bg-amber-500/90 px-1 text-[9px] font-semibold leading-[14px] text-black">{badge}</span>
+        <span className="absolute bottom-0 right-0 rounded-tl bg-amber-500/90 px-1 text-[11px] font-semibold leading-[14px] text-black">{badge}</span>
       )}
     </span>
   );
   if (!onClick) return <span title={title}>{body}</span>;
   return (
-    <button type="button" onClick={onClick} title={title} className="rounded-[7px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-champagne">
+    <button type="button" onClick={onClick} title={title} className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-champagne">
       {body}
     </button>
   );
@@ -432,7 +432,7 @@ const OfferRow = React.memo(function OfferRow({
     return !!id && cardIds.has(id);
   }).length;
   return (
-    <div className="inset-surface rounded-[12px] px-3 py-3">
+    <div className="inset-surface rounded-lg px-3 py-3">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         <div className="pt-0.5">
           {selectable ? (
@@ -1153,7 +1153,7 @@ export function EanPhotoEditor() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <p className="text-[14px] font-medium text-foreground">{target.title}</p>
-          <p className="text-[12.5px] text-muted-foreground">
+          <p className="text-[13px] text-muted-foreground">
             {plOffersN(target.offers.length)} · kont: {new Set(target.offers.map((o) => o.accountId)).size}
             {target.offers.some((o) => o.match === "probable") &&
               ` · w tym ${target.offers.filter((o) => o.match === "probable").length} „prawdopodobnych” (niezaznaczone)`}
@@ -1184,7 +1184,7 @@ export function EanPhotoEditor() {
         </p>
       )}
       {prepError && (
-        <p className="rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-ink" role="alert">
+        <p className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-[13px] text-destructive-ink" role="alert">
           Odczyt nie powiódł się: {prepError}
         </p>
       )}
@@ -1203,7 +1203,7 @@ export function EanPhotoEditor() {
               setDragOver(false);
               void addFiles(e.dataTransfer.files);
             }}
-            className={`flex flex-col items-center justify-center gap-2 rounded-[12px] border border-dashed px-4 py-6 text-center text-[13px] transition-colors ${
+            className={`flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center text-[13px] transition-colors ${
               dragOver ? "border-champagne bg-champagne/10" : "border-hairline"
             }`}
           >
@@ -1231,14 +1231,14 @@ export function EanPhotoEditor() {
                 const eff = effective(f);
                 const notWhite = f.bg !== null && f.bg !== "white";
                 return (
-                  <li key={f.id} className="flex flex-wrap items-start gap-3 rounded-[10px] border border-hairline/60 p-2.5">
+                  <li key={f.id} className="flex flex-wrap items-start gap-3 rounded-lg border border-hairline/60 p-2.5">
                     <div className="flex items-center gap-2">
                       <Tile src={f.url} size={64} label={`N${i + 1}`} title="Oryginał" />
                       {f.white && (
                         <>
                           <ArrowRight className="h-4 w-4 text-muted-foreground" aria-hidden />
                           {f.white.state === "working" ? (
-                            <span className="flex h-16 w-16 items-center justify-center rounded-[7px] ring-1 ring-hairline/70">
+                            <span className="flex h-16 w-16 items-center justify-center rounded-md ring-1 ring-hairline/70">
                               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                             </span>
                           ) : (
@@ -1247,7 +1247,7 @@ export function EanPhotoEditor() {
                         </>
                       )}
                     </div>
-                    <div className="min-w-0 flex-1 space-y-1 text-[12.5px]">
+                    <div className="min-w-0 flex-1 space-y-1 text-[13px]">
                       <div className="truncate font-medium text-foreground">{f.name}</div>
                       <div className="text-muted-foreground">
                         {f.width}×{f.height} px · {fmtKb(f.bytes)}
@@ -1326,7 +1326,7 @@ export function EanPhotoEditor() {
               {Math.round(modelProgress.total / 1_000_000)} MB
             </p>
           )}
-          <p className="text-[11.5px] text-muted-foreground">
+          <p className="text-[12px] text-muted-foreground">
             „Białe tło” liczy się na tym komputerze (koszt 0 zł): produkt piksel w piksel jak w oryginale, tło dokładnie białe,
             kwadrat. Bez modeli generatywnych. Sceny i cienie wymagają modelu segmentacji (jednorazowo ok. {MODEL_DOWNLOAD_MB} MB).
           </p>
@@ -1338,12 +1338,12 @@ export function EanPhotoEditor() {
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tryb zmiany">
             {PHOTO_MODES.map((m) => (
-              <Button key={m} type="button" size="sm" role="radio" aria-checked={mode === m} variant={mode === m ? "default" : "outline"} onClick={() => setMode(m)}>
+              <Button key={m} type="button" size="sm" role="radio" aria-checked={mode === m} variant={mode === m ? "selected" : "outline"} onClick={() => setMode(m)}>
                 {PHOTO_MODE_LABEL[m]}
               </Button>
             ))}
           </div>
-          <p className="text-[12.5px] text-muted-foreground">{PHOTO_MODE_NOTE[mode]}</p>
+          <p className="text-[13px] text-muted-foreground">{PHOTO_MODE_NOTE[mode]}</p>
           {(mode === "replace-at" || mode === "insert-at") && (
             <div className="flex flex-wrap items-center gap-3 text-[13px]">
               <Label htmlFor="ean-pos">Pozycja</Label>
@@ -1402,7 +1402,7 @@ export function EanPhotoEditor() {
 
       {fileProblem && <p className="text-[13px] text-muted-foreground">{fileProblem} Podgląd „po” pojawi się, gdy zdjęcia będą gotowe.</p>}
       {counts.uncertain > 0 && (
-        <p className="flex items-start gap-2 rounded-[10px] border border-warning/35 bg-warning/10 px-3 py-2 text-[12.5px] text-warning-ink">
+        <p className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-warning-ink">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           {plOffersN(counts.uncertain)}: nie udało się sprawdzić, czy karta produktu blokuje zdjęcia. Zostają zaznaczone — odczyt po
           zapisie pokaże, czy zmiana weszła.
@@ -1410,7 +1410,7 @@ export function EanPhotoEditor() {
       )}
 
       {conflicts.length > 0 && (
-        <div className="space-y-2 rounded-[10px] border border-destructive/35 bg-destructive/10 px-3 py-2.5 text-[12.5px] text-destructive-ink" role="alert">
+        <div className="space-y-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2.5 text-[13px] text-destructive-ink" role="alert">
           <p className="flex items-start gap-2 font-medium">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             To samo nowe zdjęcie główne trafiłoby do ofert z RÓŻNYMI EAN-ami (
@@ -1478,7 +1478,7 @@ export function EanPhotoEditor() {
               <X /> Przerwij
             </Button>
           )}
-          <span className="text-[12.5px] text-muted-foreground">
+          <span className="text-[13px] text-muted-foreground">
             {publishBlocker && !run?.running
               ? publishBlocker
               : `Zmienisz ${plOffersAcc(toPublish.length)} na ${plAccountsLoc(publishAccounts.length)}. Przed zmianą każda oferta jest czytana jeszcze raz, a jej galeria zapisywana w kopii („Cofnij” w historii niżej).`}
@@ -1488,11 +1488,11 @@ export function EanPhotoEditor() {
           <div className="space-y-1.5">
             <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
               <div
-                className="h-full bg-champagne transition-all"
+                className="h-full bg-champagne transition-[width,height,opacity,transform,color,background-color,border-color]"
                 style={{ width: `${run.total ? Math.round((run.done / run.total) * 100) : 0}%` }}
               />
             </div>
-            <p className="text-[12.5px] text-muted-foreground">
+            <p className="text-[13px] text-muted-foreground">
               {run.running ? "Publikacja: " : "Ostatnia publikacja: "}
               {run.done} / {run.total} · zmieniono {Object.values(run.items).filter((v) => v.status === "ok").length}
               {(() => {

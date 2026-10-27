@@ -264,8 +264,7 @@ const STATUS_BADGE: Record<
 };
 
 export function OfferBlocks() {
-  const { allegro, selectAccount } = useSettings();
-  const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
+  const { allegro } = useSettings();
   const activeId = allegro?.activeId ?? null;
   const connected = Boolean(allegro?.connected);
 
@@ -321,32 +320,12 @@ export function OfferBlocks() {
             wycofywaniu.
           </>
         }
-        actions={
-          <div className="min-w-[13rem] space-y-1.5">
-            <Label className="text-[11px]">Konto Allegro</Label>
-            <Select
-              value={activeId ?? ""}
-              onValueChange={(id) => void selectAccount(id)}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Wybierz konto" />
-              </SelectTrigger>
-              <SelectContent>
-                {accounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        }
       />
 
       {!connected && (
         <Card>
-          <CardContent className="py-8 text-center text-[13.5px] text-muted-foreground">
-            Zaloguj konto Allegro w szynie po lewej, żeby korzystać z bloków.
+          <CardContent className="py-8 text-center text-[14px] text-muted-foreground">
+            Zaloguj konto Allegro (górny pasek albo dół nawigacji po lewej), żeby korzystać z bloków.
           </CardContent>
         </Card>
       )}
@@ -467,8 +446,8 @@ function LibraryPanel({
         )}
 
         {!loading && blocks.length === 0 && (
-          <div className="rounded-[12px] border border-dashed border-hairline/70 p-8 text-center">
-            <p className="text-[13.5px] text-muted-foreground">
+          <div className="rounded-lg border border-dashed border-hairline/70 p-8 text-center">
+            <p className="text-[14px] text-muted-foreground">
               Nie masz jeszcze żadnego bloku. Zacznij od „Nowy blok" — np.
               stopka o ekologicznym pakowaniu albo komunikat o terminach
               przedświątecznych.
@@ -480,9 +459,9 @@ function LibraryPanel({
           {blocks.map((b) => (
             <div
               key={b.id}
-              className="inset-surface flex flex-col gap-4 rounded-[12px] p-4 sm:flex-row sm:items-start"
+              className="inset-surface flex flex-col gap-4 rounded-lg p-4 sm:flex-row sm:items-start"
             >
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-hairline/60 bg-surface-2">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-hairline/60 bg-surface-2">
                 {b.imageUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={b.imageUrl} alt="" className="h-full w-full object-contain" />
@@ -528,7 +507,7 @@ function LibraryPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                <Button type="button" size="sm" onClick={() => onApply(b)}>
+                <Button type="button" size="sm" variant="outline" onClick={() => onApply(b)}>
                   Zastosuj
                 </Button>
                 <Button
@@ -821,7 +800,7 @@ function ApplyPanel({
             onPaste={handlePaste}
             rows={8}
             placeholder={"Jedno ID oferty w linii, np.\n1818481194\n1234567890"}
-            className="font-mono text-[12.5px]"
+            className="font-mono text-[13px]"
           />
 
           <div className="flex flex-wrap items-center gap-2">
@@ -871,7 +850,7 @@ function ApplyPanel({
             )}
           </div>
 
-          <p className="text-[12.5px] text-muted-foreground">
+          <p className="text-[13px] text-muted-foreground">
             <strong className="text-foreground">
               {ids.length} {plOffers(ids.length)}
             </strong>{" "}
@@ -880,7 +859,7 @@ function ApplyPanel({
           </p>
 
           {allIds.length > MAX_OFFERS_PER_RUN && (
-            <div className="flex items-start gap-2.5 rounded-[12px] border border-warning/40 bg-warning/10 p-3.5 text-[12.5px] text-warning-ink">
+            <div className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-[13px] text-warning-ink">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
                 Lista ma {allIds.length} ofert, a jeden przebieg obejmuje{" "}
@@ -941,7 +920,7 @@ function ApplyPanel({
             <div className="space-y-1.5">
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
                 <div
-                  className="h-full bg-champagne transition-all"
+                  className="h-full bg-champagne transition-[width,height,opacity,transform,color,background-color,border-color]"
                   style={{
                     width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
                   }}
@@ -957,7 +936,7 @@ function ApplyPanel({
       </Card>
 
       {fatal && (
-        <div className="flex items-start gap-3 rounded-[12px] border border-destructive/40 bg-destructive/10 p-4">
+        <div className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive-ink" />
           <div className="space-y-1 text-[13px] leading-relaxed text-destructive-ink">
             <p className="font-semibold">Przebieg zatrzymany — nic nie zostało zmienione.</p>
@@ -1324,7 +1303,7 @@ function ApplicationsPanel({
 
           {/* D-12: blok zmieniono po dodaniu do ofert — aktualizacja na miejscu. */}
           {staleIds.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3 rounded-[12px] border border-warning/40 bg-warning/10 p-3.5">
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3.5">
               <AlertTriangle className="h-4 w-4 shrink-0 text-warning-ink" />
               <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-warning-ink">
                 Blok zmieniono po dodaniu do ofert: <strong>{staleIds.length}</strong>{" "}
@@ -1413,7 +1392,7 @@ function ApplicationsPanel({
             <div className="space-y-1.5">
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
                 <div
-                  className="h-full bg-champagne transition-all"
+                  className="h-full bg-champagne transition-[width,height,opacity,transform,color,background-color,border-color]"
                   style={{
                     width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
                   }}
@@ -1437,7 +1416,7 @@ function ApplicationsPanel({
                 key={key}
                 type="button"
                 size="sm"
-                variant={filter === key ? "default" : "outline"}
+                variant={filter === key ? "selected" : "outline"}
                 onClick={() => setFilter(key)}
               >
                 {label}
@@ -1453,7 +1432,7 @@ function ApplicationsPanel({
           )}
 
           {!loading && shown.length === 0 && (
-            <p className="rounded-[12px] border border-dashed border-hairline/70 p-6 text-center text-[13px] text-muted-foreground">
+            <p className="rounded-lg border border-dashed border-hairline/70 p-6 text-center text-[13px] text-muted-foreground">
               Brak wpisów w tym widoku.
             </p>
           )}
@@ -1477,8 +1456,8 @@ function ApplicationsPanel({
                   key={item.offerId}
                   className={
                     attention
-                      ? "rounded-[12px] border border-warning/40 bg-warning/10 p-3.5"
-                      : "inset-surface rounded-[12px] p-3.5"
+                      ? "rounded-lg border border-warning/40 bg-warning/10 p-3.5"
+                      : "inset-surface rounded-lg p-3.5"
                   }
                 >
                   <div className="flex flex-wrap items-center gap-2">
@@ -1486,7 +1465,7 @@ function ApplicationsPanel({
                       href={`https://allegro.pl/oferta/${item.offerId}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="font-mono text-[12.5px] underline decoration-hairline underline-offset-2"
+                      className="font-mono text-[13px] underline decoration-hairline underline-offset-2"
                     >
                       {item.offerId}
                     </a>
@@ -1499,7 +1478,7 @@ function ApplicationsPanel({
                       {POSITION_LABELS[item.position]} · sekcja {item.sectionIndex + 1}
                     </Badge>
                     {item.offerName && (
-                      <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
+                      <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">
                         {item.offerName}
                       </span>
                     )}
@@ -1528,7 +1507,7 @@ function ApplicationsPanel({
       </Card>
 
       {fatal && (
-        <div className="flex items-start gap-3 rounded-[12px] border border-destructive/40 bg-destructive/10 p-4">
+        <div className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive-ink" />
           <div className="space-y-1 text-[13px] leading-relaxed text-destructive-ink">
             <p className="font-semibold">Przebieg zatrzymany — nic nie zostało zmienione.</p>
@@ -1604,7 +1583,7 @@ function ApplicationsPanel({
           {/* 🔴 GALERIA to osobne pole oferty niż OPIS. Bez tego kroku zdjęcie
               bloku zostaje na karcie oferty, mimo że sam blok został wycofany. */}
           {blockHasImage && (
-            <label className="flex items-start gap-2.5 rounded-[12px] border border-hairline/70 bg-surface-2/60 p-3 text-[13px] leading-relaxed">
+            <label className="flex items-start gap-2.5 rounded-lg border border-hairline/70 bg-surface-2/60 p-3 text-[13px] leading-relaxed">
               <Checkbox
                 checked={removeGalleryImage}
                 onCheckedChange={(v: boolean | "indeterminate") =>
@@ -1753,7 +1732,7 @@ function ReportPanel({
         {warnings.map((w, i) => (
           <div
             key={i}
-            className="flex items-start gap-2.5 rounded-[12px] border border-warning/40 bg-warning/10 p-3.5 text-[12.5px] text-warning-ink"
+            className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-[13px] text-warning-ink"
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <p>{w}</p>
@@ -1765,7 +1744,7 @@ function ReportPanel({
             const badge = RESULT_BADGE[r.result];
             const hasPreview = Boolean(r.before || r.after);
             return (
-              <div key={r.offerId} className="inset-surface rounded-[12px] p-3.5">
+              <div key={r.offerId} className="inset-surface rounded-lg p-3.5">
                 <div className="flex flex-wrap items-center gap-2">
                   {r.result === "ok" ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-success-ink" />
@@ -1774,10 +1753,10 @@ function ReportPanel({
                   ) : r.result === "pending" || r.result === "manual" ? (
                     <AlertTriangle className="h-4 w-4 shrink-0 text-warning-ink" />
                   ) : null}
-                  <span className="font-mono text-[12.5px]">{r.offerId}</span>
+                  <span className="font-mono text-[13px]">{r.offerId}</span>
                   <Badge variant={badge.variant}>{badge.label}</Badge>
                   {r.offerName && (
-                    <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">
                       {r.offerName}
                     </span>
                   )}

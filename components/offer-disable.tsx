@@ -115,7 +115,7 @@ function statusBadge(status: string) {
 }
 
 export function OfferDisable() {
-  const { allegro, selectAccount } = useSettings();
+  const { allegro } = useSettings();
   const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
   const activeId = allegro?.activeId ?? null;
   const activeLabel =
@@ -419,7 +419,7 @@ export function OfferDisable() {
         <CardContent className="flex items-start gap-3.5 py-5 text-sm">
           <span
             aria-hidden
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-champagne/30 bg-champagne/10"
           >
             <AlertCircle className="h-4 w-4 text-champagne-ink" />
           </span>
@@ -454,26 +454,6 @@ export function OfferDisable() {
               koncie.
           </>
         }
-        actions={
-          /* Selektor konta — ten sam mechanizm co w szynie nawigacyjnej. */
-          <div className="w-56 shrink-0">
-            <Select
-              value={activeId ?? undefined}
-              onValueChange={(id) => void selectAccount(id)}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Wybierz konto" />
-              </SelectTrigger>
-              <SelectContent>
-                {accounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        }
       />
 
       <Card>
@@ -493,7 +473,7 @@ export function OfferDisable() {
 
           {/* Trzy przyciski nad polem, wyrównane do prawej */}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" onClick={openPicker}>
+            <Button type="button" variant="outline" onClick={openPicker}>
               <Search className="mr-1.5 h-4 w-4" />
               Wybierz z listy
             </Button>

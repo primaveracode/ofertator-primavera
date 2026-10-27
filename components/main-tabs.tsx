@@ -13,7 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 
-import { AppRail, type RailTab } from "@/components/app-rail";
+import { AppRail, type RailGroup } from "@/components/app-rail";
 import { AppHeader } from "@/components/app-header";
 import dynamic from "next/dynamic";
 
@@ -40,29 +40,43 @@ type Tab =
   | "ean";
 
 /**
- * Dziewięć narzędzi pracowni. Cyfry porządkowe są STAŁE i te same, które każda
- * zakładka pokazuje we własnym nagłówku — dzięki temu „03" w szynie, „03"
- * w ścieżce u góry i „03" nad tytułem to zawsze to samo miejsce.
+ * Dziewięć narzędzi w trzech grupach (Ofertator 2.0): treść ofert, zdjęcia,
+ * oferty na kontach. Bez cyfr 01–09 — kolejność i grupy mówią same za siebie.
+ * Narzędzie startowe bez zmian: „Optymalizacja tytułów".
  */
-const TABS: (RailTab & { id: Tab })[] = [
-  { id: "optimize", ordinal: "01", label: "Optymalizacja tytułów", icon: Sparkles },
-  { id: "copy", ordinal: "02", label: "Kopiowanie ofert", icon: Copy },
-  { id: "disable", ordinal: "03", label: "Wyłączanie ofert", icon: PowerOff },
-  { id: "cleanup", ordinal: "04", label: "Analiza zaśmieconych ofert", icon: ImageOff },
-  { id: "descriptions", ordinal: "05", label: "Edycja opisów", icon: PenLine },
-  { id: "duplicates", ordinal: "06", label: "Duplikaty ofert", icon: CopyCheck },
+const GROUPS: (RailGroup & { tabs: { id: Tab; label: string; icon: React.ElementType }[] })[] = [
   {
-    id: "blocks",
-    ordinal: "07",
-    label: "Dodatkowe akapity",
-    icon: BetweenHorizontalStart,
+    label: "Treść ofert",
+    tabs: [
+      { id: "optimize", label: "Optymalizacja tytułów", icon: Sparkles },
+      { id: "descriptions", label: "Edycja opisów", icon: PenLine },
+      { id: "blocks", label: "Dodatkowe akapity", icon: BetweenHorizontalStart },
+    ],
   },
-  { id: "thumbnails", ordinal: "08", label: "Poprawa miniatur", icon: ImageUp },
-  { id: "ean", ordinal: "09", label: "Zmiana zdjęć po EAN", icon: Images },
+  {
+    label: "Zdjęcia",
+    tabs: [
+      { id: "cleanup", label: "Analiza zaśmieconych ofert", icon: ImageOff },
+      { id: "thumbnails", label: "Poprawa miniatur", icon: ImageUp },
+      { id: "ean", label: "Zmiana zdjęć po EAN", icon: Images },
+    ],
+  },
+  {
+    label: "Oferty na kontach",
+    tabs: [
+      { id: "copy", label: "Kopiowanie ofert", icon: Copy },
+      { id: "disable", label: "Wyłączanie ofert", icon: PowerOff },
+      { id: "duplicates", label: "Duplikaty ofert", icon: CopyCheck },
+    ],
+  },
 ];
 
+const ALL_TABS = GROUPS.flatMap((g) => g.tabs);
+
 /**
- * Rama aplikacji: szyna nawigacyjna + kolumna treści.
+ * Rama aplikacji „Framed sheet": nawigacja i górny pasek na jednym tle (rama),
+ * narzędzie na białym arkuszu z własnym przewijaniem (od `lg`). Na telefonie
+ * rama znika: arkusz jest ekranem, a nawigacja szufladą.
  *
  * Zakładki są nadal montowane warunkowo — dokładnie jak dotąd — więc
  * przełączenie narzędzia czyści jego stan tak samo jak przed przebudową.
@@ -70,37 +84,42 @@ const TABS: (RailTab & { id: Tab })[] = [
 export function MainTabs() {
   const [tab, setTab] = React.useState<Tab>("optimize");
   const [railOpen, setRailOpen] = React.useState(false);
+  const sheetRef = React.useRef<HTMLElement>(null);
 
-  const active = TABS.find((t) => t.id === tab) ?? TABS[0];
+  const active = ALL_TABS.find((t) => t.id === tab) ?? ALL_TABS[0];
 
   const handleSelect = React.useCallback((id: string) => {
     setTab(id as Tab);
-    // Na wąskim ekranie szyna jest szufladą — po wyborze ustępuje z drogi.
+    // Na wąskim ekranie nawigacja jest szufladą — po wyborze ustępuje z drogi.
     setRailOpen(false);
   }, []);
+
+  // Nowe narzędzie zaczyna się od góry arkusza (od `lg` arkusz przewija się sam).
+  React.useEffect(() => {
+    sheetRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
 
   const closeRail = React.useCallback(() => setRailOpen(false), []);
 
   return (
-    <div className="relative z-[2]">
+    <div className="min-h-screen bg-background lg:h-screen lg:overflow-hidden">
       <a
         href="#tresc"
-        className="sr-only rounded-[10px] border border-champagne/50 bg-surface px-4 py-2 text-[13px] font-medium text-foreground shadow-panel focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60]"
+        className="sr-only rounded-md border border-border bg-card px-4 py-2 text-[14px] font-medium text-foreground shadow-panel focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60]"
       >
         Przejdź do treści
       </a>
 
       <AppRail
-        tabs={TABS}
+        groups={GROUPS}
         activeId={tab}
         onSelect={handleSelect}
         open={railOpen}
         onClose={closeRail}
       />
 
-      <div className="lg:pl-[268px]">
+      <div className="flex min-h-screen flex-col lg:h-screen lg:pl-[248px]">
         <AppHeader
-          ordinal={active.ordinal}
           label={active.label}
           onOpenRail={() => setRailOpen(true)}
           railOpen={railOpen}
@@ -108,11 +127,11 @@ export function MainTabs() {
 
         <main
           id="tresc"
+          ref={sheetRef}
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1240px] px-4 pb-24 pt-8 focus:outline-none sm:px-6 lg:px-10"
+          className="flex-1 bg-surface focus:outline-none lg:mb-2 lg:mr-2 lg:min-h-0 lg:overflow-y-auto lg:rounded-sheet lg:border lg:border-border"
         >
-          {/* `key` na opakowaniu daje delikatne wejście przy zmianie narzędzia. */}
-          <div key={tab} className="animate-rise-in space-y-7">
+          <div className="mx-auto w-full max-w-[1280px] space-y-6 px-4 pb-16 pt-6 sm:px-6 lg:px-8">
             {tab === "optimize" && <TitleOptimizer />}
             {tab === "copy" && <OfferCopy />}
             {tab === "disable" && <OfferDisable />}

@@ -14,11 +14,7 @@ const DialogPortal = DialogPrimitive.Portal;
 
 const DialogClose = DialogPrimitive.Close;
 
-/**
- * Zamiast czarnej płachty — płótno aplikacji przygaszone i ROZMYTE. Okno
- * wygląda wtedy jak podniesione nad pracownią, a nie wycięte z innego
- * interfejsu.
- */
+/** Płachta pod oknem: płaskie przyciemnienie, bez rozmycia. */
 const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
@@ -26,7 +22,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-background/75 backdrop-blur-[6px]",
+      "fixed inset-0 z-50 bg-black/40",
       "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className,
     )}
@@ -46,7 +42,7 @@ const DialogContent = React.forwardRef<
       className={cn(
         "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-5",
         "max-h-[88vh] overflow-y-auto overscroll-contain",
-        "rounded-panel border border-hairline/70 bg-surface/95 p-6 shadow-panel backdrop-blur-xl",
+        "rounded-sheet border border-border bg-card p-6 shadow-panel",
         "duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
         className,
       )}
@@ -55,9 +51,8 @@ const DialogContent = React.forwardRef<
       {children}
       <DialogPrimitive.Close
         className={cn(
-          "absolute right-4 top-4 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full",
-          "border border-hairline/60 bg-surface-2/70 text-muted-foreground",
-          "transition-colors duration-200 hover:border-champagne/50 hover:text-foreground",
+          "absolute right-4 top-4 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md",
+          "text-muted-foreground transition-colors duration-150 hover:bg-surface-3 hover:text-foreground",
           "disabled:pointer-events-none",
         )}
       >
@@ -83,7 +78,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col-reverse gap-2 border-t border-hairline/40 pt-4 sm:flex-row sm:justify-end",
+      "flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end",
       className,
     )}
     {...props}
@@ -98,7 +93,7 @@ const DialogTitle = React.forwardRef<
   <DialogPrimitive.Title
     ref={ref}
     className={cn(
-      "font-display text-[1.15rem] font-semibold leading-tight tracking-[-0.02em]",
+      "text-[18px] font-semibold leading-6",
       className,
     )}
     {...props}
@@ -113,7 +108,7 @@ const DialogDescription = React.forwardRef<
   <DialogPrimitive.Description
     ref={ref}
     className={cn(
-      "text-[13px] leading-relaxed text-muted-foreground",
+      "text-[14px] leading-[22px] text-muted-foreground",
       className,
     )}
     {...props}

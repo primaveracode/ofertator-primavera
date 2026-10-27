@@ -554,7 +554,7 @@ export function OfferCopy() {
         <CardContent className="flex items-start gap-3.5 py-5 text-sm">
           <span
             aria-hidden
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-champagne/30 bg-champagne/10"
           >
             <AlertCircle className="h-4 w-4 text-champagne-ink" />
           </span>
@@ -603,7 +603,7 @@ export function OfferCopy() {
           {accounts.length < 2 && (
             <p className="rounded-md border border-dashed border-hairline/70 px-3 py-2 text-sm text-muted-foreground">
               Aby kopiować między kontami, zaloguj co najmniej 2 konta Allegro
-              (szyna po lewej: „Konto Allegro" → „Zaloguj kolejne konto").
+              (na dole nawigacji po lewej: „Zaloguj kolejne konto”).
             </p>
           )}
 
@@ -871,7 +871,7 @@ export function OfferCopy() {
             <div className="space-y-1">
               <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full bg-primary transition-all"
+                  className="h-full bg-primary transition-[width,height,opacity,transform,color,background-color,border-color]"
                   style={{
                     width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
                   }}
@@ -941,7 +941,7 @@ export function OfferCopy() {
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
             {/* Co podstawiono */}
-            <div className="inset-surface rounded-[12px] p-3">
+            <div className="inset-surface rounded-lg p-3">
               <p className="mb-1.5 font-medium">
                 Ustawienia podstawione na koncie docelowym:
               </p>

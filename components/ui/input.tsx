@@ -3,12 +3,9 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Pole tekstowe jako WNĘKA, nie ramka.
- *
- * Tło o ton ciemniejsze od panelu plus cień wpuszczony do środka dają
- * wrażenie wgłębienia w powierzchni — pole samo mówi „tu się wpisuje", bez
- * potrzeby rysowania grubej obwódki. Przy skupieniu krawędź zapala się
- * szampanem, a pierścień skupienia dokłada globalna reguła `:focus-visible`.
+ * Pole tekstowe: białe, krawędź kontrolki 1 px, promień 6 px, 36 px wysokości.
+ * Podpowiedź (placeholder) w szarości o kontraście ≥ 4,5:1. Pierścień
+ * skupienia dokłada globalna reguła `:focus-visible`.
  */
 const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
   ({ className, type, ...props }, ref) => {
@@ -16,12 +13,11 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
       <input
         type={type}
         className={cn(
-          "flex h-10 w-full rounded-[10px] border border-hairline/70 bg-surface-2/60 px-3 py-1 text-sm text-foreground",
-          "shadow-[inset_0_1px_2px_hsl(var(--edge-shadow))]",
-          "transition-[border-color,background-color,box-shadow] duration-200 ease-atelier",
-          "placeholder:text-muted-foreground/85",
-          "hover:border-hairline",
-          "focus-visible:border-champagne/60 focus-visible:bg-surface-2",
+          "flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-[14px] text-foreground",
+          "transition-colors duration-150",
+          "placeholder:text-muted-foreground",
+          "hover:border-foreground/30",
+          "focus-visible:border-foreground/40",
           "file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground",
           "disabled:cursor-not-allowed disabled:opacity-50",
           className,

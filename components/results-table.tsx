@@ -58,7 +58,7 @@ export function ResultsTable({
   const allSelected = rows.length > 0 && rows.every((r) => r.selected);
 
   return (
-    <div className="overflow-hidden rounded-[12px] border border-hairline/60">
+    <div className="overflow-hidden rounded-lg border border-hairline/60">
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">

@@ -254,7 +254,7 @@ export function BlockEditor({
 
       <CardContent className="space-y-5">
         {staleCount > 0 && (
-          <div className="flex items-start gap-3 rounded-[12px] border border-warning/40 bg-warning/10 p-4">
+          <div className="flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" />
             <div className="space-y-1 text-[13px] leading-relaxed text-warning-ink">
               <p className="font-semibold">
@@ -281,7 +281,7 @@ export function BlockEditor({
                 onChange={(e) => setName(e.target.value)}
                 placeholder="np. Ekologiczne pakowanie — kartonik"
               />
-              <p className="text-[11.5px] text-muted-foreground">
+              <p className="text-[12px] text-muted-foreground">
                 Widoczna tylko tutaj. Kupujący jej nie zobaczy.
               </p>
             </div>
@@ -334,7 +334,7 @@ export function BlockEditor({
                       <img
                         src={imageUrl}
                         alt=""
-                        className="h-20 w-20 rounded-[8px] border border-hairline/60 object-contain"
+                        className="h-20 w-20 rounded-lg border border-hairline/60 object-contain"
                       />
                       <div className="min-w-0 space-y-1 text-[12px] text-muted-foreground">
                         <p className="font-medium text-foreground">
@@ -344,7 +344,7 @@ export function BlockEditor({
                       </div>
                     </div>
                   ) : (
-                    <p className="text-[12.5px] text-muted-foreground">
+                    <p className="text-[13px] text-muted-foreground">
                       Ten układ wymaga zdjęcia. Bez niego blok zapisze się
                       w bibliotece, ale nie da się go zastosować do ofert.
                     </p>
@@ -400,7 +400,7 @@ export function BlockEditor({
                     )}
                     {imageUrl ? "Podmień zdjęcie" : "Wgraj zdjęcie"}
                   </Button>
-                  <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+                  <p className="text-[12px] leading-relaxed text-muted-foreground">
                     JPEG, PNG albo WEBP, do {Math.round(MAX_IMAGE_BYTES / 1024)} kB.
                     Plik trafia od razu do Allegro, a jego oryginał zostaje
                     u nas — Allegro kasuje zdjęcia, które przez dłuższy czas nie
@@ -415,7 +415,7 @@ export function BlockEditor({
               <div className="space-y-1.5">
                 <div className="flex items-end justify-between gap-3">
                   <Label>Treść</Label>
-                  <span className="num text-[11.5px] text-muted-foreground">
+                  <span className="num text-[12px] text-muted-foreground">
                     {textLength} / {MAX_BLOCK_CONTENT_CHARS} znaków
                   </span>
                 </div>
@@ -424,7 +424,7 @@ export function BlockEditor({
                   onChange={setContentHtml}
                   placeholder="Nagłówek pogrubiony, pod nim 2–3 krótkie akapity…"
                 />
-                <p className="text-[11.5px] text-muted-foreground">
+                <p className="text-[12px] text-muted-foreground">
                   Allegro przyjmuje tylko nagłówki, akapity, listy i pogrubienie.
                   Wszystko inne pasek formatowania i tak odrzuci.
                 </p>
@@ -440,7 +440,7 @@ export function BlockEditor({
                 onChange={(e) => setExpiresAt(e.target.value)}
                 className="max-w-[12rem]"
               />
-              <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+              <p className="text-[12px] leading-relaxed text-muted-foreground">
                 Po tej dacie blok dostanie w bibliotece pieczątkę „do wycofania".
                 Nic nie zniknie samo — wycofanie zawsze uruchamiasz świadomie.
               </p>
@@ -463,7 +463,7 @@ export function BlockEditor({
               }
               emptyLabel="Uzupełnij treść albo wgraj zdjęcie, żeby zobaczyć podgląd."
             />
-            <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
               Tak samo renderuje to zakładka „Edycja opisów" — przy układzie
               „zdjęcie i tekst" Allegro ustawia zdjęcie po lewej, a tekst po
               prawej.
@@ -472,7 +472,7 @@ export function BlockEditor({
         </div>
 
         {problems.length > 0 && (
-          <ul className="space-y-1 rounded-[12px] border border-warning/40 bg-warning/10 p-4 text-[12.5px] text-warning-ink">
+          <ul className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 p-4 text-[13px] text-warning-ink">
             {problems.slice(0, 5).map((p, i) => (
               <li key={i}>• {p}</li>
             ))}

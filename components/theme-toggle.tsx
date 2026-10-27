@@ -42,7 +42,7 @@ export function ThemeToggle() {
     >
       <Sun
         className={cn(
-          "absolute transition-all duration-300 ease-atelier",
+          "absolute transition-[transform,opacity] duration-300 ease-atelier",
           mounted && isDark
             ? "rotate-0 scale-100 opacity-100"
             : "-rotate-90 scale-50 opacity-0",
@@ -50,7 +50,7 @@ export function ThemeToggle() {
       />
       <Moon
         className={cn(
-          "absolute transition-all duration-300 ease-atelier",
+          "absolute transition-[transform,opacity] duration-300 ease-atelier",
           mounted && !isDark
             ? "rotate-0 scale-100 opacity-100"
             : "rotate-90 scale-50 opacity-0",

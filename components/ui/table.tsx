@@ -3,11 +3,10 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Tabela w duchu „gęste dane, efektowna oprawa".
- *
- * Nagłówki to mikrokapitaliki w szampanie (jak żywa pagina w magazynie),
- * wiersze rozdzielają WŁOSOWE linie zamiast pełnych obwódek, a wiersz
- * zaznaczony dostaje przygaszone tło orchidei — nie plamę koloru.
+ * Tabela: linie i wyrównanie, nic więcej. Nagłówek 12 px, szary, zwykły
+ * zapis zdaniowy, bez pasa tła; najmocniejsza linia jest pod nagłówkiem,
+ * wiersze dzieli linia o krok jaśniejsza. Bez pasków zebry. Liczby w kolumnach
+ * wyrównujemy do prawej (`text-right`; cyfry tabelaryczne ma cała tabela).
  *
  * `sticky` na nagłówku działa tylko wtedy, gdy tabela stoi w kontenerze
  * z własnym przewijaniem; w pozostałych miejscach zachowuje się jak zwykły
@@ -24,7 +23,7 @@ const Table = React.forwardRef<
     <table
       ref={ref}
       className={cn(
-        "w-full caption-bottom border-separate border-spacing-0 text-[13px]",
+        "w-full caption-bottom border-separate border-spacing-0 text-[14px] [font-variant-numeric:tabular-nums]",
         className,
       )}
       {...props}
@@ -56,7 +55,7 @@ const TableFooter = React.forwardRef<
   <tfoot
     ref={ref}
     className={cn(
-      "bg-surface-2/50 font-medium [&_td]:border-t [&_td]:border-hairline/60",
+      "font-medium [&_td]:border-t [&_td]:border-border",
       className,
     )}
     {...props}
@@ -72,7 +71,7 @@ const TableRow = React.forwardRef<
     ref={ref}
     className={cn(
       "group/row transition-colors duration-150",
-      "hover:bg-surface-3/50 data-[state=selected]:bg-primary/[0.09]",
+      "hover:bg-surface-2 data-[state=selected]:bg-surface-3",
       className,
     )}
     {...props}
@@ -87,8 +86,8 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "sticky top-0 z-10 h-9 whitespace-nowrap border-b border-hairline/70 bg-surface-2/85 px-3 text-left align-middle backdrop-blur-sm",
-      "text-[10.5px] font-semibold uppercase tracking-[0.12em] text-champagne-ink",
+      "sticky top-0 z-10 h-9 whitespace-nowrap border-b border-border bg-card px-3 text-left align-middle",
+      "text-[12px] font-normal text-muted-foreground",
       "[&:has([role=checkbox])]:pr-0",
       className,
     )}
@@ -104,7 +103,7 @@ const TableCell = React.forwardRef<
   <td
     ref={ref}
     className={cn(
-      "border-b border-hairline/35 px-3 py-2.5 align-middle",
+      "border-b border-border/60 px-3 py-2.5 align-middle",
       "[&:has([role=checkbox])]:pr-0",
       className,
     )}

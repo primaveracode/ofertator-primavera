@@ -245,8 +245,7 @@ function statusBadge(status?: string) {
 }
 
 export function OfferDuplicates() {
-  const { allegro, selectAccount } = useSettings();
-  const accounts = React.useMemo(() => allegro?.accounts ?? [], [allegro]);
+  const { allegro } = useSettings();
   const activeId = allegro?.activeId ?? null;
 
   /*
@@ -1160,7 +1159,7 @@ export function OfferDuplicates() {
         <CardContent className="flex items-start gap-3.5 py-5 text-sm">
           <span
             aria-hidden
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-champagne/30 bg-champagne/10"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-champagne/30 bg-champagne/10"
           >
             <AlertCircle className="h-4 w-4 text-champagne-ink" />
           </span>
@@ -1183,30 +1182,10 @@ export function OfferDuplicates() {
         title="Duplikaty ofert"
         description={
           <>
-              Znajduje oferty o tym samym numerze EAN, żeby dało się je porównać
-              i ręcznie zakończyć te zbędne. Nic nie jest zaznaczane ani
-              wygaszane automatycznie.
+              Znajduje oferty o tym samym numerze EAN. W każdej grupie ofertator sam
+              zaznacza oferty o słabszych wynikach (sprzedane, potem wizyty i obserwujący);
+              nic nie jest kończone bez Twojego potwierdzenia.
           </>
-        }
-        actions={
-          /* Selektor konta — ten sam mechanizm co w szynie nawigacyjnej. */
-          <div className="w-56 shrink-0">
-            <Select
-              value={activeId ?? undefined}
-              onValueChange={(id) => void selectAccount(id)}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Wybierz konto" />
-              </SelectTrigger>
-              <SelectContent>
-                {accounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
         }
       />
 
@@ -1228,7 +1207,7 @@ export function OfferDuplicates() {
           </div>
 
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" onClick={openPicker} disabled={scanning}>
+            <Button type="button" variant="outline" onClick={openPicker} disabled={scanning}>
               <Search className="mr-1.5 h-4 w-4" />
               Wybierz z listy
             </Button>
@@ -1326,7 +1305,7 @@ export function OfferDuplicates() {
             <div className="space-y-1">
               <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full bg-primary transition-all"
+                  className="h-full bg-primary transition-[width,height,opacity,transform,color,background-color,border-color]"
                   style={{
                     width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
                   }}
@@ -1339,7 +1318,7 @@ export function OfferDuplicates() {
           )}
 
           {settingsOpen && (
-            <div className="space-y-4 inset-surface rounded-[12px] p-4">
+            <div className="space-y-4 inset-surface rounded-lg p-4">
               <p className="text-xs text-muted-foreground">
                 Zmiana ustawień przelicza raport od razu — bez ponownego
                 pobierania danych z Allegro.
@@ -1529,7 +1508,7 @@ export function OfferDuplicates() {
 
       {/* ---------------- Pasek sortowania ---------------- */}
       {report.groups.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 inset-surface rounded-[12px] px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 inset-surface rounded-lg px-3 py-2">
           <p className="text-sm">
             <strong>{report.groups.length}</strong> {plGroups(report.groups.length)}{" "}
             <span className="text-muted-foreground">
@@ -1597,7 +1576,7 @@ export function OfferDuplicates() {
 
       {/* ---------------- Pasek akcji ---------------- */}
       {selectedOffers.length > 0 && (
-        <Card className="sticky bottom-4 border-primary/40 shadow-lift">
+        <Card className="sticky bottom-4 shadow-panel">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
             <div className="space-y-1 text-sm">
               <p className="font-medium">
@@ -2191,7 +2170,7 @@ function Stat({
   accent?: boolean;
 }) {
   return (
-    <div className="inset-surface rounded-[12px] px-4 py-3">
+    <div className="inset-surface rounded-lg px-4 py-3">
       <p className="overline text-muted-foreground">{label}</p>
       <p
         className={

@@ -61,9 +61,10 @@ function groupByDate(entries: ChangelogEntry[]) {
 
 /**
  * „Co nowego” — historia zmian dla wszystkich osób korzystających z aplikacji.
- * Przycisk z napisem „Aktualizacje” (prośba użytkownika 22.10: sama ikonka nie
- * mówiła zespołowi, że tam są nowości; od 2.0 w zwykłym zapisie, bez
- * rozstrzelonych wersalików). Licznik przy napisie = wpisy nowsze niż przy
+ * Przycisk z napisem „AKTUALIZACJE” (prośba użytkownika 22.10: sama ikonka nie
+ * mówiła zespołowi, że tam są nowości; wersaliki potwierdzone ponownie 27.10
+ * po przejściu na 2.0 — tylko CSS, nazwa dostępna zostaje zwykłym słowem).
+ * Licznik przy napisie = wpisy nowsze niż przy
  * ostatnim otwarciu okna (w tej przeglądarce), w kolorze marki — to kolejka
  * do przeczytania.
  */
@@ -98,7 +99,7 @@ export function ChangelogDialog() {
         >
           <Sparkles />
           {/* Na telefonie sam napis zjadałby nazwę bieżącej zakładki w nagłówku. */}
-          <span className="hidden sm:inline">Aktualizacje</span>
+          <span className="hidden uppercase tracking-[0.04em] sm:inline">Aktualizacje</span>
           {unseen > 0 && (
             <span
               aria-hidden

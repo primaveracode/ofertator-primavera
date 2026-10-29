@@ -1,0 +1,32 @@
+# Dziennik sesji — Ofertator Primavera
+
+Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bieżący trzyma `CLAUDE.md`
+(sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
+pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
+
+## 2026-10-29 — odchudzenie CLAUDE.md
+- `CLAUDE.md` przepisany na zwięzłą instrukcję pracy z indeksem do `docs/` (było ok. 268 tys. znaków).
+- Oryginał bez zmian: `docs/archiwum/claude-md-2026-10-28.md`. Lista wdrożeń przeniesiona do `docs/WDROZENIA.md`.
+
+## 2026-10-28 — wklejanie zdjęć i wyszukiwanie zdjęć produktu (zbadane, NIE robione)
+Prośba: w 09 wklejanie zrzutów z Wycinania (Win+Shift+S) i „podpięcie Google Search” do szukania packshotów na białym
+tle (zespół przysyła zdjęcie z telefonu, jak produkt ma wyglądać). Użytkownik najpierw: „wdrażaj tylko wklejanie”,
+potem: „Nic nie rób”. Kod nietknięty. Ustalenia (źródła zweryfikowane 28.10):
+- Google Custom Search JSON API: zamknięte dla nowych klientów, wyłączenie 2027-01-01. Następca (Vertex AI Search / Agent
+  Search) szuka tylko na wskazanych domenach. Bing Search APIs wyłączone 2025-08-11. Google Lens nie ma oficjalnego API.
+- Zostają firmy pośredniczące (SerpApi, Serper, DataForSEO: ok. 0,0006–0,02 $ / wyszukiwanie, darmowe limity) — działają
+  wbrew regulaminowi Google (spory sądowe w toku). Cloud Vision Web Detection: 1000 jednostek/mies. za darmo.
+- Prawa: pomoc Allegro zabrania kopiowania zdjęć z katalogów, stron i od innych sprzedawców bez pisemnej zgody. Najbezpieczniejsze
+  źródło to karta produktu Allegro (`GET /sale/products?phrase=EAN&mode=GTIN`, już używane w 08, ścieżka C).
+- Rekomendacja (A): wklejanie + zdjęcia z karty produktu w kroku 3 + przycisk otwierający Google Grafika z EAN-em (człowiek
+  wybiera, kopiuje, wkleja). Koszt 0 zł.
+- Plan wklejania (gdyby wróciło): `paste` na dokumencie, `clipboardData.files` (bez uprawnień); ignoruj, gdy cel to pole
+  tekstowe z tekstem w schowku; nazwa `wklejone-<czas>.png`; dalej przez istniejące `addFiles` w
+  `components/ean-photo-editor.tsx` (przez ref; hooki nad wczesnym `return`). Wycinki < 500 px zablokuje `checkUploadFile`.
+  „Kopiuj obraz” w Teams bywa HTML-em z obrazem base64. HEIC przeglądarki (poza Safari) nie odczytają.
+- Do sprawdzenia: wg wiadomości Allegro walidacja `trustedContent` (blokada zdjęć kartą produktu) była wstrzymana od
+  1.10.2025 — zakładka 09 może blokować surowiej, niż Allegro dziś wymaga.
+
+## 2026-10-27/28 — Ofertator 2.0 i „AKTUALIZACJE”
+- Nowy wygląd „Framed sheet” wdrożony 27.10; 28.10 napis przycisku „AKTUALIZACJE” znów wersalikami (tylko CSS).
+- Niesprawdzone: widoki raportów z prawdziwymi danymi w 04/06/08/09 w nowym wyglądzie.

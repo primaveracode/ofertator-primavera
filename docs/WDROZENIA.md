@@ -1,0 +1,66 @@
+# Wdrożenia produkcyjne — Ofertator Primavera
+
+Alias: `ofertator-primavera.vercel.app` (projekt Vercel `oskarpiwowar-9951`, region `fra1`).
+Każde wdrożenie = nowy wiersz NA GÓRZE tabeli. Przepis wdrożenia i potwierdzenia: `CLAUDE.md`, sekcja „Wdrożenie”.
+
+**Powrót:** `vercel promote <dpl_…>` (Bash: najpierw `export PATH="$PATH:$APPDATA/npm"`), potem potwierdzenie
+`vercel inspect ofertator-primavera.vercel.app` = ten sam `dpl_`. Kolumna „Powrót cofa” mówi, co zniknie
+z produkcji po promowaniu TEGO wiersza (czyli zmianę z wiersza nad nim).
+
+| Commit (`main`) | `dpl_` | Data | Co weszło | Powrót cofa |
+|---|---|---|---|---|
+| `828dd16` | `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv` | 2026-10-28 | **PRODUKCJA.** Przycisk „AKTUALIZACJE” znów wersalikami (sam CSS) | — |
+| `223a981` | `dpl_3aGXocwShk38eeUAybkQuiibvuvs` | 2026-10-27 | Ofertator 2.0 „Framed sheet” (nowy wygląd całej aplikacji) | wersaliki „AKTUALIZACJE” |
+| `a5aa669` | `dpl_K135gDtvZBBquv9MJDtspyvy4kFw` | 2026-10-23 | Białe tło modelem bez rozjaśniania produktu (08, też 04/07/09) | Ofertator 2.0 — powrót do STAREGO WYGLĄDU „Atelier Noir” |
+| `18d02e4` | `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW` | 2026-10-22 | Przycisk „AKTUALIZACJE” zamiast ikonki „Co nowego” | poprawkę rozjaśniania (model znów rozjaśnia produkt) |
+| `1227d9b` | `dpl_AHV6dPs5Emg89MYeiT2s56zeJaRp` | 2026-10-22 | Duplikaty D-28 (podpowiedzi, zamykanie paczkami po 20) | przycisk „AKTUALIZACJE” |
+| `d0eccaf` | `dpl_EzsHVYgBMDCNwPrL1waZScKR2gQr` | 2026-10-21 | Migracja na Next 16.4.2 / React 19.3 / `proxy.ts` | D-28 (wraca ręczne zaznaczanie) |
+| `ee95a32` | `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL` | 2026-10-21 | Etap 3 08: białe tło przy ręcznym wgrywaniu (04, 07). OSTATNIA NA NEXT 14 | migrację na Next 16 |
+| `87f70d4` | `dpl_DvpUGc2M7VKkGeH1yTQwd7dAiBhR` | 2026-10-21 | D-12: aktualizacja bloku w ofertach (07) | etap 3 zakładki 08 |
+| `f70c30b` | `dpl_J3heHVXq8ajMwJPQyDYbCnXq5bcj` | 2026-10-21 | P6: testy, `npm test`, martwy kod | D-12 |
+| `688f62a` | `dpl_64sawX6miHhhxmfce7Mtt6UJQke2` | 2026-10-21 | P5: mniej operacji Upstash, TTL kopii | P6 |
+| `a56d7db` | `dpl_5dXYH3cCuEdRUv5TMDg2g3cAi7qa` | 2026-10-21 | P4b: Next 14.2.35, nagłówki, martwe trasy, Haiku 5.5 w 04 | P5 |
+| `827c21a` | `dpl_FXSKD5THVpMg6TaWRzqo5yEjxYeX` | 2026-10-21 | P4a: limit prób logowania, ciasteczko HMAC | P4b (wraca Next 14.2.23) |
+| `fc28e5b` | `dpl_3knuLsixBAck5R8ctRoEazaEYVt3` | 2026-10-20 | P3c: braki 08–09 | P4a — UWAGA: stare ciasteczka, wszyscy zostaną wylogowani |
+| `c9c573d` | `dpl_5soAH6cEcmMfcLFa1YCohpVrVLjy` | 2026-10-20 | P3b: braki 01–03 | P3c |
+| `8ee401f` | `dpl_Evwoz9YgpDWfWrFB3pk4oqLS1v3n` | 2026-10-20 | P3a: braki 04–07 | P3b |
+| `f4be393` | `dpl_8dxUXgCQ73DB3SgjhTssfXh2NZLL` | 2026-10-20 | P2: mniej fałszywych „niepotwierdzone” przy zdjęciach | P3a |
+| `e26d4bb` | `dpl_5AvfH7zz65WbotPX4f8K2QAjNNQU` | 2026-10-19 | P1: bezpieczne zapisy (opisy, tytuły, duplikaty, stany, kopiowanie) | P2 |
+| `032f16d` | `dpl_AigkRvh2vjSeieWSGtzT3G4omUv5` | 2026-10-15 | Podmiana zdjęcia (04) bez fałszywego błędu | cały plan napraw (P1–P6) |
+| `e859913` (+`2ba6f15`) | `dpl_C97JmCE8e5xie2uDFTe6XMdvnsJd` | 2026-10-14 | Pamięć odczytu kont/klucza (Upstash), 08 etap 4 — publikacja | poprawkę podmiany w 04 |
+| `a1f05c3` (+`e483e7b`) | `dpl_FonS9x3c7J34WW2m6oVzeoj6kjcb` | 2026-10-13 | Przyspieszenie 01–03, 05–09; 08 „tył opakowania” | publikację miniatur i pamięć odczytu |
+| `39003c0` | `dpl_6Yp6Y4TEFkRFyL4NhY8gh9qjTcGa` | 2026-10-13 | Przyspieszenie 04 | przyspieszenie pozostałych zakładek |
+| `100f847` | `dpl_GDLF5EMaN2EhrEjsvDGJqn18LqyF` | 2026-10-12 | 09: weryfikacja po pliku, ostrzeżenie o duplikacie | przyspieszenie 04 |
+| `786a8da` | `dpl_bdPHiqdq5JoNguKxFBaLy2hMRvey` | 2026-10-12 | 09 etap 4: publikacja, historia, „Cofnij” | poprawkę weryfikacji (wracają fałszywe „niepotwierdzone”) |
+| `9e22521` | `dpl_3wFSs2pDp8HGCoN9ybgSrmbwMEAQ` | 2026-10-12 | 09 etap 3: widok zmiany bez zapisu | publikację w 09 |
+| `bb6861f` | `dpl_3J2A5oWoTvudfUtTYMXTtVKZWBqr` | 2026-10-09 | 09 etap 2: wyszukiwanie, szybszy indeks, region `fra1` | etap 3 zakładki 09 |
+| `75b466f` | `dpl_83eFzFTgCLxCi7xxmsJppRUKYt7m` | 2026-10-09 | 09 etap 1: indeks EAN (region iad1 — wolna budowa) | wyszukiwanie i region `fra1` |
+| `a684adb` | `dpl_4rC5w6Rtin7hTcm8d2U3t88DiMeB` | 2026-10-09 | Własna ikona (favicon) | całą zakładkę 09 |
+| `d2ca231` | `dpl_3QpZUq2k9yPnj7kko71jvAYDojW1` | 2026-10-09 | Okno „Co nowego” | ikonę |
+| `5a455f3` | `dpl_37ZcFSWLkXCc7sS4TACTBxGezmHy` | 2026-10-09 | Tytuły: odmowa modelu = błąd oferty | okno „Co nowego” |
+| `1d730ef` | `dpl_85qg1sfZtEQcZDeGuM6adqpgradE` | 2026-10-09 | Haiku 5.5 domyślny wszędzie, strażnik 75 znaków | obsługę odmowy w tytułach |
+| `83cdc48` | `dpl_7FH29U4VmTPPgfRtvMDshbkompe9` | 2026-10-07 | Limit długości tytułu, cache analizy zdjęć per zdjęcie | Haiku 5.5 i strażnik 75 znaków |
+| `e63b071` | `dpl_EumxAj9WQdLwZdRrMWKmVimQA4SU` | 2026-10-07 | 08: przełącznik płatnych funkcji, ocena w turach | limit tytułu, cache per zdjęcie |
+| `0563600` | `dpl_ffP9PH4oHP62ExrFZaHDY3c7GbgV` | 2026-10-07 | 08: skan nie zawiesza się na dużym koncie | przełącznik płatnych funkcji |
+| `a723372` | `dpl_6aU12hmEkkYq4yxW8eNoz98cr5zH` | 2026-10-07 | 08 etap 2: propozycje A/B/C | poprawkę zawieszania skanu |
+| `892c0e5` | `dpl_7TLUGvt2TxvGVNuTDpoetEyR7HXZ` | 2026-10-06 | Strona logowania: „osiem narzędzi” | etap 2 zakładki 08 |
+| `33ab95d` | `dpl_77EPY5JJ1dAgxDoL9p98c7g438ic` | 2026-10-06 | 08 etap 1: wykrywanie wadliwych miniatur | tekst strony logowania |
+| `88cc65c` | `dpl_2ygumMZAmdjvweg58qNTM4y6gjdp` | 2026-10-02 | Wydajność Duplikatów, `cache: "no-store"` | całą zakładkę 08 |
+| `fb94cab` | `dpl_CDHrvTgV7p8agieSe5oBc7uYbGez` | 2026-09-30 | Bezpieczne usuwanie i przywracanie zdjęć (04) | wydajność Duplikatów |
+| `46f3ae1` | `dpl_GsViRcd65qhALmoQMLKKehbBzHa9` | 2026-09-30 | Zakaz analizy NIVEA (+ ruleset v3, tryb infografik) | bezpieczne usuwanie/przywracanie zdjęć |
+| `ec16e34` | `dpl_8vzSRpbKoTpmHp4upBQRh2LNuboM` | 2026-09-30 | Tryb infografik v2 | zakaz NIVEA — NIE promować bez decyzji użytkownika |
+
+Starsze wdrożenia (skróty commitów z gałęzi `kopia-przed-zmiana-autora`, sprzed przepisania autora 30.09;
+odpowiedniki na `main` — archiwum, blok „START TUTAJ”):
+
+| Commit (stary → `main`) | `dpl_` | Data | Co |
+|---|---|---|---|
+| `5caa474` → `74e038f` | `dpl_BQmwq2RXSpCW2zkPLkvubuYvUzo9` | 2026-09-17 | Wycofanie bloku sprząta galerię (07) |
+| `587432a` → `b987cf3` | `dpl_DHAkaTKyHchM2D7BK1R9AQAU4y2e` | 2026-09-15 | Zakładka 07 w UI |
+| `6a9e54b` → `74132a8` | `dpl_8ZetEVpu6mmcMHJBmDJRLHWznAyW` | 2026-09-15 | Rdzeń i trasy bloków (07) |
+| — | `dpl_CMMyBQ5rcskWX4rkAP3GMcH73ZJe` | 2026-09-14 | Usuwanie zdjęć z odczytem potwierdzającym |
+| `7502537` → `2bd9b42` | `dpl_5kN5UZYjcdVQ5M8fp3MWxTHS6WM8` | 2026-09-02 | UI „Atelier Noir” |
+| `8dcbc20` | `dpl_DJeh6FJRJe3Qk75LTVZoAJbo88AZ` | 2026-08-31 | Tytuły: tryb ręczny + import z pliku |
+| `88e6ec3` | `dpl_DxQsTWW5YAV1jCApS9Pzwzh5mPmG` | 2026-08-27 | Przebudowa Kopiowania ofert |
+| `36c6f2d` | `dpl_CP8wXMau6rMKcoEx1FghM1f2MP9q` | 2026-08-24 | Prompt caching, limity tras zapisu |
+| — | `dpl_D8SixbgPSjJcdhEfutQXN8scLURT` | 2026-08-12 | Zakładka Duplikaty |

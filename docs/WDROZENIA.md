@@ -22,7 +22,8 @@ Przeniesione z `CLAUDE.md` (sekcja 9) i z pamięci agenta 29.10. Wdrożenie tylk
 
 | Commit (`main`) | `dpl_` | Data | Co weszło | Powrót cofa |
 |---|---|---|---|---|
-| `f15d272` | `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz` | 2026-10-29 | **PRODUKCJA.** Duplikaty D-29: inny tytuł = czysty duplikat, zamykanie jednym żądaniem ≤ 200, dosprawdzanie ~2 min, „Zakończ ponownie” | — |
+| `c448c97` | `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W` | 2026-10-29 | **PRODUKCJA.** Duplikaty: skan odporny na limit Allegro (6 naraz, ponowienie po 60 s, „Pobierz ponownie nieudane”) | — |
+| `f15d272` | `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz` | 2026-10-29 | Duplikaty D-29: inny tytuł = czysty duplikat, zamykanie jednym żądaniem ≤ 200, dosprawdzanie ~2 min, „Zakończ ponownie” | odporność skanu na limit Allegro |
 | `828dd16` | `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv` | 2026-10-28 | Przycisk „AKTUALIZACJE” znów wersalikami (sam CSS) | Duplikaty D-29 (wraca stara reguła tytułów i paczki po 20) |
 | `223a981` | `dpl_3aGXocwShk38eeUAybkQuiibvuvs` | 2026-10-27 | Ofertator 2.0 „Framed sheet” (nowy wygląd całej aplikacji) | wersaliki „AKTUALIZACJE” |
 | `a5aa669` | `dpl_K135gDtvZBBquv9MJDtspyvy4kFw` | 2026-10-23 | Białe tło modelem bez rozjaśniania produktu (08, też 04/07/09) | Ofertator 2.0 — powrót do STAREGO WYGLĄDU „Atelier Noir” |

@@ -11,6 +11,7 @@ pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
   3500/min na konto (allegro-api #9983). Skan miał ~30 odczytów naraz, ponowienia 429 czekały łącznie ~6 s.
 - Naprawa (wariant A): 6 odczytów naraz, porcje po kolei; po 429 porcja przerywana i zwracana jako `rate_limited`;
   przeglądarka ponawia po 60 s (do 3 rund); przycisk „Pobierz ponownie nieudane”. Testy: `dedup-end` 2I, UI 22/22.
+- Wdrożone: `c448c97` = `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W` (build, alias, `/` 307, `/login` 200).
 
 ## 2026-10-29 — mniej kontekstu na sesję
 - `CLAUDE.md` 19 997 → 15 436 znaków: zasady zakładek → `docs/ZAKLADKI.md`, izolacja i Playwright → `docs/TESTY_UI.md`,

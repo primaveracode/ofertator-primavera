@@ -9,9 +9,9 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 - Dostęp: hasło `APP_PASSWORD` (`proxy.ts`, `lib/auth.ts`). Korzysta zespół — teksty UI neutralne rodzajowo.
 
 ## 2. Stan bieżący (aktualizuj w miejscu)
-- Produkcja: `f15d272` = `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz` (2026-10-29): Duplikaty D-29 (inny tytuł = czysty duplikat, zamykanie bez paczek). W gicie, NIE na produkcji: skan Duplikatów odporny na limit Allegro (429) — czeka na zgodę.
-- Powrót: przed D-29 `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv`; 2.0 bez wersalików `dpl_3aGXocwShk38eeUAybkQuiibvuvs`; stary wygląd `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`; ostatnia na Next 14 `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`. Reszta: `docs/WDROZENIA.md`.
-- Ostatni wpis „Co nowego”: `2026-10-29-duplikaty-inne-tytuly`.
+- Produkcja: `c448c97` = `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W` (2026-10-29): Duplikaty D-29 + skan odporny na limit Allegro (429). HEAD = produkcja + dokumentacja. Nic nie czeka na wdrożenie.
+- Powrót: bez poprawki limitu `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz`; przed D-29 `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv`; 2.0 bez wersalików `dpl_3aGXocwShk38eeUAybkQuiibvuvs`; stary wygląd `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`; ostatnia na Next 14 `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`. Reszta: `docs/WDROZENIA.md`.
+- Ostatni wpis „Co nowego”: `2026-10-29-duplikaty-limit-allegro`.
 - U użytkownika: pierwszy realny przebieg 06 po D-29 (skan → „Tryb próbny” → zamknięcie); zaraz potem `vercel logs` (`[dedup] END konto`).
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.
 - 28.10: wklejanie zdjęć ze schowka i szukanie zdjęć produktu zbadane, wstrzymane („Nic nie rób”) — `docs/DZIENNIK.md`.

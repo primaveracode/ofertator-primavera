@@ -98,8 +98,17 @@ import type {
 
 /** Ile ID leci w jednym żądaniu — musi zgadzać się z limitem trasy API. */
 const FETCH_BATCH = 200;
-/** Ile porcji skanu pobieramy naraz (serwer w porcji czyta oferty równolegle). */
-const FETCH_PARALLEL = 3;
+/**
+ * Ile porcji skanu pobieramy naraz (serwer w porcji czyta oferty równolegle).
+ * 29.10: 3 → 1 — przy 3 porcjach skan dostawał 429 „per application" od Allegro.
+ */
+const FETCH_PARALLEL = 1;
+/** Kod oferty odrzuconej limitem zapytań (= `RATE_LIMITED_CODE` w `lib/dedup-fetch.ts`). */
+const RATE_LIMITED = "rate_limited";
+/** Allegro po przekroczeniu limitu blokuje aplikację na minutę — tyle czekamy przed ponowieniem. */
+const RATE_LIMIT_WAIT_MS = 60_000;
+/** Ile rund ponowienia ofert odrzuconych limitem. */
+const RATE_LIMIT_ROUNDS = 3;
 /**
  * Limit ofert na jedno kliknięcie = jedno żądanie (serwer wymusza to samo,
  * `DEDUP_MAX_PER_RUN`). D-29 (29.10): bez paczek — jedno polecenie END i jeden raport.
@@ -286,6 +295,11 @@ export function OfferDuplicates() {
   const [progress, setProgress] = useSessionState(sk("progress"), () => ({ done: 0, total: 0 }));
   const [offers, setOffers] = useSessionState<DedupOfferInput[]>(sk("offers"), () => []);
   const [fetchErrors, setFetchErrors] = useSessionState<PublicationErrorItem[]>(sk("fetchErrors"), () => []);
+  /** Przerwa po limicie zapytań Allegro przed ponowieniem (null = nie trwa). */
+  const [rateLimitWait, setRateLimitWait] = useSessionState<{ round: number; count: number } | null>(
+    sk("rateLimitWait"),
+    null,
+  );
   const [selected, setSelected] = useSessionState<Set<string>>(sk("selected"), () => new Set());
   const abortRef = useSessionRef<AbortController | null>(sk("abort"), null);
   const fileRef = React.useRef<HTMLInputElement>(null);
@@ -570,6 +584,50 @@ export function OfferDuplicates() {
    * ofert Allegro go nie zawiera), więc dzielimy pracę na porcje i pokazujemy
    * postęp — inaczej skan całego konta rozbiłby się o limit czasu trasy.
    */
+  /** Jedna porcja `/api/dedup/offers`. Rzuca przy odmowie trasy (nie przy błędach pojedynczych ofert). */
+  const postOffers = async (batch: string[], signal: AbortSignal): Promise<DedupOffersResponse> => {
+    const res = await fetch("/api/dedup/offers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({ accountId: activeId, offerIds: batch, includeDescription: scanDescription }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || "Błąd pobierania danych ofert.");
+    return data as DedupOffersResponse;
+  };
+
+  /**
+   * Oferty odrzucone limitem zapytań Allegro pobiera ponownie po przerwie (Allegro
+   * blokuje aplikację na minutę), do `RATE_LIMIT_ROUNDS` rund. `onResult` dostaje
+   * wynik każdej porcji razem z jej ID. Przerwanie skanu kończy czekanie.
+   */
+  const retryRateLimited = async (
+    errors: PublicationErrorItem[],
+    signal: AbortSignal,
+    onResult: (r: DedupOffersResponse, chunk: string[]) => void,
+  ) => {
+    let limited = errors.filter((e) => e.code === RATE_LIMITED).map((e) => e.offerId);
+    try {
+      for (let round = 1; round <= RATE_LIMIT_ROUNDS && limited.length > 0; round++) {
+        setRateLimitWait({ round, count: limited.length });
+        await sleepUnlessAborted(RATE_LIMIT_WAIT_MS, signal);
+        setRateLimitWait(null);
+        if (signal.aborted) return;
+        const next: string[] = [];
+        for (let i = 0; i < limited.length; i += FETCH_BATCH) {
+          const chunk = limited.slice(i, i + FETCH_BATCH);
+          const r = await postOffers(chunk, signal);
+          onResult(r, chunk);
+          next.push(...r.errors.filter((e) => e.code === RATE_LIMITED).map((e) => e.offerId));
+        }
+        limited = next;
+      }
+    } finally {
+      setRateLimitWait(null);
+    }
+  };
+
   const runScan = async (ids: string[]) => {
     if (!allegro?.connected || !activeId) {
       toast.error("Wybierz połączone konto Allegro.");
@@ -624,6 +682,29 @@ export function OfferDuplicates() {
         }
       });
       if (firstError) throw firstError;
+      if (errors.some((e) => e.code === RATE_LIMITED)) {
+        toast.warning(
+          "Allegro chwilowo ograniczyło liczbę zapytań. Pobiorę brakujące oferty ponownie za minutę — nie zamykaj karty.",
+          { duration: 10000 },
+        );
+        // Wynik ponowienia trafia do porcji, z której oferta pochodzi (kolejność raportu bez zmian).
+        const batchOf = new Map<string, number>();
+        batches.forEach((b, i) => b.forEach((id) => batchOf.set(id, i)));
+        await retryRateLimited([...errors], controller.signal, (r, chunk) => {
+          const chunkSet = new Set(chunk);
+          for (let i = 0; i < perBatchErrors.length; i++) {
+            perBatchErrors[i] = perBatchErrors[i].filter((e) => !chunkSet.has(e.offerId));
+          }
+          for (const o of r.offers) perBatch[batchOf.get(o.id) ?? perBatch.length - 1].push(o);
+          for (const e of r.errors) perBatchErrors[batchOf.get(e.offerId) ?? perBatchErrors.length - 1].push(e);
+          if (r.statsWarning) statsWarn = r.statsWarning;
+          publish();
+        });
+      }
+      if (controller.signal.aborted) {
+        toast.info("Przerwano. Pokazuję to, co udało się pobrać.");
+        return;
+      }
       toast.success(
         `Sprawdzono ${collected.length} ${plOffers(collected.length)}.` +
           (errors.length > 0 ? ` Nie udało się pobrać ${errors.length}.` : ""),
@@ -642,20 +723,8 @@ export function OfferDuplicates() {
 
     async function fetchBatch(batch: string[], index: number) {
       {
-        const res = await fetch("/api/dedup/offers", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            accountId: activeId,
-            offerIds: batch,
-            includeDescription: scanDescription,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data?.error || "Błąd pobierania danych ofert.");
-        const r = data as DedupOffersResponse;
-        perBatch[index] = r.offers;
+        const r = await postOffers(batch, controller.signal);
+        perBatch[index] = [...r.offers];
         perBatchErrors[index] = r.errors;
         fetched += batch.length;
         // 🔴 Brak danych handlowych MUSI być powiedziany wprost. Puste „—"
@@ -702,6 +771,61 @@ export function OfferDuplicates() {
   };
 
   const stopScan = () => abortRef.current?.abort();
+
+  /**
+   * „Pobierz ponownie nieudane": ponownie czyta oferty z listy błędów i dokłada je
+   * do raportu (bez kasowania reszty skanu). Odrzucone limitem — jak w skanie, po przerwie.
+   * Nie zaznacza podpowiedzi sam — mogłoby to cofnąć ręczne odznaczenia.
+   */
+  const retryFailedFetches = async () => {
+    if (!allegro?.connected || !activeId || scanning) return;
+    const ids = Array.from(new Set(fetchErrors.map((e) => e.offerId))).filter((id) => /^\d+$/.test(id));
+    if (ids.length === 0) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setScanning(true);
+    setProgress({ done: 0, total: ids.length });
+    const merge = (r: DedupOffersResponse, chunk: string[]) => {
+      const chunkSet = new Set(chunk);
+      const got = new Set(r.offers.map((o) => o.id));
+      setOffers((prev) => [...prev.filter((o) => !got.has(o.id)), ...r.offers]);
+      setFetchErrors((prev) => [...prev.filter((e) => !chunkSet.has(e.offerId)), ...r.errors]);
+    };
+    const firstPassErrors: PublicationErrorItem[] = [];
+    let recovered = 0;
+    try {
+      for (let i = 0; i < ids.length; i += FETCH_BATCH) {
+        if (controller.signal.aborted) break;
+        const chunk = ids.slice(i, i + FETCH_BATCH);
+        const r = await postOffers(chunk, controller.signal);
+        merge(r, chunk);
+        recovered += r.offers.length;
+        firstPassErrors.push(...r.errors);
+        setProgress({ done: Math.min(i + FETCH_BATCH, ids.length), total: ids.length });
+      }
+      if (firstPassErrors.some((e) => e.code === RATE_LIMITED)) {
+        toast.warning("Allegro chwilowo ograniczyło liczbę zapytań — ponowię za minutę.");
+        await retryRateLimited(firstPassErrors, controller.signal, (r, chunk) => {
+          merge(r, chunk);
+          recovered += r.offers.length;
+        });
+      }
+      if (recovered > 0) {
+        toast.success(
+          `Pobrano ${recovered} ${plOffersAcc(recovered)}. Podpowiedzi dla nowych grup: „Zaznacz podpowiedzi”.`,
+        );
+      } else if (!controller.signal.aborted) {
+        toast.warning("Nadal nie udało się pobrać tych ofert — szczegóły na liście błędów.");
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        toast.error(err instanceof Error ? err.message : "Błąd pobierania ofert.");
+      }
+    } finally {
+      setScanning(false);
+      abortRef.current = null;
+    }
+  };
 
   // --- Zaznaczanie ----------------------------------------------------------
 
@@ -1417,6 +1541,14 @@ export function OfferDuplicates() {
               <p className="text-center text-xs text-muted-foreground">
                 Pobrano {progress.done} z {progress.total} {plOffers(progress.total)}…
               </p>
+              {rateLimitWait && (
+                <p className="flex items-center justify-center gap-1.5 text-center text-xs text-warning">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  Allegro chwilowo ograniczyło liczbę zapytań — ponawiam {rateLimitWait.count}{" "}
+                  {plOffersAcc(rateLimitWait.count)} za ok. minutę (runda {rateLimitWait.round} z{" "}
+                  {RATE_LIMIT_ROUNDS}).
+                </p>
+              )}
             </div>
           )}
 
@@ -1577,6 +1709,16 @@ export function OfferDuplicates() {
                     </li>
                   ))}
                 </ul>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
+                  onClick={() => void retryFailedFetches()}
+                  disabled={scanning}
+                >
+                  <RotateCcw className="mr-1.5 h-4 w-4" />
+                  Pobierz ponownie nieudane ({fetchErrors.length})
+                </Button>
               </div>
             )}
 

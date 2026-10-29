@@ -1,7 +1,8 @@
 /**
  * Test UI zakładki Duplikaty (D-29) w izolacji — trasy /api/allegro/status i /api/dedup/* podstawione
  * atrapą Playwrighta, zero kontaktu z Allegro. Sprawdza: regułę „inny tytuł = czysty duplikat”,
- * zamykanie jednym żądaniem, dosprawdzanie, „Zakończ ponownie”, limit 200 i widok 375 px.
+ * zamykanie jednym żądaniem, dosprawdzanie, „Zakończ ponownie”, limit 200, widok 375 px,
+ * limit zapytań Allegro (ponowienie po 60 s) i „Pobierz ponownie nieudane”. Trwa ok. 3 min.
  *
  * Przygotowanie: izolacja z docs/TESTY_UI.md (`.env.development.local` + atrapa konta),
  * `npx next dev -p 3000`, `playwright-core` zainstalowany POZA repo.
@@ -44,13 +45,17 @@ let endCalls = [];
 let verifyCalls = [];
 let endPlan = null; // (body) => response
 let verifyPlan = null;
+let offersPlan = null; // (body, ids, dataset) => odpowiedź; null = wszystko z dataset
+let offersCalls = [];
 
 async function setup(page, dataset) {
   await page.route("**/api/allegro/status", (route) => route.fulfill({ json: { configured: true, connected: true, env: "sandbox", accounts: [{ id: "atrapa", label: "ATRAPA", env: "sandbox", expiresAt: 99999999999999, active: true }], activeId: "atrapa", activeLabel: "ATRAPA" } }));
   await page.route("**/api/dedup/offers", async (route) => {
     const body = JSON.parse(route.request().postData() || "{}");
     const ids = new Set(body.offerIds || []);
-    await route.fulfill({ json: { offers: dataset.filter((o) => ids.has(o.id)), errors: [] } });
+    offersCalls.push([...ids]);
+    const plain = { offers: dataset.filter((o) => ids.has(o.id)), errors: [] };
+    await route.fulfill({ json: offersPlan ? offersPlan(body, ids, dataset, plain) : plain });
   });
   await page.route("**/api/dedup/end", async (route) => {
     const body = JSON.parse(route.request().postData() || "{}");
@@ -161,6 +166,48 @@ async function scan(page, ids) {
     check("bez dosprawdzania, gdy wszystko potwierdzone", verifyCalls.length === 0);
     await p2.screenshot({ path: `${OUT}/s2-done-375.png`, fullPage: false });
     await p2.close();
+
+    // ---------- Scenariusz 3: limit zapytań Allegro → automatyczne ponowienie po 60 s ----------
+    offersCalls = [];
+    offersPlan = (body, ids, dataset, plain) => {
+      if (offersCalls.length > 1) return plain;
+      const limited = ["401", "402"];
+      return {
+        offers: plain.offers.filter((o) => !limited.includes(o.id)),
+        errors: limited.map((id) => ({ offerId: id, message: "atrapa 429", code: "rate_limited" })),
+      };
+    };
+    const p3 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p3, SMALL);
+    await openTab(p3);
+    await p3.fill('textarea[placeholder^="Wklej kolumnę"]', SMALL.map((o) => o.id).join("\n"));
+    await p3.getByRole("button", { name: /Szukaj duplikatów w podanych ID/ }).click();
+    await p3.waitForFunction(() => /ograniczyło liczbę zapytań — ponawiam 2/.test(document.body.innerText), null, { timeout: 30000 });
+    check("komunikat o limicie i ponowieniu 2 ofert", true);
+    await p3.waitForFunction(() => /Zaznaczono 2 ofert/.test(document.body.innerText), null, { timeout: 120000 });
+    check("po ~60 s ponowiono tylko 401 i 402", offersCalls.length === 2 && offersCalls[1].join() === "401,402", JSON.stringify(offersCalls.map((c) => c.length)));
+    const t3 = await p3.evaluate(() => document.body.innerText);
+    check("po ponowieniu brak błędów pobierania", !/Nie udało się pobrać/.test(t3));
+    await p3.close();
+
+    // ---------- Scenariusz 4: zwykły błąd → „Pobierz ponownie nieudane" ----------
+    offersCalls = [];
+    offersPlan = (body, ids, dataset, plain) => {
+      if (offersCalls.length > 1) return plain;
+      return { offers: plain.offers.filter((o) => o.id !== "401"), errors: [{ offerId: "401", message: "atrapa 500" }] };
+    };
+    const p4 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p4, SMALL);
+    await openTab(p4);
+    await scan(p4, SMALL.map((o) => o.id));
+    let t4 = await p4.evaluate(() => document.body.innerText);
+    check("lista błędów z przyciskiem ponowienia", /Pobierz ponownie nieudane \(1\)/.test(t4));
+    await p4.getByRole("button", { name: /Pobierz ponownie nieudane/ }).click();
+    await p4.waitForFunction(() => !/Pobierz ponownie nieudane/.test(document.body.innerText), null, { timeout: 30000 });
+    t4 = await p4.evaluate(() => document.body.innerText);
+    check("ponowienie pobrało 401 i dołożyło do raportu", offersCalls.length === 2 && offersCalls[1].join() === "401" && /Czyste duplikaty\s*2/.test(t4), JSON.stringify(offersCalls));
+    await p4.close();
+    offersPlan = null;
   } catch (e) {
     log.push("WYJĄTEK: " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : e));
   } finally {

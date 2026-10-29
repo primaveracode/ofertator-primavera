@@ -268,6 +268,8 @@ export interface PublicationRequest {
 export interface PublicationErrorItem {
   offerId: string;
   message: string;
+  /** `rate_limited` = Allegro odrzuciło zapytania limitem (429) — do ponowienia po przerwie. */
+  code?: string;
 }
 
 export interface PublicationResult {

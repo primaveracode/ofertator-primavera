@@ -4,6 +4,14 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-10-29 — Duplikaty: limit zapytań Allegro przy skanie
+- Zgłoszenie: skan 584 ofert → „The maximum number of queries per application has been exceeded”. Logi: skan całego konta
+  11:45–11:46 (10 porcji w minutę) i kolejne skany 11:52–11:53, wszystkie trasy 200 (błąd per oferta).
+- Limity (dokumentacja Allegro): 9000/min na Client ID, po przekroczeniu blokada na minutę; `GET /sale/product-offers/{id}`
+  3500/min na konto (allegro-api #9983). Skan miał ~30 odczytów naraz, ponowienia 429 czekały łącznie ~6 s.
+- Naprawa (wariant A): 6 odczytów naraz, porcje po kolei; po 429 porcja przerywana i zwracana jako `rate_limited`;
+  przeglądarka ponawia po 60 s (do 3 rund); przycisk „Pobierz ponownie nieudane”. Testy: `dedup-end` 2I, UI 22/22.
+
 ## 2026-10-29 — mniej kontekstu na sesję
 - `CLAUDE.md` 19 997 → 15 436 znaków: zasady zakładek → `docs/ZAKLADKI.md`, izolacja i Playwright → `docs/TESTY_UI.md`,
   przepis B i logi → `docs/WDROZENIA.md` (usunięte linie sprawdzone skryptem: dosłownie albo rozbudowane w nowym miejscu).

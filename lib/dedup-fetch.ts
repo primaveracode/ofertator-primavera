@@ -33,10 +33,15 @@ import type {
  * Równoległość pobierania ofert. Zachowawczo — Allegro ponawia przy 429
  * (`allegroFetchByToken`), ale lepiej w limit nie wchodzić: przy skanie całego
  * konta jedno 30-sekundowe `Retry-After` kosztuje więcej niż spokojniejsze tempo.
- * 13.10: 6 → 10 (przy 3 porcjach naraz z przeglądarki to ~30 odczytów w locie,
- * wyraźnie poniżej limitu Allegro ~9000 zapytań/min na aplikację).
+ * 13.10: 6 → 10 przy 3 porcjach naraz z przeglądarki (~30 odczytów w locie).
+ * 29.10: z powrotem 6, porcje po kolei — skan 584 ofert dostał 429 „per application".
+ * Limity Allegro: 9000 zapytań/min na aplikację (po przekroczeniu blokada na minutę)
+ * i 3500/min na konto dla `GET /sale/product-offers/{id}`.
  */
-export const DEDUP_FETCH_CONCURRENCY = 10;
+export const DEDUP_FETCH_CONCURRENCY = 6;
+
+/** Kod błędu oferty nieodczytanej przez limit zapytań Allegro (do ponowienia po przerwie). */
+export const RATE_LIMITED_CODE = "rate_limited";
 
 export {
   GTIN_PARAMETER_IDS,
@@ -186,11 +191,20 @@ export async function fetchDedupOffers(opts: {
   );
   const includeDescription = opts.includeDescription !== false;
   const errors: PublicationErrorItem[] = [];
+  /**
+   * Po pierwszym 429 (już po ponowieniach w `allegroFetchByToken`) przestajemy
+   * pytać: Allegro blokuje aplikację na minutę, a każde kolejne zapytanie tylko
+   * dokłada odmów. Cała porcja wraca jako `rate_limited` — przeglądarka pobierze
+   * ją ponownie po przerwie (z kompletem danych handlowych, które idą osobnym
+   * zapytaniem na całą porcję).
+   */
+  let rateLimitMessage: string | null = null;
 
   const results = await runWithConcurrency(
     ids,
     opts.concurrency ?? DEDUP_FETCH_CONCURRENCY,
     async (offerId): Promise<DedupOfferInput | null> => {
+      if (rateLimitMessage) return null;
       try {
         const res = await allegroFetchForAccount(
           opts.accountId,
@@ -200,6 +214,10 @@ export async function fetchDedupOffers(opts: {
           // od `dynamic = "force-dynamic"` ustawionego w sąsiednim pliku trasy.
           { method: "GET", cache: "no-store" },
         );
+        if (res.status === 429) {
+          rateLimitMessage = rateLimitMessage ?? (await readAllegroError(res));
+          return null;
+        }
         if (!res.ok) {
           errors.push({ offerId, message: await readAllegroError(res) });
           return null;
@@ -217,6 +235,18 @@ export async function fetchDedupOffers(opts: {
       }
     },
   );
+
+  if (rateLimitMessage) {
+    console.warn(`[dedup] limit zapytań Allegro przy skanie ${ids.length} ofert: ${rateLimitMessage}`);
+    return {
+      offers: [],
+      errors: ids.map((offerId) => ({
+        offerId,
+        message: `Allegro chwilowo ograniczyło liczbę zapytań (${rateLimitMessage}) — do ponownego pobrania.`,
+        code: RATE_LIMITED_CODE,
+      })),
+    };
+  }
 
   const offers = results.filter((o): o is DedupOfferInput => o !== null);
 

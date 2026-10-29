@@ -489,6 +489,41 @@ async function main() {
     );
   });
 
+  await test("2I: 429 przy skanie -> cala porcja 'rate_limited', dalszych ofert nie pytamy", async () => {
+    const { fetchDedupOffers } = env.dedupFetch;
+    await scenario(
+      {
+        offers: [
+          { id: "580000001", ean: "5901234123457" },
+          { id: "580000002", ean: "5901234123457", httpStatus: 429 },
+          { id: "580000003", ean: "5901234123457" },
+        ],
+      },
+      async (mock) => {
+        const r = await fetchDedupOffers({
+          accountId: env.accountId,
+          offerIds: ["580000001", "580000002", "580000003"],
+          includeDescription: false,
+          concurrency: 1,
+        });
+        assert.strictEqual(r.offers.length, 0, "porcja z 429 wraca w calosci do ponowienia");
+        assert.deepStrictEqual(
+          r.errors.map((e) => [e.offerId, e.code]),
+          [
+            ["580000001", "rate_limited"],
+            ["580000002", "rate_limited"],
+            ["580000003", "rate_limited"],
+          ],
+        );
+        assert.strictEqual(
+          mock.countCalls("GET /sale/product-offers/580000003"),
+          0,
+          "po 429 nie wolno dalej pytac Allegro",
+        );
+      },
+    );
+  });
+
   // ======================================================================
   // GRUPA 3 — tryb probny, idempotencja, limity
   // ======================================================================

@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-29-duplikaty-limit-allegro",
+    date: "2026-10-29",
+    area: "Duplikaty ofert",
+    title: "Duplikaty: skan odporny na limit zapytań Allegro",
+    items: [
+      "Skan pyta Allegro spokojniej, więc rzadziej trafia na komunikat „The maximum number of queries per application has been exceeded”. 2000 ofert to ok. minuta.",
+      "Gdy Allegro mimo to chwilowo ograniczy zapytania, skan sam pobierze brakujące oferty po minucie (do 3 razy) — widać to pod paskiem postępu. Nie zamykaj wtedy karty.",
+      "Pod listą ofert, których nie udało się pobrać, jest przycisk „Pobierz ponownie nieudane” — dokłada je do raportu bez ponownego skanu całości.",
+    ],
+    note: "Przeładuj stronę (F5). Limit zapytań Allegro jest wspólny dla całego zespołu — nie uruchamiajcie kilku dużych skanów naraz.",
+  },
+  {
     id: "2026-10-29-duplikaty-inne-tytuly",
     date: "2026-10-29",
     area: "Duplikaty ofert",

@@ -1,11 +1,24 @@
 # Wdrożenia produkcyjne — Ofertator Primavera
 
 Alias: `ofertator-primavera.vercel.app` (projekt Vercel `oskarpiwowar-9951`, region `fra1`).
-Każde wdrożenie = nowy wiersz NA GÓRZE tabeli. Przepis wdrożenia i potwierdzenia: `CLAUDE.md`, sekcja „Wdrożenie”.
+Każde wdrożenie = nowy wiersz NA GÓRZE tabeli. Przepis wdrożenia i potwierdzenia: sekcja „Przepis B” niżej.
 
 **Powrót:** `vercel promote <dpl_…>` (Bash: najpierw `export PATH="$PATH:$APPDATA/npm"`), potem potwierdzenie
 `vercel inspect ofertator-primavera.vercel.app` = ten sam `dpl_`. Kolumna „Powrót cofa” mówi, co zniknie
 z produkcji po promowaniu TEGO wiersza (czyli zmianę z wiersza nad nim).
+
+## Przepis B — wdrożenie i logi
+Przeniesione z `CLAUDE.md` (sekcja 9) i z pamięci agenta 29.10. Wdrożenie tylko za każdorazową zgodą użytkownika.
+
+1. `git status` czysty, `.data/` = `settings.json`, brak `.env.development.local` i `.env.production.local`, port 3000 wolny, testy zielone.
+2. Bash: `export PATH="$PATH:$APPDATA/npm"` (hook sesji błędnie twierdzi, że Vercel CLI nie jest zainstalowane); `.env.local` do scratchpada z `trap` przywracającym go na `EXIT` (brak `.vercelignore`; jego dodanie wyłącza ignorowanie z `.gitignore`, więc musiałby wymieniać `node_modules`, `.next`, `.data`, `.env*`; produkcja ma zmienne w Vercel env, więc brak `.env.local` niczego nie zmienia); `vercel deploy --prod --yes`. Exit 255 bywa sukcesem — czytaj `READY` / `Aliased`; sprawdź, że `.env.local` wrócił.
+3. Potwierdzaj WYŁĄCZNIE: `vercel inspect <url> --logs` (prebuild ORT, `Compiled successfully`, `Build Completed`, `Deployment completed`), `vercel inspect ofertator-primavera.vercel.app` = ten sam `dpl_`, `curl` `/` → 307, `/login` → 200. „401 = trasa istnieje” to BŁĘDNA metoda (`proxy.ts` odpowiada przed routingiem). Od Next 16 build nie pokazuje rozmiarów stron, a hashe chunków z chmury różnią się od lokalnych — nie porównuj ich.
+4. Potem: wiersz w tabeli niżej, `CLAUDE.md` sekcja 2, wpis w `docs/DZIENNIK.md`, commit dokumentacji; zespołowi: F5.
+
+**Logi:** `vercel logs https://ofertator-primavera.vercel.app --json` — ok. 1 h, maks. 50 wpisów (stronicuj `--until`), treść w `logs[].message`. Szukaj: `[cleanup] PATCH images`, `[ean-photos] galeria po zapisie`, `[dedup] END konto`, `[dedup] ROZBIEŻNOŚĆ`, `[dedup] SPRAWDZENIE`, `zużycie tokenów`.
+`vercel env pull` nie oddaje zmiennych „sensitive”; kolumna „Age” w `vercel ls` bywa błędna (datę bierz z `vercel inspect`); `vercel api` w Git Bash wymaga `MSYS_NO_PATHCONV=1`.
+
+## Lista wdrożeń
 
 | Commit (`main`) | `dpl_` | Data | Co weszło | Powrót cofa |
 |---|---|---|---|---|

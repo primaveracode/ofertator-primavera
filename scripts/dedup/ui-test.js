@@ -1,0 +1,171 @@
+/**
+ * Test UI zakładki Duplikaty (D-29) w izolacji — trasy /api/allegro/status i /api/dedup/* podstawione
+ * atrapą Playwrighta, zero kontaktu z Allegro. Sprawdza: regułę „inny tytuł = czysty duplikat”,
+ * zamykanie jednym żądaniem, dosprawdzanie, „Zakończ ponownie”, limit 200 i widok 375 px.
+ *
+ * Przygotowanie: izolacja z docs/TESTY_UI.md (`.env.development.local` + atrapa konta),
+ * `npx next dev -p 3000`, `playwright-core` zainstalowany POZA repo.
+ * Uruchomienie (Git Bash):
+ *   PLAYWRIGHT_CORE="<katalog>/node_modules/playwright-core" OUT_DIR="<katalog na zrzuty>" node scripts/dedup/ui-test.js
+ * Wynik: linie OK/FAIL, kod wyjścia 1 przy błędzie. Po teście sprzątanie z docs/TESTY_UI.md.
+ */
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || "playwright-core");
+const OUT = process.env.OUT_DIR || require("os").tmpdir();
+const CHROME = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
+
+function ean13(base12) {
+  let sum = 0;
+  for (let i = 11, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3) sum += Number(base12[i]) * w;
+  return base12 + ((10 - (sum % 10)) % 10);
+}
+const mk = (id, name, ean, sold, visits = 0, watchers = 0) => ({
+  id: String(id), name, status: "ACTIVE", rawEan: ean, eanSource: "parameter",
+  price: 99.99, currency: "PLN", stockAvailable: 5, sold30d: sold, visitsCount: visits, watchersCount: watchers,
+});
+
+const SMALL = [
+  mk(101, "Dior Sauvage EDT 100ml woda toaletowa męska ORYGINAŁ", ean13("590123412345"), 5),
+  mk(102, "DIOR SAUVAGE WODA TOALETOWA DLA MĘŻCZYZN 100 ML", ean13("590123412345"), 0),
+  mk(201, "Perfumy Chanel Bleu 100 ml + krem", ean13("590000000000"), 2),
+  mk(202, "Perfumy Chanel Bleu 100 ml", ean13("590000000000"), 1),
+  mk(301, "Krem Nivea Soft 50 ml", ean13("590000000001"), 2),
+  mk(302, "Nivea Soft krem nawilżający 100 ml", ean13("590000000001"), 1),
+  mk(401, "Szampon Loreal Elseve 400 ml", ean13("590000000002"), 3),
+  mk(402, "Loreal Elseve szampon do włosów farbowanych", ean13("590000000002"), 1),
+];
+const BIG = [];
+for (let g = 0; g < 101; g++) {
+  const e = ean13(String(591000000000 + g));
+  for (let k = 0; k < 3; k++) BIG.push(mk(800000000 + g * 3 + k, `Krem testowy ${String.fromCharCode(97 + (g % 26))} nawilżający 50 ml`, e, 3 - k));
+}
+
+const log = [];
+let endCalls = [];
+let verifyCalls = [];
+let endPlan = null; // (body) => response
+let verifyPlan = null;
+
+async function setup(page, dataset) {
+  await page.route("**/api/allegro/status", (route) => route.fulfill({ json: { configured: true, connected: true, env: "sandbox", accounts: [{ id: "atrapa", label: "ATRAPA", env: "sandbox", expiresAt: 99999999999999, active: true }], activeId: "atrapa", activeLabel: "ATRAPA" } }));
+  await page.route("**/api/dedup/offers", async (route) => {
+    const body = JSON.parse(route.request().postData() || "{}");
+    const ids = new Set(body.offerIds || []);
+    await route.fulfill({ json: { offers: dataset.filter((o) => ids.has(o.id)), errors: [] } });
+  });
+  await page.route("**/api/dedup/end", async (route) => {
+    const body = JSON.parse(route.request().postData() || "{}");
+    endCalls.push(body);
+    await route.fulfill({ json: endPlan(body) });
+  });
+  await page.route("**/api/dedup/verify", async (route) => {
+    const body = JSON.parse(route.request().postData() || "{}");
+    verifyCalls.push(body);
+    await route.fulfill({ json: verifyPlan(body) });
+  });
+  page.on("console", (m) => { if (m.type() === "error") log.push("console.error: " + m.text().slice(0, 200)); });
+  page.on("pageerror", (e) => log.push("pageerror: " + e.message));
+}
+
+const resp = (results, dryRun = false) => {
+  const c = (s) => results.filter((r) => r.status === s).length;
+  return {
+    results, dryRun, requested: results.length, detected: c("DETECTED"), confirmed: c("CLOSE_CONFIRMED"),
+    closeRequested: c("CLOSE_REQUESTED"), verificationPending: c("VERIFICATION_PENDING"), inconsistent: c("INCONSISTENT"),
+    failed: c("CLOSE_FAILED"), skippedBlocked: c("SKIPPED_BLOCKED"), skippedUncertain: c("SKIPPED_UNCERTAIN"),
+    message: `atrapa: potwierdzone ${c("CLOSE_CONFIRMED")}`,
+  };
+};
+
+const check = (name, cond, extra = "") => { log.push(`${cond ? "OK  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); };
+
+async function openTab(page) {
+  await page.goto("http://localhost:3000/", { waitUntil: "networkidle", timeout: 120000 });
+  await page.getByRole("button", { name: /Duplikaty ofert/ }).first().click({ timeout: 120000 });
+  await page.waitForSelector('textarea[placeholder^="Wklej kolumnę"]', { timeout: 120000 });
+}
+
+async function scan(page, ids) {
+  await page.fill('textarea[placeholder^="Wklej kolumnę"]', ids.join("\n"));
+  await page.getByRole("button", { name: /Szukaj duplikatów w podanych ID/ }).click();
+  await page.waitForFunction(() => /Zaznaczono \d+/.test(document.body.innerText), null, { timeout: 60000 });
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+  try {
+    // ---------- Scenariusz 1: reguła D-29, jedno żądanie, dosprawdzanie, „Zakończ ponownie" ----------
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(page, SMALL);
+    await openTab(page);
+    await scan(page, SMALL.map((o) => o.id));
+    const text1 = await page.evaluate(() => document.body.innerText);
+    const sel = text1.match(/Zaznaczono (\d+) ofert\w* do zakończenia/);
+    check("po skanie zaznaczone 2 podpowiedzi (102, 402)", sel && sel[1] === "2", sel ? sel[0] : "brak paska");
+    check("licznik czystych duplikatów = 2", /Czyste duplikaty\s*2/i.test(text1), (text1.match(/Czyste duplikaty[^\n]*\n?[^\n]*/i) || [""])[0]);
+    check("informacja o różnicy tytułów widoczna", text1.includes("sama różnica tytułów nie blokuje"));
+    check("brak wzmianki o paczkach", !/paczk/i.test(text1));
+    await page.screenshot({ path: `${OUT}/s1-report.png`, fullPage: true });
+
+    endPlan = (body) => resp(body.offerIds.map((id) => ({
+      offerId: id, name: "x", status: id === "102" ? "CLOSE_CONFIRMED" : "CLOSE_REQUESTED",
+      message: id === "102" ? "Oferta zakończona — POTWIERDZONE" : "Polecenie wysłane, oferta nadal ACTIVE",
+    })));
+    verifyPlan = (body) => resp(body.items.map((i) => ({ offerId: i.offerId, status: "CLOSE_REQUESTED", message: "nadal aktywna" })));
+    await page.getByRole("button", { name: /Zakończ zaznaczone/ }).click();
+    const dlgText = await page.locator('[role="dialog"][data-state="open"]').innerText();
+    check("dialog: jedno polecenie, bez paczek", dlgText.includes("jednym poleceniem") && !/paczk/i.test(dlgText));
+    await page.getByRole("button", { name: /Tak, zakończ/ }).click();
+    await page.waitForFunction(() => /sprawdzam stan w Allegro automatycznie/.test(document.body.innerText), null, { timeout: 30000 });
+    check("jedno żądanie /end ze wszystkimi ofertami", endCalls.length === 1 && endCalls[0].offerIds.length === 2 && endCalls[0].dryRun === false, JSON.stringify(endCalls.map((c) => c.offerIds)));
+    await page.screenshot({ path: `${OUT}/s1-followup.png`, fullPage: true });
+    await page.waitForFunction(() => /próba 2 z 4/.test(document.body.innerText), null, { timeout: 30000 });
+    check("automatyczne dosprawdzenie po ~10 s (SAM ODCZYT)", verifyCalls.length >= 1 && verifyCalls[0].items.map((i) => i.offerId).join() === "402", JSON.stringify(verifyCalls.map((v) => v.items.map((i) => i.offerId))));
+    await page.getByRole("button", { name: /Przestań sprawdzać/ }).click();
+    await page.waitForSelector('button:has-text("Zakończ ponownie (1)")', { timeout: 10000 });
+    check("po przerwaniu widać „Zakończ ponownie (1)”", true);
+    endPlan = (body) => resp(body.offerIds.map((id) => ({ offerId: id, name: "x", status: "CLOSE_CONFIRMED", message: "Oferta zakończona — POTWIERDZONE" })));
+    await page.getByRole("button", { name: /Zakończ ponownie \(1\)/ }).click();
+    await page.waitForFunction(() => !/Zakończ ponownie/.test(document.body.innerText), null, { timeout: 20000 });
+    check("ponowienie wysyła tylko 402", endCalls.length === 2 && endCalls[1].offerIds.join() === "402", JSON.stringify(endCalls[1] && endCalls[1].offerIds));
+    const text2 = await page.evaluate(() => document.body.innerText);
+    const confirmedBadges = (text2.match(/zakończona — potwierdzone|zakończona/gi) || []).length;
+    check("wynik scalony: obie oferty w raporcie wyniku", text2.includes("102") && text2.includes("402"), `odznak: ${confirmedBadges}`);
+    check("przycisk „Przywróć zakończone (2)”", /Przywróć zakończone \(2\)/.test(text2));
+    await page.screenshot({ path: `${OUT}/s1-retry.png`, fullPage: true });
+    await page.close();
+
+    // ---------- Scenariusz 2: zaznaczenie > 200 ----------
+    endCalls = []; verifyCalls = [];
+    const p2 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p2, BIG);
+    await openTab(p2);
+    await scan(p2, BIG.map((o) => o.id));
+    let t = await p2.evaluate(() => document.body.innerText);
+    check("202 podpowiedzi zaznaczone", /Zaznaczono 202 ofert/.test(t), (t.match(/Zaznaczono \d+ ofert\w*/) || [""])[0]);
+    check("komunikat limitu 200", /najwyżej 200 ofert/.test(t));
+    await p2.setViewportSize({ width: 375, height: 800 });
+    await p2.waitForTimeout(500);
+    await p2.screenshot({ path: `${OUT}/s2-overlimit-375.png`, fullPage: false });
+    const overflow = await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    check("375 px: brak poziomego przewijania", !overflow);
+    await p2.setViewportSize({ width: 1280, height: 900 });
+    await p2.getByRole("button", { name: /zostaw zaznaczone pierwsze 200/ }).click();
+    await p2.waitForFunction(() => /Zaznaczono 200 ofert/.test(document.body.innerText), null, { timeout: 10000 });
+    check("po kliknięciu zaznaczone dokładnie 200", true);
+    endPlan = (body) => resp(body.offerIds.map((id) => ({ offerId: id, name: "x", status: "CLOSE_CONFIRMED", message: "ok" })));
+    await p2.getByRole("button", { name: /Zakończ zaznaczone/ }).click();
+    await p2.fill("#dup-typed", "200");
+    await p2.getByRole("button", { name: /Tak, zakończ/ }).click();
+    await p2.waitForFunction(() => /Przywróć zakończone \(200\)/.test(document.body.innerText), null, { timeout: 30000 });
+    check("200 ofert = jedno żądanie /end", endCalls.length === 1 && endCalls[0].offerIds.length === 200, String(endCalls.map((c) => c.offerIds.length)));
+    check("bez dosprawdzania, gdy wszystko potwierdzone", verifyCalls.length === 0);
+    await p2.screenshot({ path: `${OUT}/s2-done-375.png`, fullPage: false });
+    await p2.close();
+  } catch (e) {
+    log.push("WYJĄTEK: " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : e));
+  } finally {
+    await browser.close();
+    console.log(log.join("\n"));
+    if (log.some((l) => l.startsWith("FAIL") || l.startsWith("WYJĄTEK"))) process.exitCode = 1;
+  }
+})();

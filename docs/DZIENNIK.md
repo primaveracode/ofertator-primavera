@@ -4,6 +4,15 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-10-29 — mniej kontekstu na sesję
+- `CLAUDE.md` 19 997 → 15 436 znaków: zasady zakładek → `docs/ZAKLADKI.md`, izolacja i Playwright → `docs/TESTY_UI.md`,
+  przepis B i logi → `docs/WDROZENIA.md` (usunięte linie sprawdzone skryptem: dosłownie albo rozbudowane w nowym miejscu).
+- Dopisane do `CLAUDE.md`: odpowiedzi zwięzłe (prośba użytkownika), polecenia grupowe Allegro (≤ 1000, jedna `modification.value`,
+  `/parts`), pytanie o system przy zmianach wizualnych. Poprawka: izolacja wymaga atrapy `ALLEGRO_CLIENT_*` (bez niej `configured: false`).
+- Pamięć agenta: 7 notatek (dublowały `CLAUDE.md`, część nieaktualna) usunięte po zapisaniu bajt w bajt w
+  `docs/archiwum/pamiec-2026-10-29.md`; `MEMORY.md` = wskaźnik. Test UI Duplikatów → `scripts/dedup/ui-test.js`.
+- Nie zrobione (decyzja użytkownika): wyłączenie wtyczek Vercel i Antigravity (`/plugin`).
+
 ## 2026-10-29 — Duplikaty: inny tytuł = czysty duplikat, zamykanie bez paczek (D-29)
 - Prośba: grupy z tym samym EAN-em i tylko inaczej napisanym tytułem (bez „+ krem”, „gratis”) mają być czystymi
   duplikatami; wyłączyć paczkowanie zamykania; dopilnować, by oferty faktycznie się wyłączały.

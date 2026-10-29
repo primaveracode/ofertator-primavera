@@ -9,9 +9,10 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 - Dostęp: hasło `APP_PASSWORD` (`proxy.ts`, `lib/auth.ts`). Korzysta zespół — teksty UI neutralne rodzajowo.
 
 ## 2. Stan bieżący (aktualizuj w miejscu)
-- Produkcja: `828dd16` = `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv` (2026-10-28): Ofertator 2.0 „Framed sheet” + „AKTUALIZACJE” wersalikami. W gicie, NIE na produkcji: Duplikaty D-29 (inny tytuł = czysty duplikat, zamykanie bez paczek) — czeka na zgodę.
-- Powrót: 2.0 bez wersalików `dpl_3aGXocwShk38eeUAybkQuiibvuvs`; stary wygląd `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`; ostatnia na Next 14 `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`. Reszta: `docs/WDROZENIA.md`.
-- Ostatni wpis „Co nowego”: `2026-10-27-ofertator-2-0`.
+- Produkcja: `f15d272` = `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz` (2026-10-29): Duplikaty D-29 (inny tytuł = czysty duplikat, zamykanie bez paczek). HEAD = produkcja + dokumentacja. Nic nie czeka na wdrożenie.
+- Powrót: przed D-29 `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv`; 2.0 bez wersalików `dpl_3aGXocwShk38eeUAybkQuiibvuvs`; stary wygląd `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`; ostatnia na Next 14 `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`. Reszta: `docs/WDROZENIA.md`.
+- Ostatni wpis „Co nowego”: `2026-10-29-duplikaty-inne-tytuly`.
+- U użytkownika: pierwszy realny przebieg 06 po D-29 (skan → „Tryb próbny” → zamknięcie); zaraz potem `vercel logs` (`[dedup] END konto`).
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.
 - 28.10: wklejanie zdjęć ze schowka i szukanie zdjęć produktu zbadane, wstrzymane („Nic nie rób”) — `docs/DZIENNIK.md`.
 - Gałęzie: `ofertator-2-0`, `migracja-next-16` scalone (do usunięcia); `kopia-przed-zmiana-autora` NIGDY nie usuwaj bez zgody (stare skróty commitów sprzed 30.09).

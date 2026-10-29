@@ -7,7 +7,7 @@ Ostatnia aktualizacja: **2026-10-29**
 
 ---
 
-## 🆕 2026-10-29 — inny tytuł = czysty duplikat, zamykanie bez paczek (D-29) — W GICIE, czeka na zgodę na wdrożenie
+## 🆕 2026-10-29 — inny tytuł = czysty duplikat, zamykanie bez paczek (D-29) — NA PRODUKCJI (`f15d272` = `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz`)
 
 Prośba użytkownika 29.10; szczegóły i odpowiedzi: `DECISIONS.md` D-29.
 - [x] logika: status tylko z zestawu / sprzecznego wariantu / kilku EAN-ów; sygnał „+ słowo” w tytule
@@ -16,7 +16,8 @@ Prośba użytkownika 29.10; szczegóły i odpowiedzi: `DECISIONS.md` D-29.
       (test `dedup-end` 39: 3C2 — 200 ofert = 1 polecenie, 3C3 — END widoczny przy 4. odczycie)
 - [x] UI: jedno żądanie, „zostaw zaznaczone pierwsze 200”, dosprawdzanie ~2 min, „Zakończ ponownie”
 - [x] przeglądarka w izolacji (Playwright, atrapy tras): 17/17 kontroli, 375 px bez poziomego przewijania
-- [ ] wdrożenie (za zgodą) i **pierwszy realny przebieg**: skan → „Tryb próbny” → zamknięcie; od razu
+- [x] wdrożenie 29.10 (logi builda, alias, `/` 307, `/login` 200)
+- [ ] **pierwszy realny przebieg**: skan → „Tryb próbny” → zamknięcie; od razu
       `vercel logs … --json` (`[dedup] END konto …`, `[dedup] ROZBIEŻNOŚĆ`, `[dedup] SPRAWDZENIE`)
 
 ## 🆕 2026-10-22 — podpowiedzi i zamykanie paczkami (D-28) — NA PRODUKCJI

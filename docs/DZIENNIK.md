@@ -15,6 +15,7 @@ pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 - Słownik zestawów nie łapał „… 100 ml + krem” bez gramatury (chronił to tylko próg tytułów) — doszedł sygnał „+ słowo” w tytule.
 - Testy: `dedup-logic` 200, `dedup-end` 39, `dedup-regression` (migawka odświeżona), UI w izolacji 17/17.
 - `next dev` generuje w repo `AGENTS.md` (reguły Next dla agentów) — usunięty po teście; wróci przy kolejnym `next dev`.
+- Wdrożone za zgodą: `f15d272` = `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz` (build, alias, `/` 307, `/login` 200). Zostaje: pierwszy realny przebieg i logi.
 
 ## 2026-10-29 — odchudzenie CLAUDE.md
 - `CLAUDE.md` przepisany na zwięzłą instrukcję pracy z indeksem do `docs/` (było ok. 268 tys. znaków).

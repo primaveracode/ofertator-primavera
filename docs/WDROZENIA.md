@@ -9,7 +9,8 @@ z produkcji po promowaniu TEGO wiersza (czyli zmianę z wiersza nad nim).
 
 | Commit (`main`) | `dpl_` | Data | Co weszło | Powrót cofa |
 |---|---|---|---|---|
-| `828dd16` | `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv` | 2026-10-28 | **PRODUKCJA.** Przycisk „AKTUALIZACJE” znów wersalikami (sam CSS) | — |
+| `f15d272` | `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz` | 2026-10-29 | **PRODUKCJA.** Duplikaty D-29: inny tytuł = czysty duplikat, zamykanie jednym żądaniem ≤ 200, dosprawdzanie ~2 min, „Zakończ ponownie” | — |
+| `828dd16` | `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv` | 2026-10-28 | Przycisk „AKTUALIZACJE” znów wersalikami (sam CSS) | Duplikaty D-29 (wraca stara reguła tytułów i paczki po 20) |
 | `223a981` | `dpl_3aGXocwShk38eeUAybkQuiibvuvs` | 2026-10-27 | Ofertator 2.0 „Framed sheet” (nowy wygląd całej aplikacji) | wersaliki „AKTUALIZACJE” |
 | `a5aa669` | `dpl_K135gDtvZBBquv9MJDtspyvy4kFw` | 2026-10-23 | Białe tło modelem bez rozjaśniania produktu (08, też 04/07/09) | Ofertator 2.0 — powrót do STAREGO WYGLĄDU „Atelier Noir” |
 | `18d02e4` | `dpl_BG2epQmGvxdr4eLxLmaxD7QSUJSW` | 2026-10-22 | Przycisk „AKTUALIZACJE” zamiast ikonki „Co nowego” | poprawkę rozjaśniania (model znów rozjaśnia produkt) |

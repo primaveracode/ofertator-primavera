@@ -100,13 +100,16 @@ import type {
 const FETCH_BATCH = 200;
 /** Ile porcji skanu pobieramy naraz (serwer w porcji czyta oferty równolegle). */
 const FETCH_PARALLEL = 3;
-/** Limit bezpieczeństwa wygaszeń na jedno ŻĄDANIE (serwer wymusza to samo) — wielkość paczki. */
-const MAX_PER_RUN = 20;
 /**
- * Pułap jednego kliknięcia (D-28, 21.10): zaznaczenie idzie paczkami po
- * `MAX_PER_RUN`, a powyżej tej liczby trzeba je podzielić — jak w 07.
+ * Limit ofert na jedno kliknięcie = jedno żądanie (serwer wymusza to samo,
+ * `DEDUP_MAX_PER_RUN`). D-29 (29.10): bez paczek — jedno polecenie END i jeden raport.
  */
-const MAX_PER_CLICK = 500;
+const MAX_PER_RUN = 200;
+/**
+ * Przerwy automatycznego dosprawdzania ofert bez potwierdzenia po zamknięciu
+ * (SAM ODCZYT, ~2 min łącznie) — D-29: „dopilnuj, żeby FAKTYCZNIE się wyłączały".
+ */
+const FOLLOW_UP_DELAYS_MS = [10_000, 20_000, 30_000, 60_000];
 /** Od tylu ofert okno potwierdzenia wymaga wpisania ich liczby. */
 const TYPE_CONFIRM_FROM = 25;
 
@@ -189,6 +192,29 @@ const RECHECKABLE: OfferCloseState[] = [
   "VERIFICATION_PENDING",
   "INCONSISTENT",
 ];
+
+/**
+ * Stany, przy których „Zakończ ponownie" ma sens — oferta nadal nie jest
+ * potwierdzona jako zakończona. Serwer i tak czyta stan przed wysłaniem END,
+ * więc oferta zakończona w międzyczasie zostanie pominięta, nie zamknięta drugi raz.
+ */
+const RETRYABLE: OfferCloseState[] = [...RECHECKABLE, "CLOSE_FAILED"];
+
+/** Czeka `ms` albo do przerwania — bez wyjątku. */
+function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
 
 /**
  * Przelicza liczniki odpowiedzi po ponownym sprawdzeniu stanu ofert.
@@ -284,9 +310,14 @@ export function OfferDuplicates() {
   const [allowWholeGroup, setAllowWholeGroup] = React.useState(false);
   /** Wpisana liczba ofert — potwierdzenie przebiegu od `TYPE_CONFIRM_FROM` ofert. */
   const [typedCount, setTypedCount] = React.useState("");
-  /** Postęp zamykania paczkami (D-28). */
+  /** Ile ofert idzie w trwającym zamknięciu (jedno żądanie, D-29). */
   const [endProgress, setEndProgress] = useSessionState(sk("endProgress"), () => ({ done: 0, total: 0 }));
-  const endAbortRef = useSessionRef<AbortController | null>(sk("endAbort"), null);
+  /** Automatyczne dosprawdzanie po zamknięciu — która próba z ilu (null = nie trwa). */
+  const [followUp, setFollowUp] = useSessionState<{ attempt: number; total: number } | null>(
+    sk("followUp"),
+    null,
+  );
+  const followUpAbortRef = useSessionRef<AbortController | null>(sk("followUpAbort"), null);
   /** Po zakończeniu skanu zaznacz podpowiedzi (D-28) — raz na skan. */
   const [autoSelectPending, setAutoSelectPending] = useSessionState(sk("autoSelectPending"), false);
   // Wynik zamykania MUSI przetrwać wyjście z zakładki — to on mówi, które oferty
@@ -427,7 +458,7 @@ export function OfferDuplicates() {
       ),
     [report, selected],
   );
-  const overLimit = selectedOffers.length > MAX_PER_CLICK;
+  const overLimit = selectedOffers.length > MAX_PER_RUN;
   const typedOk =
     selectedOffers.length < TYPE_CONFIRM_FROM || typedCount.trim() === String(selectedOffers.length);
 
@@ -691,18 +722,41 @@ export function OfferDuplicates() {
 
   // --- Wygaszanie -----------------------------------------------------------
 
+  /** Oferty, których stan czeka na rozstrzygnięcie — wejście dla odczytu `/api/dedup/verify`. */
+  const pendingItems = (results: DedupEndItemResult[]) =>
+    results
+      .filter((r) => RECHECKABLE.includes(r.status))
+      .map((r) => ({ offerId: r.offerId, state: r.status, name: r.name }));
+
   /**
-   * Zamyka zaznaczone oferty PACZKAMI po `MAX_PER_RUN` (limit serwera na jedno
-   * żądanie) pod jednym potwierdzeniem (D-28). Paczki nie rozcinają grup
-   * (`planEndBatches`), a serwer dostaje liczbę ofert całego przebiegu, więc
-   * próg udziału w koncie i blokada „cała grupa” działają jak dla jednego żądania.
-   * Błąd albo „Przerwij” zatrzymuje kolejne paczki — niewysłane oferty zostają
-   * zaznaczone.
+   * Z raportu znika WYŁĄCZNIE oferta, której brak aktywności potwierdził ODCZYT
+   * z Allegro (`CLOSE_CONFIRMED`). Każdy inny stan zostaje na liście: zniknięcie
+   * oferty z ekranu jest dla użytkownika komunikatem „załatwione".
    */
-  const callEnd = async (dryRun: boolean, acknowledgeLargeShare = false) => {
-    if (!activeId || selectedOffers.length === 0) return;
+  const dropConfirmed = (results: DedupEndItemResult[]): number => {
+    const ids = new Set(results.filter((x) => x.status === "CLOSE_CONFIRMED").map((x) => x.offerId));
+    if (ids.size === 0) return 0;
+    setOffers((prev) => prev.filter((o) => !ids.has(o.id)));
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+    return ids.size;
+  };
+
+  /**
+   * Zamyka oferty JEDNYM żądaniem — jedno polecenie END w Allegro i jeden raport
+   * (D-29, 29.10, prośba użytkownika „wyłącz paczkowanie”; wcześniej paczki po 20).
+   * `retryIds` = „Zakończ ponownie” dla ofert z ostatniego wyniku, które nadal nie
+   * są zakończone — ich nowy wynik zastępuje stary wiersz w tym samym raporcie.
+   * Oferty bez potwierdzenia po zapisie dosprawdza `followUpUnresolved`.
+   */
+  const callEnd = async (dryRun: boolean, acknowledgeLargeShare = false, retryIds?: string[]) => {
+    const ids = retryIds ?? selectedOffers.map((o) => o.offerId);
+    if (!activeId || ids.length === 0 || ids.length > MAX_PER_RUN) return;
     setApplying(true);
-    setApplyResult(null);
+    if (!retryIds) setApplyResult(null);
     setLargeShareWarning(null);
     /**
      * Odmowa „do świadomego potwierdzenia" (duży udział) zostawia dialog
@@ -710,213 +764,170 @@ export function OfferDuplicates() {
      * `finally` zamykało dialog i klik „Zakończ" po cichu nic nie robił.
      */
     let keepDialogOpen = false;
-    const controller = new AbortController();
-    endAbortRef.current = controller;
+    setEndProgress({ done: 0, total: ids.length });
 
     // Do serwera idzie też PRZESŁANKA: do której grupy raport przypisał każdą
     // ofertę. Serwer odczyta EAN z Allegro i porówna — niezgodność znaczy, że
     // raport na ekranie jest nieaktualny, a wtedy oferty NIE kończymy.
     const groupOf = new Map<string, DuplicateGroup>();
     for (const g of report.groups) for (const o of g.offers) groupOf.set(o.offerId, g);
-    const allIds = selectedOffers.map((o) => o.offerId);
-    const batches = planEndBatches(allIds, report.groups, MAX_PER_RUN);
+    const expectedEans: Record<string, string> = {};
+    // Skład grup z zaznaczeniem — serwer odmówi zakończenia CAŁEJ grupy bez zgody.
+    const groupMembers: Record<string, string[]> = {};
+    for (const id of ids) {
+      const g = groupOf.get(id);
+      if (!g) continue;
+      expectedEans[id] = g.key;
+      groupMembers[g.key] = g.offers.map((o) => o.offerId);
+    }
 
-    const merged: DedupEndResponse = {
-      results: [],
-      dryRun,
-      requested: 0,
-      detected: 0,
-      confirmed: 0,
-      closeRequested: 0,
-      verificationPending: 0,
-      inconsistent: 0,
-      failed: 0,
-      skippedBlocked: 0,
-      skippedUncertain: 0,
+    /** Wynik ponowienia dopisujemy do poprzedniego raportu, zamiast go zastępować. */
+    const publish = (r: DedupEndResponse): void => {
+      if (!retryIds) {
+        setApplyResult(r);
+        return;
+      }
+      setApplyResult((prev) => {
+        if (!prev) return r;
+        const byId = new Map(r.results.map((x) => [x.offerId, x]));
+        const results = prev.results.map((x) => byId.get(x.offerId) ?? x);
+        for (const x of r.results) {
+          if (!prev.results.some((p) => p.offerId === x.offerId)) results.push(x);
+        }
+        return {
+          ...prev,
+          ...recountStates(results),
+          results,
+          dryRun: false,
+          message: `Po ponownym zakończeniu: ${r.message ?? ""}`,
+        };
+      });
     };
-    let sent = 0;
-    let stopReason: string | null = null;
-    let lastMessage: string | undefined;
-    setEndProgress({ done: 0, total: allIds.length });
 
     try {
-      for (const batch of batches) {
-        if (controller.signal.aborted) {
-          stopReason = "Przerwano";
-          break;
-        }
-        const expectedEans: Record<string, string> = {};
-        // Skład grup z zaznaczeniem — serwer odmówi zakończenia CAŁEJ grupy bez zgody.
-        const groupMembers: Record<string, string[]> = {};
-        for (const id of batch) {
-          const g = groupOf.get(id);
-          if (!g) continue;
-          expectedEans[id] = g.key;
-          groupMembers[g.key] = g.offers.map((o) => o.offerId);
-        }
-        const res = await fetch("/api/dedup/end", {
+      let res: Response | null = null;
+      let data: unknown = null;
+      try {
+        res = await fetch("/api/dedup/end", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
           body: JSON.stringify({
             accountId: activeId,
-            offerIds: batch,
+            offerIds: ids,
             dryRun,
             // Tryb próbny NIE podnosi tej flagi na siłę. Ma pokazać dokładnie to,
             // co się stanie przy zatwierdzeniu — a domyślnie zestawy są pomijane.
             allowSetRemoval,
             expectedEans,
             scannedOfferCount: offers.length,
-            runOfferCount: allIds.length,
+            runOfferCount: ids.length,
             acknowledgeLargeShare,
             groupMembers,
             acknowledgeWholeGroup: allowWholeGroup,
             extraSetWords: config.set.setWords.slice(DEFAULT_DEDUP_CONFIG.set.setWords.length),
           }),
         });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data) {
-          // Próg udziału w koncie nie jest odmową na stałe, tylko wymogiem
-          // świadomego potwierdzenia — odmowa bez drogi dalej zablokowałaby
-          // uprawnioną pracę na małym koncie. Liczony od CAŁEGO przebiegu, więc
-          // zapala się już przy pierwszej paczce, zanim cokolwiek poleci.
-          if (data?.code === "large_share") {
-            setLargeShareWarning(String(data.error));
-            toast.warning("Przebieg wstrzymany — przeczytaj ostrzeżenie w oknie i potwierdź świadomie.");
-            keepDialogOpen = true;
-            stopReason = sent > 0 ? "Wstrzymano (próg udziału w koncie)" : null;
-            break;
-          }
-          if (data?.code === "whole_group") {
-            toast.warning(String(data.error), { duration: 12000 });
-            keepDialogOpen = true;
-            stopReason = sent > 0 ? "Wstrzymano (cała grupa)" : null;
-            break;
-          }
-          stopReason =
-            data?.error ||
-            (dryRun
-              ? "Nie udało się wykonać operacji."
-              : "Serwer nie odpowiedział poprawnie — NIE WIADOMO, czy oferty tej paczki zakończono. Użyj „Sprawdź stan” albo zeskanuj ponownie.");
-          break;
-        }
-        const r = data as DedupEndResponse;
-        merged.results.push(...r.results);
-        merged.dryRun = merged.dryRun || r.dryRun;
-        for (const k of [
-          "requested",
-          "detected",
-          "confirmed",
-          "closeRequested",
-          "verificationPending",
-          "inconsistent",
-          "failed",
-          "skippedBlocked",
-          "skippedUncertain",
-        ] as const) {
-          merged[k] += r[k];
-        }
-        lastMessage = r.message;
-        sent += batch.length;
-        setEndProgress({ done: sent, total: allIds.length });
+        data = await res.json().catch(() => null);
+      } catch {
+        // Brak odpowiedzi — niżej traktowane jak „stan nieznany".
       }
-    } catch (err) {
-      stopReason =
-        (err as Error)?.name === "AbortError"
-          ? "Przerwano"
-          : "Błąd połączenia — NIE WIADOMO, czy ostatnią paczkę zakończono. Użyj „Sprawdź stan” albo zeskanuj ponownie.";
-    } finally {
-      endAbortRef.current = null;
-    }
 
-    try {
-      if (sent === 0) {
-        if (stopReason) toast.error(stopReason);
+      if (!res || !res.ok || !data) {
+        const err = data as { code?: string; error?: string } | null;
+        // Próg udziału w koncie nie jest odmową na stałe, tylko wymogiem
+        // świadomego potwierdzenia — odmowa bez drogi dalej zablokowałaby
+        // uprawnioną pracę na małym koncie.
+        if (err?.code === "large_share" && !retryIds) {
+          setLargeShareWarning(String(err.error));
+          toast.warning("Zamykanie wstrzymane — przeczytaj ostrzeżenie w oknie i potwierdź świadomie.");
+          keepDialogOpen = true;
+          return;
+        }
+        if (err?.code === "whole_group" && !retryIds) {
+          toast.warning(String(err.error), { duration: 12000 });
+          keepDialogOpen = true;
+          return;
+        }
+        // Odpowiedź 4xx z komunikatem = serwer odmówił, zanim cokolwiek wysłał.
+        if (dryRun || (res && res.status < 500 && err?.error)) {
+          toast.error(err?.error || "Nie udało się wykonać operacji.");
+          return;
+        }
+        // 🔴 5xx albo brak odpowiedzi przy realnym zapisie = stan NIEZNANY
+        // (zasada domu nr 3). Nie zgadujemy — oferty trafiają do raportu jako
+        // „nieodczytane", a o ich stanie rozstrzyga odczyt z Allegro.
+        const unknown: DedupEndItemResult[] = ids.map((id) => ({
+          offerId: id,
+          name: groupOf.get(id)?.offers.find((o) => o.offerId === id)?.name,
+          status: "VERIFICATION_PENDING",
+          message:
+            "Serwer nie odpowiedział poprawnie — NIE WIADOMO, czy oferta została zakończona. " +
+            "Stan ustalam odczytem z Allegro.",
+        }));
+        publish({
+          ...recountStates(unknown),
+          results: unknown,
+          dryRun: false,
+          message: "Brak poprawnej odpowiedzi serwera — stan ofert ustalam odczytem z Allegro.",
+        });
+        toast.warning("Brak odpowiedzi serwera — sprawdzam stan ofert w Allegro automatycznie.");
+        void followUpUnresolved(unknown);
         return;
       }
-      const notSent = allIds.length - sent;
-      merged.message =
-        (batches.length === 1 && !stopReason
-          ? lastMessage
-          : merged.dryRun
-            ? `Tryb próbny (${batches.length} ${batches.length === 1 ? "paczka" : "paczki"} po ${MAX_PER_RUN}) — nic nie wysłano.`
-            : `Wysłano ${sent} ${plOffersAcc(sent)} w paczkach po ${MAX_PER_RUN}.`) +
-        (stopReason ? ` ${stopReason} — ${notSent} ${plOffersAcc(notSent)} nie wysłano (zostają zaznaczone).` : "");
-      setApplyResult(merged);
-      const r = merged;
+
+      const r = data as DedupEndResponse;
+      publish(r);
       // O tym, czy cokolwiek poleciało, rozstrzyga ODPOWIEDŹ SERWERA, nie nasz
       // własny parametr żądania. Serwer i tak wymusza tryb próbny przy
-      // `dryRun !== false`, więc to on wie, co się stało — a raport ma opisywać
-      // rzeczywistość, nie nasz zamiar.
+      // `dryRun !== false`, więc to on wie, co się stało.
       if (dryRun || r.dryRun) {
-        if (stopReason) toast.warning(r.message);
-        else toast.info(r.message || "Tryb próbny zakończony — nic nie wysłano.");
+        toast.info(r.message || "Tryb próbny zakończony — nic nie wysłano.");
         return;
       }
 
-      // 🔴 Z raportu znika WYŁĄCZNIE oferta, której brak aktywności potwierdził
-      // ODCZYT z Allegro (`CLOSE_CONFIRMED`). Każdy inny stan zostaje na liście:
-      // zniknięcie oferty z ekranu jest dla użytkownika komunikatem „załatwione",
-      // a właśnie to dawało wrażenie, że duplikaty się nie usuwają.
-      if (r.confirmed > 0) {
-        const confirmedIds = new Set(
-          r.results.filter((x) => x.status === "CLOSE_CONFIRMED").map((x) => x.offerId),
-        );
-        setOffers((prev) => prev.filter((o) => !confirmedIds.has(o.id)));
-        setSelected((prev) => {
-          const next = new Set(prev);
-          for (const id of confirmedIds) next.delete(id);
-          return next;
-        });
-      }
-
+      dropConfirmed(r.results);
       const unresolved = r.closeRequested + r.verificationPending + r.inconsistent;
       if (r.inconsistent > 0) {
         toast.error(
           `ROZBIEŻNOŚĆ: dla ${r.inconsistent} ${plOffers(r.inconsistent)} Allegro zgłosiło ` +
-            "zakończenie, a odczyt kontrolny pokazuje je jako AKTYWNE. Szczegóły w raporcie.",
+            "zakończenie, a odczyt kontrolny pokazuje je jako AKTYWNE. Sprawdzam dalej automatycznie.",
         );
-      } else if (r.confirmed > 0 && unresolved === 0 && r.failed === 0 && !stopReason) {
+      } else if (r.confirmed > 0 && unresolved === 0 && r.failed === 0) {
         toast.success(`Zakończono i potwierdzono ${r.confirmed} ${plOffers(r.confirmed)}.`);
-      } else if (r.confirmed > 0) {
-        toast.warning(
-          `Potwierdzono ${r.confirmed} ${plOffers(r.confirmed)}, ale ${unresolved + r.failed + notSent} ` +
-            "wymaga sprawdzenia albo nie wysłano — szczegóły w raporcie poniżej.",
+      } else if (unresolved > 0) {
+        toast.info(
+          `Potwierdzono ${r.confirmed} ${plOffers(r.confirmed)}. ${unresolved} czeka na potwierdzenie — ` +
+            "sprawdzam stan automatycznie przez ok. 2 min.",
+          { duration: 8000 },
         );
       } else {
         toast.warning(r.message || "Nic nie zostało potwierdzone jako zakończone.");
       }
+      if (unresolved > 0) void followUpUnresolved(r.results);
     } finally {
       setApplying(false);
+      setEndProgress({ done: 0, total: 0 });
       if (!keepDialogOpen) setConfirmOpen(false);
     }
   };
 
-  const stopEnd = () => endAbortRef.current?.abort();
-
   /**
-   * Ponowne sprawdzenie stanu ofert niepotwierdzonych — SAM ODCZYT.
-   *
-   * 🔴 Nie wysyła polecenia END. Domknięcie statusu nie może wymagać drugiego
-   * ZAPISU: powtórka to powtórzone ryzyko, a użytkownik potrzebuje odpowiedzi
-   * na pytanie „co się właściwie stało", nie kolejnej próby.
+   * Jeden odczyt stanu ofert — SAM ODCZYT, bez polecenia END (D-23) — scalony
+   * z raportem na ekranie. Zwraca świeże wyniki albo komunikat błędu.
    */
-  const recheckUnresolved = async () => {
-    const items = (applyResult?.results ?? [])
-      .filter((r) => RECHECKABLE.includes(r.status))
-      .map((r) => ({ offerId: r.offerId, state: r.status, name: r.name }));
-    if (items.length === 0 || !activeId) return;
-    setRechecking(true);
+  const recheckItems = async (
+    items: ReturnType<typeof pendingItems>,
+  ): Promise<{ results: DedupEndItemResult[]; message?: string } | { error: string }> => {
+    if (items.length === 0 || !activeId) return { error: "Brak ofert do sprawdzenia." };
     try {
       const res = await fetch("/api/dedup/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId: activeId, items }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data?.error || "Nie udało się sprawdzić stanu ofert.");
-        return;
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        return { error: data?.error || "Nie udało się sprawdzić stanu ofert." };
       }
       const fresh = data as DedupEndResponse;
       const byId = new Map(fresh.results.map((r) => [r.offerId, r]));
@@ -935,27 +946,119 @@ export function OfferDuplicates() {
           ...prev,
           ...counts,
           results: merged,
-          message: fresh.message
-            ? `Po ponownym sprawdzeniu: ${fresh.message}`
-            : prev.message,
+          message: fresh.message ? `Po ponownym sprawdzeniu: ${fresh.message}` : prev.message,
         };
       });
-      const confirmedIds = new Set(
-        fresh.results.filter((r) => r.status === "CLOSE_CONFIRMED").map((r) => r.offerId),
-      );
-      if (confirmedIds.size > 0) {
-        setOffers((prev) => prev.filter((o) => !confirmedIds.has(o.id)));
-        toast.success(
-          `Potwierdzono zakończenie ${confirmedIds.size} ${plOffers(confirmedIds.size)}.`,
-        );
-      } else {
-        toast.warning(fresh.message || "Nadal bez rozstrzygnięcia.");
-      }
+      dropConfirmed(fresh.results);
+      return { results: fresh.results, message: fresh.message };
     } catch {
-      toast.error("Błąd połączenia. Spróbuj ponownie.");
+      return { error: "Błąd połączenia. Spróbuj ponownie." };
+    }
+  };
+
+  /**
+   * Ponowne sprawdzenie stanu ofert niepotwierdzonych — SAM ODCZYT.
+   *
+   * 🔴 Nie wysyła polecenia END. Domknięcie statusu nie może wymagać drugiego
+   * ZAPISU: powtórka to powtórzone ryzyko, a użytkownik potrzebuje odpowiedzi
+   * na pytanie „co się właściwie stało", nie kolejnej próby.
+   */
+  const recheckUnresolved = async () => {
+    const items = pendingItems(applyResult?.results ?? []);
+    if (items.length === 0 || !activeId) return;
+    setRechecking(true);
+    try {
+      const out = await recheckItems(items);
+      if ("error" in out) {
+        toast.error(out.error);
+        return;
+      }
+      const confirmed = out.results.filter((r) => r.status === "CLOSE_CONFIRMED").length;
+      if (confirmed > 0) {
+        toast.success(`Potwierdzono zakończenie ${confirmed} ${plOffers(confirmed)}.`);
+      } else {
+        toast.warning(out.message || "Nadal bez rozstrzygnięcia.");
+      }
     } finally {
       setRechecking(false);
     }
+  };
+
+  /**
+   * „Dopilnuj, żeby oferty FAKTYCZNIE się wyłączały" (D-29): po zapisie oferty bez
+   * potwierdzenia sprawdzamy SAMYM ODCZYTEM jeszcze kilka razy (~2 min łącznie).
+   * Niczego nie wysyłamy ponownie — END powtarza wyłącznie przycisk „Zakończ ponownie".
+   */
+  const followUpUnresolved = async (results: DedupEndItemResult[]) => {
+    followUpAbortRef.current?.abort();
+    const controller = new AbortController();
+    followUpAbortRef.current = controller;
+    let pending = pendingItems(results);
+    let confirmedLater = 0;
+    try {
+      for (let i = 0; i < FOLLOW_UP_DELAYS_MS.length && pending.length > 0; i++) {
+        setFollowUp({ attempt: i + 1, total: FOLLOW_UP_DELAYS_MS.length });
+        await sleepUnlessAborted(FOLLOW_UP_DELAYS_MS[i], controller.signal);
+        if (controller.signal.aborted) return;
+        const out = await recheckItems(pending);
+        if ("error" in out) continue; // chwilowy błąd — spróbujemy przy następnej przerwie
+        confirmedLater += out.results.filter((r) => r.status === "CLOSE_CONFIRMED").length;
+        pending = pendingItems(out.results);
+      }
+    } finally {
+      if (followUpAbortRef.current === controller) {
+        followUpAbortRef.current = null;
+        setFollowUp(null);
+      }
+    }
+    if (controller.signal.aborted) return;
+    if (pending.length === 0) {
+      toast.success(
+        `Sprawdzono: wszystkie oferty są zakończone${confirmedLater > 0 ? ` (${confirmedLater} potwierdzono po dosprawdzeniu)` : ""}.`,
+      );
+    } else {
+      toast.warning(
+        `${pending.length} ${plOffers(pending.length)} nadal bez potwierdzenia zakończenia po ok. 2 min. ` +
+          "Użyj „Zakończ ponownie” w wyniku poniżej.",
+        { duration: 12000 },
+      );
+    }
+  };
+
+  const stopFollowUp = () => followUpAbortRef.current?.abort();
+
+  /** Oferty z ostatniego wyniku, które wolno zamknąć ponownie (nadal niezakończone). */
+  const retryIds = React.useMemo(
+    () =>
+      applyResult && !applyResult.dryRun
+        ? applyResult.results.filter((r) => RETRYABLE.includes(r.status)).map((r) => r.offerId)
+        : [],
+    [applyResult],
+  );
+
+  const retryEnd = () => {
+    if (retryIds.length === 0) return;
+    followUpAbortRef.current?.abort();
+    void callEnd(false, false, retryIds.slice(0, MAX_PER_RUN));
+  };
+
+  /**
+   * Powyżej limitu jednego kliknięcia: zostaw zaznaczone pierwsze `MAX_PER_RUN`
+   * ofert w kolejności raportu, bez rozcinania grup. Świadomy klik — nigdy po cichu.
+   */
+  const keepFirstAllowed = () => {
+    const first =
+      planEndBatches(
+        selectedOffers.map((o) => o.offerId),
+        report.groups,
+        MAX_PER_RUN,
+      )[0] ?? [];
+    setSelected(new Set(first));
+    toast.info(
+      `Zostawiono zaznaczone ${first.length} ${plOffersAcc(first.length)} (kolejność raportu, bez rozcinania grup). ` +
+        "Po zamknięciu podpowiedzi dla reszty przywróci „Zaznacz podpowiedzi”.",
+      { duration: 8000 },
+    );
   };
 
   /**
@@ -1338,8 +1441,9 @@ export function OfferDuplicates() {
                     onChange={(e) => setThreshold(Number(e.target.value) / 100)}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Poniżej progu grupa dostaje „do weryfikacji" — ten sam EAN przy
-                    różnych tytułach może oznaczać różne produkty.
+                    Tylko informacja w uzasadnieniu grupy. Inny tytuł przy tym samym
+                    EAN-ie nie kieruje grupy do weryfikacji — robią to tylko zestaw,
+                    gratis albo sprzeczny wariant (np. 50 ml i 100 ml).
                   </p>
                 </div>
                 <div className="space-y-1.5">
@@ -1356,7 +1460,8 @@ export function OfferDuplicates() {
                     onChange={(e) => setPriceRatio(Number(e.target.value) / 10)}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Wyraźnie wyższa cena bywa oznaką zestawu lub większego opakowania.
+                    Tylko informacja: wyższa cena pojawia się jako sygnał przy ofercie,
+                    ale sama nie kieruje grupy do weryfikacji.
                   </p>
                 </div>
               </div>
@@ -1592,30 +1697,30 @@ export function OfferDuplicates() {
                 </p>
               )}
               {overLimit && (
-                <p className="flex items-center gap-1.5 text-xs text-destructive">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  Jednym kliknięciem zamkniesz najwyżej {MAX_PER_CLICK} ofert — odznacz{" "}
-                  {selectedOffers.length - MAX_PER_CLICK}.
-                </p>
-              )}
-              {!overLimit && selectedOffers.length > MAX_PER_RUN && !applying && (
-                <p className="text-xs text-muted-foreground">
-                  Pójdą paczkami po {MAX_PER_RUN} pod jednym potwierdzeniem.
+                <p className="flex items-start gap-1.5 text-xs text-destructive">
+                  <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Jednym kliknięciem zamkniesz najwyżej {MAX_PER_RUN} ofert — odznacz{" "}
+                    {selectedOffers.length - MAX_PER_RUN} albo{" "}
+                    <button
+                      type="button"
+                      className="font-medium underline underline-offset-2"
+                      onClick={keepFirstAllowed}
+                      disabled={applying}
+                    >
+                      zostaw zaznaczone pierwsze {MAX_PER_RUN}
+                    </button>
+                  </span>
                 </p>
               )}
               {applying && endProgress.total > 0 && (
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Wysłano {endProgress.done} z {endProgress.total}…
+                  Zamykam {endProgress.total} {plOffersAcc(endProgress.total)} — to może potrwać do ok. 2 min…
                 </p>
               )}
             </div>
             <div className="flex flex-wrap gap-2">
-              {applying && endProgress.total > MAX_PER_RUN && (
-                <Button variant="outline" onClick={stopEnd}>
-                  Przerwij
-                </Button>
-              )}
               <Button variant="ghost" onClick={clearSelection} disabled={applying}>
                 Odznacz wszystko
               </Button>
@@ -1703,27 +1808,62 @@ export function OfferDuplicates() {
 
             {/* Oferty bez rozstrzygnięcia domykamy SAMYM ODCZYTEM — bez
                 ponownego wysyłania polecenia END. */}
-            {!applyResult.dryRun && recheckable > 0 && (
+            {!applyResult.dryRun && (recheckable > 0 || retryIds.length > 0) && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning/10 p-3">
-                <p className="flex-1 text-xs">
-                  <strong>{recheckable}</strong>{" "}
-                  {plOffers(recheckable)} bez potwierdzenia zakończenia. Polecenia
-                  Allegro bywają asynchroniczne — sprawdź stan ponownie, zanim
-                  cokolwiek powtórzysz.
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void recheckUnresolved()}
-                  disabled={rechecking}
-                >
-                  {rechecking ? (
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Search className="mr-1.5 h-4 w-4" />
-                  )}
-                  Sprawdź stan ponownie ({recheckable})
-                </Button>
+                {followUp ? (
+                  <p className="flex flex-1 items-center gap-1.5 text-xs">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    <span>
+                      <strong>{recheckable}</strong> {plOffers(recheckable)} bez potwierdzenia —
+                      sprawdzam stan w Allegro automatycznie (próba {followUp.attempt} z{" "}
+                      {followUp.total}, łącznie ok. 2 min).
+                    </span>
+                  </p>
+                ) : (
+                  <p className="flex-1 text-xs">
+                    <strong>{retryIds.length}</strong> {plOffers(retryIds.length)} nadal bez
+                    potwierdzenia zakończenia. Polecenia Allegro bywają asynchroniczne —
+                    sprawdź stan, a jeśli oferta dalej jest aktywna, zakończ ją ponownie.
+                  </p>
+                )}
+                {followUp ? (
+                  <Button variant="outline" size="sm" onClick={stopFollowUp}>
+                    Przestań sprawdzać
+                  </Button>
+                ) : (
+                  <>
+                    {recheckable > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void recheckUnresolved()}
+                        disabled={rechecking || applying}
+                      >
+                        {rechecking ? (
+                          <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                        ) : (
+                          <Search className="mr-1.5 h-4 w-4" />
+                        )}
+                        Sprawdź stan ({recheckable})
+                      </Button>
+                    )}
+                    {retryIds.length > 0 && (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={retryEnd}
+                        disabled={rechecking || applying}
+                      >
+                        {applying ? (
+                          <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                        ) : (
+                          <PowerOff className="mr-1.5 h-4 w-4" />
+                        )}
+                        Zakończ ponownie ({retryIds.length})
+                      </Button>
+                    )}
+                  </>
+                )}
               </div>
             )}
 
@@ -1893,12 +2033,11 @@ export function OfferDuplicates() {
             </div>
           )}
 
-          {selectedOffers.length > MAX_PER_RUN && (
-            <p className="text-xs text-muted-foreground">
-              Oferty pójdą paczkami po {MAX_PER_RUN}; zakończenie każdej oferty jest potwierdzane odczytem
-              z Allegro. „Przerwij” zatrzymuje kolejne paczki.
-            </p>
-          )}
+          <p className="text-xs text-muted-foreground">
+            Wszystkie oferty pójdą jednym poleceniem. Zakończenie każdej potwierdzam odczytem
+            z Allegro (do ok. 2 min), a oferty bez potwierdzenia sprawdzam automatycznie jeszcze
+            przez ok. 2 min.
+          </p>
           {selectedOffers.length >= TYPE_CONFIRM_FROM && (
             <div className="space-y-1.5">
               <Label htmlFor="dup-typed" className="text-xs">
@@ -1917,20 +2056,14 @@ export function OfferDuplicates() {
           {applying && endProgress.total > 0 && (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Wysłano {endProgress.done} z {endProgress.total}…
+              Zamykam {endProgress.total} {plOffersAcc(endProgress.total)} — to może potrwać do ok. 2 min…
             </p>
           )}
 
           <DialogFooter>
-            {applying && endProgress.total > MAX_PER_RUN ? (
-              <Button variant="outline" onClick={stopEnd}>
-                Przerwij
-              </Button>
-            ) : (
-              <Button variant="outline" onClick={() => setConfirmOpen(false)}>
-                Anuluj
-              </Button>
-            )}
+            <Button variant="outline" onClick={() => setConfirmOpen(false)} disabled={applying}>
+              Anuluj
+            </Button>
             <Button
               variant="destructive"
               onClick={() => void callEnd(false)}

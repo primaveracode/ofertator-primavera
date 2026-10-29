@@ -46,6 +46,8 @@ const http = require("node:http");
  *   "slug"         — zapis wykonany, wgrane pliki wracają z doklejoną nazwą (inny adres),
  *   "extra"        — zapis wykonany, Allegro dokłada zdjęcie spoza wysyłki (`extraImage`)
  * @property {number} [delayReads]
+ * @property {number} [endVisibleAfterReads] END zastosowany, ale status ENDED widać dopiero od tego
+ *   odczytu oferty (wcześniejsze odczyty pokazują ACTIVE) — odtwarza opóźnienie Allegro (D-29)
  * @property {string[]} [deadUrls]        adresy, których Allegro NIE przyjmie w PATCH-u (422)
  */
 
@@ -319,6 +321,11 @@ async function startAllegroMock(options) {
           spec.pendingImages = undefined;
         }
       }
+      // END „asynchroniczny": status ENDED widać dopiero od zadanego odczytu.
+      if (spec.pendingEndReads > 0) {
+        spec.pendingEndReads--;
+        if (spec.pendingEndReads === 0) spec.status = "ENDED";
+      }
       if (spec.httpStatus && spec.httpStatus >= 400) {
         return send(spec.httpStatus, {
           errors: [{ userMessage: "Odczyt oferty odrzucony przez atrapę." }],
@@ -509,7 +516,9 @@ async function startAllegroMock(options) {
           // tego scenariusza: Allegro odpowiada, ale nie wykonuje.
           if (command.omitTaskCount) continue;
           const applies = spec.applyEnd ?? (spec.endTaskStatus ?? spec.taskStatus ?? "SUCCESS") === "SUCCESS";
-          if (applies) spec.status = /"ACTIVATE"/.test(body) ? "ACTIVE" : "ENDED";
+          if (applies && !/"ACTIVATE"/.test(body) && spec.endVisibleAfterReads > 0) {
+            spec.pendingEndReads = spec.endVisibleAfterReads;
+          } else if (applies) spec.status = /"ACTIVATE"/.test(body) ? "ACTIVE" : "ENDED";
           if (spec.readFailAfterCommand) spec.httpStatus = 500;
         }
         send(202, { id: cmdMatch[1] });

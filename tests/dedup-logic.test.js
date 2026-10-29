@@ -384,12 +384,13 @@ check(
   "POJEDYNCZY_PRODUKT",
 );
 
-// --- F. Cena odstająca podnosi status, ale NIE czyni z oferty zestawu -------
+// --- F. Cena odstająca to sygnał INFORMACYJNY: nie zmienia statusu (D-29) ani
+//        nie czyni z oferty zestawu -------
 const F = d.buildDedupReport([
   offer({ id: "15", name: "Tusz do rzęs Maybelline Sky High", rawEan: "5900000000046", price: 39 }),
   offer({ id: "16", name: "Tusz do rzęs Maybelline Sky High", rawEan: "5900000000046", price: 99 }),
 ]);
-check("F: grupa DO_WERYFIKACJI z powodu ceny", F.groups[0].status, "DO_WERYFIKACJI");
+check("F: sama różnica ceny NIE kieruje do weryfikacji (D-29)", F.groups[0].status, "DUPLIKAT");
 check("F: brak zestawu", F.groups[0].hasSet, false);
 check(
   "F: droższa oferta NIE jest zestawem (cena to sygnał pomocniczy)",
@@ -663,16 +664,18 @@ check(
 );
 
 const surowaCena = { ...d.DEFAULT_DEDUP_CONFIG, priceOutlierRatio: 1.1 };
-check(
-  "P: zaostrzony próg ceny wykrywa mniejszą różnicę",
-  d.buildDedupReport(
-    [
-      offer({ id: "44", name: "Tusz Maybelline", rawEan: "5901234123457", price: 39 }),
-      offer({ id: "45", name: "Tusz Maybelline", rawEan: "5901234123457", price: 45 }),
-    ],
-    surowaCena,
-  ).groups[0].status,
-  "DO_WERYFIKACJI",
+checkTrue(
+  "P: zaostrzony próg ceny wykrywa mniejszą różnicę (sygnał przy ofercie)",
+  d
+    .buildDedupReport(
+      [
+        offer({ id: "44", name: "Tusz Maybelline", rawEan: "5901234123457", price: 39 }),
+        offer({ id: "45", name: "Tusz Maybelline", rawEan: "5901234123457", price: 45 }),
+      ],
+      surowaCena,
+    )
+    .groups[0].offers.find((o) => o.offerId === "45")
+    .setSignals.some((s) => s.kind === "priceOutlier"),
 );
 
 /* ============================================================================
@@ -801,9 +804,10 @@ check("T: isLiveOffer pusty string", d.isLiveOffer("   "), true);
  *   Lancome …50 ml / 100 ml                -> 0,9726  => grupa „czysty DUPLIKAT"
  *   Maybelline …odcien 132 / 148           -> 0,9655  => grupa „czysty DUPLIKAT"
  *
- * Detektor działa NIEZALEŻNIE od miary podobieństwa: token obecny w jednym
- * tytule, a nieobecny w drugim, który wygląda na znacznik wariantu (liczba,
- * liczba z jednostką, nazwa koloru) ZAWSZE kieruje grupę do weryfikacji.
+ * Detektor działa NIEZALEŻNIE od miary podobieństwa: gdy OBA tytuły mają własny
+ * znacznik wariantu tego samego rodzaju (liczba, liczba z jednostką, nazwa koloru),
+ * a znaczniki się różnią, grupa idzie do weryfikacji. Znacznik tylko po jednej
+ * stronie to od D-29 (29.10) inaczej napisany tytuł — patrz sekcja X.
  * ========================================================================== */
 
 const variantOffer = (id, name, ean, extra) =>
@@ -1008,6 +1012,82 @@ check(
     { id: "2", name: "Krem Nivea Soft 100 ml", status: "ACTIVE", rawEan: "5901234123457", eanSource: "parameter", price: 100 },
   ]).groups[0].status,
   "DUPLIKAT",
+);
+
+/* ---------- X. D-29 (29.10): inny tytuł bez dodatków = czysty duplikat ---------- */
+// Prośba użytkownika: „jeżeli NIE MA żadnych dodatkowych informacji typu »+ krem«,
+// »gratis«, tylko tytuł trochę inny — flaguj tak samo" (jako czysty duplikat).
+// Do weryfikacji kierują już tylko: zestaw/gratis/„+", sprzeczny wariant, kilka EAN-ów.
+const X1 = d.buildDedupReport([
+  offer({ id: "1", name: "Dior Sauvage EDT 100ml woda toaletowa męska ORYGINAŁ", rawEan: "5901234123457", price: 399 }),
+  offer({ id: "2", name: "DIOR SAUVAGE WODA TOALETOWA DLA MĘŻCZYZN 100 ML", rawEan: "5901234123457", price: 389 }),
+]);
+checkTrue("X: tytuły tej pary faktycznie są poniżej progu", X1.groups[0].titlesDiverge === true, String(X1.groups[0].minTitleSimilarity));
+check("X: inny tytuł, ten sam EAN, bez dodatków -> DUPLIKAT", X1.groups[0].status, "DUPLIKAT");
+checkTrue(
+  "X: różnica tytułów zostaje jako INFORMACJA w uzasadnieniu",
+  X1.groups[0].reasons.some((r) => r.includes("Tytuły różnią się") && r.includes("nie blokuje")),
+  JSON.stringify(X1.groups[0].reasons),
+);
+check(
+  "X: liczba tylko w JEDNYM tytule (50 ml vs brak) -> DUPLIKAT",
+  groupStatusFor("Krem nawilżający Nivea Soft 50 ml", "Nivea Soft krem do twarzy i ciała nawilżający"),
+  "DUPLIKAT",
+);
+check(
+  "X: rok tylko w jednym tytule, ta sama pojemność -> DUPLIKAT",
+  groupStatusFor("Lancome Idole woda perfumowana 50 ml", "Lancome Idole EDP 50ml nowość 2026"),
+  "DUPLIKAT",
+);
+check(
+  "X: kolor tylko w jednym tytule -> DUPLIKAT",
+  groupStatusFor("Lakier OPI Infinite Shine Big Apple Red 15 ml", "Lakier do paznokci OPI Infinite Shine 15 ml"),
+  "DUPLIKAT",
+);
+check(
+  "X: findVariantDifferences — znacznik tylko po jednej stronie to nie wariant",
+  d.findVariantDifferences("Krem Nivea 50 ml", "Krem Nivea").length,
+  0,
+);
+check(
+  "X: sprzeczna pojemność (50 vs 100) nadal -> DO_WERYFIKACJI",
+  groupStatusFor("Krem Nivea Soft 50 ml", "Nivea Soft krem nawilżający 100 ml"),
+  "DO_WERYFIKACJI",
+);
+check(
+  "X: »+ krem« bez gramatury -> ZESTAW, grupa DO_WERYFIKACJI",
+  groupStatusFor("Perfumy Dior Sauvage 100 ml + krem", "Perfumy Dior Sauvage 100 ml"),
+  "DO_WERYFIKACJI",
+);
+checkTrue(
+  "X: sygnał »+ słowo« wskazuje dodatek i źródło",
+  d
+    .detectSetSignals({ id: "1", name: "Perfumy Dior Sauvage 100 ml + kosmetyczka" })
+    .some((sig) => sig.kind === "bonus" && sig.label.includes("+ kosmetyczka") && sig.label.includes("TYTULE")),
+);
+check(
+  "X: »Anti-Age+ krem« (plus w nazwie) NIE jest dodatkiem",
+  d.detectSetSignals({ id: "1", name: "Ziaja Anti-Age+ krem na noc 50 ml" }).length,
+  0,
+);
+check(
+  "X: »Vitamin C + E« NIE jest dodatkiem",
+  d.detectSetSignals({ id: "1", name: "Serum Vitamin C + E 30 ml" }).length,
+  0,
+);
+check(
+  "X: »+ słowo« w OPISIE nie zapala sygnału (składniki)",
+  d.detectSetSignals({
+    id: "1",
+    name: "Serum nawilżające 30 ml",
+    descriptionText: "Skład: kwas hialuronowy + witamina E, aloes.",
+  }).length,
+  0,
+);
+check(
+  "X: gratis nadal -> DO_WERYFIKACJI",
+  groupStatusFor("Krem Ziaja 50 ml + gratis", "Krem Ziaja nawilżający 50 ml"),
+  "DO_WERYFIKACJI",
 );
 
 /* ---------- Podsumowanie ---------- */

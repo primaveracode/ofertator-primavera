@@ -546,7 +546,7 @@ async function main() {
 
   await test("3C: przekroczenie limitu bezpieczenstwa -> odmowa CALEGO zadania", async () => {
     await scenario({ offers: [] }, async (mock) => {
-      const ids = Array.from({ length: 21 }, (_, i) => String(700000000 + i));
+      const ids = Array.from({ length: 201 }, (_, i) => String(700000000 + i));
       await assert.rejects(
         () =>
           endDuplicateOffers({
@@ -560,6 +560,42 @@ async function main() {
       );
       assert.strictEqual(mock.countCalls("PUT "), 0);
     });
+  });
+
+  await test("3C2: D-29 — 200 ofert w JEDNYM zadaniu -> jedno polecenie END, wszystkie potwierdzone", async () => {
+    const offers = Array.from({ length: 200 }, (_, i) => ({
+      id: String(710000000 + i),
+      ean: "5901234123457",
+    }));
+    await scenario({ offers }, async (mock) => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        groupMembers: {},
+        offerIds: offers.map((o) => o.id),
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(mock.countCalls("PUT "), 1, "bez paczek: dokladnie jedno polecenie");
+      assert.strictEqual(r.confirmed, 200, `potwierdzonych 200, bylo ${r.confirmed}`);
+      for (const o of offers) assert.strictEqual(mock.offerStatus(o.id), "ENDED");
+    });
+  });
+
+  await test("3C3: D-29 — END widoczny dopiero przy 4. odczycie -> potwierdzone dluzszym odczytem", async () => {
+    await scenario(
+      { offers: [{ id: "720000001", ean: "5901234123457", endVisibleAfterReads: 4 }] },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          groupMembers: {},
+          offerIds: ["720000001"],
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(mock.offerStatus("720000001"), "ENDED");
+        assert.strictEqual(stateOf(r, "720000001"), "CLOSE_CONFIRMED");
+      },
+    );
   });
 
   await test("3D: udzial w koncie ponad prog -> wstrzymanie do osobnego potwierdzenia", async () => {
@@ -911,7 +947,7 @@ async function main() {
 
   await test("7E: ponad limit -> too_many_offers", async () => {
     await scenario({ offers: [] }, async () => {
-      const ids = Array.from({ length: 21 }, (_, i) => String(941000000 + i));
+      const ids = Array.from({ length: 201 }, (_, i) => String(941000000 + i));
       await assert.rejects(
         () => restoreDuplicateOffers({ accountId: env.accountId, offerIds: ids, dryRun: true }),
         (e) => e.code === "too_many_offers",

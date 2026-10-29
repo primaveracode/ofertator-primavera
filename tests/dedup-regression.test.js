@@ -5,7 +5,8 @@
  * generowanych kont (tests/helpers/dedup-perf-data.js) liczymy raport tą samą drogą
  * co aplikacja — surowa odpowiedź Allegro → `offerToDedupInput` → `buildDedupReport`
  * → `sortDuplicateGroups` — i porównujemy z migawką zapisaną PRZED zmianami
- * (tests/fixtures/dedup-regression.json, stan kodu `bedda76`).
+ * (tests/fixtures/dedup-regression.json, stan kodu `bedda76`; odświeżona 29.10 po
+ * świadomej zmianie reguły D-29 — inny tytuł/cena nie kierują grupy do weryfikacji).
  *
  * Porównujemy skrót SHA-256 CAŁEGO raportu (grupy, oferty, statusy, rodzaje,
  * podobieństwa, sygnały, uzasadnienia, liczniki, pominięte) dla kilku konfiguracji

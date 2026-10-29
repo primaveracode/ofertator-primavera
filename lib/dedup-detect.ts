@@ -345,28 +345,41 @@ const VARIANT_LABEL: Record<VariantDifferenceKind, string> = {
 };
 
 /**
- * Zwraca tokeny, które odróżniają dwa tytuły w sposób typowy dla WARIANTU.
+ * Zwraca tokeny, które odróżniają dwa tytuły w sposób typowy dla WARIANTU —
+ * wyłącznie przy SPRZECZNOŚCI (D-29, 29.10).
  *
  * Porównujemy różnicę symetryczną zbiorów tokenów — token obecny po obu
  * stronach (np. „SPF 50" w obu tytułach) nie jest różnicą, choć jest liczbą.
+ *
+ * Sprzeczność = OBA tytuły mają własny znacznik tego samego rodzaju
+ * („50" vs „100", „red" vs „pink"). Znacznik obecny tylko w jednym tytule
+ * („Krem 50 ml" vs „Krem nawilżający") to inaczej napisany tytuł, a nie inny
+ * wariant — przy tym samym EAN-ie użytkownik chce takie grupy jako czyste
+ * duplikaty („jeżeli nie ma dodatkowych informacji, tylko tytuł trochę inny").
  */
 export function findVariantDifferences(a: string, b: string): VariantDifference[] {
   const tokensA = new Set(tokenize(a));
   const tokensB = new Set(tokenize(b));
-  const out: VariantDifference[] = [];
-  const seen = new Set<string>();
 
-  const scan = (from: Set<string>, other: Set<string>) => {
+  const unmatched = (from: Set<string>, other: Set<string>) => {
+    const byKind: Record<VariantDifferenceKind, string[]> = { measure: [], color: [] };
     for (const token of from) {
-      if (other.has(token) || seen.has(token)) continue;
+      if (other.has(token)) continue;
       const kind = classifyVariantToken(token);
-      if (!kind) continue;
-      seen.add(token);
+      if (kind) byKind[kind].push(token);
+    }
+    return byKind;
+  };
+  const onlyA = unmatched(tokensA, tokensB);
+  const onlyB = unmatched(tokensB, tokensA);
+
+  const out: VariantDifference[] = [];
+  for (const kind of ["measure", "color"] as const) {
+    if (onlyA[kind].length === 0 || onlyB[kind].length === 0) continue;
+    for (const token of [...onlyA[kind], ...onlyB[kind]]) {
       out.push({ token, kind, label: `„${token}" — ${VARIANT_LABEL[kind]}` });
     }
-  };
-  scan(tokensA, tokensB);
-  scan(tokensB, tokensA);
+  }
   return out;
 }
 
@@ -449,6 +462,19 @@ const PLUS_TWO_PRODUCTS_RE = new RegExp(
   `\\d+\\s*${UNIT_GROUP}\\b[^+]*\\+[^+]*\\d+\\s*${UNIT_GROUP}\\b`,
 );
 
+/**
+ * „Perfumy 100 ml + krem", „… + kosmetyczka" — dodatek po plusie BEZ gramatury.
+ * Do D-29 takie oferty ratował próg podobieństwa tytułów; od kiedy inny tytuł nie
+ * kieruje grupy do weryfikacji, dodatek musi rozpoznać słownik (przykład
+ * użytkownika: „+ krem").
+ *
+ * Tylko w TYTULE: w opisach plus łączy składniki („kwas hialuronowy + witamina")
+ * i zalałby raport fałszywymi zestawami. Wymagamy odstępu PRZED plusem i słowa
+ * z co najmniej 3 liter PO nim, bo „Anti-Age+ krem" i „Vitamin C + E" to nazwy,
+ * nie dodatki.
+ */
+const PLUS_EXTRA_WORD_RE = /(?:^|\s)\+\s*([a-z]{3,})/;
+
 export interface SetDetectionConfig {
   setWords: string[];
   /** Źródła wyrażeń regularnych; niepoprawne są pomijane, nie wywalają analizy. */
@@ -461,11 +487,12 @@ export interface SetDetectionConfig {
 }
 
 export interface DedupConfig {
-  /** Poniżej tego progu tytuły uznajemy za rozjeżdżające się (0–1). */
+  /** Poniżej tego progu tytuły uznajemy za rozjeżdżające się (0–1) — tylko informacja, nie status (D-29). */
   titleSimilarityThreshold: number;
   /**
    * Ile razy cena musi przewyższyć NAJTAŃSZĄ ofertę w grupie, by uznać ją za
-   * odstającą. Baza to minimum, nie mediana: w grupie „pojedynczy + zestaw"
+   * odstającą (sygnał informacyjny — od D-29 nie zmienia statusu grupy).
+   * Baza to minimum, nie mediana: w grupie „pojedynczy + zestaw"
    * mediana leży między nimi i sygnał nigdy by nie zapalił.
    */
   priceOutlierRatio: number;
@@ -645,6 +672,15 @@ export function detectSetSignals(
         source,
         label: `dwa produkty połączone znakiem »+« w ${SOURCE_LABEL[source]} (»${plus[0].trim()}«)`,
       });
+    } else if (source === "title") {
+      const extra = PLUS_EXTRA_WORD_RE.exec(plusText);
+      if (extra) {
+        signals.push({
+          kind: "bonus",
+          source,
+          label: `dodatek po znaku »+« w ${SOURCE_LABEL[source]} (»+ ${extra[1]}«)`,
+        });
+      }
     }
   }
 
@@ -752,8 +788,8 @@ function cachedVariantDifferences(a: string, b: string): readonly VariantDiffere
  * Kolejność wyświetlania grup duplikatów.
  *
  * `cleanFirst` jest domyślna: na górze grupy o statusie `DUPLIKAT`, czyli takie,
- * przy których nie ma NIC do rozważania — zgodne tytuły, żadnego zestawu, żadnej
- * odstającej ceny. To od nich praca idzie najszybciej. Grupy `DO_WERYFIKACJI`
+ * przy których nie ma NIC do rozważania — żadnego zestawu ani gratisu, żadnego
+ * sprzecznego wariantu (D-29). To od nich praca idzie najszybciej. Grupy `DO_WERYFIKACJI`
  * (wymagające obejrzenia) czekają niżej.
  */
 export type DuplicateSortOrder =
@@ -1037,29 +1073,27 @@ export function buildDedupReport(
     const ambiguousEan = candidates.some((c) => (c.input.eanValueCount ?? 0) > 1);
 
     const hasSet = offersOut.some((o) => o.kind === "ZESTAW");
-    // Najsłabiej dopasowana oferta w grupie: jeśli choć jedna nie ma bliźniaka,
-    // grupa idzie do weryfikacji.
+    // Najsłabiej dopasowana oferta w grupie — od D-29 tylko informacja w uzasadnieniu.
     const minTitleSimilarity = Math.min(...offersOut.map((o) => o.titleSimilarity));
     const titlesDiverge = minTitleSimilarity < config.titleSimilarityThreshold;
     const hasPriceOutlier = offersOut.some((o) =>
       o.setSignals.some((s) => s.kind === "priceOutlier"),
     );
 
+    // 🔴 D-29 (29.10): do weryfikacji kierują WYŁĄCZNIE dodatkowe informacje —
+    // zestaw/gratis/„+ produkt" (hasSet), sprzeczny wariant i niejednoznaczny EAN.
+    // Inaczej napisany tytuł i różnica ceny są tylko INFORMACJĄ: przy tym samym
+    // EAN-ie to ten sam produkt (prośba użytkownika: „jeżeli nie ma dodatkowych
+    // informacji typu »+ krem«, »gratis«, tylko tytuł trochę inny — flaguj jako
+    // czysty duplikat").
+    const status: DuplicateGroupStatus =
+      hasSet || variantMismatch || ambiguousEan ? "DO_WERYFIKACJI" : "DUPLIKAT";
+
     const reasons: string[] = [];
     if (hasSet) {
       const setOffers = offersOut.filter((o) => o.kind === "ZESTAW");
       reasons.push(
         `W grupie jest ${setOffers.length === 1 ? "oferta" : `${setOffers.length} ofert`} rozpoznana jako ZESTAW/komplet — cała grupa wymaga ręcznej weryfikacji, żadna z tych ofert nie jest kandydatem do wygaszenia.`,
-      );
-    }
-    if (titlesDiverge) {
-      reasons.push(
-        `Tytuły w grupie różnią się (najniższe podobieństwo ${(minTitleSimilarity * 100).toFixed(0)}%, próg ${(config.titleSimilarityThreshold * 100).toFixed(0)}%) — ten sam EAN przy różnych tytułach może oznaczać różne produkty.`,
-      );
-    }
-    if (hasPriceOutlier) {
-      reasons.push(
-        "Ceny w grupie znacznie się różnią — sprawdź, czy droższa oferta nie jest zestawem lub większym opakowaniem.",
       );
     }
     if (ambiguousEan) {
@@ -1076,16 +1110,22 @@ export function buildDedupReport(
           "a nie duplikat — zamknięcie jednej z tych ofert usunęłoby osobny produkt ze sprzedaży.",
       );
     }
-    if (reasons.length === 0) {
+    if (status === "DUPLIKAT") {
       reasons.push(
-        `${offersOut.length} oferty na ten sam EAN, zgodne tytuły, brak sygnałów zestawu — wygląda na duplikat tego samego produktu.`,
+        `${offersOut.length} oferty na ten sam EAN, brak sygnałów zestawu/gratisu i sprzecznego wariantu — duplikat tego samego produktu.`,
       );
     }
-
-    const status: DuplicateGroupStatus =
-      hasSet || titlesDiverge || hasPriceOutlier || variantMismatch || ambiguousEan
-        ? "DO_WERYFIKACJI"
-        : "DUPLIKAT";
+    // Informacje bez wpływu na status (D-29).
+    if (titlesDiverge) {
+      reasons.push(
+        `Tytuły różnią się (najniższe podobieństwo ${(minTitleSimilarity * 100).toFixed(0)}%) — sama różnica tytułów nie blokuje.`,
+      );
+    }
+    if (hasPriceOutlier) {
+      reasons.push(
+        `Ceny w grupie znacznie się różnią (powyżej ${config.priceOutlierRatio.toFixed(1)}× najtańszej) — sama różnica ceny nie blokuje.`,
+      );
+    }
 
     groups.push({
       key,
@@ -1104,7 +1144,7 @@ export function buildDedupReport(
 
   return {
     // Domyślnie CZYSTE DUPLIKATY NA GÓRZE — to grupy, przy których nie ma nic
-    // do rozważania (zgodne tytuły, brak zestawu, brak odstającej ceny), więc
+    // do rozważania (brak zestawu, gratisu i sprzecznego wariantu), więc
     // od nich najszybciej się pracuje. Grupy „do weryfikacji" czekają niżej.
     groups: sortDuplicateGroups(groups, "cleanFirst"),
     totalOffers: offers.length,

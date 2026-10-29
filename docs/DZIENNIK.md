@@ -4,6 +4,18 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-10-29 — Duplikaty: inny tytuł = czysty duplikat, zamykanie bez paczek (D-29)
+- Prośba: grupy z tym samym EAN-em i tylko inaczej napisanym tytułem (bez „+ krem”, „gratis”) mają być czystymi
+  duplikatami; wyłączyć paczkowanie zamykania; dopilnować, by oferty faktycznie się wyłączały.
+- Decyzje użytkownika (pytania A/B/C): weryfikacja tylko przy zestawie i sprzecznym wariancie; jedno żądanie do 200;
+  dłuższe sprawdzanie + przycisk „Zakończ ponownie” (bez automatycznego ponawiania END). Pełny opis: `docs/dedup/DECISIONS.md` D-29.
+- Logi produkcji 29.10 10:24–10:25: dwa `POST /api/dedup/end` → 200, bez `[dedup] ROZBIEŻNOŚĆ`; co pokazał raport —
+  nieznane (użytkownik nie patrzył). Stąd linia podsumowania `[dedup] END konto …` w logach od tej zmiany.
+- Znalezione przy okazji: przywracanie miało limit 20 — po zamknięciu > 20 ofert „Przywróć zakończone” by odmówiło (naprawione: 200).
+- Słownik zestawów nie łapał „… 100 ml + krem” bez gramatury (chronił to tylko próg tytułów) — doszedł sygnał „+ słowo” w tytule.
+- Testy: `dedup-logic` 200, `dedup-end` 39, `dedup-regression` (migawka odświeżona), UI w izolacji 17/17.
+- `next dev` generuje w repo `AGENTS.md` (reguły Next dla agentów) — usunięty po teście; wróci przy kolejnym `next dev`.
+
 ## 2026-10-29 — odchudzenie CLAUDE.md
 - `CLAUDE.md` przepisany na zwięzłą instrukcję pracy z indeksem do `docs/` (było ok. 268 tys. znaków).
 - Oryginał bez zmian: `docs/archiwum/claude-md-2026-10-28.md`. Lista wdrożeń przeniesiona do `docs/WDROZENIA.md`.

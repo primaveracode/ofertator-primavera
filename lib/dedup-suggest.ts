@@ -10,7 +10,7 @@
  * podpowiadana do zamknięcia.
  *
  * 🔴 Bez podpowiedzi (nic nie zaznaczamy), gdy:
- *  - grupa jest „DO WERYFIKACJI” (zestaw, warianty, rozjazd tytułów, wiele EAN-ów…),
+ *  - grupa jest „DO WERYFIKACJI” (zestaw/gratis, sprzeczny wariant, wiele EAN-ów — D-29),
  *  - którejkolwiek ofercie brakuje danych handlowych — „najlepsza” policzona
  *    z niepełnych danych wskazałaby złą ofertę,
  *  - najlepsze oferty remisują na wszystkich trzech liczbach — wybór byłby losowy.
@@ -119,7 +119,9 @@ export function suggestOffersToEnd(groups: DuplicateGroup[]): SuggestionSummary 
 
 /**
  * Dzieli zaznaczone oferty na paczki po najwyżej `max` (limit serwera na jedno
- * żądanie), NIE rozcinając grup: serwer sprawdza blokadę „cała grupa” w obrębie
+ * żądanie), NIE rozcinając grup. Od D-29 (29.10) UI nie wysyła paczek — pierwsza
+ * paczka służy do „zostaw zaznaczone pierwsze 200”, gdy zaznaczenie przekracza limit.
+ * Zasada nierozcinania: serwer sprawdza blokadę „cała grupa” w obrębie
  * żądania, więc grupa rozcięta między paczki nie zostałaby rozpoznana jako cała.
  * Grupa, która sama ma więcej niż `max` zaznaczonych ofert, jest dzielona
  * (blokadę całej grupy sprawdza wtedy już tylko okno potwierdzenia).

@@ -3,9 +3,21 @@
 Checklista odporna na `/clear`. **Kontynuuj od pierwszego niezakończonego punktu.**
 Statusy: `[x]` zrobione · `[~]` w toku · `[ ]` nietknięte · `[!]` zablokowane (czeka na decyzję)
 
-Ostatnia aktualizacja: **2026-10-22**
+Ostatnia aktualizacja: **2026-10-29**
 
 ---
+
+## 🆕 2026-10-29 — inny tytuł = czysty duplikat, zamykanie bez paczek (D-29) — W GICIE, czeka na zgodę na wdrożenie
+
+Prośba użytkownika 29.10; szczegóły i odpowiedzi: `DECISIONS.md` D-29.
+- [x] logika: status tylko z zestawu / sprzecznego wariantu / kilku EAN-ów; sygnał „+ słowo” w tytule
+      (testy `dedup-logic` 200, sekcja X; migawka `dedup-regression` odświeżona za decyzją)
+- [x] serwer: 200 na żądanie, budżety czasu, odczyt kontrolny ~18 s, logi `[dedup] END` / `SPRAWDZENIE`
+      (test `dedup-end` 39: 3C2 — 200 ofert = 1 polecenie, 3C3 — END widoczny przy 4. odczycie)
+- [x] UI: jedno żądanie, „zostaw zaznaczone pierwsze 200”, dosprawdzanie ~2 min, „Zakończ ponownie”
+- [x] przeglądarka w izolacji (Playwright, atrapy tras): 17/17 kontroli, 375 px bez poziomego przewijania
+- [ ] wdrożenie (za zgodą) i **pierwszy realny przebieg**: skan → „Tryb próbny” → zamknięcie; od razu
+      `vercel logs … --json` (`[dedup] END konto …`, `[dedup] ROZBIEŻNOŚĆ`, `[dedup] SPRAWDZENIE`)
 
 ## 🆕 2026-10-22 — podpowiedzi i zamykanie paczkami (D-28) — NA PRODUKCJI
 

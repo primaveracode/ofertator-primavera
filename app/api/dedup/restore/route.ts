@@ -5,7 +5,8 @@ import { restoreDuplicateOffers } from "@/lib/dedup-apply";
 import type { ApiErrorBody, DedupRestoreResponse } from "@/types";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+// 300 s: od D-29 przywracamy do 200 ofert naraz (odczyt → ACTIVATE → dwa odczyty).
+export const maxDuration = 300;
 
 /**
  * POST /api/dedup/restore — przywraca (ACTIVATE) oferty zakończone przez Duplikaty.

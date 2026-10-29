@@ -4,7 +4,7 @@ Ustalenia i decyzje projektowe. Każdy wpis ma status:
 **[PRZYJĘTE]** (uzgodnione z użytkownikiem), **[PROPOZYCJA]** (moja, czeka na „tak/nie"),
 **[OTWARTE]** (pytanie bez odpowiedzi — nie wolno na tym budować).
 
-Ostatnia aktualizacja: **2026-08-12** (koniec Fazy 1).
+Ostatnia aktualizacja: **2026-10-29** (D-29).
 
 ---
 
@@ -253,6 +253,41 @@ obserwujący**; limit 20 → **paczki po 20 pod jednym potwierdzeniem**.
 a dane handlowe wystarczają do jednoznacznego wyboru. Ryzyko D-12 („kliknięcie Zatwierdź”)
 ograniczają: brak podpowiedzi przy niepewności, pieczątka z uzasadnieniem przy każdej ofercie,
 tryb próbny, wpisanie liczby, odwracalność END.
+
+## D-29. Inny tytuł = czysty duplikat; zamykanie jednym żądaniem; dopilnowanie zamknięcia — [PRZYJĘTE 2026-10-29, ZMIENIA D-11, D-24 i część D-28]
+**Prośba użytkownika (dosłownie):** „jeżeli NIE MA żadnych dodatkowych informacji typu »+ krem«
+»gratis« itd., tylko po prostu jest tytuł trochę inny, to flaguj to tak samo jak zapisane jest w MD.
+Dodatkowo, wyłącz paczkowanie zamknięcia ofert ORAZ dopilnuj tego, żeby te oferty FAKTYCZNIE się
+wyłączały”. Odpowiedzi na pytania (29.10): reguła **„zestaw + sprzeczny wariant”**, **jedno żądanie
+do 200**, **dłuższe sprawdzanie + przycisk „Zakończ ponownie”** (bez automatycznego ponawiania END).
+- **Status grupy** (`buildDedupReport`): `DO_WERYFIKACJI` wyłącznie przy zestawie/gratisie/„+”
+  (`hasSet`), sprzecznym wariancie i ofercie z kilkoma EAN-ami. Rozjazd tytułów (D-11) i cena
+  odstająca (D-15) zostają jako INFORMACJA w `reasons` i sygnale przy ofercie — statusu nie zmieniają;
+  suwaki w ustawieniach opisane jako „tylko informacja”.
+- **Wariant (D-24) tylko przy sprzeczności:** oba tytuły mają własny znacznik tego samego rodzaju
+  (liczba / kolor) i znaczniki się różnią (50 vs 100 ml, red vs pink). Znacznik tylko po jednej
+  stronie („50 ml” vs brak, „2026” w jednym tytule) to inaczej napisany tytuł.
+- **Nowy sygnał zestawu „+ słowo” w TYTULE** (`PLUS_EXTRA_WORD_RE`): „… 100 ml + krem” bez gramatury
+  dotąd nie był rozpoznawany — chronił go tylko próg tytułów. Wymaga odstępu przed „+” i ≥ 3 liter
+  po nim („Anti-Age+ krem”, „Vitamin C + E” nie zapalają). W opisie nie działa (składniki).
+- Zmierzone na syntetycznym koncie testu regresji (1000 ofert): DUPLIKAT 24 → 203 z 225 grup,
+  179 grup z weryfikacji do czystych, 0 w drugą stronę. Migawka `dedup-regression` odświeżona
+  `--update` za tą decyzją.
+- **Zamykanie bez paczek:** `DEDUP_MAX_PER_RUN` 20 → 200 (także przywracanie i `DEDUP_VERIFY_MAX`);
+  przeglądarka wysyła jedno żądanie. Powyżej 200 odmowa całego żądania (zasada domu nr 4), a w UI
+  świadomy klik „zostaw zaznaczone pierwsze 200” (`planEndBatches(…)[0]`, bez rozcinania grup).
+  Serwer: budżet oceny ofert 90 s (reszta = „nie podjęto próby”), kopie zapisywane równolegle (10),
+  sufit 250 s pod `maxDuration = 300`; trasa przywracania 120 → 300 s.
+- **Dopilnowanie zamknięcia:** odczyt kontrolny po END 5 prób (0/2/3/5/8 s, ~18 s) zamiast 3 × 2 s;
+  potem przeglądarka sama dosprawdza SAMYM ODCZYTEM (`/api/dedup/verify`) po 10/20/30/60 s
+  (~2 min, „Przestań sprawdzać”). 5xx / brak odpowiedzi na `/end` = oferty jako
+  `VERIFICATION_PENDING` + to samo dosprawdzanie (zasada domu nr 3). Przycisk „Zakończ ponownie”
+  (stany niepotwierdzone i `CLOSE_FAILED`) wysyła END jeszcze raz tylko na klik — serwer i tak czyta
+  stan przed poleceniem, więc oferta zakończona w międzyczasie zostaje pominięta. Wynik ponowienia
+  scalany z poprzednim raportem.
+- **Logi:** jedna linia na żądanie — `[dedup] END konto …: wskazano, wysłano; potwierdzone, w toku,
+  nieodczytane, rozbieżne, błędy, pominięte; czas` i `[dedup] SPRAWDZENIE …`.
+- Bramki serwera (D-13, D-25, D-26, cała grupa, aukcje, lista wyjątków) bez zmian.
 
 ---
 

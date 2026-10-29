@@ -963,8 +963,8 @@ export type EanSource =
 
 /** Status grupy duplikatów — podpowiedź informacyjna, NIE automatyczna akcja. */
 export type DuplicateGroupStatus =
-  | "DUPLIKAT" // ten sam EAN, zgodne tytuły, brak sygnałów zestawu
-  | "DO_WERYFIKACJI"; // zestaw w grupie / rozjeżdżające się tytuły / cena odstająca
+  | "DUPLIKAT" // ten sam EAN, brak sygnałów zestawu i sprzecznego wariantu (D-29: tytuł może się różnić)
+  | "DO_WERYFIKACJI"; // zestaw/gratis w grupie / sprzeczny wariant / kilka EAN-ów w ofercie
 
 /** Pojedynczy sygnał świadczący o zestawie — z podaniem, skąd pochodzi. */
 export interface SetSignal {
@@ -1024,7 +1024,7 @@ export interface DuplicateGroup {
   ambiguousEan: boolean;
   /**
    * Najsłabiej dopasowana oferta w grupie — minimum z `titleSimilarity`
-   * wszystkich ofert. Poniżej progu grupa idzie do ręcznej weryfikacji.
+   * wszystkich ofert. Tylko informacja — od D-29 nie zmienia statusu grupy.
    */
   minTitleSimilarity: number;
   /** Uzasadnienia statusu grupy — po polsku, gotowe do pokazania. */

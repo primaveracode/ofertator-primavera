@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-10-29-duplikaty-inne-tytuly",
+    date: "2026-10-29",
+    area: "Duplikaty ofert",
+    title: "Duplikaty: inny tytuł to nadal czysty duplikat, zamykanie bez paczek",
+    items: [
+      "Oferty z tym samym EAN-em, które różnią się tylko sposobem napisania tytułu, są teraz czystymi duplikatami — trafiają na górę listy, a słabsze oferty są od razu zaznaczone. Podobnie, gdy liczba albo kolor jest tylko w jednym tytule (np. „50 ml” w jednym, w drugim brak) lub gdy ceny się różnią — to widać w opisie grupy, ale nie blokuje.",
+      "Do weryfikacji trafiają tylko grupy z dodatkową informacją: zestaw, gratis, „+ krem” i podobne dopiski, wielopak, a także sprzeczny wariant w tytułach (np. 50 ml i 100 ml, czerwony i różowy).",
+      "„Zakończ zaznaczone” wysyła wszystko jednym poleceniem, do 200 ofert naraz — bez paczek po 20. Gdy zaznaczysz więcej, jednym kliknięciem zostawisz zaznaczone pierwsze 200.",
+      "Po zamknięciu ofertator dłużej sprawdza w Allegro, czy oferty naprawdę się wyłączyły, a te jeszcze niepotwierdzone sprawdza sam przez ok. 2 minuty. Jeśli któraś dalej jest aktywna, w wyniku pojawi się przycisk „Zakończ ponownie”.",
+      "„Przywróć zakończone” działa teraz także dla więcej niż 20 ofert naraz.",
+    ],
+    note: "Przeładuj stronę (F5) i zeskanuj oferty ponownie — wiele grup dotąd „do weryfikacji” przejdzie do czystych duplikatów. Przed pierwszym dużym zamknięciem użyj „Tryb próbny”.",
+  },
+  {
     id: "2026-10-27-ofertator-2-0",
     date: "2026-10-27",
     area: "Cała aplikacja",

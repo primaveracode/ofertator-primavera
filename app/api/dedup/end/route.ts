@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
   if (uniqueIds.size > DEDUP_MAX_PER_RUN) {
     return NextResponse.json<ApiErrorBody>(
       {
-        error: `Limit bezpieczeństwa: maksymalnie ${DEDUP_MAX_PER_RUN} ofert na jedno uruchomienie (wskazano ${uniqueIds.size}). Podziel listę na mniejsze porcje — łatwiej je sprawdzić przed zatwierdzeniem.`,
+        error: `Limit bezpieczeństwa: maksymalnie ${DEDUP_MAX_PER_RUN} ofert na jedno kliknięcie (wskazano ${uniqueIds.size}). Zaznacz mniej ofert i zamknij resztę kolejnym kliknięciem.`,
         code: "too_many_offers",
       },
       { status: 400 },

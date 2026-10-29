@@ -60,11 +60,16 @@ import type {
 } from "@/types";
 
 /**
- * Maksymalna liczba ofert wygaszanych w jednym przebiegu. Bariera przed
- * pomyłką na dużą skalę — 20 decyzji człowiek jest w stanie sprawdzić wzrokiem,
- * 500 już nie.
+ * Maksymalna liczba ofert w JEDNYM żądaniu zamknięcia (i przywrócenia).
+ *
+ * D-29 (29.10, prośba użytkownika „wyłącz paczkowanie”): jedno kliknięcie =
+ * jedno żądanie = jedno polecenie END do Allegro i jeden raport. Wcześniej 20
+ * i paczki z przeglądarki (D-28). 200 mieści się w `maxDuration = 300` trasy
+ * z zapasem: ocena ofert ≤ `REVIEW_BUDGET_MS`, polecenie ≤ ~35 s, odczyt
+ * kontrolny ≤ `VERIFY_TIME_BUDGET_MS`. Powyżej limitu odmowa CAŁEGO żądania
+ * (zasada domu nr 4) — przeglądarka wysyła najwyżej tyle i mówi o tym wprost.
  */
-export const DEDUP_MAX_PER_RUN = 20;
+export const DEDUP_MAX_PER_RUN = 200;
 
 /**
  * Udział zaznaczonych ofert w przeskanowanym koncie, powyżej którego przebieg
@@ -85,7 +90,7 @@ export const DEDUP_MAX_ACCOUNT_SHARE = 0.2;
  * zapala się za każdym razem, przestaje być ostrzeżeniem: użytkownik uczy się
  * klikać je odruchowo i przestaje czytać, co wyklucza cały sens tej bariery.
  *
- * Przy mniejszych skanach chroni flat `DEDUP_MAX_PER_RUN` (20 ofert), a udział
+ * Przy mniejszych skanach chroni flat `DEDUP_MAX_PER_RUN` (limit na żądanie), a udział
  * zaczyna coś znaczyć dopiero przy skanie na skalę konta.
  */
 export const DEDUP_SHARE_GUARD_MIN_OFFERS = 50;
@@ -300,16 +305,25 @@ async function reviewOffer(opts: {
 
 // ===================== ODCZYT KONTROLNY =====================
 
-/** Ile razy dopytujemy o status oferty po wysłaniu polecenia END. */
-const VERIFY_ATTEMPTS = 3;
-/** Przerwa między próbami — polecenia publikacji Allegro są asynchroniczne. */
-const VERIFY_RETRY_MS = 2000;
+/**
+ * Przerwy przed kolejnymi odczytami kontrolnymi po wysłaniu END (pierwszy od
+ * razu). Polecenia publikacji Allegro są asynchroniczne — dawniej 3 próby co 2 s
+ * (~4 s) bywały za krótkie i oferta zostawała „w toku”, choć za chwilę się
+ * kończyła. Teraz ~18 s na serwerze; dalej dosprawdza przeglądarka (D-29).
+ */
+const VERIFY_DELAYS_MS = [0, 2000, 3000, 5000, 8000];
 /**
  * Budżet czasu na weryfikację, pod `maxDuration = 300` trasy `/api/dedup/end`.
- * Ocena ofert + polecenie + odpytywanie mieszczą się w ~130 s, więc 90 s na
- * odczyty kontrolne zostawia zapas na zwrócenie raportu.
+ * Ocena ofert (≤ 90 s) + polecenie (≤ ~35 s) + odczyty (≤ 90 s) mieszczą się
+ * w ~215 s, co zostawia zapas na zwrócenie raportu.
  */
 const VERIFY_TIME_BUDGET_MS = 90_000;
+/** Budżet na ocenę ofert PRZED poleceniem — czego nie zdążymy, nie wysyłamy. */
+const REVIEW_BUDGET_MS = 90_000;
+/** Twardy sufit całej operacji (od startu), pod `maxDuration = 300`. */
+const REQUEST_DEADLINE_MS = 250_000;
+/** Ile kopii ofert zapisujemy naraz (przy 200 ofertach zapis po kolei trwał za długo). */
+const SNAPSHOT_CONCURRENCY = 10;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -361,9 +375,10 @@ async function verifyEnded(
   const deadline = Date.now() + budgetMs;
   let pendingIds = [...offerIds];
 
-  for (let attempt = 1; attempt <= VERIFY_ATTEMPTS && pendingIds.length > 0; attempt++) {
-    if (Date.now() >= deadline) break;
-    if (attempt > 1) await sleep(VERIFY_RETRY_MS);
+  for (const wait of VERIFY_DELAYS_MS) {
+    if (pendingIds.length === 0) break;
+    if (Date.now() + wait >= deadline) break;
+    if (wait > 0) await sleep(wait);
     const checks = await runWithConcurrency(pendingIds, DEDUP_FETCH_CONCURRENCY, (id) =>
       readPublicationStatus(accountId, id),
     );
@@ -435,6 +450,7 @@ export function wholeGroupsSelected(
 export async function endDuplicateOffers(
   opts: EndDuplicatesOptions,
 ): Promise<DedupEndResponse> {
+  const startedAt = Date.now();
   const ids = Array.from(
     new Set(opts.offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s))),
   );
@@ -443,8 +459,8 @@ export async function endDuplicateOffers(
   }
   if (ids.length > DEDUP_MAX_PER_RUN) {
     throw new AllegroError(
-      `Limit bezpieczeństwa: maksymalnie ${DEDUP_MAX_PER_RUN} ofert na jedno uruchomienie (wskazano ${ids.length}). ` +
-        "Podziel listę na mniejsze porcje — łatwiej je sprawdzić przed zatwierdzeniem.",
+      `Limit bezpieczeństwa: maksymalnie ${DEDUP_MAX_PER_RUN} ofert na jedno kliknięcie (wskazano ${ids.length}). ` +
+        "Zaznacz mniej ofert i zamknij resztę kolejnym kliknięciem.",
       400,
       "too_many_offers",
     );
@@ -504,16 +520,27 @@ export async function endDuplicateOffers(
     allowlist.eans.map((e) => normalizeEan(e).key).filter((k): k is string => !!k),
   );
 
+  // Budżet oceny (zasada domu nr 4): oferty, do których nie zdążymy, NIE trafiają
+  // do polecenia i wracają jako „nie podjęto próby” — nigdy jako zamknięte.
+  const reviewDeadline = startedAt + REVIEW_BUDGET_MS;
   const reviewed = await runWithConcurrency(ids, DEDUP_FETCH_CONCURRENCY, (offerId) =>
-    reviewOffer({
-      accountId: opts.accountId,
-      offerId,
-      allowSetRemoval: opts.allowSetRemoval,
-      allowlistOfferIds,
-      allowlistEans,
-      expectedEan: opts.expectedEans?.[offerId],
-      extraSetWords: opts.extraSetWords,
-    }),
+    Date.now() > reviewDeadline
+      ? Promise.resolve<Reviewed>({
+          offerId,
+          kind: "POJEDYNCZY_PRODUKT",
+          setSignals: [],
+          blocked: null,
+          fetchError: "nie podjęto próby (limit czasu żądania) — zamknij ją ponownie",
+        })
+      : reviewOffer({
+          accountId: opts.accountId,
+          offerId,
+          allowSetRemoval: opts.allowSetRemoval,
+          allowlistOfferIds,
+          allowlistEans,
+          expectedEan: opts.expectedEans?.[offerId],
+          extraSetWords: opts.extraSetWords,
+        }),
   );
 
   const results: DedupEndItemResult[] = [];
@@ -598,9 +625,10 @@ export async function endDuplicateOffers(
 
   // --- Kopie PRZED zmianą ---------------------------------------------------
   const snapshotOk = new Map<string, boolean>();
-  for (const r of approved) {
-    snapshotOk.set(r.offerId, await saveDedupSnapshot(opts.accountId, r.offerId, r.raw));
-  }
+  const snapshots = await runWithConcurrency(approved, SNAPSHOT_CONCURRENCY, (r) =>
+    saveDedupSnapshot(opts.accountId, r.offerId, r.raw),
+  );
+  approved.forEach((r, i) => snapshotOk.set(r.offerId, snapshots[i]));
 
   // --- JEDNO zbiorcze polecenie END ----------------------------------------
   //
@@ -662,7 +690,11 @@ export async function endDuplicateOffers(
    * Pytamy Allegro o PRAWDZIWY `publication.status` każdej oferty i dopiero on
    * przesądza o `CLOSE_CONFIRMED`.
    */
-  const verified = await verifyEnded(opts.accountId, approved.map((r) => r.offerId));
+  const verified = await verifyEnded(
+    opts.accountId,
+    approved.map((r) => r.offerId),
+    Math.max(5_000, Math.min(VERIFY_TIME_BUDGET_MS, startedAt + REQUEST_DEADLINE_MS - Date.now())),
+  );
 
   for (const r of approved) {
     const task: OfferTaskRecord | undefined = tasks.get(r.offerId);
@@ -692,6 +724,14 @@ export async function endDuplicateOffers(
 
   await appendDedupAudit(audit);
   const summary = summarize(results, false);
+  // Jedna linia na żądanie — potwierdzenie przebiegu w `vercel logs` bez dziennika z Redisa.
+  console.log(
+    `[dedup] END konto ${opts.accountId}: wskazano ${ids.length}, wysłano ${approved.length}; ` +
+      `potwierdzone ${summary.confirmed}, w toku ${summary.closeRequested}, ` +
+      `nieodczytane ${summary.verificationPending}, rozbieżne ${summary.inconsistent}, ` +
+      `błędy ${summary.failed}, pominięte ${summary.skippedBlocked + summary.skippedUncertain}; ` +
+      `${Math.round((Date.now() - startedAt) / 1000)} s`,
+  );
   if (generalErrors.length > 0) {
     summary.message = [summary.message, ...generalErrors].filter(Boolean).join(" • ");
   }
@@ -714,7 +754,7 @@ export interface VerifyDuplicatesOptions {
  * nie kolejnej próby.
  */
 /** Ile ofert wolno sprawdzić jednym żądaniem i w jakim czasie (pod `maxDuration`). */
-export const DEDUP_VERIFY_MAX = DEDUP_MAX_PER_RUN * 5;
+export const DEDUP_VERIFY_MAX = DEDUP_MAX_PER_RUN;
 const DEDUP_VERIFY_BUDGET_MS = 240_000;
 
 export async function verifyDuplicateOffers(
@@ -765,7 +805,12 @@ export async function verifyDuplicateOffers(
     })),
   );
 
-  return summarize(results, false);
+  const summary = summarize(results, false);
+  console.log(
+    `[dedup] SPRAWDZENIE konto ${opts.accountId}: ${items.length} ofert; potwierdzone ${summary.confirmed}, ` +
+      `nadal aktywne ${summary.closeRequested + summary.inconsistent}, nieodczytane ${summary.verificationPending}`,
+  );
+  return summary;
 }
 
 // ===================== PODSUMOWANIE =====================

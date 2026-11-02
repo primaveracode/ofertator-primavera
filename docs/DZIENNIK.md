@@ -4,6 +4,53 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-10-30 — analiza kodu 06 i 08 (PRZERWANA na prośbę użytkownika, bez zmian w kodzie)
+- Prośba: kompleksowa, powolna analiza kodu Duplikatów i Poprawy miniatur — wyłapać każdą nieścisłość.
+- `npm test`: wszystkie 41 plików zielone (z `dedup-regression`).
+- Skończony 1 z 6 przeglądów (wykrywanie 06). Potwierdzone w kodzie (błędy, NIENAPRAWIONE):
+  1. `findVariantDifferences` (`lib/dedup-detect.ts`) porównuje tokeny jako zbiory — „SPF 30 50 ml” vs „SPF 50 50 ml”
+     = DUPLIKAT z podpowiedzią zamknięcia (powinno DO_WERYFIKACJI).
+  2. `gtinChecksumValid` przepuszcza EAN z samych zer (suma 0 → cyfra kontrolna 0) — może zgrupować różne produkty.
+  3. Zestawy nierozpoznane: „100ml+krem” (`PLUS_EXTRA_WORD_RE` wymaga spacji przed „+”), „2-pack”, „duo”, „& balsam”,
+     „z kosmetyczką”, „coffret”, „giftset”, „kpl”.
+  4. `lib/dedup-fetch.ts` liczy `eanValueCount` tylko z wybranego kandydata — oferta z kilkoma produktami w `productSet`
+     nie jest „niejednoznaczna”.
+- Zgłoszone przez agenta, jeszcze NIE sprawdzone przeze mnie: ten sam ID dwa razy na wejściu → podpowiedź kończy
+  zachowywaną ofertę (zatrzymuje to bramka „cała grupa”); podpowiedź może zachować ofertę bez statusu / ACTIVATING;
+  fałszywe alarmy zestawu („X 50”, „opakowanie”, „Paleta”); EAN z opisu liczony mimo `scanDescription: false`;
+  UPC-12 vs EAN-13 w opisie jako „inny EAN”; UI 06: `allowWholeGroup` nigdy nie jest resetowane.
+- Wznowienie („wznów analizę 06 i 08 z dziennika”): 5 przeglądów — 06 zapis (`lib/dedup-apply.ts`, `lib/dedup-fetch.ts`,
+  trasy `/api/dedup/*`, silnik poleceń w `lib/allegro.ts`, zmiany `f15d272` i `c448c97`), 06 UI
+  (`components/offer-duplicates.tsx`), 08 wykrywanie/raport, 08 obróbka/QC, 08 UI/publikacja. Potem własna weryfikacja
+  każdego znaleziska, lista błędów od najpoważniejszych, poprawki dopiero po decyzji użytkownika (A/B/C).
+
+## 2026-10-29/30 — 08: „miniatury nadal błędne” — przegląd i weryfikacja (bez zmian w kodzie)
+- Zgłoszenie zespołu bez numerów ofert. `npm test` zielone. Historia publikacji z produkcji czytelna tylko w aplikacji
+  (lokalnie `UPSTASH_*` puste celowo; `vercel logs` ~1 h).
+- Publikacja działa i się utrzymuje: historia ma 5 operacji 08 (ok. 3200 ofert „zmieniono”); próbka 5 ofert Prymulki
+  (18467991563, 18467992939, 18467993061, 18467994032, 18467994451) ma na stronie oferty 1. zdjęcie = „po”.
+  `verifyGallery` wymaga naszego zdjęcia na 1. miejscu; prawdziwa publikacja idzie z `dryRun: false`.
+- Co widzi klient (publiczne Allegro, tylko odczyt): strona `/oferta/` pokazuje zdjęcia OFERTY — teza z
+  `docs/THUMBNAIL_FIX.md` §13 („kolejność z karty produktu”) była błędna (do poprawy w tym dokumencie). Kafel na liście
+  wyników to JEDEN kafel na EAN ze zdjęciem oferty wyróżnionej (np. EAN 4059729585226 → konkurent 18777315286, nie nasza
+  18982111806) — poprawka naszej oferty nie zmienia kafla, dopóki nie jest wyróżniona.
+- Luki w 08 (potwierdzone w kodzie; najpewniejsze źródło zgłoszeń):
+  - zwykły skan (bez „Trybu dokładnego”) daje OK każdej miniaturze z białym brzegiem BEZ sprawdzenia treści (napisy,
+    plakietki, logo, infografika, tył opakowania na bieli) — `lib/thumbnail-report.ts` (`needsGallery = deep || bg !== 'white'`),
+    `lib/thumbnail-verdict.ts` („Treści zdjęcia nie sprawdzano”); kafelek „OK” zielony;
+  - bez „Włącz płatne funkcje” niebiała miniatura zostaje „do oceny modelem” — żadnej poprawki;
+  - wyniki i podglądy B tylko w karcie (F5 kasuje); publikacja tylko ręcznie zaznaczonych READY (także „niska pewność”);
+  - KATALOG i NIVEA pomijane nawet w teście pikseli; 08 nie patrzy na `trustedContent`; tylko ACTIVE;
+  - biel 250–254 na wariancie 128 px liczona jako biel (Allegro wymaga 255);
+  - obróbka B: READY mimo nie-bieli wewnątrz obrysu (prześwit starego tła tylko ostrzega, cień ≤ 8%), `maskFromAlpha`
+    z surową alfą (PNG z alfą 1–10 → szara ramka), plik > 4 MB przekodowany po QC (`lib/upload-blob.ts`), awaria modelu
+    zapamiętana w Workerze na sesję; B sprzed 23.10 mogą mieć rozjaśniony produkt.
+- Próbka 60 ofert TagoMago (sito 08 w przeglądarce): 52 białe, 4 prawie białe, 4 inne; białe wizualnie czyste.
+- Allegro nie udostępnia przez API listy „błędnych miniatur”.
+- Czeka: numery ofert uznanych za złe + gdzie oglądane (kafel / `/oferta/` / komunikat Allegro) + czy były w 08;
+  decyzja: A (polecana) ocena treści miniatury także dla białego tła tanim modelem + uczciwe „OK” + piksele dla
+  KATALOG/NIVEA + wyniki po F5; B = A + poprawka wszystkich ofert z EAN-em na 4 kontach; C = tylko komunikaty.
+
 ## 2026-10-29 — Duplikaty: limit zapytań Allegro przy skanie
 - Zgłoszenie: skan 584 ofert → „The maximum number of queries per application has been exceeded”. Logi: skan całego konta
   11:45–11:46 (10 porcji w minutę) i kolejne skany 11:52–11:53, wszystkie trasy 200 (błąd per oferta).

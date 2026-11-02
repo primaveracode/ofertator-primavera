@@ -14,6 +14,8 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 - Ostatni wpis „Co nowego”: `2026-10-29-duplikaty-limit-allegro`.
 - U użytkownika: pierwszy realny przebieg 06 po D-29 (skan → „Tryb próbny” → zamknięcie); zaraz potem `vercel logs` (`[dedup] END konto`).
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.
+- W toku (przerwane 30.10): analiza kodu 06 i 08 — 1 z 6 przeglądów zrobiony, 4 potwierdzone błędy wykrywania duplikatów, NIENAPRAWIONE; wznowienie i lista: `docs/DZIENNIK.md` (30.10).
+- 08 „miniatury nadal błędne”: publikacja działa; luki w wykrywaniu i decyzja A/B/C — `docs/DZIENNIK.md` (29/30.10). Czeka na numery złych ofert od zespołu.
 - 28.10: wklejanie zdjęć ze schowka i szukanie zdjęć produktu zbadane, wstrzymane („Nic nie rób”) — `docs/DZIENNIK.md`.
 - Gałęzie: `ofertator-2-0`, `migracja-next-16` scalone (do usunięcia); `kopia-przed-zmiana-autora` NIGDY nie usuwaj bez zgody (stare skróty commitów sprzed 30.09).
 
@@ -113,6 +115,8 @@ Czeka na decyzję:
 - Wklejanie zdjęć ze schowka w 09 i źródła zdjęć produktu (wstrzymane 28.10, `docs/DZIENNIK.md`).
 - Stan zakładki w URL; Tailwind 4; reguły React Compiler w lincie; ESLint 10, gdy `eslint-config-next` pozwoli; Batch API; ostrzeżenie przy F5 w trakcie skanu.
 - Słabości: `isAllegroHostedImage` (`lib/offer-description.ts`) sprawdza host bez kropki granicznej; CSRF tylko `SameSite=Lax`; CSP tylko `frame-ancestors`; `/api/ean-photos/upload` ufa typowi z nagłówka; brak serwerowego limitu wydatków Anthropic (pułap na żądanie dzieli pracę, budżetu nie chroni).
+- 06 wykrywanie (potwierdzone 30.10): warianty liczone jako zbiór tokenów, EAN z samych zer ważny, zestawy „+krem” / „2-pack” / „duo” nierozpoznane, kilka produktów w `productSet` nie daje „niejednoznaczny”.
+- 08: biały brzeg = OK bez sprawdzenia treści; bez płatnych funkcji brak poprawek; wyniki tylko w karcie; KATALOG/NIVEA bez testu pikseli; kafel wyników pokazuje ofertę wyróżnioną (nie zawsze naszą). `docs/THUMBNAIL_FIX.md` §13 („strona pokazuje kolejność karty”) — błędne, do poprawy.
 - D-14 (07): limit sekcji opisu Allegro nieznany (powyżej 20 tylko ostrzeżenie). 04: pełny ruleset na Haiku 5.5 niezmierzony.
 
 Niesprawdzone na żywym koncie (pierwszy przebieg = test, logi od razu):

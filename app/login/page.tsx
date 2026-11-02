@@ -22,7 +22,7 @@ import { safeNextPath } from "@/lib/auth";
 const TOOL_GROUPS = [
   { label: "Treść ofert", tools: ["Optymalizacja tytułów", "Edycja opisów", "Dodatkowe akapity"] },
   { label: "Zdjęcia", tools: ["Analiza zaśmieconych ofert", "Poprawa miniatur", "Zmiana zdjęć po EAN"] },
-  { label: "Oferty na kontach", tools: ["Kopiowanie ofert", "Wyłączanie ofert", "Duplikaty ofert"] },
+  { label: "Oferty na kontach", tools: ["Kopiowanie ofert", "Wyłączanie ofert", "Duplikaty ofert", "Oferty z wznawianiem"] },
 ];
 
 export default function LoginPage() {

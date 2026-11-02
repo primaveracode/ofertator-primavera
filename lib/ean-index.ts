@@ -48,6 +48,11 @@ export interface EanIndexRecord {
   /** Odcień / kolor (wariant). */
   shade: string | null;
   cat: string | null;
+  /**
+   * Wznawianie oferty (`publication.republish`, zakładka „Oferty z wznawianiem").
+   * `null` = Allegro nie podało pola (nie wiadomo — NIE znaczy „wyłączone").
+   */
+  rp: boolean | null;
   /** Zdjęcia OFERTY (pole `images`), w kolejności — pierwsze = miniatura. */
   imgs: string[];
   /** Ile zdjęć z karty produktu doklejono do galerii (`productSet[].product.images`). */
@@ -74,6 +79,11 @@ export interface EanIndexRow {
   th: string | null;
   /** Liczba zdjęć oferty. */
   n: number;
+  /**
+   * Wznawianie (`publication.republish`). Brak pola = wiersz sprzed 02.11.2026,
+   * jeszcze niesprawdzony — dosprawdza go `syncAccountStep` z `checkRepublish`.
+   */
+  rp?: boolean | null;
   fp: string;
   at: number;
   /**
@@ -185,7 +195,7 @@ export function extractIndexRecord(raw: unknown, accountId: string, now: number)
   const o = raw as {
     id?: unknown;
     name?: unknown;
-    publication?: { status?: unknown };
+    publication?: { status?: unknown; republish?: unknown };
     external?: { id?: unknown };
     category?: { id?: unknown };
     images?: unknown;
@@ -239,6 +249,7 @@ export function extractIndexRecord(raw: unknown, accountId: string, now: number)
     line: paramValue(raw, LINE_NAME_RE),
     shade: paramValue(raw, SHADE_NAME_RE),
     cat: strOrNull(o?.category?.id),
+    rp: typeof o?.publication?.republish === "boolean" ? o.publication.republish : null,
     imgs,
     catImgs,
     fp: galleryFingerprint(imgs),
@@ -276,6 +287,7 @@ export function toRow(r: EanIndexRecord): EanIndexRow {
     shade: r.shade,
     th: imageId(r.imgs[0]),
     n: r.imgs.length,
+    rp: r.rp,
     fp: r.fp,
     at: r.at,
     h: recordHash(r),
@@ -425,6 +437,16 @@ export function pickStale(
   for (const r of rows) if (now - r.at > maxAgeMs) stale.push(r);
   stale.sort((x, y) => x.at - y.at);
   return stale.slice(0, Math.max(0, limit)).map((r) => r.id);
+}
+
+/**
+ * Oferty, których wiersz nie ma jeszcze pola wznawiania (`rp`) — zapisane przed
+ * 02.11.2026. `null` (Allegro nie podało pola) to wiersz SPRAWDZONY, nie bierzemy go.
+ */
+export function pickUncheckedRepublish(rows: Iterable<EanIndexRow>): string[] {
+  const out: string[] = [];
+  for (const r of rows) if (r.rp === undefined) out.push(r.id);
+  return out;
 }
 
 /** Kolejka bez powtórzeń, z zachowaniem kolejności (najpierw istniejące). */

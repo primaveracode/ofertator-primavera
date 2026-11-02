@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-02-oferty-z-wznawianiem",
+    date: "2026-11-02",
+    area: "Oferty z wznawianiem",
+    title: "Nowe narzędzie: oferty z wznawianiem",
+    items: [
+      "W grupie „Oferty na kontach” jest nowe narzędzie „Oferty z wznawianiem”. Po kliknięciu „Szukaj” pokazuje oferty ze wszystkich kont z opcją „po zakończeniu wystaw ponownie ofertę z pełną liczbą sztuk”.",
+      "Tabela pokazuje konto, numer oferty (link do Allegro), tytuł, liczbę sztuk i status. Kliknij nagłówek „Konto”, żeby posortować, albo przycisk z nazwą konta, żeby zobaczyć tylko jego oferty. Przy każdym koncie widać, ile ofert znaleziono.",
+      "Jeśli któreś konto ma wygasłą sesję albo Allegro zwróci błąd, komunikat jest przy tym koncie, a wyszukiwanie na pozostałych kontach idzie dalej.",
+      "Narzędzie tylko odczytuje oferty i niczego w nich nie zmienia. Obejmuje oferty aktywne i szkice, bez zakończonych.",
+    ],
+    note: "Przeładuj stronę (F5). Pierwsze „Szukaj” musi raz odczytać każdą ofertę — na wszystkich kontach to ok. 20–30 minut. Wynik pojawia się po kolei, konto po koncie. Zostaw kartę otwartą (można przejść do innego narzędzia). Kolejne wyszukiwania trwają kilka sekund.",
+  },
+  {
     id: "2026-10-29-duplikaty-limit-allegro",
     date: "2026-10-29",
     area: "Duplikaty ofert",

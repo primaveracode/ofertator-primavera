@@ -44,6 +44,7 @@ optymalizacji tytułów, ale wymagana dla wszystkich pozostałych zakładek.
 | **Duplikaty ofert** | Grupuje oferty po EAN i pozwala **ręcznie** wygasić zbędne. Zero AI — wykrywanie to deterministyczny kod offline. | **0** |
 | **Dodatkowe akapity** | Dokleja jeden blok treści (zdjęcie + tekst albo sam komunikat) na początku lub końcu opisu wielu ofert naraz — i tak samo hurtowo go wycofuje. Reszta opisu nie jest ruszana ani przy dodawaniu, ani przy wycofywaniu. Zero AI. | **0** |
 | **Poprawa miniatur** | Szuka na wszystkich kontach ofert, których pierwsze zdjęcie łamie zasady Allegro (tło inne niż białe, sam efekt zamiast produktu, napisy) i przygotowuje propozycje poprawek z podglądem: zmiana kolejności (A), wymiana tła na białe w przeglądarce (B — bez modelu albo modelem IS-Net), zdjęcie z karty produktu Allegro (C). Etapy 1–2: nic nie zapisuje w Allegro. Etap 4: zaznaczone poprawki „gotowe do akceptacji” publikuje w Allegro (próba bez zapisu, kopia galerii, odczyt potwierdzający, historia z „Cofnij”). Opis: `docs/THUMBNAIL_FIX.md`. | Sito pikseli, galerie, wymiana tła, karty produktów, publikacja: **0** (model tła pobierany raz, ~205 MB). Ocena modelem (po dialogu): grosze na ofertę (domyślnie Haiku 5.5), kopie z innych kont z cache |
+| **Oferty z wznawianiem** | Pokazuje na wszystkich kontach oferty z opcją „po zakończeniu wystaw ponownie ofertę z pełną liczbą sztuk” (`publication.republish`): konto, numer z linkiem, tytuł, liczba sztuk, status; sortowanie i filtr po koncie z licznikami, błąd konta (np. wygasły token) przy tym koncie. Tylko odczyt. Allegro nie filtruje listy ofert po tym polu, więc źródłem jest indeks ofert z „Zmiany zdjęć po EAN” (pole `rp`); oferty niesprawdzone dosprawdzane w tle. Opis: `docs/OFERTY_Z_WZNAWIANIEM.md`. | **0** (tylko Allegro API) |
 | **Zmiana zdjęć po EAN** | Znajduje wszystkie oferty z tym samym EAN-em na wszystkich kontach i podmienia w nich zdjęcia jednym przebiegiem (podgląd, publikacja z kopią i historią, „Cofnij”). Allegro nie wyszukuje ofert po EAN, więc aplikacja buduje własny **indeks ofert** (aktywne i szkice): pierwsza budowa z przeglądarki, potem przyrost — cron raz na dobę i co 15 min przy otwartej zakładce. Wyszukiwanie po numerze/linku oferty (wszystkie oferty z tym EAN-em, bez EAN-u osobno „prawdopodobnie ten sam” po karcie produktu lub sygnaturze) albo po linii (grupy po EAN z oznaczeniem różnych zdjęć). Opis: `docs/EAN_PHOTO_UPDATE.md`. | **0** (tylko Allegro API) |
 
 > 💰 **Analiza zdjęć jest jedyną funkcją, która potrafi kosztować dużo** — płacisz za każde
@@ -326,6 +327,8 @@ lib/
   ean-photo-publish.ts  ← CZYSTA logika publikacji: adresy nowych zdjęć na koncie, pary do opisu, odcisk pól, ocena cofnięcia
   ean-photo-apply.ts    ← ZAPIS zdjęć (kopia, PATCH z potwierdzeniem, opis, „inne pola bez zmian”) i „Cofnij”
   ean-photo-history.ts  ← historia operacji zmiany zdjęć (notatka BOK, wyniki, cofnięcia)
+  republish-offers.ts   ← CZYSTA logika „Oferty z wznawianiem”: wiersze z wznawianiem, dane na żywo, sortowanie, filtr, liczniki
+  republish-search.ts   ← wyszukiwanie ofert z wznawianiem na wszystkich kontach (indeks + lista ofert na żywo, błąd per konto)
 
 app/
   layout.tsx, page.tsx, globals.css, login/page.tsx
@@ -368,6 +371,7 @@ app/
     ean-index/lookup/           ← numer/link oferty → wszystkie oferty z tym EAN-em (odczyt)
     ean-index/search/           ← linia produktów → grupy po EAN (odczyt magazynu)
     ean-index/refresh/          ← świeży odczyt wskazanych ofert i poprawka indeksu (do 60)
+    republish/search/           ← oferty z wznawianiem na wszystkich kontach (odczyt magazynu + lista ofert Allegro)
     ean-photos/prepare/         ← zmiana zdjęć (etap 3): odczyt galerii i karty produktu przed podglądem (do 60, tylko odczyt)
     ean-photos/upload/          ← wgranie pliku na JEDNO konto (≤ 4 MB, dryRun domyślny)
     ean-photos/apply/           ← zapis galerii w ofertach (≤ 10, dryRun domyślny, kopia + odczyt potwierdzający, historia)
@@ -396,6 +400,7 @@ components/
   ean-search-panel.tsx      ← Zmiana zdjęć po EAN — wyszukiwanie po ofercie/linku i po linii
   ean-photo-editor.tsx      ← Zmiana zdjęć po EAN — krok 3: nowe zdjęcia, białe tło, tryby, podgląd „przed → po”, publikacja
   ean-photo-history.tsx     ← Zmiana zdjęć po EAN — krok 4: historia operacji i „Cofnij”
+  republish-offers.tsx      ← Oferty z wznawianiem (wyszukiwanie, dosprawdzanie w tle, tabela z filtrem kont)
   settings-provider.tsx     ← kontekst ustawień (model, klucz API, konta Allegro)
   settings-dialog.tsx       ← okno Ustawień (koło zębate)
   account-bar.tsx, header-actions.tsx, app-header.tsx
@@ -469,13 +474,13 @@ Poniżej te same polecenia ręcznie.
 Czysta logika (1788 testów):
 
 ```bash
-npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js && node tests/publication-outcome.test.js
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js && node tests/publication-outcome.test.js && node tests/republish-offers.test.js
 ```
 
 Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (314 scenariuszy + regresja):
 
 ```bash
-npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/blocks-apply.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js && node tests/speedup.test.js && node tests/storage-cache.test.js && node tests/descriptions-write.test.js && node tests/title-save.test.js && node tests/stock-restore.test.js && node tests/copy-offers.test.js && node tests/auth-login.test.js
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/blocks-apply.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js && node tests/speedup.test.js && node tests/storage-cache.test.js && node tests/descriptions-write.test.js && node tests/title-save.test.js && node tests/stock-restore.test.js && node tests/copy-offers.test.js && node tests/auth-login.test.js && node tests/republish-search.test.js
 ```
 
 Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.

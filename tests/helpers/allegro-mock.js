@@ -49,13 +49,20 @@ const http = require("node:http");
  * @property {number} [endVisibleAfterReads] END zastosowany, ale status ENDED widać dopiero od tego
  *   odczytu oferty (wcześniejsze odczyty pokazują ACTIVE) — odtwarza opóźnienie Allegro (D-29)
  * @property {string[]} [deadUrls]        adresy, których Allegro NIE przyjmie w PATCH-u (422)
+ * @property {boolean|null} [republish]   `publication.republish` w pełnej ofercie (domyślnie false;
+ *   `null` = pole pominięte w odpowiedzi)
  */
 
 function offerPayload(spec) {
   return {
     id: spec.id,
     name: spec.name ?? `Oferta ${spec.id}`,
-    publication: { status: spec.status ?? "ACTIVE", startedAt: "2026-01-01T10:00:00Z" },
+    publication: {
+      status: spec.status ?? "ACTIVE",
+      startedAt: "2026-01-01T10:00:00Z",
+      // Prawdziwe Allegro zwraca `republish` w pełnej ofercie (nie na liście ofert).
+      ...(spec.republish === null ? {} : { republish: spec.republish ?? false }),
+    },
     sellingMode: {
       format: spec.format ?? "BUY_NOW",
       price: { amount: String(spec.price ?? 49.99), currency: "PLN" },
@@ -91,6 +98,7 @@ function offerPayload(spec) {
  * @param {boolean} [options.command.tasksUnavailable] `/tasks` zwraca 500
  * @param {number}  [options.rateLimitFirstN]        pierwsze N żądań zwróci 429
  * @param {number}  [options.serverErrorFirstN]      pierwsze N żądań zwróci 503
+ * @param {string[]} [options.unauthorizedTokens]    tokeny, którym KAŻDE żądanie zwróci 401 (unieważniony token)
  */
 async function startAllegroMock(options) {
   const offers = new Map();
@@ -137,6 +145,9 @@ async function startAllegroMock(options) {
       res.end(payload);
     };
 
+    if ((options.unauthorizedTokens ?? []).includes(bearer)) {
+      return send(401, { error: "invalid_token", error_description: "Access token expired" });
+    }
     if (rateLimitLeft > 0) {
       rateLimitLeft--;
       res.writeHead(429, { "retry-after": "1", "Content-Type": "application/json" });
@@ -183,7 +194,7 @@ async function startAllegroMock(options) {
             startedAt: spec.startedAt ?? "2026-01-10T09:00:00Z",
           },
           sellingMode: { price: { amount: String(spec.price ?? 49.99), currency: "PLN" } },
-          stock: { available: 5, sold: spec.sold ?? 0 },
+          stock: { available: spec.stockAvailable ?? 5, sold: spec.sold ?? 0 },
           stats: {
             watchersCount: spec.watchersCount ?? 0,
             visitsCount: spec.visitsCount ?? 0,
@@ -646,6 +657,11 @@ async function startAllegroMock(options) {
     setOfferStatus: (id, status) => {
       const spec = offers.get(String(id));
       if (spec) spec.status = status;
+    },
+    /** Włącza / wyłącza wznawianie oferty (`publication.republish`). */
+    setOfferRepublish: (id, republish) => {
+      const spec = offers.get(String(id));
+      if (spec) spec.republish = republish;
     },
     /** Pliki wgrane binarnie (`POST /sale/images` z Content-Type image/*). */
     binaryUploads: () => [...binaryUploads],

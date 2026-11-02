@@ -40,6 +40,8 @@
     "../app/api/ean-index/lookup/route.ts",
     "../app/api/ean-index/search/route.ts",
     "../app/api/ean-index/refresh/route.ts",
+    "../lib/republish-search.ts",
+    "../app/api/republish/search/route.ts",
     "../lib/ean-photo-prepare.ts",
     "../app/api/ean-photos/prepare/route.ts",
     "../lib/ean-photo-apply.ts",

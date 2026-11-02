@@ -56,6 +56,7 @@
     "../lib/ean-photo-plan.ts",
     "../lib/ean-photo-publish.ts",
     "../lib/title-cost.ts",
-    "../lib/publication-outcome.ts"
+    "../lib/publication-outcome.ts",
+    "../lib/republish-offers.ts"
   ]
 }

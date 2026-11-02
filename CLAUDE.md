@@ -11,7 +11,8 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 ## 2. Stan bieżący (aktualizuj w miejscu)
 - Produkcja: `c448c97` = `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W` (2026-10-29): Duplikaty D-29 + skan odporny na limit Allegro (429). HEAD = produkcja + dokumentacja. Nic nie czeka na wdrożenie.
 - Powrót: bez poprawki limitu `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz`; przed D-29 `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv`; 2.0 bez wersalików `dpl_3aGXocwShk38eeUAybkQuiibvuvs`; stary wygląd `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`; ostatnia na Next 14 `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`. Reszta: `docs/WDROZENIA.md`.
-- Ostatni wpis „Co nowego”: `2026-10-29-duplikaty-limit-allegro`.
+- Ostatni wpis „Co nowego”: `2026-11-02-oferty-z-wznawianiem` (jeszcze niewdrożony).
+- 02.11: zakładka 10 „Oferty z wznawianiem” gotowa na gałęzi `claude/primavera-republish-offers-423f10` (testy, build, izolacja OK); czeka na zgodę na scalenie i wdrożenie — `docs/OFERTY_Z_WZNAWIANIEM.md`.
 - U użytkownika: pierwszy realny przebieg 06 po D-29 (skan → „Tryb próbny” → zamknięcie); zaraz potem `vercel logs` (`[dedup] END konto`).
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.
 - W toku (przerwane 30.10): analiza kodu 06 i 08 — 1 z 6 przeglądów zrobiony, 4 potwierdzone błędy wykrywania duplikatów, NIENAPRAWIONE; wznowienie i lista: `docs/DZIENNIK.md` (30.10).
@@ -51,7 +52,7 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 ## 5. Architektura i zakładki
 - Wspólne: `lib/allegro.ts` (OAuth, konta, silnik poleceń `runOfferCommand` + `lib/publication-outcome.ts`: wynik per oferta z `/tasks`, brak zadania = `pending`), `lib/token-store.ts`, `lib/storage.ts` (`withLock`, `tryLock`, TTL), `lib/settings-store.ts`, `config/models.ts`, `lib/parse-offer-ids.ts` (zapis wykładniczy Excela odrzucany, nigdy odtwarzany), `lib/session-state.ts` (stan przeżywa zmianę zakładki), `lib/upload-blob.ts`.
 - Zakładki w `components/main-tabs.tsx` (`GROUPS`, ikona `lucide-react`) + `SectionHeader` z `components/ui/section.tsx`; przy nowej popraw README i stronę logowania.
-- Pliki i zasady stałe każdej zakładki (01 Tytuły, 02 Kopiowanie, 03 Wyłączanie, 04 Analiza zaśmieconych ofert, 05 Opisy, 06 Duplikaty, 07 Dodatkowe akapity, 08 Poprawa miniatur, 09 Zdjęcia po EAN): `docs/ZAKLADKI.md`. PRZED zmianą w zakładce przeczytaj jej punkt tam; przed pracą nad 06–09 także ich dokument (sekcja 12).
+- Pliki i zasady stałe każdej zakładki (01 Tytuły, 02 Kopiowanie, 03 Wyłączanie, 04 Analiza zaśmieconych ofert, 05 Opisy, 06 Duplikaty, 07 Dodatkowe akapity, 08 Poprawa miniatur, 09 Zdjęcia po EAN, 10 Oferty z wznawianiem): `docs/ZAKLADKI.md`. PRZED zmianą w zakładce przeczytaj jej punkt tam; przed pracą nad 06–09 także ich dokument (sekcja 12).
 
 ## 6. Fakty i pułapki
 **Allegro**
@@ -130,7 +131,7 @@ Niesprawdzone na żywym koncie (pierwszy przebieg = test, logi od razu):
 - `docs/ZAKLADKI.md` (zasady zakładek), `docs/TESTY_UI.md` (izolacja, Playwright, panel podglądu), `docs/archiwum/pamiec-2026-10-29.md` (dawne notatki pamięci agenta z uzasadnieniami).
 - `docs/archiwum/claude-md-2026-10-28.md` — pełny poprzedni CLAUDE.md: incydenty, pomiary, uzasadnienia (sekcje 1–17), bloki sesji, odpowiedniki starych skrótów commitów.
 - `docs/PLAN_NAPRAW_2026-10.md` („Postęp”), `docs/AUDYT_2026-10-19.md`, `docs/AUDIT.md`, `docs/INFOGRAPHIC_DELETION_AUDIT.md`, `docs/PERFORMANCE_AUDIT.md`.
-- 04: `ANALIZA-ZASMIECONE.md`. 06: `docs/dedup/CONTEXT.md`, `docs/dedup/DECISIONS.md`, `docs/dedup/PROGRESS.md`, `ANALIZA-DUPLIKATY.md`. 07: `docs/blocks/CONTEXT.md`, `docs/blocks/DECISIONS.md`, `docs/blocks/PROGRESS.md`. 08: `docs/THUMBNAIL_FIX.md`, `docs/THUMBNAIL_FIX_ZLECENIE.md`. 09: `docs/EAN_PHOTO_UPDATE.md`.
+- 04: `ANALIZA-ZASMIECONE.md`. 06: `docs/dedup/CONTEXT.md`, `docs/dedup/DECISIONS.md`, `docs/dedup/PROGRESS.md`, `ANALIZA-DUPLIKATY.md`. 07: `docs/blocks/CONTEXT.md`, `docs/blocks/DECISIONS.md`, `docs/blocks/PROGRESS.md`. 08: `docs/THUMBNAIL_FIX.md`, `docs/THUMBNAIL_FIX_ZLECENIE.md`. 09: `docs/EAN_PHOTO_UPDATE.md`. 10: `docs/OFERTY_Z_WZNAWIANIEM.md`.
 - `README.md` — trasy, pliki, testy.
 
 ## 13. Utrzymanie

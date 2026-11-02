@@ -10,6 +10,7 @@ import {
   Images,
   PenLine,
   PowerOff,
+  Repeat,
   Sparkles,
 } from "lucide-react";
 
@@ -27,6 +28,7 @@ const OfferDuplicates = dynamic(() => import("@/components/offer-duplicates").th
 const OfferBlocks = dynamic(() => import("@/components/offer-blocks").then((m) => m.OfferBlocks));
 const ThumbnailFix = dynamic(() => import("@/components/thumbnail-fix").then((m) => m.ThumbnailFix));
 const EanPhotos = dynamic(() => import("@/components/ean-photos").then((m) => m.EanPhotos));
+const RepublishOffers = dynamic(() => import("@/components/republish-offers").then((m) => m.RepublishOffers));
 
 type Tab =
   | "optimize"
@@ -37,10 +39,11 @@ type Tab =
   | "duplicates"
   | "blocks"
   | "thumbnails"
-  | "ean";
+  | "ean"
+  | "republish";
 
 /**
- * Dziewięć narzędzi w trzech grupach (Ofertator 2.0): treść ofert, zdjęcia,
+ * Dziesięć narzędzi w trzech grupach (Ofertator 2.0): treść ofert, zdjęcia,
  * oferty na kontach. Bez cyfr 01–09 — kolejność i grupy mówią same za siebie.
  * Narzędzie startowe bez zmian: „Optymalizacja tytułów".
  */
@@ -67,6 +70,7 @@ const GROUPS: (RailGroup & { tabs: { id: Tab; label: string; icon: React.Element
       { id: "copy", label: "Kopiowanie ofert", icon: Copy },
       { id: "disable", label: "Wyłączanie ofert", icon: PowerOff },
       { id: "duplicates", label: "Duplikaty ofert", icon: CopyCheck },
+      { id: "republish", label: "Oferty z wznawianiem", icon: Repeat },
     ],
   },
 ];
@@ -141,6 +145,7 @@ export function MainTabs() {
             {tab === "blocks" && <OfferBlocks />}
             {tab === "thumbnails" && <ThumbnailFix />}
             {tab === "ean" && <EanPhotos />}
+            {tab === "republish" && <RepublishOffers />}
           </div>
         </main>
       </div>

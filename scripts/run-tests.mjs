@@ -37,6 +37,7 @@ export const PURE_TESTS = [
   "export-cleanup",
   "write-reports",
   "publication-outcome",
+  "republish-offers",
 ];
 
 export const SERVER_TESTS = [
@@ -60,6 +61,7 @@ export const SERVER_TESTS = [
   "stock-restore",
   "copy-offers",
   "auth-login",
+  "republish-search",
 ];
 
 function run(cmd, args) {

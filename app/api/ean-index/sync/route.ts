@@ -12,15 +12,17 @@ export const maxDuration = 60;
 const STEP_BUDGET_MS = 25_000;
 
 /**
- * POST /api/ean-index/sync  { accountId, restart?: boolean }
+ * POST /api/ean-index/sync  { accountId, restart?: boolean, checkRepublish?: boolean }
  * Jeden krok synchronizacji indeksu dla jednego konta. Przeglądarka woła tę
  * trasę w pętli, aż `done` (pierwsza budowa ~50 tys. ofert ≈ 1,5 h).
  *
  * Z Allegro wyłącznie ODCZYT — zapis tylko do własnego magazynu, więc trasa
  * nie ma trybu próbnego. `restart: true` = pełna przebudowa indeksu konta.
+ * `checkRepublish: true` = dopisz do kolejki oferty bez sprawdzonego wznawiania
+ * (zakładka „Oferty z wznawianiem", tylko w pierwszym kroku przebiegu).
  */
 export async function POST(req: NextRequest) {
-  let body: { accountId?: unknown; restart?: unknown };
+  let body: { accountId?: unknown; restart?: unknown; checkRepublish?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -45,6 +47,7 @@ export async function POST(req: NextRequest) {
   const result = await syncAccountStep(accountId, {
     budgetMs: STEP_BUDGET_MS,
     restart: body?.restart === true,
+    checkRepublish: body?.checkRepublish === true,
   });
   return NextResponse.json(result);
 }

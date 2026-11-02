@@ -33,6 +33,7 @@ import {
   offersFromEvents,
   parseOfferEvents,
   pickStale,
+  pickUncheckedRepublish,
   type EanIndexRecord,
   type ListingItem,
 } from "@/lib/ean-index";
@@ -95,6 +96,8 @@ export interface SyncStepResult {
   listed: number;
   events: number;
   failed: number;
+  /** Ile ofert bez sprawdzonego wznawiania dopisano do kolejki (`checkRepublish`). */
+  unchecked: number;
   message?: string;
 }
 
@@ -116,6 +119,7 @@ function summary(state: EanIndexState, extra: Partial<SyncStepResult>): SyncStep
     listed: 0,
     events: 0,
     failed: 0,
+    unchecked: 0,
     ...extra,
   };
 }
@@ -179,10 +183,15 @@ async function fetchOffer(accountId: string, offerId: string, now: number): Prom
  * Jeden krok synchronizacji konta. `restart` = wymuszona pełna przebudowa
  * (przegląd listy + ponowny odczyt WSZYSTKICH ofert; stare wiersze zostają do
  * czasu nadpisania, więc wyszukiwanie działa w trakcie).
+ *
+ * `checkRepublish` (zakładka „Oferty z wznawianiem"): dopisuje do kolejki oferty,
+ * których wiersz nie ma jeszcze pola wznawiania (`rp`) — wiersze sprzed 02.11.2026.
+ * Przeglądarka wysyła go TYLKO w pierwszym kroku przebiegu konta: oferta, której
+ * odczyt padł 3 razy, wypada z kolejki i nie wraca w kółko w kolejnych krokach.
  */
 export async function syncAccountStep(
   accountId: string,
-  opts: { budgetMs: number; restart?: boolean; now?: () => number },
+  opts: { budgetMs: number; restart?: boolean; checkRepublish?: boolean; now?: () => number },
 ): Promise<SyncStepResult> {
   const clock = opts.now ?? Date.now;
   const started = clock();
@@ -195,7 +204,7 @@ export async function syncAccountStep(
   }
 
   const state = await readIndexState(accountId);
-  const stats = { fetched: 0, removed: 0, listed: 0, events: 0, failed: 0 };
+  const stats = { fetched: 0, removed: 0, listed: 0, events: 0, failed: 0, unchecked: 0 };
   let message: string | undefined;
 
   // Bufor zmian z fazy odczytu. 🔴 Stan (z przesuniętą kolejką) zapisujemy
@@ -239,6 +248,13 @@ export async function syncAccountStep(
       state.eventsAt = null;
     } else if (state.phase === "new") {
       startList(true);
+    }
+    // Pełna budowa (faza „new" / pełny przegląd) i tak przeczyta każdą ofertę.
+    if (opts.checkRepublish && !(state.phase === "list" && state.full)) {
+      const unchecked = pickUncheckedRepublish((await readAccountRows(accountId)).values());
+      stats.unchecked = unchecked.length;
+      state.queue = mergeQueue(state.queue, unchecked);
+      if (state.phase === "idle" && state.queue.length > 0) state.phase = "fetch";
     }
 
     let idleChecked = false;
@@ -411,6 +427,7 @@ export async function syncAccountStep(
       usuniete: stats.removed,
       lista: stats.listed,
       zdarzenia: stats.events,
+      wznawianieDoSprawdzenia: stats.unchecked,
       kolejka: state.queue.length,
       wIndeksie: state.count,
       ms: clock() - started,

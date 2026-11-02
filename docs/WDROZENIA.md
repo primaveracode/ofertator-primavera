@@ -22,7 +22,8 @@ Przeniesione z `CLAUDE.md` (sekcja 9) i z pamięci agenta 29.10. Wdrożenie tylk
 
 | Commit (`main`) | `dpl_` | Data | Co weszło | Powrót cofa |
 |---|---|---|---|---|
-| `c448c97` | `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W` | 2026-10-29 | **PRODUKCJA.** Duplikaty: skan odporny na limit Allegro (6 naraz, ponowienie po 60 s, „Pobierz ponownie nieudane”) | — |
+| `29198f7` | `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy` | 2026-11-02 | **PRODUKCJA.** Nowa zakładka 10 „Oferty z wznawianiem” (tylko odczyt; pole `rp` w indeksie 09, `checkRepublish` w synchronizacji, `/api/republish/search`) | — |
+| `c448c97` | `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W` | 2026-10-29 | Duplikaty: skan odporny na limit Allegro (6 naraz, ponowienie po 60 s, „Pobierz ponownie nieudane”) | zakładkę 10 (wiersze indeksu z `rp` zostają w magazynie — 09 ich nie czyta, nieszkodliwe) |
 | `f15d272` | `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz` | 2026-10-29 | Duplikaty D-29: inny tytuł = czysty duplikat, zamykanie jednym żądaniem ≤ 200, dosprawdzanie ~2 min, „Zakończ ponownie” | odporność skanu na limit Allegro |
 | `828dd16` | `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv` | 2026-10-28 | Przycisk „AKTUALIZACJE” znów wersalikami (sam CSS) | Duplikaty D-29 (wraca stara reguła tytułów i paczki po 20) |
 | `223a981` | `dpl_3aGXocwShk38eeUAybkQuiibvuvs` | 2026-10-27 | Ofertator 2.0 „Framed sheet” (nowy wygląd całej aplikacji) | wersaliki „AKTUALIZACJE” |

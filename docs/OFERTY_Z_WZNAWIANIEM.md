@@ -1,6 +1,6 @@
 # Oferty z wznawianiem (zakładka 10)
 
-Stan: **zbudowane i przetestowane na atrapach 2026-11-02, NIEWDROŻONE** (gałąź `claude/primavera-republish-offers-423f10`).
+Stan: **WDROŻONE 2026-11-02** — `29198f7` = `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy`. Pierwszy przebieg na żywych kontach: §5.
 Zasady stałe zakładki: `docs/ZAKLADKI.md` (punkt 10).
 
 ## 1. Zlecenie (2026-11-02, skrót wklejonej treści)

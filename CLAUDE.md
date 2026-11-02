@@ -9,10 +9,10 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 - Dostęp: hasło `APP_PASSWORD` (`proxy.ts`, `lib/auth.ts`). Korzysta zespół — teksty UI neutralne rodzajowo.
 
 ## 2. Stan bieżący (aktualizuj w miejscu)
-- Produkcja: `c448c97` = `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W` (2026-10-29): Duplikaty D-29 + skan odporny na limit Allegro (429). HEAD = produkcja + dokumentacja. Nic nie czeka na wdrożenie.
-- Powrót: bez poprawki limitu `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz`; przed D-29 `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv`; 2.0 bez wersalików `dpl_3aGXocwShk38eeUAybkQuiibvuvs`; stary wygląd `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`; ostatnia na Next 14 `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`. Reszta: `docs/WDROZENIA.md`.
-- Ostatni wpis „Co nowego”: `2026-11-02-oferty-z-wznawianiem` (jeszcze niewdrożony).
-- 02.11: zakładka 10 „Oferty z wznawianiem” gotowa na gałęzi `claude/primavera-republish-offers-423f10` (testy, build, izolacja OK); czeka na zgodę na scalenie i wdrożenie — `docs/OFERTY_Z_WZNAWIANIEM.md`.
+- Produkcja: `29198f7` = `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy` (2026-11-02): nowa zakładka 10 „Oferty z wznawianiem” (pole `rp` w indeksie 09). HEAD = produkcja + dokumentacja. Nic nie czeka na wdrożenie.
+- Powrót: bez zakładki 10 `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W`; bez poprawki limitu `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz`; przed D-29 `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv`; 2.0 bez wersalików `dpl_3aGXocwShk38eeUAybkQuiibvuvs`; stary wygląd `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`; ostatnia na Next 14 `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`. Reszta: `docs/WDROZENIA.md`.
+- Ostatni wpis „Co nowego”: `2026-11-02-oferty-z-wznawianiem`.
+- U użytkownika: pierwsze „Szukaj” w 10 (dosprawdza ~62 tys. ofert, ~20–30 min, karta otwarta) → zaraz `vercel logs` (`[ean-index] krok` z `wznawianieDoSprawdzenia`, `[republish] szukaj`) → w panelu Allegro 2–3 oferty z listy + 1 spoza (`docs/OFERTY_Z_WZNAWIANIEM.md` §5).
 - U użytkownika: pierwszy realny przebieg 06 po D-29 (skan → „Tryb próbny” → zamknięcie); zaraz potem `vercel logs` (`[dedup] END konto`).
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.
 - W toku (przerwane 30.10): analiza kodu 06 i 08 — 1 z 6 przeglądów zrobiony, 4 potwierdzone błędy wykrywania duplikatów, NIENAPRAWIONE; wznowienie i lista: `docs/DZIENNIK.md` (30.10).

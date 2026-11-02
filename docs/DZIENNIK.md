@@ -4,6 +4,19 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-02 — nowa zakładka 10 „Oferty z wznawianiem” — WDROŻONA (`29198f7` = `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy`)
+- Zlecenie, ustalenia API, budowa i testy: `docs/OFERTY_Z_WZNAWIANIEM.md`. Pole `publication.republish` jest tylko
+  w pełnej ofercie; `/sale/offers` go nie zwraca ani nie filtruje. Decyzja użytkownika: A — rozszerzyć indeks 09 (`rp`).
+- Zmiana wspólna z 09: rekord/wiersz indeksu ma `rp`; `syncAccountStep` przyjmuje `checkRepublish` (trasa
+  `/api/ean-index/sync` też). Wersja indeksu bez zmian — 09 działa dalej, stare wiersze dosprawdza zakładka 10.
+- `npm test` (z 2 nowymi plikami), `tsc`, lint, build — zielone; przeglądarka w izolacji na atrapie (3 konta) — OK.
+- Scalenie do `main` (fast-forward) z pominięciem niezacommitowanego wpisu innej sesji w tym pliku (notatki 08 z 02.11) —
+  ten wpis został w katalogu roboczym, nie w commicie.
+- Wdrożenie potwierdzone: logi builda (ORT, `/api/republish/search`, `Build Completed`, `Deployment completed`), alias =
+  ten sam `dpl_`, `/` → 307, `/login` → 200.
+- Zostało (użytkownik): pierwsze „Szukaj” (~20–30 min dosprawdzania), zaraz potem logi, ręczne potwierdzenie 2–3 ofert
+  w panelu Allegro + jednej spoza listy.
+
 ## 2026-10-30 — analiza kodu 06 i 08 (PRZERWANA na prośbę użytkownika, bez zmian w kodzie)
 - Prośba: kompleksowa, powolna analiza kodu Duplikatów i Poprawy miniatur — wyłapać każdą nieścisłość.
 - `npm test`: wszystkie 41 plików zielone (z `dedup-regression`).

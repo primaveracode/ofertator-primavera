@@ -4,7 +4,7 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
-## 2026-11-03 — audyt usuwania zdjęć w 04 + wariant A (NIEWDROŻONE)
+## 2026-11-03 — audyt usuwania zdjęć w 04 + wariant A — WDROŻONY (`84db6de` = `dpl_3qQKY6gAD71rKeLJeqKyX2EMuJ7H`)
 - Zgłoszenie: „zdjęcia nie chcą się usuwać”, raport „niepotwierdzone … Allegro przywraca te zdjęcia (3)”. Logi produkcji:
   każdy PATCH 200, usuwanie działa (9 zdjęć zniknęło), ale te same zdjęcia wracają na koniec galerii w kolejnych próbach
   (18484251898: 3, 18484275989: 4). Najpewniej zdjęcia karty produktu — NIEPOTWIERDZONE (log nie miał zdjęć karty).
@@ -16,7 +16,10 @@ pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 - `npm test` (+1 plik, +4 testy trasy), `tsc`, lint, build — zielone; przeglądarka w izolacji na atrapie: z 3 naruszeń
   zaznaczone 1, kafelki karty zablokowane, wysyłka zawiera tylko zwykłe zdjęcie; 375 px — znacznik zawinięty.
 - Zastane, poza zakresem: wiersz oceny „#n” w kafelku wystaje 8–16 px przy 375 px.
-- Zostało: wdrożenie (za zgodą); po nim wczytać ofertę 18484251898 — 3 zdjęcia powinny mieć znacznik; gdy go nie mają,
+- Wdrożenie: scalenie fast-forward do `main` (niezacommitowany wpis innej sesji o 08 odłożony łatką i nałożony z powrotem),
+  bramka w `main` zielona; potwierdzone logami builda (ORT, `Compiled successfully`, `Build Completed`, `Deployment
+  completed`), alias = ten sam `dpl_`, `/` → 307, `/login` → 200.
+- Zostało (użytkownik): F5, wczytać ofertę 18484251898 — 3 zdjęcia powinny mieć znacznik; gdy go nie mają,
   hipoteza „karta produktu” upada — wtedy log `[cleanup] usuwanie` z polem `karta` rozstrzyga.
 
 ## 2026-11-02 — nowa zakładka 10 „Oferty z wznawianiem” — WDROŻONA (`29198f7` = `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy`)

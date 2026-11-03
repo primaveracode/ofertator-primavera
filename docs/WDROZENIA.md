@@ -22,7 +22,8 @@ Przeniesione z `CLAUDE.md` (sekcja 9) i z pamięci agenta 29.10. Wdrożenie tylk
 
 | Commit (`main`) | `dpl_` | Data | Co weszło | Powrót cofa |
 |---|---|---|---|---|
-| `29198f7` | `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy` | 2026-11-02 | **PRODUKCJA.** Nowa zakładka 10 „Oferty z wznawianiem” (tylko odczyt; pole `rp` w indeksie 09, `checkRepublish` w synchronizacji, `/api/republish/search`) | — |
+| `84db6de` | `dpl_3qQKY6gAD71rKeLJeqKyX2EMuJ7H` | 2026-11-03 | **PRODUKCJA.** 04: zdjęcia z karty produktu oznaczone, nie do zaznaczenia, pomijane przy usuwaniu (`lib/catalog-locked-images.ts`, `catalogLocked`, log z polem `karta`) | — |
+| `29198f7` | `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy` | 2026-11-02 | Nowa zakładka 10 „Oferty z wznawianiem” (tylko odczyt; pole `rp` w indeksie 09, `checkRepublish` w synchronizacji, `/api/republish/search`) | blokadę zdjęć z karty w 04 (wraca zaznaczanie i „niepotwierdzone”) |
 | `c448c97` | `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W` | 2026-10-29 | Duplikaty: skan odporny na limit Allegro (6 naraz, ponowienie po 60 s, „Pobierz ponownie nieudane”) | zakładkę 10 (wiersze indeksu z `rp` zostają w magazynie — 09 ich nie czyta, nieszkodliwe) |
 | `f15d272` | `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz` | 2026-10-29 | Duplikaty D-29: inny tytuł = czysty duplikat, zamykanie jednym żądaniem ≤ 200, dosprawdzanie ~2 min, „Zakończ ponownie” | odporność skanu na limit Allegro |
 | `828dd16` | `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv` | 2026-10-28 | Przycisk „AKTUALIZACJE” znów wersalikami (sam CSS) | Duplikaty D-29 (wraca stara reguła tytułów i paczki po 20) |

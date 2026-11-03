@@ -45,7 +45,7 @@ Bez zarzutu: kopia przed zapisem (do 10 kopii na ofertę — stan sprzed pierwsz
 zachowany), ochrona miniatury i „min. 1 zdjęcie”, liczenie usuniętych z odczytu po zapisie (po `imageId`),
 odmowa 4xx, budżet czasu i pułap 10 ofert na żądanie.
 
-## 3. Naprawa — wybrany wariant A (3.11, niewdrożone)
+## 3. Naprawa — wybrany wariant A (3.11, wdrożone: `84db6de` = `dpl_3qQKY6gAD71rKeLJeqKyX2EMuJ7H`)
 
 Zrobione: `lib/catalog-locked-images.ts`; `removeOfferImages` i podgląd w `/api/cleanup/remove` pomijają zdjęcia z karty
 (`catalogLocked`, komunikat w raporcie, bez zapisu i kopii, gdy nic innego nie zostało); log z polem `karta`; w UI

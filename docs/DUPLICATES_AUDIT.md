@@ -3,7 +3,7 @@
 Zlecenie z 2026-11-03 (etapy 0–5). Każdy etap kończy się pokazaniem wyników; żadna oferta nie jest
 kończona ani zmieniana bez akceptacji użytkownika.
 
-Stan: **Etap 0 przyjęty 2026-11-03 (D1 A, D2 A, D3 A).** Etap 1a gotowy; 1b: narzędzie zbudowane (wariant A), czeka na wdrożenie i pierwszy przebieg.
+Stan: **Etap 0 przyjęty 2026-11-03 (D1 A, D2 A, D3 A).** Etap 1a gotowy; 1b: narzędzie wdrożone 2026-11-03, czeka na pierwszy przebieg.
 Odpowiedzi na 0.5 (2026-11-03): 1 — **tak**, oferty są wystawiane także poza ofertatorem: **własny program zrobiony
 przez IT** (kodu nie widzimy — do ustalenia z IT: czy ustawia sygnaturę `external.id`, czy ponawia POST po
 timeoucie / 5xx, czy obsługuje 202, czy sprawdza istniejące oferty przed wystawieniem);
@@ -226,7 +226,7 @@ starsze = najpewniej kopia).
 
 ---
 
-## Etap 1b. Dowody z danych — narzędzie (wariant A, zbudowane 2026-11-03, NIE wdrożone)
+## Etap 1b. Dowody z danych — narzędzie (wariant A, WDROŻONE 2026-11-03: `a950eb5` = `dpl_13fY7nnkyqwDFKRghQsqktVPWHki`)
 
 Panel na górze zakładki 06: **„Duble na wszystkich kontach”**. Tylko odczyt.
 
@@ -260,4 +260,4 @@ dociągnięcia”. Skala: 68 tys. syntetycznych ofert — raport 0,4 s.
 4. „Eksport CSV” → plik do analizy; zaraz potem logi `[dup-audit]` do raportu przyczyn (wynik → sekcja 1b.2 niżej).
 
 ### 1b.2 Wyniki z produkcji
-Czeka na wdrożenie i pierwszy przebieg.
+Czeka na pierwszy przebieg u użytkownika.

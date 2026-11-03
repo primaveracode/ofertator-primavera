@@ -4,14 +4,22 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
-## 2026-11-03 — audyt duplikatów: Etap 0, 1a, narzędzie 1b (NIE wdrożone)
+## 2026-11-03 — audyt duplikatów: Etap 0, 1a, narzędzie 1b — WDROŻONE (`a950eb5` = `dpl_13fY7nnkyqwDFKRghQsqktVPWHki`)
 - Zlecenie (wklejone, etapy 0–5) zapisane w `docs/DUPLICATES_AUDIT.md` wraz z wynikami. Decyzje: D1–D3 = A; 1b = A.
 - Allegro (pomoc): limit 2 oferty produktu w podkategorii na sprzedającego, niezależnie od kont — nasze konta to jedna firma.
 - 1a: jedyna ścieżka tworzenia = 02 (`copyOneOffer`); luki B1–B10 (brak strażnika, pamięć skopiowanych tylko w karcie,
   5xx/brak odpowiedzi jako zwykły błąd, gubienie wyniku paczki, brak dziennika, wskrzeszanie bez sprawdzenia). Dodatkowe
   błędy 06: „opak*/palet*/x N” jako zestaw, brak odsiewu powtórzeń w skanie konta, podpowiedź bez statusu, `allowWholeGroup`.
 - 1b: panel „Duble na wszystkich kontach” (raport z indeksu 09, daty utworzenia, CSV) — testy, `tsc`, lint, build,
-  przeglądarka w izolacji zielone; czeka na zgodę na wdrożenie, potem pierwszy przebieg u użytkownika i logi `[dup-audit]`.
+  przeglądarka w izolacji zielone.
+- Wdrożenie (zgoda „Tak, wdrażaj”): `main` miał już niewdrożony `357209a` innej sesji (08) — wdrożone z gałęzi audytu
+  (= produkcja `84db6de` + panel), potem scalenie gałęzi do `main` commitem scalającym. Potwierdzone: logi builda (ORT,
+  `Compiled successfully`, `/api/dup-audit/*`, `Build Completed`, `Deployment completed`), alias = ten sam `dpl_`,
+  `/` → 307, `/login` → 200.
+- Uwaga: `.gitignore` ignoruje tylko `/node_modules` w katalogu głównym, a `.claude/worktrees/` nie jest ignorowane —
+  wdrożenie z głównego katalogu przy istniejącym worktree z `node_modules` wysłałoby ten katalog (sprawdzić przed
+  kolejnym wdrożeniem z `main` albo usunąć worktree).
+- Zostało (użytkownik): pierwszy przebieg panelu i logi.
 - Worktree potrzebował `npm ci` (brak `node_modules`).
 
 ## 2026-11-03 — audyt usuwania zdjęć w 04 + wariant A — WDROŻONY (`84db6de` = `dpl_3qQKY6gAD71rKeLJeqKyX2EMuJ7H`)

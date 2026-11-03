@@ -111,6 +111,30 @@ export function thumbnailProblems(img: GalleryImageSignals, erotica: boolean): s
   return problems;
 }
 
+/**
+ * Kandydat ścieżki A (gotowe zdjęcie na 1. miejsce): bez żadnego problemu
+ * i z produktem z oferty widocznym NA PEWNO — „nie da się ocenić” (`null`)
+ * nie wystarcza, bo na miniaturę trafiłoby zdjęcie, którego nikt nie rozpoznał.
+ */
+function usableAsThumbnail(img: GalleryImageSignals, erotica: boolean): boolean {
+  return !!img.ai && img.ai.shows_offered_product === true && thumbnailProblems(img, erotica).length === 0;
+}
+
+/**
+ * Zdjęcie, któremu wolno wymienić tło (ścieżka B, też zdjęcie karty w C).
+ * 🔴 03.11 (Eveline 18979934061): Haiku nazwał „packshotem” gąbki w aranżacji
+ * na fioletowym tle i wycinanie produktu ze SCENY albo z KILKU sztuk w kadrze
+ * dawało miniaturę, która nadal nie jest zdjęciem produktu. Takie zdjęcia nie
+ * są kandydatami — oferta idzie wtedy do karty produktu albo „wymaga zdjęcia”.
+ */
+export function processableCandidate(img: GalleryImageSignals): boolean {
+  const ai = img.ai;
+  if (!ai || img.bg === null) return false;
+  if (ai.type !== "packshot" && ai.type !== "packaging_only") return false;
+  if (ai.shows_offered_product === false) return false;
+  return ai.background !== "scene" && !ai.multiple;
+}
+
 const TYPE_RANK: Partial<Record<ImageType, number>> = {
   packshot: 0,
   packaging_only: 1,
@@ -216,7 +240,7 @@ export function decideOffer(images: GalleryImageSignals[], opts: DecideOptions):
   // ---- Ścieżka A: dobry packshot na białym dalej w galerii ----
   const goodLater = images
     .map((_, i) => i)
-    .filter((i) => i > 0 && images[i].ai && thumbnailProblems(images[i], opts.erotica).length === 0);
+    .filter((i) => i > 0 && usableAsThumbnail(images[i], opts.erotica));
   if (goodLater.length > 0) {
     const best = goodLater.sort(byBestCandidate(images))[0];
     const ai = images[best].ai as AiImageClass;
@@ -239,12 +263,8 @@ export function decideOffer(images: GalleryImageSignals[], opts: DecideOptions):
     .map((_, i) => i)
     .filter((i) => {
       const img = images[i];
-      const ai = img.ai;
-      if (!ai || img.bg === null) return false;
-      if (ai.type !== "packshot" && ai.type !== "packaging_only") return false;
-      if (ai.shows_offered_product === false) return false;
-      if (opts.erotica && ai.multiple) return false;
-      return img.bg !== "white" || ai.has_text_or_logo_overlay;
+      if (!processableCandidate(img)) return false;
+      return img.bg !== "white" || (img.ai as AiImageClass).has_text_or_logo_overlay;
     });
   if (processable.length > 0) {
     const best = processable.sort((a, b) => {
@@ -287,7 +307,7 @@ export function decideOffer(images: GalleryImageSignals[], opts: DecideOptions):
     lowConfidence: failed > 0,
     reasons: [
       thumbNote,
-      "W galerii nie ma zdjęcia samego produktu — etap 2 sprawdzi katalog Allegro (EAN), a gdy tam też nic nie ma: „wymaga zdjęcia”.",
+      "W galerii nie ma zdjęcia samego produktu, które można wstawić albo obrobić (aranżacje, sceny i kilka sztuk w kadrze się nie liczą) — etap 2 sprawdzi katalog Allegro (EAN), a gdy tam też nic nie ma: „wymaga zdjęcia”.",
       ...failedNote,
     ],
   };

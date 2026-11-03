@@ -74,6 +74,16 @@ const offers = [
   // ZŁA KOLEJNOŚĆ wg zasad Erotyki (osoba na miniaturze), kandydat 2
   { id: "18900000005", name: "GOLDEN ROSE Matte Lipstick Crayon nr 10 (kategoria Erotyka — test reguł)", categoryId: "63758",
     images: ["essence-5-modelka", "crayon-1"].map(U) },
+  // 03.11 — TagoMago 18979934061 (Eveline gąbka): 5 aranżacji na fiolecie + packshot na bieli (zdjęcie 6).
+  // Sędzia (Sonnet 5.5): ZŁA KOLEJNOŚĆ, kandydat 6. Haiku 5.5 mylił się w 2 z 3 przebiegów.
+  { id: "18979934061", name: "EVELINE COSMETICS Better Than Perfect gąbka do makijażu", categoryId: "45674",
+    images: ["115c0a/23b966b54c719c9931ffcf024486", "112239/47db8817495fac99f94bd0f5f54d", "11c030/50cf6553410ab85808f450e69368",
+      "11260d/4b67631b4add9437e7eced8aed44", "116d35/cd33855c4f33b8dad2890c8c9d34", "1104ff/93fc52aa4d90baef360070794574"]
+      .map((p) => `https://a.allegroimg.com/original/${p}`) },
+  // 03.11 — próbka koloru NA BIAŁYM jako miniatura: sito pikseli → „OK”; sprawdzenie treści → zastrzeżenie,
+  // galeria, sędzia → ZŁA KOLEJNOŚĆ, kandydat 2.
+  { id: "18900000008", name: "Maybelline Cloudtopia 08 Enchanted Mauve Róż (miniatura = próbka na bieli)", categoryId: "45674",
+    images: ["cloud-10", "cloud-1", "cloud-2"].map(U) },
   // OK z sita
   { id: "18015192493", name: "Max Factor Colour Elixir Pomadka - 050 PINK BRANDY 4g", categoryId: "45674", images: ["maxfactor-1", "maxfactor-2"].map(U) },
 ];

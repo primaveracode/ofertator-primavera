@@ -265,6 +265,46 @@ async function main() {
     assert.deepStrictEqual(calls[0].thinking, { type: "disabled" });
   });
 
+  // Sprawdzenie treści białej miniatury (03.11): sama miniatura z odczytu serwera.
+  await test("miniatura: `source: thumb` → model widzi tylko zdjęcie 1, odpowiedź z jednym zdjęciem i Erotyką", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const { status, body } = await classify([{ offerId: "18982111806", source: "thumb", only: [IMG(3)] }]);
+    assert.strictEqual(status, 200);
+    assert.strictEqual(calls.length, 1);
+    assert.deepStrictEqual(calls[0].messages[0].content.filter((c) => c.type === "image").map((c) => c.source.url), [S512(1)], "`only` nie zmienia zdjęcia — wybiera serwer");
+    const r = body.results[0];
+    assert.strictEqual(r.source, "thumb");
+    assert.deepStrictEqual(r.images.map((i) => i.url), [IMG(1)]);
+    assert.strictEqual(r.images[0].code, "S S 0 0 0 9");
+    assert.strictEqual(r.erotica, false);
+    assert.strictEqual(writes(), 0, "Allegro tylko czytane");
+  });
+  await test("miniatura: Erotyka z drzewa kategorii", async () => {
+    const { body } = await classify([{ offerId: "33333333333", source: "thumb" }]);
+    assert.strictEqual(body.results[0].erotica, true);
+  });
+  await test("miniatura: NIVEA → 0 wywołań modelu", async () => {
+    calls = [];
+    const { body } = await classify([{ offerId: "22222222222", source: "thumb" }]);
+    assert.strictEqual(calls.length, 0);
+    assert.ok(body.results[0].excluded.includes("NIVEA"));
+  });
+  await test("miniatura: oferta na zdjęciach karty → błąd oferty, 0 wywołań", async () => {
+    calls = [];
+    const { body } = await classify([{ offerId: "55555555555", source: "thumb" }]);
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(body.results[0].ok, false);
+    assert.ok(body.results[0].error.includes("karty produktu"));
+  });
+  await test("sędzia: Sonnet 5.5 na białej liście analizy zdjęć", async () => {
+    resetStore(env.dataDir);
+    calls = [];
+    const { status } = await classify([{ offerId: "66666666666" }], "claude-sonnet-5-5");
+    assert.strictEqual(status, 200);
+    assert.strictEqual(calls[0].model, "claude-sonnet-5-5");
+  });
+
   await test("klasyfikacja: ta sama treść (pHash) i tytuł na innej ofercie → cache, mimo innych adresów", async () => {
     resetStore(env.dataDir);
     // Oferta 18982111806 i 44444444444 mają różne tytuły — sprawdzamy na dwóch

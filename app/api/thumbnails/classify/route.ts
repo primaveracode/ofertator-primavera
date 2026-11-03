@@ -7,7 +7,7 @@ import { analysisExclusionFor } from "@/lib/analysis-exclusions";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { classifyGallery, emptyUsage } from "@/lib/thumbnail-classify";
 import { encodeImageClass } from "@/lib/thumbnail-contract";
-import { lookupCatalog, readOfferForThumbnails } from "@/lib/thumbnail-scan";
+import { isEroticaCategory, lookupCatalog, readOfferForThumbnails } from "@/lib/thumbnail-scan";
 import type {
   ApiErrorBody,
   ThumbnailClassifyItem,
@@ -41,6 +41,8 @@ const MAX_ONLY_URLS = 32;
  * też ustalone przez serwer (lookupCatalog), z tytułem oferty.
  * `only` (etapowanie kosztu): oceniamy wyłącznie te zdjęcia galerii; pozostałe
  * wracają z `source: "skipped"` (nie oceniano — to NIE jest awaria).
+ * `source: "thumb"` (03.11): tylko miniatura (zdjęcie 1 z odczytu serwera) —
+ * tanie sprawdzenie treści białej miniatury; odpowiedź ma jedno zdjęcie i `erotica`.
  */
 export async function POST(req: NextRequest) {
   let body: ThumbnailClassifyRequest;
@@ -71,7 +73,12 @@ export async function POST(req: NextRequest) {
     .map((o) => ({
       offerId: String(o?.offerId ?? "").trim(),
       hashes: o?.hashes && typeof o.hashes === "object" ? (o.hashes as Record<string, string>) : {},
-      source: o?.source === "catalog" ? ("catalog" as const) : ("gallery" as const),
+      source:
+        o?.source === "catalog"
+          ? ("catalog" as const)
+          : o?.source === "thumb"
+            ? ("thumb" as const)
+            : ("gallery" as const),
       only: Array.isArray(o?.only)
         ? new Set(o.only.filter((u): u is string => typeof u === "string").slice(0, MAX_ONLY_URLS))
         : null,
@@ -123,7 +130,24 @@ export async function POST(req: NextRequest) {
         return;
       }
       let images = data.images;
-      if (source === "catalog") {
+      let erotica: boolean | null | undefined;
+      if (source === "thumb") {
+        if (data.images.length === 0) {
+          results.push({
+            offerId,
+            source,
+            ok: false,
+            title: data.title,
+            error: data.usesCatalogImages
+              ? "Oferta nie ma własnych zdjęć — miniaturą jest zdjęcie z karty produktu."
+              : "Oferta nie ma zdjęć.",
+          });
+          return;
+        }
+        // Tylko miniatura z odczytu serwera — przeglądarka nie wskazuje, co oceniamy.
+        images = data.images.slice(0, 1);
+        erotica = await isEroticaCategory(accountId, data.categoryId);
+      } else if (source === "catalog") {
         const catalog = await lookupCatalog(accountId, data);
         if (catalog.status !== "found") {
           results.push({ offerId, source, ok: false, title: data.title, error: catalog.message });
@@ -163,6 +187,7 @@ export async function POST(req: NextRequest) {
       results.push({
         offerId,
         source,
+        ...(erotica !== undefined ? { erotica } : {}),
         ok: true,
         title: data.title,
         costUsd: out.costUsd,

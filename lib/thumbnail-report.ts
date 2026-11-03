@@ -24,7 +24,9 @@ import { ENGINE_LABEL } from "@/lib/thumbnail-process";
 import type { QcIssue, QcResult } from "@/lib/thumbnail-qc";
 import {
   decideOffer,
+  DEFAULT_MIN_CONFIDENCE,
   STATE_LABEL,
+  thumbnailProblems,
   type DecisionState,
   type GalleryImageSignals,
   type OfferDecision,
@@ -115,7 +117,14 @@ export interface ScanOffer {
   /** Zakaz analizy (NIVEA) — oferty nie sprawdzamy wcale. */
   excluded?: string;
   /** Wynik sita miniatury (piksele). */
-  thumb?: { bg: BackgroundClass | null; whiteShare?: number };
+  thumb?: { bg: BackgroundClass | null; whiteShare?: number; phash?: string | null };
+  /**
+   * Tanie sprawdzenie TREŚCI białej miniatury (03.11) — sama miniatura, model
+   * `SCREEN_MODEL`. `code: null` = model nie ocenił (można ponowić). Zastrzeżenie
+   * kieruje ofertę do galerii i oceny modelem-sędzią; po ocenie galerii o wyniku
+   * decydują już oceny galerii, nie to sprawdzenie.
+   */
+  screen?: { code: string | null; error?: string; erotica?: boolean | null };
   gallery?: ScanGallery;
   /** Galeria przeszła przez model (z sukcesem albo nie). */
   classified?: boolean;
@@ -220,12 +229,75 @@ export function classifyImageCounts(o: ScanOffer): { first: number; all: number 
   return { first: nextClassifyUrls(o)?.length ?? 0, all };
 }
 
+/**
+ * Wynik sprawdzenia treści białej miniatury: `null` — nie sprawdzano albo model
+ * nie ocenił; `problems` puste — miniatura zgodna z zasadami.
+ */
+export function screenResult(o: ScanOffer): { problems: string[]; lowConfidence: boolean } | null {
+  const ai = o.screen?.code ? parseImageCode(o.screen.code) : null;
+  const bg = thumbBg(o);
+  if (!ai || bg === undefined) return null;
+  const img: GalleryImageSignals = { url: o.thumbUrl ?? "", bg, ai };
+  const problems = thumbnailProblems(img, o.screen?.erotica ?? o.gallery?.erotica === true);
+  return { problems, lowConfidence: ai.confidence < DEFAULT_MIN_CONFIDENCE };
+}
+
+/** Tło miniatury z pikseli: z galerii (świeższa), a bez niej z sita listy. */
+function thumbBg(o: ScanOffer): BackgroundClass | null | undefined {
+  return o.gallery ? o.gallery.images[0]?.bg : o.thumb?.bg;
+}
+
+/** Sprawdzenie miniatury zgłosiło zastrzeżenie — oferta potrzebuje galerii i sędziego. */
+export function screenFlagged(o: ScanOffer): boolean {
+  return (screenResult(o)?.problems.length ?? 0) > 0;
+}
+
+/**
+ * Czy białą miniaturę sprawdzić modelem (tanio, sama miniatura). Ponawiamy też awarię.
+ * Także z galerią (tryb „Wybrane oferty”), dopóki galerii nie ocenił sędzia; w trybie
+ * dokładnym sędzia i tak ocenia każdą galerię — sprawdzenie byłoby podwójnym kosztem.
+ */
+export function needsScreen(o: ScanOffer, deep: boolean): boolean {
+  if (deep || o.excluded || o.error || o.classified) return false;
+  if (o.gallery && (o.gallery.usesCatalogImages || o.gallery.images.some((img) => img.code !== undefined))) return false;
+  return thumbBg(o) === "white" && (o.screen === undefined || o.screen.code === null);
+}
+
+function screenOkDecision(lowConfidence: boolean): OfferDecision {
+  return {
+    state: "OK",
+    source: "model",
+    candidateIndex: null,
+    lowConfidence,
+    candidateHasOverlay: false,
+    reasons: ["Miniatura na białym tle (pomiar pikseli), treść sprawdzona modelem — zgodna z zasadami."],
+  };
+}
+
 /** Kategoria raportu i werdykt oferty na bieżącym etapie skanu. */
 export function offerBucket(o: ScanOffer): { bucket: ReportBucket; decision: OfferDecision | null } {
   if (o.excluded) return { bucket: "POMINIETE", decision: null };
   if (o.gallery) {
     if (o.gallery.usesCatalogImages) return { bucket: "KATALOG", decision: null };
     if (o.gallery.images.some((img) => img.bg === undefined)) return { bucket: "W_TOKU", decision: null };
+    const screen = screenResult(o);
+    if (screen && o.gallery.images.every((img) => img.code === undefined)) {
+      // Biała miniatura z zastrzeżeniem: bez oceny galerii piksele dałyby „OK” — nie dają.
+      if (screen.problems.length > 0) {
+        return {
+          bucket: "DO_KLASYFIKACJI",
+          decision: {
+            state: "DO_KLASYFIKACJI",
+            source: "model",
+            candidateIndex: null,
+            lowConfidence: false,
+            candidateHasOverlay: false,
+            reasons: [`Sprawdzenie miniatury: ${screen.problems.join("; ")} — galeria czeka na ocenę modelem.`],
+          },
+        };
+      }
+      return { bucket: "OK", decision: screenOkDecision(screen.lowConfidence) };
+    }
     if (!o.classified && partiallyClassified(o)) {
       // Werdykt z części galerii nie jest ostateczny — nie pokazujemy go jako wyniku.
       return {
@@ -246,6 +318,12 @@ export function offerBucket(o: ScanOffer): { bucket: ReportBucket; decision: Off
   }
   if (o.error) return { bucket: "BLAD", decision: null };
   if (o.thumb) {
+    const screen = o.thumb.bg === "white" ? screenResult(o) : null;
+    if (screen) {
+      // Zastrzeżenie → czeka na galerię (pobiera ją krok sprawdzania); bez zastrzeżeń → OK z modelu.
+      if (screen.problems.length > 0) return { bucket: "W_TOKU", decision: null };
+      return { bucket: "OK", decision: screenOkDecision(screen.lowConfidence) };
+    }
     const decision = decideOffer([{ url: o.thumbUrl ?? "", bg: o.thumb.bg, whiteShare: o.thumb.whiteShare }], {
       erotica: false,
     });
@@ -259,7 +337,7 @@ export function offerBucket(o: ScanOffer): { bucket: ReportBucket; decision: Off
 export function needsGallery(o: ScanOffer, deep: boolean): boolean {
   if (o.excluded || o.gallery || o.error) return false;
   if (!o.thumb) return false;
-  return deep || o.thumb.bg !== "white";
+  return deep || o.thumb.bg !== "white" || screenFlagged(o);
 }
 
 /** Czy galeria czeka na ocenę modelu. */
@@ -335,12 +413,21 @@ export function estimateClassifyCostUsd(imagesPerOffer: number[], model: string)
   return ((input * r.inputPerMTok + output * r.outputPerMTok) / 1_000_000) * 1.2;
 }
 
+/** Szacunek sprawdzenia białych miniatur: jedno zdjęcie na ofertę (górna granica jak wyżej). */
+export function estimateScreenCostUsd(offers: number, model: string): number {
+  return estimateClassifyCostUsd(new Array<number>(offers).fill(1), model);
+}
+
 /** Wiersz eksportu (CSV/XLSX) — jedna oferta. */
 export function reportRow(o: ScanOffer): Array<string | number> {
   const { bucket, decision } = offerBucket(o);
   const images = o.gallery?.images ?? [];
   const cand = decision?.candidateIndex ?? null;
-  const thumbCode = images[0]?.code ? parseImageCode(images[0].code) : null;
+  const thumbCode = images[0]?.code
+    ? parseImageCode(images[0].code)
+    : o.screen?.code
+      ? parseImageCode(o.screen.code)
+      : null;
   const thumbBg = images[0]?.bg ?? o.thumb?.bg ?? null;
   return [
     o.accountLabel,

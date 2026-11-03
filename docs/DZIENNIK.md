@@ -4,6 +4,35 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-03 — 08: wariant A (sędzia Sonnet 5.5 + sprawdzanie białych miniatur + reguły) — GOTOWE, NIEWDROŻONE
+- Kod: `lib/thumbnail-verdict.ts` (`processableCandidate`: bez sceny i kilku sztuk; kandydat A tylko z produktem „na pewno”),
+  `lib/thumbnail-fix-plan.ts` (to samo dla karty), `lib/thumbnail-report.ts` (`screen`, `needsScreen`, `screenFlagged`,
+  `estimateScreenCostUsd`), `/api/thumbnails/classify` (`source: "thumb"`), UI 08 (przycisk „Sprawdź treść miniatur…”,
+  „Model-sędzia” domyślnie Sonnet 5.5, klucz sesji `judgeModel`), `config/allegro-image-rules.json` (`model`, `screenModel`).
+- Testy: logika 341, trasy 44 (+5: miniatura, Erotyka, NIVEA, karta, Sonnet 5.5), `npm test` całość, tsc, lint, build — zielone.
+- Przeglądarka w izolacji (atrapa `ui-mock.js` + Eveline + próbka na bieli 18900000008; prawdziwe modele, ok. $0,07):
+  skan 14 ofert → sprawdzenie 2 białych (bez zastrzeżeń) → sędzia 9 galerii: Eveline = zła kolejność, zdjęcie 6; reszta
+  jak w komentarzach atrapy. Tryb ID: próbka na bieli „OK” z pikseli → sprawdzenie: zastrzeżenie → sędzia → zła
+  kolejność. Znaleziona i poprawiona w trakcie luka: tryb ID pomijał sprawdzenie (galeria od razu). 375 px bez przewijania.
+- Sprzątanie: brak `.env.development.local` i `AGENTS.md`, `.data/` = `settings.json`, port 3000 wolny.
+- Czeka: zgoda na wdrożenie; po nim pierwszy realny przebieg 08 (skan → „Sprawdź treść miniatur” → „Oceń modelem”), logi.
+
+## 2026-11-03 — 08: miniatura-aranżacja (Eveline gąbka) — przyczyna: niestabilny Haiku (bez zmian w kodzie)
+- Zgłoszenie: TagoMago 18979934061 „EVELINE Better Than Perfect gąbka” — miniatura = gąbki na fioletowym tle.
+  Galeria (6 zdjęć): 1–5 aranżacje na fiolecie (piksele: nie-biel), 6 = czysty packshot (gąbka + pudełko) na bieli.
+  Właściwy werdykt: ZŁA KOLEJNOŚĆ, zdjęcie 6 na 1. miejsce (ścieżka A, bez obróbki).
+- Pomiar prawdziwym kodem (`scripts/thumbnails/measure-case-eveline.js`, `classifyGallery` + `decideOffer`):
+  Haiku 5.5 ×3 — tylko 1/3 poprawnie; 2/3 oznacza zdjęcie 6 „nakładka = 1” (nadruk na pudełku wzięty za nakładkę),
+  a aranżacje jako „packshot” → DO OBRÓBKI z kandydatem 4 albo 1 (wycinanie gąbek ze sceny). Sonnet 5.5 ×1 —
+  poprawnie (1–5 „aranżacja”, 6 „P W 0”) → ZŁA KOLEJNOŚĆ, kandydat 6. Koszt galerii: Haiku $0,0004, Sonnet $0,008.
+- Logika `decideOffer` poprawna dla dobrych ocen; luki rygoru: ścieżka B przyjmuje kandydata z tłem „scena” i
+  `multiple = 1`, a biały packshot z (fałszywą) nakładką przegrywa z kolorowym bez nakładki.
+- Zapis w Allegro działa (02.11: 5/5 ofert z historii ma „po” na stronie oferty; `verifyGallery`).
+- Skala (strony sprzedawcy, sito brzegu + przegląd): TagoMago „eveline” 360 ofert → 1 aranżacja (ta), najnowsze
+  300 ofert → 282 białe; wcześniej 720 ofert obu kont → 2 realne wady. Czy oferta przeszła przez 08 — nie wiadomo
+  (historia tylko w aplikacji).
+- Decyzja użytkownika: A (reguły + Sonnet) — wpis wyżej.
+
 ## 2026-11-03 — audyt usuwania zdjęć w 04 + wariant A — WDROŻONY (`84db6de` = `dpl_3qQKY6gAD71rKeLJeqKyX2EMuJ7H`)
 - Zgłoszenie: „zdjęcia nie chcą się usuwać”, raport „niepotwierdzone … Allegro przywraca te zdjęcia (3)”. Logi produkcji:
   każdy PATCH 200, usuwanie działa (9 zdjęć zniknęło), ale te same zdjęcia wracają na koniec galerii w kolejnych próbach
@@ -77,6 +106,13 @@ pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
     z surową alfą (PNG z alfą 1–10 → szara ramka), plik > 4 MB przekodowany po QC (`lib/upload-blob.ts`), awaria modelu
     zapamiętana w Workerze na sesję; B sprzed 23.10 mogą mieć rozjaśniony produkt.
 - Próbka 60 ofert TagoMago (sito 08 w przeglądarce): 52 białe, 4 prawie białe, 4 inne; białe wizualnie czyste.
+- 02.11 próbka 720 ofert ze stron sprzedawcy (`/uzytkownik/{login}?p=1,20,60,120,200,300` Prymulka;
+  `p=1,25,80,150,250,340` TagoMago; zdjęcie oferty, nie kafel produktu): sito brzegu 699 białe, 4 prawie białe,
+  17 inne; przegląd każdej miniatury na stykówce s180. „Inne” to prawie zawsze ciasny kadr (produkt dotyka brzegu) na
+  bieli. Realne wady: 19070916755 (Centellian, szare tło-fala, Prymulka) i 17715908829 (Holika Holika — biały brzeg,
+  ale zamiast produktu sama tekstura żelu; skan zwykły dałby OK). Rzadkie rekwizyty (owoce, awokado) na bieli.
+  Wniosek: miniatury obu kont wyglądają poprawnie w ~99%; zgłoszenia „niepoprawione” najpewniej dotyczą kafla produktu
+  na liście wyników (oferta wyróżniona, często konkurenta), komunikatów Allegro albo pozostałych kont.
 - Allegro nie udostępnia przez API listy „błędnych miniatur”.
 - Czeka: numery ofert uznanych za złe + gdzie oglądane (kafel / `/oferta/` / komunikat Allegro) + czy były w 08;
   decyzja: A (polecana) ocena treści miniatury także dla białego tła tanim modelem + uczciwe „OK” + piksele dla

@@ -417,6 +417,9 @@ Eksportu CSV/XLSX nie klikano (pobieranie pliku); kolumny pilnuje test `reportRo
 - Czasu skanu 50 tys. ofert — zależy od łącza (≈ 50 tys. miniatur po 2–8 kB + galerie podejrzanych).
 - Kolejności `images` oferty 18982111806 w API. Zrzut z panelu sprzedawcy (06.10) pokazuje usta
   jako miniaturę — publiczna strona pokazuje kolejność z karty produktu i nie nadaje się do oceny.
+  **Sprostowanie 30.10:** to było błędne. Strona `allegro.pl/oferta/{id}` pokazuje zdjęcia OFERTY (konkurent
+  z tą samą kartą ma inną galerię). Kafel na LIŚCIE WYNIKÓW to jeden kafel na produkt ze zdjęciem oferty
+  wyróżnionej — często konkurenta — więc poprawka naszej oferty go nie zmienia (`docs/DZIENNIK.md`, 29/30.10).
 
 ---
 
@@ -916,3 +919,25 @@ NIE sprawdzone (model nie był w pamięci panelu przeglądarki; pobranie 178,6 M
 **Granice:** próg 50% to decyzja modelu — gdy myli się na dużym obszarze, wynik ma wycięty fragment albo
 kawałek starego tła (zamiast wyblakłego produktu); dlatego ostrzeżenie `model_unsure`. Szkło lub folia na
 kolorowym tle pokażą stare tło przez produkt tak jak w oryginale (wcześniej były rozbielone).
+
+## 17. Rygor oceny: sędzia Sonnet 5.5 + sprawdzanie treści białych miniatur (2026-11-03, wariant A)
+
+Zgłoszenie: TagoMago 18979934061 (Eveline gąbka) — miniatura = aranżacja na fiolecie, a w galerii jest packshot na
+bieli (zdjęcie 6). Pomiar prawdziwym kodem (`scripts/thumbnails/measure-case-eveline.js`): Haiku 5.5 poprawnie w 1 z 3
+przebiegów (nadruk na pudełku = „nakładka”, aranżacje = „packshot” → obróbka aranżacji); Sonnet 5.5 poprawnie
+(zła kolejność, zdjęcie 6). Koszt galerii 6 zdjęć: Haiku $0,0004, Sonnet $0,008.
+
+Zmiany:
+- **Sędzia galerii** — `classification.model` = `claude-sonnet-5-5` (UI: „Model-sędzia”, klucz sesji `thumbnails:judgeModel`;
+  stary `thumbnails:model` trzymał Haiku). Także ocena zdjęć karty (ścieżka C).
+- **Sprawdzenie treści białej miniatury** — `classification.screenModel` = Haiku 5.5, sama miniatura
+  (`/api/thumbnails/classify` z `source: "thumb"`: serwer bierze zdjęcie 1 z własnego odczytu, zwraca `erotica`;
+  zakaz NIVEA jak w galerii). Osobny przycisk i dialog kosztu. Zastrzeżenie (`screenFlagged`) → galeria (darmowa) →
+  „Do oceny modelem” → sędzia; o wyniku decyduje galeria, nie sprawdzenie. Bez zastrzeżeń → „OK” ze źródłem „model”.
+  Działa też w trybie „Wybrane oferty”; w trybie dokładnym pomijane (sędzia i tak ocenia całe galerie).
+- **Reguły werdyktu** (`lib/thumbnail-verdict.ts`): kandydat A musi mieć `shows_offered_product === true` (nie „?”);
+  kandydat B (i obróbka zdjęcia karty w C) — `processableCandidate`: P/O, tło modelu ≠ scena, `multiple = 0`.
+  Kolejność kandydatów B bez zmian (bez nakładki przed łatwiejszym tłem — test „B: packshot bez nakładki…”).
+- Atrapa UI (`scripts/thumbnails/ui-mock.js`): oferta Eveline (sędzia → zła kolejność, 6) i 18900000008 (próbka na
+  bieli → zastrzeżenie → sędzia → zła kolejność). Test w izolacji 03.11: oba przypadki zgodnie z oczekiwaniem, 375 px bez
+  przewijania w poziomie; koszt testu ok. $0,07.

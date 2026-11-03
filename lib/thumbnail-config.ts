@@ -54,10 +54,16 @@ export const RULES_VERIFIED_AT: string = rules.verifiedAt;
 /** Rozmiar wariantu zdjęcia wysyłanego do modelu (`/s512/`). */
 export const CLASSIFY_IMAGE_PX: number = num(rules.ofertator.classification.imageSizePx, 512);
 
-/** Model klasyfikacji domyślnie wybrany w UI (walidowany białą listą na serwerze). */
+/**
+ * Model-sędzia galerii domyślnie wybrany w UI (walidowany białą listą na serwerze).
+ * Od 03.11 Sonnet 5.5 — pomiar w `config/allegro-image-rules.json`.
+ */
 export const CLASSIFY_DEFAULT_MODEL: string = String(
   rules.ofertator.classification.model.value,
 );
+
+/** Model taniego sprawdzenia treści białej miniatury (sama miniatura, bez galerii). */
+export const SCREEN_MODEL: string = String(rules.ofertator.classification.screenModel.value);
 
 // ---- Etap 2: kompozycja, wymiana tła, kontrola jakości ---------------------
 

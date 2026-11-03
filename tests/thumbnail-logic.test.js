@@ -307,7 +307,24 @@ const erotica = { erotica: true };
   checkTrue("klucz cache: kontrakt v2 (oceny v1 nie znały tyłu opakowania)", ct.classifyCacheSource({ phash: null, url: "u", title: "t", model: "m" }).startsWith("c2|"));
   d = vd.decideOffer([img("mixed", "P S 1 1 0 9"), img("mixed", "R S 0 1 0 9")], plain);
   checkTrue("tył opakowania NIGDY nie jest kandydatem na miniaturę", d.candidateIndex !== 1, JSON.stringify(d));
-  check("…kandydatem do obróbki zostaje front (miniatura), nie tył", [d.state, d.candidateIndex], ["DO_OBROBKI", 0]);
+  check("…front na scenie też nie (03.11: nie wycinamy ze sceny) → brak packshotu", [d.state, d.candidateIndex], ["BRAK_PACKSHOTU", null]);
+  d = vd.decideOffer([img("uniform_color", "P C 1 1 0 9"), img("mixed", "R S 0 1 0 9")], plain);
+  check("…kandydatem do obróbki zostaje front na jednolitym tle (miniatura), nie tył", [d.state, d.candidateIndex], ["DO_OBROBKI", 0]);
+
+  // 03.11, TagoMago 18979934061 (Eveline gąbka): 5 aranżacji na fiolecie + packshot na bieli (zdjęcie 6).
+  // Kody z pomiaru prawdziwym kodem (scripts/thumbnails/measure-case-eveline.js).
+  const eveBg = ["uniform_color", "uniform_color", "uniform_color", "uniform_color", "mixed", "white"];
+  const eve = (codes) => codes.map((c, i) => img(eveBg[i], c));
+  d = vd.decideOffer(eve(["L C 0 1 1 8", "L C 0 1 1 8", "L C 0 1 1 7", "L C 0 1 1 8", "L C 1 1 1 8", "P W 0 1 0 9"]), plain);
+  check("Eveline, oceny Sonneta → zła kolejność, zdjęcie 6", [d.state, d.candidateIndex], ["ZLA_KOLEJNOSC", 5]);
+  d = vd.decideOffer(eve(["S S 0 1 0 8", "P S 0 1 1 8", "S S 0 1 1 8", "P S 0 1 0 7", "L S 1 1 1 9", "P W 1 1 0 9"]), plain);
+  checkTrue("Eveline, błędne oceny Haiku (przebieg 1): aranżacja na scenie NIE jest kandydatem", d.candidateIndex === 5, JSON.stringify([d.state, d.candidateIndex]));
+  d = vd.decideOffer(eve(["P S 0 1 0 8", "L C 0 1 1 9", "L C 0 1 1 8", "P C 0 1 1 7", "L C 1 1 1 8", "P W 1 1 0 9"]), plain);
+  checkTrue("Eveline, błędne oceny Haiku (przebieg 3): kilka sztuk w kadrze NIE jest kandydatem", d.candidateIndex !== 3, JSON.stringify([d.state, d.candidateIndex]));
+  check("B: packshot na jednolitym tle, kilka sztuk w kadrze → brak packshotu", vd.decideOffer([img("mixed", "S S 0 0 0 9"), img("uniform_color", "P C 0 1 1 9")], plain).state, "BRAK_PACKSHOTU");
+  check("A: packshot na białym, „nie da się ocenić, czy to produkt” → nie trafia na miniaturę", vd.decideOffer([img("mixed", "S S 0 0 0 9"), img("white", "P W 0 ? 0 9")], plain).candidateIndex, null);
+  check("processableCandidate: scena → nie", vd.processableCandidate(img("mixed", "P S 0 1 0 9")), false);
+  check("processableCandidate: jednolite tło, jedna sztuka → tak", vd.processableCandidate(img("uniform_color", "P C 0 1 0 9")), true);
   d = vd.decideOffer([img("mixed", "S S 0 0 0 9"), img("white", "R W 0 1 0 9")], plain);
   checkTrue("tył na białym tle nie daje „złej kolejności”", d.state !== "ZLA_KOLEJNOSC", JSON.stringify(d));
   d = vd.decideOffer([img("white", "R W 0 1 0 9"), img("white", "P W 0 1 0 9")], plain);
@@ -418,6 +435,31 @@ const erotica = { erotica: true };
   const r = rp.offerBucket(classified);
   check("raport: po ocenie → zła kolejność, kandydat 2", [r.bucket, r.decision.candidateIndex], ["ZLA_KOLEJNOSC", 1]);
   check("raport: Erotyka z galerii trafia do werdyktu", rp.offerBucket({ ...base, classified: true, gallery: gal([{ url: "a", bg: "white", code: "M W 0 1 0 9" }], { erotica: true }) }).bucket === "OK", false);
+
+  // Sprawdzenie treści białej miniatury (03.11).
+  const white = { ...base, thumb: { bg: "white" } };
+  check("sprawdzenie: biała miniatura bez sprawdzenia → do sprawdzenia", rp.needsScreen(white, false), true);
+  check("sprawdzenie: niebiała miniatura → nie (idzie do galerii)", rp.needsScreen({ ...base, thumb: { bg: "mixed" } }, false), false);
+  check("sprawdzenie: NIVEA → nigdy", rp.needsScreen({ ...white, excluded: "z" }, false), false);
+  check("sprawdzenie: tryb dokładny → nie (sędzia oceni całą galerię)", rp.needsScreen({ ...white, gallery: gal([{ url: "a", bg: "white" }]) }, true), false);
+  const byIds = { ...base, thumbUrl: "a", gallery: gal([{ url: "a", bg: "white" }, { url: "b", bg: "mixed" }]) };
+  check("sprawdzenie: tryb „Wybrane oferty” (galeria bez ocen, biała miniatura) → tak", rp.needsScreen(byIds, false), true);
+  check("sprawdzenie: galeria już oceniona → nie", rp.needsScreen({ ...byIds, gallery: gal([{ url: "a", bg: "white", code: "P W 0 1 0 9" }]) }, false), false);
+  check("sprawdzenie: galeria z białą miniaturą, zgodna → OK z modelu", rp.offerBucket({ ...byIds, screen: { code: "P W 0 1 0 9" } }).decision.source, "model");
+  check("sprawdzenie: galeria, zastrzeżenie → do oceny sędzią", rp.offerBucket({ ...byIds, screen: { code: "S W 0 1 0 9" } }).bucket, "DO_KLASYFIKACJI");
+  const screenOk = { ...white, screen: { code: "P W 0 1 0 9" } };
+  check("sprawdzenie: zgodna → OK z modelu, koniec", [rp.offerBucket(screenOk).bucket, rp.offerBucket(screenOk).decision.source, rp.needsScreen(screenOk, false), rp.needsGallery(screenOk, false)], ["OK", "model", false, false]);
+  const screenBad = { ...white, screen: { code: "L W 0 1 1 8" } };
+  check("sprawdzenie: aranżacja na bieli → zastrzeżenie, galeria, w toku", [rp.screenFlagged(screenBad), rp.needsGallery(screenBad, false), rp.offerBucket(screenBad).bucket], [true, true, "W_TOKU"]);
+  const screenBadGal = { ...screenBad, gallery: gal([{ url: "a", bg: "white" }, { url: "b", bg: "white" }]) };
+  check("sprawdzenie: zastrzeżenie + galeria bez ocen → do oceny modelem (nie „OK z pikseli”)", [rp.offerBucket(screenBadGal).bucket, rp.needsClassification(screenBadGal, false)], ["DO_KLASYFIKACJI", true]);
+  const judged = { ...screenBadGal, classified: true, gallery: gal([{ url: "a", bg: "white", code: "P W 0 1 0 9" }, { url: "b", bg: "white", code: "P W 0 1 0 9" }]) };
+  check("sprawdzenie: sędzia uznał miniaturę → OK (decyduje galeria, nie sprawdzenie)", rp.offerBucket(judged).bucket, "OK");
+  const screenFail = { ...white, screen: { code: null, error: "x" } };
+  check("sprawdzenie: awaria → nadal OK z pikseli i do ponowienia", [rp.offerBucket(screenFail).decision.source, rp.needsScreen(screenFail, false)], ["heuristic", true]);
+  check("sprawdzenie: Erotyka z odpowiedzi trasy — osoba na miniaturze to zastrzeżenie", rp.screenFlagged({ ...white, screen: { code: "M W 0 1 0 9", erotica: true } }), true);
+  check("eksport: treść miniatury ze sprawdzenia", rp.reportRow(screenBad)[8], "aranżacja");
+  checkTrue("szacunek sprawdzenia: 1000 miniatur Haiku 5.5 poniżej $1", rp.estimateScreenCostUsd(1000, "claude-haiku-5-5") < 1, String(rp.estimateScreenCostUsd(1000, "claude-haiku-5-5")));
 
   check("krok: biała miniatura — bez galerii", rp.needsGallery({ ...base, thumb: { bg: "white" } }, false), false);
   check("krok: biała miniatura w trybie dokładnym — galeria", rp.needsGallery({ ...base, thumb: { bg: "white" } }, true), true);

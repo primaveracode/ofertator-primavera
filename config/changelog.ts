@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-03-miniatury-rygor-sedzia",
+    date: "2026-11-03",
+    area: "08 · Poprawa miniatur",
+    title: "Surowsza ocena miniatur: dokładniejszy model i sprawdzanie treści białych miniatur",
+    items: [
+      "Galerie ocenia teraz domyślnie Claude Sonnet 5.5. Tańszy Haiku 5.5 mylił się na galeriach z aranżacjami: nadruk na pudełku brał za doklejony napis, a zdjęcia gąbek na fioletowym tle za packshot. Przez to zamiast przestawić zdjęcie produktu na bieli na 1. miejsce proponował obróbkę aranżacji. Ocena jednej galerii kosztuje teraz ok. $0,008 zamiast ok. $0,0004.",
+      "Nowy przycisk „Sprawdź treść miniatur…”: miniatury, które piksele uznały za białe, ogląda tanio model — szuka aranżacji, próbek koloru, napisów i zdjęć innego produktu na białym tle. Wcześniej takie oferty dostawały „OK” bez patrzenia na treść. Oferty z zastrzeżeniem trafiają od razu do „Do oceny modelem”.",
+      "Zaostrzone zasady: zdjęcia ze sceną, aranżacją albo kilkoma sztukami w kadrze nie są już obrabiane na miniaturę, a na 1. miejsce trafia tylko zdjęcie, na którym model na pewno widzi produkt z oferty. Gdy w galerii nie ma takiego zdjęcia, oferta idzie do karty produktu albo „wymaga zdjęcia”.",
+    ],
+    note: "Przeładuj stronę (F5). Wyniki ocen sprzed zmiany są w pamięci ocen Haiku — przy kolejnym skanie sędzia (Sonnet) oceni galerie od nowa, więc koszt pierwszej oceny będzie pełny.",
+  },
+  {
     id: "2026-11-03-czyszczenie-zdjecia-z-karty",
     date: "2026-11-03",
     area: "Analiza zaśmieconych ofert",

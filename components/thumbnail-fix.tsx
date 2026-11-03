@@ -74,7 +74,7 @@ import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
 import { exportThumbnailsToCsv, exportThumbnailsToXlsx } from "@/lib/export-thumbnails";
 import { extractIdsFromPastedText, plOffers, uniqueNonEmptyLines } from "@/lib/parse-offer-ids";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
-import { CLASSIFY_DEFAULT_MODEL, MAX_OFFER_IMAGES, RULES_VERIFIED_AT } from "@/lib/thumbnail-config";
+import { CLASSIFY_DEFAULT_MODEL, MAX_OFFER_IMAGES, RULES_VERIFIED_AT, SCREEN_MODEL } from "@/lib/thumbnail-config";
 import { fixPathFor, type FixPath } from "@/lib/thumbnail-fix-plan";
 import { publishBlock } from "@/lib/thumbnail-publish";
 import type { FixJob, FixWorkerOut, ProcessedImage } from "@/lib/thumbnail-fix-worker";
@@ -88,16 +88,19 @@ import {
   catalogStep,
   classifyImageCounts,
   estimateClassifyCostUsd,
+  estimateScreenCostUsd,
   failedFix,
   fixPathOf,
   needsCatalogClassification,
   needsClassification,
   needsGallery,
+  needsScreen,
   nextClassifyUrls,
   offerBucket,
   planClassifyWaves,
   processedFix,
   reorderFix,
+  screenFlagged,
   type ProcessedInput,
   type ReportBucket,
   type ScanCatalog,
@@ -125,6 +128,8 @@ const GALLERY_PARALLEL = 5;
 const CLASSIFY_BATCH = 5;
 /** 13.10: 2 → 4 (serwer ocenia oferty z paczki równolegle; koszt bez zmian). */
 const CLASSIFY_PARALLEL = 4;
+/** Sprawdzenie białych miniatur: jedno małe zdjęcie na ofertę — więcej paczek naraz. */
+const SCREEN_PARALLEL = 6;
 /** Tury oceny galerii (etapowanie): 1 — miniatura i zdjęcia z białym tłem, 2 — reszta; 3 — zapas na zmienioną ofertę. */
 const CLASSIFY_STAGES = 3;
 /** Karta produktu: limit trasy /api/thumbnails/catalog. */
@@ -156,13 +161,19 @@ const REPORT_PAGE = 50;
 /** Dławienie odświeżania widoku w trakcie skanu. */
 const RENDER_THROTTLE_MS = 400;
 
-/** Modele do wyboru — najtańsze z białej listy analizy zdjęć (pomiary w MODEL_NOTE). */
+/** Modele-sędziowie galerii do wyboru — z białej listy analizy zdjęć (pomiary w MODEL_NOTE). */
 const CLASSIFY_MODELS = VISION_MODELS.filter(
-  (m) => m.id === "claude-haiku-5-5" || m.id === "claude-haiku-4-5-20251001" || m.id === "claude-sonnet-5",
+  (m) =>
+    m.id === "claude-sonnet-5-5" ||
+    m.id === "claude-haiku-5-5" ||
+    m.id === "claude-haiku-4-5-20251001" ||
+    m.id === "claude-sonnet-5",
 );
 const MODEL_NOTE: Record<string, string> = {
+  "claude-sonnet-5-5":
+    "Domyślny od 03.11. Na galerii z aranżacjami (Eveline, 6 zdjęć) poprawnie rozpoznał aranżacje i packshot na bieli; Haiku 5.5 — tylko w 1 z 3 przebiegów. Ok. $0,008 za galerię 6 zdjęć (ok. 20× drożej niż Haiku 5.5).",
   "claude-haiku-5-5":
-    "Domyślny od 08.10. Pomiar na 43 zdjęciach: typ i produkt jak Haiku 4.5, słabiej wykrywa nałożone napisy (35–38/43 wobec 42–43/43) — częściej widzi napis, którego nie ma. Ok. $0,06 za 1000 zdjęć, ok. 8× taniej niż Haiku 4.5.",
+    "Najtańszy (ok. $0,0004 za galerię 6 zdjęć), ale niestabilny: nadruk na opakowaniu bierze za nałożony napis, a aranżacje za packshot — 03.11 poprawnie w 1 z 3 przebiegów na tej samej galerii. Pomiar 08.10: nakładki 35–38/43.",
   "claude-haiku-4-5-20251001":
     "Pomiar 06.10 na 43 zdjęciach: te same werdykty co Sonnet 5 (12/12), najlepiej wykrywa nałożone napisy, ok. $0,52 za 1000 zdjęć.",
   "claude-sonnet-5":
@@ -279,13 +290,14 @@ export function ThumbnailFix() {
   const [notes, setNotes] = useSessionState<string[]>(sk("notes"), []);
   const [version, setVersion] = useSessionState(sk("version"), 0);
   const [spentUsd, setSpentUsd] = useSessionState(sk("spent"), 0);
-  const [model, setModel] = useSessionState(sk("model"), CLASSIFY_DEFAULT_MODEL);
+  // Nowy klucz (03.11): stary „model” trzymał w sesji karty Haiku jako sędziego.
+  const [model, setModel] = useSessionState(sk("judgeModel"), CLASSIFY_DEFAULT_MODEL);
   const [filter, setFilter] = useSessionState<ReportBucket | "PROBLEMS" | "ALL">(sk("filter"), "PROBLEMS");
   const [visible, setVisible] = useSessionState(sk("visible"), REPORT_PAGE);
   const [costOpen, setCostOpen] = React.useState(false);
   const [costLimit, setCostLimit] = React.useState("");
   /** Co wycenia dialog kosztu: galerie ofert (etap 1) czy zdjęcia kart produktu (ścieżka C). */
-  const [costMode, setCostMode] = React.useState<"gallery" | "catalog">("gallery");
+  const [costMode, setCostMode] = React.useState<"gallery" | "catalog" | "screen">("gallery");
   const [fixEngine, setFixEngine] = useSessionState<EnginePreference>(sk("fixEngine"), "auto");
   /** Zgoda na pobranie modelu segmentacji (w tej sesji). */
   const [allowModel, setAllowModel] = useSessionState(sk("allowModel"), false);
@@ -585,7 +597,7 @@ export function ThumbnailFix() {
               }
               jobs.push(
                 pixelJob(`${key}#t`, o.thumbUrl, (w) => {
-                  o.thumb = w.ok ? { bg: w.bg, whiteShare: w.whiteShare } : { bg: null };
+                  o.thumb = w.ok ? { bg: w.bg, whiteShare: w.whiteShare, phash: w.phash } : { bg: null };
                 }),
               );
             }
@@ -676,6 +688,8 @@ export function ThumbnailFix() {
         a.o.offerId.localeCompare(b.o.offerId),
     );
     const toClassify = rows.filter((r) => needsClassification(r.o, deep));
+    /** Białe miniatury do taniego sprawdzenia treści (sama miniatura, SCREEN_MODEL). */
+    const toScreen = rows.filter((r) => needsScreen(r.o, deep)).map((r) => r.o);
     /**
      * Ile z nich doszło WYŁĄCZNIE przez „Tryb dokładny” (miniatura na białym
      * tle, piksele by ich nie skierowały) — pakiet P3c: użytkownik nie wiedział,
@@ -704,7 +718,7 @@ export function ThumbnailFix() {
         fixByPath[path]++;
       }
     }
-    return { rows, counts, toClassify, viaDeep, fixTargets, fixByPath, failedFixes, reviewWithoutModel, catalogToClassify };
+    return { rows, counts, toClassify, toScreen, viaDeep, fixTargets, fixByPath, failedFixes, reviewWithoutModel, catalogToClassify };
   }, [version, offersRef, deep]);
 
   const filteredRows = React.useMemo(() => {
@@ -886,6 +900,123 @@ export function ThumbnailFix() {
     [abortRef, analyzePixels, model, paidEnabled, pixelJob, progRef, report, scheduleRender, setPhase, setProgress, setSpentUsd, setVersion],
   );
 
+  /**
+   * Tanie sprawdzenie treści BIAŁYCH miniatur (03.11, wariant A): sama miniatura,
+   * model SCREEN_MODEL. Piksele widzą tylko brzeg — aranżacja, próbka albo napis na
+   * bieli przechodziły jako „OK”. Zastrzeżenie → od razu pobieramy galerię (darmowe),
+   * a oferta czeka na ocenę modelem-sędzią (osobny dialog kosztu).
+   */
+  const runScreen = React.useCallback(
+    async (limit: number) => {
+      if (!paidEnabled) return; // przełącznik płatnych funkcji
+      const targets = report.toScreen.slice(0, limit);
+      if (targets.length === 0) return;
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      const { signal } = ctrl;
+      setPhase("classify");
+      progRef.current.classifyDone = 0;
+      progRef.current.classifyTotal = targets.length;
+      scheduleRender();
+      let spent = 0;
+      let failed = 0;
+      try {
+        const thumbOf = (o: ScanOffer): ScanImage[] =>
+          o.thumbUrl ? [{ url: o.thumbUrl, phash: o.gallery?.images[0]?.phash ?? o.thumb?.phash ?? null }] : [];
+        for (const wave of planClassifyWaves(targets, thumbOf)) {
+          if (signal.aborted) break;
+          const batches: ScanOffer[][] = [];
+          const byAccount = new Map<string, ScanOffer[]>();
+          for (const o of wave) byAccount.set(o.accountId, [...(byAccount.get(o.accountId) ?? []), o]);
+          byAccount.forEach((list) => {
+            for (let i = 0; i < list.length; i += CLASSIFY_BATCH) batches.push(list.slice(i, i + CLASSIFY_BATCH));
+          });
+          let cursor = 0;
+          const runner = async () => {
+            while (cursor < batches.length && !signal.aborted) {
+              const batch = batches[cursor++];
+              try {
+                const res = await fetch("/api/thumbnails/classify", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    accountId: batch[0].accountId,
+                    model: SCREEN_MODEL,
+                    offers: batch.map((o) => {
+                      const [t] = thumbOf(o);
+                      return { offerId: o.offerId, source: "thumb", hashes: t?.phash ? { [t.url]: t.phash } : {} };
+                    }),
+                  }),
+                  signal,
+                });
+                if (!res.ok) throw new Error(await readError(res));
+                const data = (await res.json()) as ThumbnailClassifyResponse;
+                spent += data.costUsd;
+                setSpentUsd((v) => v + data.costUsd);
+                const byId = new Map(data.results.map((r) => [r.offerId, r]));
+                for (const o of batch) {
+                  const r = byId.get(o.offerId);
+                  if (!r || r.notAttempted) continue; // nie podjęto próby — zostaje do sprawdzenia
+                  if (r.excluded) {
+                    o.excluded = r.excluded;
+                    continue;
+                  }
+                  const img = r.ok ? r.images?.[0] : undefined;
+                  if (!img || img.code === null) failed++;
+                  o.screen = {
+                    code: img?.code ?? null,
+                    error: img?.error ?? r.error,
+                    erotica: r.erotica ?? null,
+                  };
+                  o.costUsd = (o.costUsd ?? 0) + (r.costUsd ?? 0);
+                }
+              } catch (err) {
+                if ((err as Error)?.name === "AbortError") return;
+                failed += batch.length;
+                const message = err instanceof Error ? err.message : "Błąd sprawdzenia miniatury.";
+                for (const o of batch) o.screen = { code: null, error: message };
+              } finally {
+                progRef.current.classifyDone += batch.length;
+                scheduleRender();
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(SCREEN_PARALLEL, batches.length) }, runner));
+        }
+        // Zastrzeżenia (także z przerwanego wcześniej sprawdzania) → galeria, darmowa.
+        // W trybie „Wybrane oferty” galeria już jest — wtedy nic nie pobieramy.
+        const flagged = targets.filter((o) => screenFlagged(o));
+        const galleryTargets = Array.from(offersRef.current.values()).filter((o) => needsGallery(o, deep));
+        if (galleryTargets.length > 0 && !signal.aborted) {
+          setPhase("galleries");
+          await loadGalleries(galleryTargets, signal);
+        }
+        if (!signal.aborted) {
+          const msg =
+            flagged.length > 0
+              ? `Sprawdzono miniatury. Koszt: ${fmtUsd(spent)}. Zastrzeżenia: ${flagged.length} ${plOffers(flagged.length)} — czekają na ocenę galerii modelem.`
+              : `Sprawdzono miniatury. Koszt: ${fmtUsd(spent)}. Bez zastrzeżeń.`;
+          if (failed > 0) toast.warning(`${msg} Nie udało się sprawdzić ${failed} — można ponowić.`);
+          else toast.success(msg);
+        }
+      } finally {
+        if (abortRef.current === ctrl) abortRef.current = null;
+        setPhase("idle");
+        setProgress({ ...progRef.current });
+        setVersion((v) => v + 1);
+      }
+    },
+    [abortRef, deep, loadGalleries, offersRef, paidEnabled, progRef, report, scheduleRender, setPhase, setProgress, setSpentUsd, setVersion],
+  );
+
+  const requestScreen = () => {
+    const n = report.toScreen.length;
+    if (n === 0 || !paidEnabled) return;
+    setCostMode("screen");
+    setCostLimit(String(n));
+    setCostOpen(true);
+  };
+
   // Każda płatna ocena — także jednej oferty — przechodzi przez dialog kosztu (bez wyjątku „poniżej 5”).
   const requestClassify = () => {
     const n = report.toClassify.length;
@@ -895,8 +1026,18 @@ export function ThumbnailFix() {
     setCostOpen(true);
   };
   const catalogImagesCount = report.catalogToClassify.map((o) => o.fix?.catalog?.images.length ?? 0);
-  const costCount = costMode === "catalog" ? report.catalogToClassify.length : report.toClassify.length;
-  const costImages = costMode === "catalog" ? catalogImagesCount : toClassifyImages;
+  const costCount =
+    costMode === "catalog"
+      ? report.catalogToClassify.length
+      : costMode === "screen"
+        ? report.toScreen.length
+        : report.toClassify.length;
+  const costImages =
+    costMode === "catalog"
+      ? catalogImagesCount
+      : costMode === "screen"
+        ? report.toScreen.map(() => 1)
+        : toClassifyImages;
   const limitNumber = Math.max(0, Math.min(costCount, Math.floor(Number(costLimit) || 0)));
   /**
    * Górna granica: wszystkie nieocenione zdjęcia + drugi narzut oferty (tura 2).
@@ -915,7 +1056,13 @@ export function ThumbnailFix() {
           const v = estimateClassifyCostUsd(costImages.slice(0, limitNumber), model);
           return { low: v, high: v };
         })()
-      : estimateRange(toClassifyFirst.slice(0, limitNumber), toClassifyImages.slice(0, limitNumber));
+      : costMode === "screen"
+        ? (() => {
+            const v = estimateScreenCostUsd(limitNumber, SCREEN_MODEL);
+            return { low: v, high: v };
+          })()
+        : estimateRange(toClassifyFirst.slice(0, limitNumber), toClassifyImages.slice(0, limitNumber));
+  const screenFullUsd = estimateScreenCostUsd(report.toScreen.length, SCREEN_MODEL);
   const fullRange = estimateRange(toClassifyFirst, toClassifyImages);
 
   // ---- Etap 2: poprawki ------------------------------------------------------
@@ -1577,6 +1724,26 @@ export function ThumbnailFix() {
               <Stat label="Pominięte" value={count("POMINIETE") + count("KATALOG")} hint="NIVEA i oferty na zdjęciach z karty produktu" />
             </StatGrid>
 
+            {report.toScreen.length > 0 && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-champagne/35 bg-champagne/8 p-4">
+                <ScanSearch className="h-4 w-4 text-champagne-ink" aria-hidden />
+                <p className="min-w-0 flex-1 text-sm">
+                  <strong>{report.toScreen.length}</strong> {plOffers(report.toScreen.length)} ma miniaturę na białym
+                  tle, ale jej treści nikt nie sprawdził — piksele nie odróżnią packshotu od aranżacji, próbki czy
+                  napisu na bieli. Tanie sprawdzenie samej miniatury: <strong>do {fmtUsd(screenFullUsd)}</strong>.
+                  {!paidEnabled && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      Płatne funkcje są wyłączone — włącz je w panelu skanu, żeby sprawdzić.
+                    </span>
+                  )}
+                </p>
+                <Button variant="outline" onClick={requestScreen} disabled={busy || !paidEnabled}>
+                  <ScanSearch className="mr-1.5 h-4 w-4" />
+                  Sprawdź treść miniatur…
+                </Button>
+              </div>
+            )}
+
             {report.toClassify.length > 0 && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-champagne/35 bg-champagne/8 p-4">
                 <Sparkles className="h-4 w-4 text-champagne-ink" aria-hidden />
@@ -1847,31 +2014,44 @@ export function ThumbnailFix() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {costMode === "catalog" ? "Ocena zdjęć kart produktu modelem — to kosztuje" : "Ocena galerii modelem — to kosztuje"}
+              {costMode === "catalog"
+                ? "Ocena zdjęć kart produktu modelem — to kosztuje"
+                : costMode === "screen"
+                  ? "Sprawdzenie treści białych miniatur — to kosztuje"
+                  : "Ocena galerii modelem — to kosztuje"}
             </DialogTitle>
             <DialogDescription>
               {costMode === "catalog"
                 ? "Ścieżka C: model ogląda zdjęcia karty produktu Allegro, żeby wybrać packshot na miniaturę. Jedno wywołanie na ofertę, 512 px; zdjęcia już ocenione nie są wysyłane ponownie."
-                : "Zdjęcia w rozmiarze 512 px. Najpierw model ogląda miniaturę i zdjęcia z białym tłem; resztę galerii — tylko w ofertach, gdzie wśród nich nie ma dobrego zdjęcia na miniaturę. Zdjęcia już ocenione (także na innych kontach — rozpoznajemy je po treści) nie są wysyłane ponownie."}
+                : costMode === "screen"
+                  ? "Model ogląda tylko miniaturę (512 px) ofert, które piksele uznały za białe — szuka aranżacji, próbek, napisów i zdjęć innego produktu. Oferty z zastrzeżeniem dostają od razu galerię (bez kosztów) i czekają na ocenę modelem-sędzią w osobnym kroku."
+                  : "Zdjęcia w rozmiarze 512 px. Najpierw model ogląda miniaturę i zdjęcia z białym tłem; resztę galerii — tylko w ofertach, gdzie wśród nich nie ma dobrego zdjęcia na miniaturę. Zdjęcia już ocenione (także na innych kontach — rozpoznajemy je po treści) nie są wysyłane ponownie."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="thumb-model">Model</Label>
-              <Select value={model} onValueChange={setModel}>
-                <SelectTrigger id="thumb-model">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {CLASSIFY_MODELS.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      {m.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">{MODEL_NOTE[model] ?? ""}</p>
-            </div>
+            {costMode === "screen" ? (
+              <p className="text-xs text-muted-foreground">
+                Model: {VISION_MODELS.find((m) => m.id === SCREEN_MODEL)?.label ?? SCREEN_MODEL} — najtańszy. Jego fałszywy
+                alarm kosztuje tylko ocenę galerii, a o poprawce decyduje model-sędzia.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="thumb-model">Model-sędzia</Label>
+                <Select value={model} onValueChange={setModel}>
+                  <SelectTrigger id="thumb-model">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CLASSIFY_MODELS.map((m) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">{MODEL_NOTE[model] ?? ""}</p>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="thumb-limit">Oceń maksymalnie (ofert)</Label>
               <div className="flex flex-wrap items-center gap-2">
@@ -1921,11 +2101,12 @@ export function ThumbnailFix() {
               onClick={() => {
                 setCostOpen(false);
                 if (costMode === "catalog") void runCatalogClassify(limitNumber);
+                else if (costMode === "screen") void runScreen(limitNumber);
                 else void runClassify(limitNumber);
               }}
             >
               <Sparkles className="mr-1.5 h-4 w-4" />
-              Oceń {limitNumber} {plOffers(limitNumber)}
+              {costMode === "screen" ? "Sprawdź" : "Oceń"} {limitNumber} {plOffers(limitNumber)}
             </Button>
           </DialogFooter>
         </DialogContent>

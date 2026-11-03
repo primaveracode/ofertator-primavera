@@ -15,6 +15,7 @@
  */
 import type { QcIssue, QcResult } from "@/lib/thumbnail-qc";
 import {
+  processableCandidate,
   thumbnailProblems,
   type DecisionState,
   type GalleryImageSignals,
@@ -120,11 +121,8 @@ export function chooseCatalogImage(images: GalleryImageSignals[], erotica: boole
   }
   for (let i = 0; i < images.length; i++) {
     const img = images[i];
-    const ai = img.ai;
-    if (!ai || img.bg === null) continue;
-    if (ai.type !== "packshot" && ai.type !== "packaging_only") continue;
-    if (ai.shows_offered_product === false || ai.has_text_or_logo_overlay) continue;
-    if (erotica && ai.multiple) continue;
+    // Aranżacja, scena albo kilka sztuk w kadrze — nie wycinamy (jak ścieżka B w werdykcie).
+    if (!processableCandidate(img) || img.ai?.has_text_or_logo_overlay) continue;
     return { kind: "process", index: i };
   }
   const unrated = images.filter((img) => !img.ai).length;

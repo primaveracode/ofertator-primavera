@@ -1604,7 +1604,8 @@ export interface ThumbnailClassifyRequest {
   offers: Array<{
     offerId: string;
     hashes?: Record<string, string>;
-    source?: "gallery" | "catalog";
+    /** `thumb` (03.11) — tylko miniatura (zdjęcie 1 wg odczytu serwera): tanie sprawdzenie treści białej miniatury. */
+    source?: "gallery" | "catalog" | "thumb";
     /**
      * Etapowanie (oszczędność): ocenić TYLKO te adresy z galerii (najpierw miniatura
      * i zdjęcia z białym tłem — lib/thumbnail-report.ts → nextClassifyUrls). Pozostałe
@@ -1625,8 +1626,10 @@ export interface ThumbnailClassifiedImageDto {
 
 export interface ThumbnailClassifyItem {
   offerId: string;
-  /** Co oceniano: galerię oferty (domyślnie) albo zdjęcia karty produktu. */
-  source?: "gallery" | "catalog";
+  /** Co oceniano: galerię oferty (domyślnie), zdjęcia karty produktu albo samą miniaturę. */
+  source?: "gallery" | "catalog" | "thumb";
+  /** Tylko `thumb`: czy kategoria to Erotyka (`null` — nie wiadomo); zasady miniatury zależą od kategorii. */
+  erotica?: boolean | null;
   ok: boolean;
   error?: string;
   notAttempted?: boolean;

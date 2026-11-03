@@ -289,6 +289,8 @@ lib/
   dedup-fetch.ts        ← pobranie EAN-u z 4 możliwych źródeł w ofercie
   dedup-apply.ts        ← wygaszanie z ponowną klasyfikacją na serwerze
   dedup-store.ts        ← lista wyjątków, dziennik decyzji, zrzuty ofert
+  dup-audit.ts          ← CZYSTA logika: duble na wszystkich kontach z indeksu 09 (docs/DUPLICATES_AUDIT.md)
+  dup-audit-server.ts   ← raport z magazynu indeksu + świeży odczyt dat utworzenia
   publication-outcome.ts ← CZYSTA logika: model 8 stanów zamknięcia oferty (wspólny z Wyłączaniem)
   export-duplicates.ts  ← eksport grup (CSV/XLSX)
   ── dodatkowe akapity ──
@@ -356,6 +358,8 @@ app/
     dedup/end/                  ← wygaszanie duplikatów (tryb próbny domyślny)
     dedup/verify/               ← ponowne sprawdzenie stanu ofert (wyłącznie odczyt)
     dedup/allowlist/, audit/    ← lista wyjątków i dziennik decyzji
+    dup-audit/report/           ← duble na wszystkich kontach z indeksu 09 (tylko odczyt)
+    dup-audit/details/          ← data utworzenia i sygnatura ofert z grup (tylko odczyt, ≤ 60)
     blocks/library/             ← biblioteka bloków treści (CRUD)
     blocks/image/               ← upload zdjęcia bloku do Allegro
     blocks/apply/, remove/      ← dodanie i wycofanie bloku (tryb próbny domyślny)
@@ -400,6 +404,7 @@ components/
   ean-search-panel.tsx      ← Zmiana zdjęć po EAN — wyszukiwanie po ofercie/linku i po linii
   ean-photo-editor.tsx      ← Zmiana zdjęć po EAN — krok 3: nowe zdjęcia, białe tło, tryby, podgląd „przed → po”, publikacja
   ean-photo-history.tsx     ← Zmiana zdjęć po EAN — krok 4: historia operacji i „Cofnij”
+  dup-audit-panel.tsx       ← panel 06 „Duble na wszystkich kontach” (raport z indeksu, daty utworzenia, CSV)
   republish-offers.tsx      ← Oferty z wznawianiem (wyszukiwanie, dosprawdzanie w tle, tabela z filtrem kont)
   settings-provider.tsx     ← kontekst ustawień (model, klucz API, konta Allegro)
   settings-dialog.tsx       ← okno Ustawień (koło zębate)
@@ -475,13 +480,13 @@ Poniżej te same polecenia ręcznie.
 Czysta logika (1788 testów):
 
 ```bash
-npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/catalog-locked-images.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js && node tests/publication-outcome.test.js && node tests/republish-offers.test.js
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/catalog-locked-images.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js && node tests/publication-outcome.test.js && node tests/republish-offers.test.js && node tests/dup-audit.test.js
 ```
 
 Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (314 scenariuszy + regresja):
 
 ```bash
-npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/blocks-apply.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js && node tests/speedup.test.js && node tests/storage-cache.test.js && node tests/descriptions-write.test.js && node tests/title-save.test.js && node tests/stock-restore.test.js && node tests/copy-offers.test.js && node tests/auth-login.test.js && node tests/republish-search.test.js
+npx tsc -p tests/tsconfig.server.json && node tests/dedup-end.test.js && node tests/blocks-gallery.test.js && node tests/blocks-apply.test.js && node tests/infographic-analysis.test.js && node tests/analyze-exclusion.test.js && node tests/cleanup-remove.test.js && node tests/thumbnail-routes.test.js && node tests/optimize-route.test.js && node tests/dedup-regression.test.js && node tests/ean-index-sync.test.js && node tests/ean-index-search.test.js && node tests/ean-photo-prepare.test.js && node tests/ean-photo-apply.test.js && node tests/speedup.test.js && node tests/storage-cache.test.js && node tests/descriptions-write.test.js && node tests/title-save.test.js && node tests/stock-restore.test.js && node tests/copy-offers.test.js && node tests/auth-login.test.js && node tests/republish-search.test.js && node tests/dup-audit-routes.test.js
 ```
 
 Przed wdrożeniem uruchom dodatkowo `npx tsc --noEmit`, `npx next lint` i `npm run build`.

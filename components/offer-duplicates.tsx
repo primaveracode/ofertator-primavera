@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { PanelHeader, SectionHeader } from "@/components/ui/section";
+import { DupAuditPanel } from "@/components/dup-audit-panel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -1415,6 +1416,9 @@ export function OfferDuplicates() {
           </>
         }
       />
+
+      {/* ---------------- Duble na wszystkich kontach (z indeksu 09) ---------------- */}
+      <DupAuditPanel />
 
       {/* ---------------- Wejście ---------------- */}
       <Card>

@@ -74,6 +74,8 @@ function offerPayload(spec) {
     stock: { available: spec.stockAvailable ?? 5 },
     // Sygnatura sprzedawcy — prawdziwe Allegro zwraca ją też w pełnej ofercie.
     ...(spec.externalId ? { external: { id: spec.externalId } } : {}),
+    // Data utworzenia oferty (pełna oferta ma `createdAt`) — raport „Duble na wszystkich kontach".
+    ...(spec.createdAt ? { createdAt: spec.createdAt } : {}),
     parameters: spec.ean
       ? [{ id: "225693", name: "EAN (GTIN)", values: [spec.ean], options: { isGTIN: true } }]
       : [],
@@ -667,6 +669,10 @@ async function startAllegroMock(options) {
     binaryUploads: () => [...binaryUploads],
     /** Aktualny OPIS oferty (pole `description`). */
     offerDescription: (id) => offers.get(String(id))?.description,
+    /** Kolejne N żądań zwróci 429 (włączane w trakcie testu). */
+    setRateLimit: (n) => {
+      rateLimitLeft = n;
+    },
     countCalls: (methodAndPathFragment) =>
       calls.filter((c) => `${c.method} ${c.path}`.includes(methodAndPathFragment)).length,
     close: () => new Promise((resolve) => server.close(resolve)),

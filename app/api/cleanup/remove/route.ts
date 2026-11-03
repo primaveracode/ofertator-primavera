@@ -6,6 +6,7 @@ import {
   getOfferImages,
   removeOfferImages,
 } from "@/lib/allegro";
+import { catalogLockedMessage, splitCatalogLocked } from "@/lib/catalog-locked-images";
 import { runWithConcurrency } from "@/lib/concurrency";
 import type {
   ApiErrorBody,
@@ -147,11 +148,26 @@ export async function POST(req: NextRequest) {
             });
             return;
           }
-          const toRemove = new Set(target.removeUrls);
-          const kept = info.images.filter((u) => !toRemove.has(u));
           const notFound = target.removeUrls.filter(
             (u) => !info.images.includes(u),
           );
+          // Ta sama reguła co w zapisie: zdjęć z karty produktu nie wysyłamy.
+          const { locked: catalogLocked, free } = splitCatalogLocked(
+            target.removeUrls.filter((u) => info.images.includes(u)),
+            info.catalogImages,
+          );
+          const toRemove = new Set(free);
+          const kept = info.images.filter((u) => !toRemove.has(u));
+          if (toRemove.size === 0 && catalogLocked.length > 0) {
+            results.push({
+              offerId: target.offerId,
+              status: "skipped",
+              removed: 0,
+              catalogLocked,
+              message: catalogLockedMessage(catalogLocked.length),
+            });
+            return;
+          }
           const removesThumbnail =
             info.images.length > 0 && toRemove.has(info.images[0]);
 
@@ -181,11 +197,13 @@ export async function POST(req: NextRequest) {
             removed: info.images.length - kept.length,
             keptUrls: kept,
             notFound: notFound.length > 0 ? notFound : undefined,
+            catalogLocked: catalogLocked.length > 0 ? catalogLocked : undefined,
             message:
               `PATCH /sale/product-offers/${target.offerId} → images: ${kept.length} URL-i do zachowania.` +
               (notFound.length > 0
                 ? ` ${notFound.length} z zaznaczonych zdjęć nie ma już w ofercie — zostaną pominięte.`
-                : ""),
+                : "") +
+              (catalogLocked.length > 0 ? ` ${catalogLockedMessage(catalogLocked.length)}` : ""),
           });
           return;
         }
@@ -205,6 +223,8 @@ export async function POST(req: NextRequest) {
          */
         let status: ImageRemovalResult["status"];
         let message: string | undefined;
+        const lockedNote =
+          out.catalogLocked.length > 0 ? catalogLockedMessage(out.catalogLocked.length) : undefined;
 
         if (!out.confirmed) {
           status = "pending";
@@ -214,6 +234,7 @@ export async function POST(req: NextRequest) {
               ? `Allegro przyjęło zmianę, ale po zapisie ${out.stillPresent.length} z zaznaczonych zdjęć NADAL jest w ofercie. Sprawdź ofertę i w razie potrzeby ponów.`
               : (out.note ??
                 "Allegro nie potwierdziło zmiany — sprawdź ofertę przed ponowieniem.");
+          if (lockedNote) message = `${message} ${lockedNote}`;
         } else if (out.removed > 0) {
           status = "ok";
           const parts = [
@@ -222,11 +243,13 @@ export async function POST(req: NextRequest) {
             out.notFound.length > 0
               ? `${out.notFound.length} z zaznaczonych zdjęć nie było już w ofercie (usunięte wcześniej).`
               : undefined,
+            lockedNote,
           ].filter(Boolean);
           message = parts.length > 0 ? parts.join(" ") : undefined;
         } else {
           status = "skipped";
           message =
+            lockedNote ??
             "Nie znaleziono wskazanych zdjęć w ofercie — nic nie zmieniono.";
         }
 
@@ -243,6 +266,7 @@ export async function POST(req: NextRequest) {
           actualImages: out.actualImages,
           warning: out.warning,
           retryUseless: out.retryUseless,
+          catalogLocked: out.catalogLocked.length > 0 ? out.catalogLocked : undefined,
         });
       } catch (err) {
         // Błąd jednej oferty nie może zatrzymać pozostałych — raport per oferta.

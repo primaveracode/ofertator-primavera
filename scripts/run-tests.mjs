@@ -25,6 +25,7 @@ export const PURE_TESTS = [
   "image-ruleset",
   "image-infographic",
   "image-restore-plan",
+  "catalog-locked-images",
   "allegro-thumbnail",
   "thumbnail-logic",
   "thumbnail-fix",

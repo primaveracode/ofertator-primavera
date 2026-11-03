@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-03-czyszczenie-zdjecia-z-karty",
+    date: "2026-11-03",
+    area: "Analiza zaśmieconych ofert",
+    title: "Zdjęcia z karty produktu oznaczone i pomijane przy usuwaniu",
+    items: [
+      "Zdjęcie w galerii, które pochodzi z karty produktu Allegro, ma znacznik „Z KARTY PRODUKTU” i nie da się go zaznaczyć do usunięcia. Allegro i tak przywraca takie zdjęcie na koniec galerii po każdym zapisie, więc wcześniej usuwanie kończyło się „niepotwierdzone”, a kolejność zdjęć w ofercie się zmieniała.",
+      "Takie zdjęcia nie są już zaznaczane automatycznie, nawet gdy model uzna je za infografikę. Pozostałe zaznaczone zdjęcia oferty usuwają się normalnie.",
+      "Jeśli zdjęcie z karty było zaznaczone wcześniej, raport mówi wprost, że je pominięto. Zmienić je można tylko w karcie produktu w katalogu Allegro.",
+    ],
+    note: "Przeładuj stronę (F5) i wczytaj zdjęcia ofert ponownie — znacznik pojawia się po wczytaniu galerii.",
+  },
+  {
     id: "2026-11-02-oferty-z-wznawianiem",
     date: "2026-11-02",
     area: "Oferty z wznawianiem",

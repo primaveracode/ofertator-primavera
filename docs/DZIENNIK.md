@@ -4,6 +4,21 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-03 — audyt usuwania zdjęć w 04 + wariant A (NIEWDROŻONE)
+- Zgłoszenie: „zdjęcia nie chcą się usuwać”, raport „niepotwierdzone … Allegro przywraca te zdjęcia (3)”. Logi produkcji:
+  każdy PATCH 200, usuwanie działa (9 zdjęć zniknęło), ale te same zdjęcia wracają na koniec galerii w kolejnych próbach
+  (18484251898: 3, 18484275989: 4). Najpewniej zdjęcia karty produktu — NIEPOTWIERDZONE (log nie miał zdjęć karty).
+  Pełny audyt i 5 luk: `docs/AUDYT_04_USUWANIE_2026-11-03.md`.
+- Decyzja użytkownika: A. Zrobione: `lib/catalog-locked-images.ts` (dopasowanie po `imageId`), `removeOfferImages`
+  (funkcja chroniona — zgoda w wyborze A) i dry-run trasy pomijają zdjęcia z karty (`catalogLocked` w raporcie, bez
+  PATCH-a i kopii, gdy nic innego), log `[cleanup] usuwanie` ma pole `karta`; UI: znacznik „Z KARTY PRODUKTU”, checkbox
+  wyłączony, bez automatycznego zaznaczania (także checkbox wiersza oferty).
+- `npm test` (+1 plik, +4 testy trasy), `tsc`, lint, build — zielone; przeglądarka w izolacji na atrapie: z 3 naruszeń
+  zaznaczone 1, kafelki karty zablokowane, wysyłka zawiera tylko zwykłe zdjęcie; 375 px — znacznik zawinięty.
+- Zastane, poza zakresem: wiersz oceny „#n” w kafelku wystaje 8–16 px przy 375 px.
+- Zostało: wdrożenie (za zgodą); po nim wczytać ofertę 18484251898 — 3 zdjęcia powinny mieć znacznik; gdy go nie mają,
+  hipoteza „karta produktu” upada — wtedy log `[cleanup] usuwanie` z polem `karta` rozstrzyga.
+
 ## 2026-11-02 — nowa zakładka 10 „Oferty z wznawianiem” — WDROŻONA (`29198f7` = `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy`)
 - Zlecenie, ustalenia API, budowa i testy: `docs/OFERTY_Z_WZNAWIANIEM.md`. Pole `publication.republish` jest tylko
   w pełnej ofercie; `/sale/offers` go nie zwraca ani nie filtruje. Decyzja użytkownika: A — rozszerzyć indeks 09 (`rp`).

@@ -85,6 +85,7 @@ import { runWithConcurrency } from "@/lib/concurrency";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
 import { CATEGORY_DEFINITIONS } from "@/lib/image-ruleset";
 import { imageId } from "@/lib/ean-index";
+import { catalogImageKeys, isCatalogLocked } from "@/lib/catalog-locked-images";
 import { estimateImageCost } from "@/lib/image-cost";
 import { cn } from "@/lib/utils";
 import type {
@@ -361,6 +362,18 @@ function rebuildOfferImages(
     failedCount: live.filter((im) => !hasVerdict(im.verdict)).length,
     maxConfidence: violations.reduce((m, im) => Math.max(m, im.confidence), 0),
   };
+}
+
+/**
+ * Naruszenia do zaznaczenia w ofercie — BEZ zdjęć z karty produktu. Allegro
+ * przywraca je po każdym zapisie (logi 3.11), więc ich „usunięcie” tylko
+ * przestawiałoby kolejność galerii.
+ */
+function selectableViolations(offer: OfferAnalysisResult): string[] {
+  const cardKeys = catalogImageKeys(offer.catalogImages);
+  return offer.images
+    .filter((im) => !im.skipped && im.verdict === "VIOLATION" && !isCatalogLocked(im.url, cardKeys))
+    .map((im) => im.url);
 }
 
 /** Ile zdjęć zakładamy na ofertę bez wczytanej galerii (szacunek kosztu). */
@@ -860,9 +873,7 @@ export function OfferCleanup() {
       setSelectedImages((prev) => {
         let next: Map<string, Set<string>> | null = null;
         for (const offer of batch) {
-          const violating = offer.images
-            .filter((im) => !im.skipped && im.verdict === "VIOLATION")
-            .map((im) => im.url);
+          const violating = selectableViolations(offer);
           if (violating.length) {
             next = next ?? new Map(prev);
             next.set(offer.offerId, new Set(violating));
@@ -1486,6 +1497,9 @@ export function OfferCleanup() {
         // Zaznaczone zdjęcie, które Allegro przywraca, nie zostaje zaznaczone —
         // kolejne „Usuń" niczego by nie zmieniło.
         ...(r.retryUseless ? (r.stillPresent ?? []) : []),
+        // Zdjęcia z karty produktu serwer pominął — zostawione w zaznaczeniu
+        // wracałyby przy każdym kolejnym „Usuń”.
+        ...(r.catalogLocked ?? []),
       ];
       if (drop.length > 0) dropFromSelection.set(r.offerId, new Set(drop));
       if (typeof r.backupTimestamp === "number") {
@@ -2384,6 +2398,7 @@ export function OfferCleanup() {
                 visibleResults.slice(0, shownCount).map((offer) => {
                   const isOpen = expanded.has(offer.offerId);
                   const sel = selectedImages.get(offer.offerId);
+                  const cardKeys = catalogImageKeys(offer.catalogImages);
                   return (
                     <div key={offer.offerId} className="border-b last:border-0">
                       {/* Wiersz oferty */}
@@ -2395,11 +2410,7 @@ export function OfferCleanup() {
                               const next = new Map(prev);
                               if (next.has(offer.offerId)) next.delete(offer.offerId);
                               else {
-                                const dirty = offer.images
-                                  .filter(
-                                    (im) => !im.skipped && im.verdict === "VIOLATION",
-                                  )
-                                  .map((im) => im.url);
+                                const dirty = selectableViolations(offer);
                                 if (dirty.length) next.set(offer.offerId, new Set(dirty));
                               }
                               return next;
@@ -2538,6 +2549,7 @@ export function OfferCleanup() {
                               );
                             }
                             const checked = Boolean(sel?.has(img.url));
+                            const fromCard = isCatalogLocked(img.url, cardKeys);
                             return (
                               <div
                                 key={img.url}
@@ -2566,7 +2578,16 @@ export function OfferCleanup() {
                                     </Badge>
                                   )}
                                 </div>
-                                {img.leftByAllegro && (
+                                {fromCard && (
+                                  <Badge
+                                    variant="warning"
+                                    className="whitespace-normal text-[11px] leading-snug"
+                                    title="To zdjęcie pochodzi z karty produktu Allegro. Allegro przywraca je po każdym zapisie, więc z poziomu oferty nie da się go usunąć — zmiana tylko w karcie produktu w katalogu Allegro."
+                                  >
+                                    Z KARTY PRODUKTU
+                                  </Badge>
+                                )}
+                                {img.leftByAllegro && !fromCard && (
                                   <Badge
                                     variant="warning"
                                     className="text-[11px]"
@@ -2608,7 +2629,7 @@ export function OfferCleanup() {
                                 <label
                                   className={cn(
                                     "flex items-center gap-2 text-[11px]",
-                                    !hasVerdict(img.verdict) || offer.catalogOnly
+                                    !hasVerdict(img.verdict) || offer.catalogOnly || fromCard
                                       ? "cursor-not-allowed text-muted-foreground"
                                       : "cursor-pointer",
                                   )}
@@ -2623,14 +2644,18 @@ export function OfferCleanup() {
                                      * usunięcia. Brak oceny to nie jest łagodna
                                      * wersja naruszenia — o tym zdjęciu nie
                                      * wiemy nic i decyzja należy do człowieka.
+                                     * Zdjęcia z karty produktu Allegro przywraca
+                                     * po każdym zapisie — zaznaczenie nic by nie dało.
                                      */
                                     disabled={
-                                      offer.catalogOnly || !hasVerdict(img.verdict)
+                                      offer.catalogOnly || !hasVerdict(img.verdict) || fromCard
                                     }
                                   />
-                                  {!hasVerdict(img.verdict)
-                                    ? "brak oceny — sprawdź ręcznie"
-                                    : "usuń to zdjęcie"}
+                                  {fromCard
+                                    ? "z karty produktu — usuwa się w katalogu Allegro"
+                                    : !hasVerdict(img.verdict)
+                                      ? "brak oceny — sprawdź ręcznie"
+                                      : "usuń to zdjęcie"}
                                 </label>
                                 <Button
                                   type="button"

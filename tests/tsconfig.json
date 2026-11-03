@@ -34,6 +34,7 @@
     "../config/models.ts",
     "../lib/analysis-exclusions.ts",
     "../lib/image-restore-plan.ts",
+    "../lib/catalog-locked-images.ts",
     "../lib/allegro-thumbnail.ts",
     "../lib/image-phash.ts",
     "../lib/thumbnail-config.ts",

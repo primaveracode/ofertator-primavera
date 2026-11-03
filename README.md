@@ -425,6 +425,7 @@ tests/
   image-ruleset.test.js     ← 120 testów: ruleset v3 i parser odpowiedzi modelu
   image-infographic.test.js ← 115 testów: tryb „tylko infografiki” + zakaz NIVEA
   image-restore-plan.test.js ← 30 testów: plan przywracania zdjęć
+  catalog-locked-images.test.js ← 10 testów: zdjęcia z karty produktu w galerii (04)
   allegro-thumbnail.test.js ← 14 testów: wariant s80 miniatur
   thumbnail-logic.test.js   ← 308 testów: heurystyki na 59 zdjęciach, pHash, kontrakt, werdykt, fale, etapowanie oceny
   thumbnail-fix.test.js     ← 176 testów: maski, kompozycja, kontrola jakości, ścieżki A/B/C, model
@@ -474,7 +475,7 @@ Poniżej te same polecenia ręcznie.
 Czysta logika (1788 testów):
 
 ```bash
-npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js && node tests/publication-outcome.test.js && node tests/republish-offers.test.js
+npx tsc -p tests/tsconfig.json && node tests/description-logic.test.js && node tests/dedup-logic.test.js && node tests/content-blocks.test.js && node tests/image-cost.test.js && node tests/image-dimensions.test.js && node tests/image-ruleset.test.js && node tests/image-infographic.test.js && node tests/image-restore-plan.test.js && node tests/catalog-locked-images.test.js && node tests/allegro-thumbnail.test.js && node tests/thumbnail-logic.test.js && node tests/thumbnail-fix.test.js && node tests/changelog.test.js && node tests/ean-index.test.js && node tests/ean-search.test.js && node tests/ean-photo-plan.test.js && node tests/ean-photo-publish.test.js && node tests/thumbnail-publish.test.js && node tests/export-cleanup.test.js && node tests/write-reports.test.js && node tests/publication-outcome.test.js && node tests/republish-offers.test.js
 ```
 
 Warstwa serwerowa przeciwko atrapom API Allegro i Anthropic (314 scenariuszy + regresja):

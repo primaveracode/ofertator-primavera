@@ -9,9 +9,10 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 - Dostęp: hasło `APP_PASSWORD` (`proxy.ts`, `lib/auth.ts`). Korzysta zespół — teksty UI neutralne rodzajowo.
 
 ## 2. Stan bieżący (aktualizuj w miejscu)
-- Produkcja: `29198f7` = `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy` (2026-11-02): nowa zakładka 10 „Oferty z wznawianiem” (pole `rp` w indeksie 09). HEAD = produkcja + dokumentacja. Nic nie czeka na wdrożenie.
+- Produkcja: `29198f7` = `dpl_B5MqDKTuLMgpVGBcNAupsfUgnXEy` (2026-11-02): nowa zakładka 10 „Oferty z wznawianiem” (pole `rp` w indeksie 09). HEAD = produkcja + dokumentacja + zmiana 04 (niżej).
 - Powrót: bez zakładki 10 `dpl_4w8EJBqytoYu1rTn7GgciuiEVL3W`; bez poprawki limitu `dpl_6aDGv5HeLFbWHz6Jf75QjzPgKPnz`; przed D-29 `dpl_6h71DGtHU3xr6zvsa7ECrX5dr6yv`; 2.0 bez wersalików `dpl_3aGXocwShk38eeUAybkQuiibvuvs`; stary wygląd `dpl_K135gDtvZBBquv9MJDtspyvy4kFw`; ostatnia na Next 14 `dpl_pvWzgWyAa7gUiEqPSS68VLynVJCL`. Reszta: `docs/WDROZENIA.md`.
 - Ostatni wpis „Co nowego”: `2026-11-02-oferty-z-wznawianiem`.
+- Czeka na wdrożenie (zgoda): 04 — zdjęcia z karty produktu blokowane przy usuwaniu (wariant A, `docs/AUDYT_04_USUWANIE_2026-11-03.md`); wpis „Co nowego” `2026-11-03-czyszczenie-zdjecia-z-karty` gotowy. Po wdrożeniu: oferta 18484251898 — 3 zdjęcia ze znacznikiem.
 - U użytkownika: pierwsze „Szukaj” w 10 (dosprawdza ~62 tys. ofert, ~20–30 min, karta otwarta) → zaraz `vercel logs` (`[ean-index] krok` z `wznawianieDoSprawdzenia`, `[republish] szukaj`) → w panelu Allegro 2–3 oferty z listy + 1 spoza (`docs/OFERTY_Z_WZNAWIANIEM.md` §5).
 - U użytkownika: pierwszy realny przebieg 06 po D-29 (skan → „Tryb próbny” → zamknięcie); zaraz potem `vercel logs` (`[dedup] END konto`).
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.

@@ -29,6 +29,7 @@ import {
 } from "@/lib/stock-backup-store";
 import { withLock } from "@/lib/storage";
 import { imageId } from "@/lib/ean-index";
+import { splitCatalogLocked } from "@/lib/catalog-locked-images";
 import { verifyGallery } from "@/lib/ean-photo-publish";
 import {
   getAccountById,
@@ -1956,6 +1957,8 @@ export interface UpdateOfferImagesResult {
    * (zwykle zdjęcie z karty produktu). Ponawianie nic nie da.
    */
   retryUseless?: boolean;
+  /** Zaznaczone zdjęcia z karty produktu — pominięte (Allegro i tak je przywraca). */
+  catalogLocked: string[];
 }
 
 /**
@@ -2028,6 +2031,14 @@ export async function removeOfferImages(opts: {
   // usunięciu). Takich adresów nie ma w ofercie — raportujemy je wprost,
   // zamiast milczeć, że „część zaznaczenia" nic nie zrobiła.
   const notFound = [...toRemove].filter((u) => !info.images.includes(u));
+  // Zdjęcia z karty produktu Allegro przywraca na koniec galerii po każdym
+  // zapisie (logi 3.11) — nie wysyłamy ich do usunięcia, raportujemy osobno.
+  // Inaczej zapis tylko przestawiałby kolejność galerii.
+  const { locked: catalogLocked } = splitCatalogLocked(
+    [...toRemove].filter((u) => info.images.includes(u)),
+    info.catalogImages,
+  );
+  for (const u of catalogLocked) toRemove.delete(u);
   const thumbnail = info.images[0];
   if (toRemove.has(thumbnail) && !opts.allowThumbnailRemoval) {
     throw new AllegroError(
@@ -2057,6 +2068,7 @@ export async function removeOfferImages(opts: {
       stillPresent: [],
       notFound,
       removedUrls: [],
+      catalogLocked,
     };
   }
 
@@ -2108,6 +2120,7 @@ export async function removeOfferImages(opts: {
       przed: info.images,
       wyslano: keptUrls,
       poZapisie: after,
+      karta: info.catalogImages,
     });
     // Zapis PRZETWORZONY (galeria już nie jest taka jak przed nim), a zaznaczone
     // zdjęcie i tak jest — Allegro je przywraca. Gdy galeria jest dokładnie taka
@@ -2138,6 +2151,7 @@ export async function removeOfferImages(opts: {
     actualImages: after ?? undefined,
     warning,
     retryUseless: retryUseless || undefined,
+    catalogLocked,
   };
 }
 

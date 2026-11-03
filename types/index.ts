@@ -597,6 +597,8 @@ export interface ImageRemovalResult {
   warning?: string;
   /** Zaznaczone zdjęcie wróciło po zapisie (Allegro je przywraca) — ponawianie nic nie da. */
   retryUseless?: boolean;
+  /** Zaznaczone zdjęcia z karty produktu — pominięte, bo Allegro przywraca je po każdym zapisie. */
+  catalogLocked?: string[];
 }
 
 export interface RemoveImagesResponse {

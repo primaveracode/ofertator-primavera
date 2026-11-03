@@ -229,6 +229,56 @@ async function main() {
       assert.ok(Date.now() - started < 2000, `trwało ${Date.now() - started} ms`);
     }));
 
+  // 3.11: zdjęcia z karty produktu Allegro przywraca po każdym zapisie — nie wysyłamy ich.
+  await test("zaznaczone TYLKO zdjęcie z karty produktu: pominięte, zero zapisów, bez kopii", () =>
+    scenario([offer({ productImages: [IMG(3)] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(3)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "skipped");
+      assert.deepStrictEqual(res.catalogLocked, [IMG(3)]);
+      assert.match(res.message, /karty produktu/);
+      assert.strictEqual(res.backupTimestamp, undefined);
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+      const backups = await backupStore.listOfferImageBackups(OFFER, env.accountId);
+      assert.strictEqual(backups.length, 0);
+    }));
+
+  await test("karta + zwykłe zdjęcie: usuwa tylko zwykłe, zdjęcie z karty zostaje na swoim miejscu", () =>
+    scenario([offer({ productImages: [IMG(2)] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2), IMG(4)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok");
+      assert.strictEqual(res.removed, 1);
+      assert.deepStrictEqual(res.catalogLocked, [IMG(2)]);
+      assert.match(res.message, /1 zaznaczone zdjęcie pochodzi z karty produktu/);
+      assert.deepStrictEqual(mock.patchLog(OFFER), [[IMG(1), IMG(2), IMG(3), IMG(5)]]);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(2), IMG(3), IMG(5)]);
+    }));
+
+  await test("miniatura z karty bez zgody: pominięta jako zdjęcie z karty (nie jako miniatura)", () =>
+    scenario([offer({ productImages: [IMG(1)] })], {}, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(1)] }] });
+      assert.strictEqual(r.body.results[0].status, "skipped");
+      assert.match(r.body.results[0].message, /karty produktu/);
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+    }));
+
+  await test("tryb próbny pokazuje pominięte zdjęcia z karty i payload bez nich", () =>
+    scenario([offer({ productImages: [IMG(2), IMG(3)] })], {}, async (mock) => {
+      const both = await remove({ targets: [{ offerId: OFFER, removeUrls: [IMG(2), IMG(3), IMG(5)] }] });
+      const res = both.body.results[0];
+      assert.strictEqual(res.status, "dry-run");
+      assert.strictEqual(res.removed, 1);
+      assert.deepStrictEqual(res.keptUrls, [IMG(1), IMG(2), IMG(3), IMG(4)]);
+      assert.deepStrictEqual(res.catalogLocked, [IMG(2), IMG(3)]);
+      assert.match(res.message, /2 zaznaczone zdjęcia pochodzą z karty produktu/);
+      const only = await remove({ targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      assert.strictEqual(only.body.results[0].status, "skipped");
+      assert.match(only.body.results[0].message, /karty produktu/);
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+    }));
+
   await test("paczka 5 ofert idzie równolegle, raport w kolejności z żądania", () => {
     const ids = ["90000000001", "90000000002", "90000000003", "90000000004", "90000000005"];
     return scenario(

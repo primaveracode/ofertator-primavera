@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-03-duble-wszystkie-konta",
+    date: "2026-11-03",
+    area: "Duplikaty ofert",
+    title: "Duplikaty: duble na wszystkich kontach naraz",
+    items: [
+      "Na górze „Duplikatów” jest nowy panel „Duble na wszystkich kontach”. Przycisk „Policz duble” w kilka sekund pokazuje duble na każdym koncie: ile jest grup, ile ofert jest nadmiarowych i ile przypadków trzeba ocenić ręcznie.",
+      "Dubel twardy to dwie aktywne oferty tego samego produktu (ten sam EAN) na jednym koncie, bez zestawu i bez różnicy wariantu w tytule. Dubel prawdopodobny wymaga oceny: zestaw albo inny wariant przy tym samym EAN-ie, albo brak EAN-u przy tej samej karcie produktu, sygnaturze lub miniaturze.",
+      "Ten sam produkt na różnych kontach nie jest dublem. Osobno widać produkty, które mają 3 lub więcej aktywnych ofert na różnych kontach — Allegro liczy limit 2 ofert tego samego produktu w podkategorii na całą firmę, niezależnie od liczby kont.",
+      "„Dociągnij daty” odczytuje z Allegro, kiedy powstała każda oferta z grupy, i pokazuje odstęp między dublami. Wynik można pobrać do pliku CSV.",
+      "Panel tylko liczy i pokazuje — niczego nie zaznacza ani nie kończy. Wynik jest tak aktualny jak indeks ofert z „Zmiany zdjęć po EAN”.",
+    ],
+    note: "Przeładuj stronę (F5). Konta bez zbudowanego indeksu są oznaczone jako „niezbudowany” — ich dubli raport nie widzi.",
+  },
+  {
     id: "2026-11-03-czyszczenie-zdjecia-z-karty",
     date: "2026-11-03",
     area: "Analiza zaśmieconych ofert",

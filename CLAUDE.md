@@ -16,6 +16,7 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 - U użytkownika: pierwsze „Szukaj” w 10 (dosprawdza ~62 tys. ofert, ~20–30 min, karta otwarta) → zaraz `vercel logs` (`[ean-index] krok` z `wznawianieDoSprawdzenia`, `[republish] szukaj`) → w panelu Allegro 2–3 oferty z listy + 1 spoza (`docs/OFERTY_Z_WZNAWIANIEM.md` §5).
 - U użytkownika: pierwszy realny przebieg 06 po D-29 (skan → „Tryb próbny” → zamknięcie); zaraz potem `vercel logs` (`[dedup] END konto`).
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.
+- W toku (03.11, gałąź `claude/primavera-offer-duplicates-audit-3ffd35`): audyt duplikatów — `docs/DUPLICATES_AUDIT.md`. Etap 0 (definicja) przyjęty; 1a (przyczyny w kodzie, B1–B10) gotowy; 1b: panel 06 „Duble na wszystkich kontach” zbudowany, NIE wdrożony (czeka na zgodę). Oferty wystawia też własny program IT; wszystkie konta = jedna firma.
 - W toku (przerwane 30.10): analiza kodu 06 i 08 — 1 z 6 przeglądów zrobiony, 4 potwierdzone błędy wykrywania duplikatów, NIENAPRAWIONE; wznowienie i lista: `docs/DZIENNIK.md` (30.10).
 - 08 „miniatury nadal błędne”: publikacja działa; luki w wykrywaniu i decyzja A/B/C — `docs/DZIENNIK.md` (29/30.10). Czeka na numery złych ofert od zespołu.
 - 28.10: wklejanie zdjęć ze schowka i szukanie zdjęć produktu zbadane, wstrzymane („Nic nie rób”) — `docs/DZIENNIK.md`.

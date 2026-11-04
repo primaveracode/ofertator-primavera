@@ -259,5 +259,70 @@ dociągnięcia”. Skala: 68 tys. syntetycznych ofert — raport 0,4 s.
 3. „Dociągnij daty (N)” — 1 odczyt na ofertę z grup (przy ~6 tys. ofert ok. kilku minut, karta otwarta).
 4. „Eksport CSV” → plik do analizy; zaraz potem logi `[dup-audit]` do raportu przyczyn (wynik → sekcja 1b.2 niżej).
 
-### 1b.2 Wyniki z produkcji
-Czeka na pierwszy przebieg u użytkownika.
+### 1b.2 Wyniki z produkcji (pierwszy przebieg 2026-11-04 ok. 08:42, logi `[dup-audit]`)
+
+Raport: 59 073 oferty w indeksie, 1,4 s, wszystkie 4 konta z gotowym indeksem, lista grup pełna (795 z 795).
+
+| Konto | Żywe oferty | Grupy twarde | Oferty nadmiarowe | Grupy prawdopodobne |
+|---|---|---|---|---|
+| DrogeriaPrymulka | 18 344 | 180 | 198 | 69 |
+| Perfumeria | 19 973 | 127 | 129 | 74 |
+| SMA-Kenvue | 174 | 1 | 1 | 27 |
+| TagoMago | 20 232 | 189 | 199 | 128 |
+| **Razem** | **58 723** | **497** | **527** | **298** |
+
+- Dubel twardy dotyczy ok. 0,9 % żywych ofert; nadmiarowe (do zakończenia po decyzji) — 527.
+- **Ryzyko limitu Allegro: 17 667 EAN-ów** ma ≥ 3 żywe oferty na różnych kontach (liczba bez sprawdzania podkategorii
+  i stanu „Nowy” — indeks ich nie ma). Wg pomocy Allegro limit to 2 oferty produktu w podkategorii na sprzedającego,
+  niezależnie od kont — przy jednej firmie to skala, której Allegro może dotknąć. Do decyzji biznesowej (poza zakresem
+  dubli w obrębie konta).
+- Daty utworzenia: 1 725 ofert z grup odczytane w 31 porcjach (07:42:54–07:43:46), 0 błędów, 0 zniknętych, 0 × 429.
+  Rozkład odstępów i sygnatur jest w panelu i w CSV — logi go nie zawierają (luka w logowaniu; dopisać linię
+  podsumowania czasu przy kolejnej zmianie).
+
+Analiza eksportu CSV (`duble-wszystkie-konta-2026-11-04.csv` u użytkownika, 1 725 wierszy, skrypt w scratchpadzie sesji):
+
+**Najkrótszy odstęp między ofertami grupy**
+
+| Odstęp | Twarde | Prawdopodobne |
+|---|---|---|
+| < 10 s | 6 | 8 |
+| 10–60 s | 3 | 7 |
+| 1–10 min | 8 | 17 |
+| 10–60 min | 19 | 20 |
+| 1–24 h | 16 | 30 |
+| 1–7 dni | 46 | 9 |
+| 7–30 dni | 52 | 13 |
+| 30–180 dni | 115 | 93 |
+| > 180 dni | 232 | 101 |
+
+**Sygnatury w grupach twardych (najstarsza → najnowsza oferta)**
+- obie z sygnaturą: **475 z 497 (96 %)**, w tym **ta sama sygnatura: 454 (91 %)**; starsza bez → nowsza z: 22;
+  **nowsza bez sygnatury: 0**.
+- Sygnatura najnowszej oferty: liczba (numer produktu, np. `1158657`) — 490; `bundle` — 7.
+
+**Kiedy powstała nowsza oferta (grupy twarde)**
+- **396 z 497 (80 %) od lipca 2026**: 07 — 91, 08 — 93, 09 — 85, 10 — 124 (ok. 100 nowych dubli miesięcznie, rośnie);
+  wcześniej pojedyncze (2025-07: 20, 2026-04: 21).
+- Wśród dubli od lipca 2026 ta sama sygnatura w 365 z 396 (92 %). Mediana wieku starszej oferty w chwili wystawienia
+  nowszej: **148 dni** — to nie ponowienie, tylko wystawienie produktu, który już ma aktywną ofertę.
+- Dni „hurtowe”: 2026-07-21 Prymulka 29, 2026-07-20 Prymulka 22, 2026-08-31 Prymulka 15, 2026-10-03 TagoMago 13,
+  2026-08-27 Prymulka 12, 2026-08-11 Perfumeria 12, 2026-08-20 Prymulka 11, 2026-07-24 TagoMago 10.
+- Godzina (PL): głównie 9–15, szczyt 14:00 (78 z 497); nocą pojedyncze (np. seria 2026-04-08 23:36–23:39).
+- Odstęp < 1 min tylko w 9 grupach twardych (2 %), np. Prymulka 18484378338 / 18484378382 (3 s, sygn. `bundle`),
+  18485054411 / 18485054521 (3 s, `1076441`), 18876963365 / 18876971087 (1 min 46 s, `1162538`).
+
+### 1b.3 Wnioski — przyczyny według częstości
+
+1. **Ponowne wystawienie produktu, który ma już aktywną ofertę, przez narzędzie ustawiające sygnaturę = numer
+   produktu** — ok. 91 % dubli twardych (ta sama sygnatura, odstęp tygodnie–miesiące, wystawiane seriami w dni
+   robocze). Ofertator tego nie robi: kopiowanie (02) celowo usuwa sygnaturę, a żadna nowsza oferta w dublu twardym
+   jej nie ma pustej. Najpewniejsze źródło: **własny program IT** (nie sprawdza istniejących ofert przed wystawieniem;
+   Allegro pozwala to sprawdzić tanio: `GET /sale/offers?external.id=…`, do 100 sygnatur w jednym żądaniu).
+   ❓ Do potwierdzenia z IT; drugie możliwe źródło: „Wystaw podobną” w panelu Allegro (czy kopiuje sygnaturę — niesprawdzone).
+2. **Podwójne wystawienie w jednym przebiegu** (sekundy–minuty, ta sama sygnatura) — ok. 2 % (9 grup < 1 min,
+   17 < 10 min). Wzór ponowienia po timeoucie / podwójnego uruchomienia — też w narzędziu z sygnaturą, nie w 02.
+3. **Ofertator (02)** — w obecnych danych **0 dubli twardych** z nowszą ofertą bez sygnatury. Luki B1–B10 są realne,
+   ale nie widać ich skutków; naprawa ich chroni na przyszłość, nie usuwa obecnego strumienia dubli.
+4. Prawdopodobne (298): więcej szybkich odstępów (32 < 10 min) — w dużej części zestawy / warianty pod tym samym EAN-em
+   (świadome oferty) albo oferty bez EAN-u; wymagają oceny, nie są podstawą do wniosków o przyczynie.

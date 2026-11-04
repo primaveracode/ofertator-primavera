@@ -4,6 +4,13 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-04 — audyt duplikatów: wyniki 1b z produkcji
+- Pierwszy przebieg panelu (logi `[dup-audit]` + CSV użytkownika): 497 grup twardych (527 nadmiarowych), 298 prawdopodobnych,
+  17 667 EAN-ów z ≥ 3 ofertami na różnych kontach. 1 725 dat bez błędów i bez 429.
+- Przyczyna główna: ta sama sygnatura liczbowa w 91 % dubli twardych, mediana 148 dni odstępu, 80 % nowszych ofert od 07.2026,
+  serie w dni robocze — wystawianie poza ofertatorem (02 nie kopiuje sygnatury; 0 dubli z nowszą ofertą bez sygnatury).
+- Luka: log nie ma podsumowania odstępów — wyniki tylko z CSV. Czeka decyzja o Etapie 2 i potwierdzenie od IT.
+
 ## 2026-11-03 — audyt duplikatów: Etap 0, 1a, narzędzie 1b — WDROŻONE (`a950eb5` = `dpl_13fY7nnkyqwDFKRghQsqktVPWHki`)
 - Zlecenie (wklejone, etapy 0–5) zapisane w `docs/DUPLICATES_AUDIT.md` wraz z wynikami. Decyzje: D1–D3 = A; 1b = A.
 - Allegro (pomoc): limit 2 oferty produktu w podkategorii na sprzedającego, niezależnie od kont — nasze konta to jedna firma.

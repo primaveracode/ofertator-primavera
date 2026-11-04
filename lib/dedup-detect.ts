@@ -716,7 +716,8 @@ export function detectSetSignals(
     }
   }
 
-  const descriptionEans = offer.eansInDescription ?? [];
+  // Przy wyłączonym skanie opisu opis nie daje sygnałów — także tego (audyt 30.10).
+  const descriptionEans = config.scanDescription ? (offer.eansInDescription ?? []) : [];
   if (descriptionEans.length >= config.descriptionEanSignalCount) {
     signals.push({
       kind: "descriptionEans",

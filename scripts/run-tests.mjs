@@ -65,6 +65,7 @@ export const SERVER_TESTS = [
   "auth-login",
   "republish-search",
   "dup-audit-routes",
+  "dedup-fetch",
 ];
 
 function run(cmd, args) {

@@ -80,6 +80,12 @@ function toSafeDescription(raw: unknown): AllegroDescription | null {
   };
 }
 
+/** Kod jako GTIN-14 (same cyfry, dopełnione zerami) — UPC-12 i EAN-13 tego samego produktu są równe. */
+function gtinKey(value: string): string {
+  const digits = value.replace(/\D/g, "");
+  return digits ? digits.padStart(14, "0") : "";
+}
+
 function numberOrNull(value: unknown): number | null {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
@@ -127,13 +133,23 @@ export function offerToDedupInput(
     const description = toSafeDescription(o?.description);
     descriptionText = descriptionToPlainText(description) || null;
     if (descriptionText) {
-      const own = chosen ? chosen.raw.replace(/\D/g, "") : "";
+      const own = chosen ? gtinKey(chosen.raw) : "";
       // Własny EAN oferty często stoi w opisie („EAN: …") — nie jest sygnałem
       // zestawu, więc go odliczamy. Bez tego każda oferta z EAN-em w opisie
-      // i jednym dodatkowym kodem wyglądałaby na komplet.
-      eansInDescription = findEansInText(descriptionText).filter((e) => e !== own);
+      // i jednym dodatkowym kodem wyglądałaby na komplet. Porównanie po GTIN-14:
+      // własny kod zapisany w opisie jako UPC-12 to ten sam kod (audyt 30.10).
+      eansInDescription = findEansInText(descriptionText).filter((e) => gtinKey(e) !== own);
     }
   }
+
+  // Kilka RÓŻNYCH kodów w ofercie (parametr oferty vs produkt, kilka produktów
+  // w `productSet`) = oferta niejednoznaczna, tak samo jak parametr z kilkoma
+  // wartościami (audyt 30.10, pkt 4: liczyliśmy tylko wybranego kandydata).
+  const distinctCodes = new Set(candidates.map((c) => gtinKey(c.raw)).filter((k) => k.length >= 8));
+  const products = Array.isArray((raw as { productSet?: unknown })?.productSet)
+    ? ((raw as { productSet: unknown[] }).productSet.length)
+    : 0;
+  const eanValueCount = Math.max(chosen?.valueCount ?? 0, distinctCodes.size, products > 1 ? products : 0);
 
   const firstImage = Array.isArray(o?.images)
     ? o.images
@@ -151,7 +167,7 @@ export function offerToDedupInput(
     status: stringOrNull(o?.publication?.status) ?? undefined,
     rawEan: chosen?.raw ?? null,
     eanSource: chosen?.source ?? "none",
-    eanValueCount: chosen?.valueCount ?? 0,
+    eanValueCount,
     price: numberOrNull(o?.sellingMode?.price?.amount),
     currency: stringOrNull(o?.sellingMode?.price?.currency) ?? undefined,
     stockAvailable: numberOrNull(o?.stock?.available),

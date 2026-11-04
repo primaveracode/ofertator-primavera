@@ -137,6 +137,8 @@ const CATALOG_BATCH = 10;
 const CATALOG_PARALLEL = 4;
 /** Zadania pikseli wysyłane do wątku porcjami (patrz thumbnail-worker.ts — limit argumentów w wątku). */
 const WORKER_POST_CHUNK = 1000;
+/** Licznik wysłań do wątku pikseli — część unikalnego identyfikatora zadania (`analyzePixels`). */
+let pixelSeq = 0;
 /** Jednorazowe pobranie modelu segmentacji: plik modelu + silnik onnxruntime-web (WASM). */
 const MODEL_DOWNLOAD_MB = Math.round((SEGMENTATION_MODEL.bytes + ORT_WASM_BYTES) / 1_000_000);
 
@@ -387,8 +389,14 @@ export function ThumbnailFix() {
           left--;
           if (left === 0) resolve();
         };
-        for (const job of jobs) {
-          callbacksRef.current.set(job.id, (r) => {
+        // 🔴 04.11: identyfikator zadania w wątku jest UNIKALNY dla każdego wysłania. Wcześniej był
+        // nim klucz oferty — gdy lista Allegro oddała tę samą ofertę na dwóch stronach (offset
+        // przesuwa się, gdy w trakcie skanu przybywa ofert), drugie zadanie nadpisywało oczekiwanie
+        // pierwszego, wynik pierwszego nigdy nie przychodził i skan czekał bez końca
+        // („Zdjęcia (piksele) 19792/19793”, galerie nie ruszały).
+        const sent = jobs.map((job) => ({ job, uid: `${job.id}~${++pixelSeq}` }));
+        for (const { job, uid } of sent) {
+          callbacksRef.current.set(uid, (r) => {
             job.apply(r);
             progRef.current.pixelsDone++;
             scheduleRender();
@@ -396,16 +404,16 @@ export function ThumbnailFix() {
           });
         }
         signal.addEventListener("abort", () => {
-          for (const job of jobs) callbacksRef.current.delete(job.id);
+          for (const { uid } of sent) callbacksRef.current.delete(uid);
           resolve();
         });
         progRef.current.pixelsTotal += jobs.length;
         scheduleRender();
         // Porcjami — jedna wiadomość z dziesiątkami tysięcy zadań wywracała wątek (thumbnail-worker.ts).
-        for (let i = 0; i < jobs.length; i += WORKER_POST_CHUNK) {
+        for (let i = 0; i < sent.length; i += WORKER_POST_CHUNK) {
           getWorker().postMessage({
             type: "jobs",
-            jobs: jobs.slice(i, i + WORKER_POST_CHUNK).map(({ id, url }) => ({ id, url })),
+            jobs: sent.slice(i, i + WORKER_POST_CHUNK).map(({ job, uid }) => ({ id: uid, url: job.url })),
           });
         }
       });
@@ -556,6 +564,8 @@ export function ThumbnailFix() {
         for (const accountId of chosenAccounts) {
           let offset = 0;
           let total = 0;
+          /** Ta sama oferta na dwóch stronach listy (offset przesuwa się, gdy w trakcie skanu przybywa ofert). */
+          let repeated = 0;
           for (let page = 0; page < MAX_LIST_PAGES && !signal.aborted; page++) {
             const params = new URLSearchParams({ accountId, limit: String(LIST_PAGE), offset: String(offset) });
             let data: ThumbnailListResponse;
@@ -579,6 +589,10 @@ export function ThumbnailFix() {
             const jobs: Array<ReturnType<typeof pixelJob>> = [];
             for (const item of data.offers) {
               const key = `${accountId}:${item.id}`;
+              if (map.has(key)) {
+                repeated++;
+                continue;
+              }
               const o: ScanOffer = {
                 key,
                 accountId,
@@ -609,6 +623,11 @@ export function ThumbnailFix() {
             if (page === MAX_LIST_PAGES - 1) {
               addNote(`Konto ${labelOf(accountId)} ma więcej niż ${MAX_LIST_PAGES * LIST_PAGE} aktywnych ofert — skan obejmie pierwsze ${offset}.`);
             }
+          }
+          if (repeated > 0) {
+            addNote(
+              `Konto ${labelOf(accountId)}: lista ofert zmieniała się w trakcie skanu — ${repeated} ${plOffers(repeated)} przyszło dwa razy (policzone raz), więc tyle samo mogło się nie pojawić. Nowe oferty sprawdzi kolejny skan.`,
+            );
           }
         }
         setPhase("pixels");

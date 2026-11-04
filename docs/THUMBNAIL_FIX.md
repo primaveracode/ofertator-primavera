@@ -959,3 +959,19 @@ Decyzja: „zdjęcia zestawów (np. 4x, Zestaw, 4 sztuki) zostają takie, jakie 
   zapisu” i „Przywróć” idą istniejącą trasą `/api/ean-photos/undo` (kopia sprzed zmiany, odmowa przy późniejszej zmianie
   galerii, zapis w historii); od 25 ofert potwierdzenie liczbą. Nie rozróżnia „pojedyncze” od „poprawione tło zestawu” —
   przegląd zdjęć i odznaczenie przed zapisem robi człowiek.
+
+## 19. Zawieszenie skanu na powtórzonej ofercie z listy (2026-11-04)
+
+Zgłoszenie: „death loop” skanu. Logi produkcji 04.11: lista 4 kont (ok. 61 stron) 09:54:34–09:55:12, potem 50 min bez
+jednego `/api/thumbnails/galleries` — skan nie wyszedł z sita pikseli.
+
+Przyczyna: `analyzePixels` rejestrował oczekiwanie pod identyfikatorem zadania = klucz oferty (`konto:id#t`). Lista
+`GET /sale/offers` stronicowana offsetem oddaje tę samą ofertę na dwóch stronach, gdy w trakcie skanu przybywa ofert
+(konta zasila też program IT). Drugie zadanie nadpisywało oczekiwanie pierwszego → licznik strony nie dochodził do zera →
+`Promise.all(sieves)` nie kończył się nigdy. Odtworzone na `scripts/thumbnails/big-mock.js` (20 tys. ofert) z jedną
+ofertą dołożoną na stronę 2: „Zdjęcia (piksele) 19792/19793” bez końca.
+
+Naprawa (`components/thumbnail-fix.tsx`): identyfikator zadania w wątku = klucz + licznik wysłań (`pixelSeq`) — kolizja
+niemożliwa dla każdego źródła zadań; lista pomija powtórzony klucz i dopisuje notatkę „lista zmieniała się w trakcie skanu
+— N przyszło dwa razy”. Po naprawie ten sam test: 19 998 ofert (2 powtórzenia), piksele 48 801/48 801, galerie 9 670/9 670,
+„Skan zakończony”.

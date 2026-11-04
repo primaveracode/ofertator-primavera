@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-04-miniatury-skan-bez-zawieszenia",
+    date: "2026-11-04",
+    area: "08 · Poprawa miniatur",
+    title: "Skan wielu kont nie zawiesza się już na sprawdzaniu zdjęć",
+    items: [
+      "Gdy w trakcie skanu na koncie przybywało albo ubywało ofert, Allegro potrafiło oddać tę samą ofertę na dwóch stronach listy. Skan stawał wtedy na „Zdjęcia (piksele)” tuż przed końcem i nie przechodził do galerii.",
+      "Powtórzona oferta jest teraz liczona raz, a skan idzie dalej. Pod przyciskiem skanu pojawia się informacja, ile ofert przyszło dwa razy — tyle samo nowych ofert mogło się nie załapać i sprawdzi je kolejny skan.",
+    ],
+    note: "Przeładuj stronę (F5) przed kolejnym skanem.",
+  },
+  {
     id: "2026-11-04-duplikaty-sprzatanie",
     date: "2026-11-04",
     area: "Duplikaty ofert",

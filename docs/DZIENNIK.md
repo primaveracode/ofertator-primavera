@@ -4,6 +4,14 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-04 — 08: zawieszenie skanu („death loop”) — NAPRAWIONE, NIEWDROŻONE
+- Logi produkcji (okno ~1 h, 09:54–10:47): lista 4 kont 09:54:34–09:55:12 (~61 żądań `list`), potem 0 `galleries` przez 50 min;
+  10:46–10:47 historia (`/api/ean-photos/history` ×7 — „Znajdź zestawy”), 0 `/api/ean-photos/undo` w oknie — przywracania
+  zestawów z logów nie da się potwierdzić (było wcześniej albo nie wysłane).
+- Przyczyna i naprawa: `docs/THUMBNAIL_FIX.md` §19 (powtórzona oferta na liście → kolizja identyfikatora zadania pikseli).
+  Odtworzone i sprawdzone na `scripts/thumbnails/big-mock.js` (20 tys. ofert); `npm test`, tsc, lint, build zielone.
+- „Co nowego”: `2026-11-04-miniatury-skan-bez-zawieszenia`. Czeka: zgoda na wdrożenie.
+
 ## 2026-11-04 — audyt duplikatów: Etap 4 (sprzątanie) — WDROŻONY (`38fa5e6` = `dpl_ETRQJEe2YqvvbBf9X19k3DzrFW78`)
 - Wybór użytkownika: C (sprzątanie przed Etapem 2); kryteria „sprzedane → obserwujący → promowanie → wizyty → starsza”,
   wszystkie potwierdzone błędy 06 naprawione (7 commitów z testami), bez „kto”. Szczegóły: D-30, `docs/DUPLICATES_AUDIT.md` Etap 4.

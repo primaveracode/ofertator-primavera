@@ -339,6 +339,7 @@ app/
     optimize/                   ← POST: optymalizacja 1 tytułu
     login/, logout/, auth/status/ ← bramka hasła (podpisany token sesji, limit 10 prób / 15 min)
     settings/anthropic-key/     ← zapis/odczyt/usuwanie klucza API
+    settings/anthropic-key/verify/ ← „Sprawdź klucz”: darmowe GET /v1/models kluczem serwera (lib/anthropic-key-check.ts)
     allegro/auth/, callback/    ← OAuth
     allegro/status/, accounts/  ← stan połączenia i akcje na kontach
     allegro/save/               ← PATCH tytułu + śledzenie operacji

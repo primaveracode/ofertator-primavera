@@ -13,9 +13,11 @@ import {
   LogOut,
   Pencil,
   Settings,
+  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
+import type { KeyCheckResult } from "@/lib/anthropic-key-check";
 
 import { AccountMark } from "@/components/account-mark";
 import { useSettings } from "@/components/settings-provider";
@@ -59,6 +61,30 @@ export function SettingsDialog() {
   const [keyInput, setKeyInput] = React.useState("");
   const [showKey, setShowKey] = React.useState(false);
   const [savingKey, setSavingKey] = React.useState(false);
+  const [checkingKey, setCheckingKey] = React.useState(false);
+  const [keyCheck, setKeyCheck] = React.useState<KeyCheckResult | null>(null);
+
+  /** „Sprawdź klucz” — darmowe zapytanie serwera do Anthropic (lib/anthropic-key-check.ts). */
+  const handleCheckKey = async () => {
+    setCheckingKey(true);
+    setKeyCheck(null);
+    try {
+      const res = await fetch("/api/settings/anthropic-key/verify", { method: "POST" });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body) throw new Error(body?.error ?? `HTTP ${res.status}`);
+      setKeyCheck(body as KeyCheckResult);
+    } catch (err) {
+      setKeyCheck({
+        ok: false,
+        status: null,
+        source: anthropic?.source ?? "none",
+        message: `Nie udało się sprawdzić klucza: ${err instanceof Error ? err.message : String(err)}`,
+        models: [],
+      });
+    } finally {
+      setCheckingKey(false);
+    }
+  };
 
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editLabel, setEditLabel] = React.useState("");
@@ -126,6 +152,33 @@ export function SettingsDialog() {
               <Badge variant="warning">Brak klucza — wpisz poniżej</Badge>
             )}
           </div>
+
+          {anthropic?.configured && (
+            <div className="space-y-1.5">
+              <Button variant="outline" size="sm" onClick={() => void handleCheckKey()} disabled={checkingKey}>
+                {checkingKey ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                Sprawdź klucz
+              </Button>
+              {keyCheck && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs ${
+                    keyCheck.ok ? "border-success/40 bg-success/10 text-success-ink" : "border-destructive/40 bg-destructive/10 text-destructive-ink"
+                  }`}
+                  role="status"
+                >
+                  <p>{keyCheck.message}</p>
+                  {keyCheck.models.some((m) => m.available !== null) && (
+                    <p className="mt-1">
+                      {keyCheck.models.map((m) => `${m.label}: ${m.available ? "dostępny" : "niedostępny"}`).join(" · ")}
+                    </p>
+                  )}
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Bez kosztów: serwer pyta Anthropic o listę modeli tym kluczem, którego naprawdę używa. Klucz nie jest pokazywany.
+              </p>
+            </div>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="api-key" className="sr-only">

@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-04-sprawdz-klucz-api",
+    date: "2026-11-04",
+    area: "Cała aplikacja",
+    title: "Ustawienia: przycisk „Sprawdź klucz”",
+    items: [
+      "W Ustawieniach (koło zębate) przy kluczu Anthropic jest przycisk „Sprawdź klucz”. Aplikacja pyta Anthropic tym kluczem, którego naprawdę używa, i pokazuje, czy klucz działa oraz czy dostępne są modele Haiku 5.5 i Sonnet 5.5. Sprawdzenie nic nie kosztuje, a klucz nie jest pokazywany.",
+      "Saldo konta Anthropic sprawdza dopiero płatna ocena — jeśli go zabraknie, komunikat oceny powie o tym wprost.",
+    ],
+    note: "Przeładuj stronę (F5), żeby zobaczyć przycisk.",
+  },
+  {
     id: "2026-11-04-miniatury-skan-bez-zawieszenia",
     date: "2026-11-04",
     area: "08 · Poprawa miniatur",

@@ -4,6 +4,18 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-04 — klucz Anthropic: „Sprawdź klucz” + log oceny 08 — GOTOWE, NIEWDROŻONE
+- Pytanie: czy klucz API jest aktualny („model nic nie sprawdził”). Lokalny klucz (`.env.local`) ważny: `GET /v1/models` 200,
+  Haiku 5.5 i Sonnet 5.5 dostępne. Klucza produkcji (Ustawienia/Upstash albo zmienne Vercel) z tej maszyny nie da się sprawdzić.
+- Logi produkcji 12:19–12:23: 1425 × `/api/thumbnails/classify` 200, wszystkie z pustym `logs[]`, 0 trafień „zużycie” w
+  `--query` z całej godziny — nie da się odróżnić: odrzucony klucz (błąd bez logu), pamięć ocen, albo CLI nie pokazuje
+  komunikatów z kodu (w tej sesji ŻADEN wpis nie miał treści).
+- Dodane: `POST /api/settings/anthropic-key/verify` + `lib/anthropic-key-check.ts` (darmowe `GET /v1/models` kluczem
+  serwera; klucz nie wraca do przeglądarki ani logu), przycisk w Ustawieniach, log `[thumbnails] ocena` w
+  `/api/thumbnails/classify` (zdjęcia: model/pamięć/bez oceny/pominięte, koszt, pierwszy błąd). Testy: 9 czystych,
+  trasy +3 (49). Przeglądarka w izolacji: „Klucz działa (klucz ze zmiennych serwera)”, 375 px OK.
+- Czeka: zgoda na wdrożenie; potem u użytkownika „Sprawdź klucz” na produkcji.
+
 ## 2026-11-04 — 08: zawieszenie skanu („death loop”) — WDROŻONE (`ad81c35` = `dpl_GuTdSZWXCLcAMhActh1Q9oVcoUTC`)
 - Zgoda „Tak, wdrażaj”. Bramka zielona; potwierdzenie: logi builda (ORT, Compiled, Build Completed, Deployment completed),
   alias = ten sam `dpl_`, `/` → 307, `/login` → 200.

@@ -218,6 +218,35 @@ export async function POST(req: NextRequest) {
   // Raport w kolejności z żądania (oferty kończą się w dowolnej kolejności).
   const order = new Map(offers.map((o) => o.offerId).map((x, i) => [x, i]));
   results.sort((x, y) => (order.get(x.offerId) ?? 0) - (order.get(y.offerId) ?? 0));
+
+  // Jeden wpis na żądanie (04.11): czy model faktycznie oceniał — bez niego z logów nie dało się
+  // odróżnić oceny od pamięci ocen i od odrzuconego klucza („zużycie tokenów” jest tylko przy sukcesie).
+  const zdjecia = { model: 0, pamiec: 0, bezOceny: 0, pominiete: 0 };
+  let pierwszyBlad: string | undefined;
+  for (const r of results) {
+    if (!r.ok && !r.excluded && !pierwszyBlad) pierwszyBlad = r.error;
+    for (const img of r.images ?? []) {
+      if (img.source === "model") zdjecia.model++;
+      else if (img.source === "cache") zdjecia.pamiec++;
+      else if (img.source === "skipped") zdjecia.pominiete++;
+      else {
+        zdjecia.bezOceny++;
+        pierwszyBlad ??= img.error;
+      }
+    }
+  }
+  console.log("[thumbnails] ocena", {
+    model,
+    zrodla: [...new Set(offers.map((o) => o.source))].join(","),
+    oferty: offers.length,
+    wykluczone: results.filter((r) => r.excluded).length,
+    bledyOfert: results.filter((r) => !r.ok).length,
+    zdjecia,
+    zapytaniaModelu: total.requests,
+    kosztUsd: Number(costUsd.toFixed(5)),
+    ...(pierwszyBlad ? { pierwszyBlad: pierwszyBlad.slice(0, 300) } : {}),
+  });
+
   return NextResponse.json<ThumbnailClassifyResponse>({
     results,
     model,

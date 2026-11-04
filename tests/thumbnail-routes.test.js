@@ -79,7 +79,14 @@ async function main() {
   /** Odpowiedź modelu: (payload, liczbaZdjęć) → { text?, status?, error?, stop? } */
   let reply = (_p, n) => ({ text: JSON.stringify({ zdjecia: Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), i === 0 ? "S S 0 0 0 9" : "P W 0 1 0 9"])) }) });
   const realFetch = global.fetch;
+  /** `GET /v1/models` („Sprawdź klucz”): status i lista modeli. */
+  let modelsReply = { status: 200, body: { data: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5" }] } };
+  let modelsCalls = [];
   global.fetch = async (url, init) => {
+    if (String(url).startsWith("https://api.anthropic.com/v1/models")) {
+      modelsCalls.push({ url: String(url), key: init?.headers?.["x-api-key"], cache: init?.cache });
+      return new Response(JSON.stringify(modelsReply.body), { status: modelsReply.status, headers: { "content-type": "application/json" } });
+    }
     if (String(url).startsWith("https://api.anthropic.com/")) {
       const payload = JSON.parse(init.body);
       calls.push(payload);
@@ -317,6 +324,54 @@ async function main() {
     const { status } = await classify([{ offerId: "66666666666" }], "claude-sonnet-5-5");
     assert.strictEqual(status, 200);
     assert.strictEqual(calls[0].model, "claude-sonnet-5-5");
+  });
+
+  // „Sprawdź klucz” i wpis „[thumbnails] ocena” (04.11).
+  const verifyRoute = require(path.join(OUT_DIR, "app", "api", "settings", "anthropic-key", "verify", "route.js"));
+  await test("sprawdź klucz: klucz serwera przyjęty → ok, modele aplikacji dostępne, klucz nie wraca", async () => {
+    modelsCalls = [];
+    modelsReply = { status: 200, body: { data: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5" }] } };
+    const res = await verifyRoute.POST();
+    const body = await res.json();
+    assert.strictEqual(body.ok, true);
+    assert.strictEqual(body.source, "env");
+    assert.deepStrictEqual(body.models.map((m) => m.available), [true, true]);
+    assert.strictEqual(modelsCalls.length, 1);
+    assert.strictEqual(modelsCalls[0].key, "test-key-atrapa", "pyta tym kluczem, którego używa serwer");
+    assert.strictEqual(modelsCalls[0].cache, "no-store");
+    assert.ok(!JSON.stringify(body).includes("test-key-atrapa"), "klucz nie trafia do odpowiedzi");
+  });
+  await test("sprawdź klucz: Anthropic 401 → „nieważny”, bez wywołania płatnego modelu", async () => {
+    calls = [];
+    modelsReply = { status: 401, body: { error: { type: "authentication_error", message: "invalid x-api-key" } } };
+    const body = await (await verifyRoute.POST()).json();
+    assert.strictEqual(body.ok, false);
+    assert.match(body.message, /nieważny/);
+    assert.strictEqual(calls.length, 0, "żadnego POST /v1/messages");
+    modelsReply = { status: 200, body: { data: [{ id: "claude-haiku-5-5" }, { id: "claude-sonnet-5-5" }] } };
+  });
+  await test("log oceny: model / pamięć / bez oceny i pierwszy błąd (odrzucony klucz)", async () => {
+    const lines = [];
+    console.log = (...a) => lines.push(a);
+    try {
+      resetStore(env.dataDir);
+      await classify([{ offerId: "66666666666", source: "thumb" }]);
+      await classify([{ offerId: "66666666666", source: "thumb" }]);
+      const prev = reply;
+      reply = () => ({ status: 401, error: "invalid x-api-key" });
+      resetStore(env.dataDir);
+      await classify([{ offerId: "66666666666", source: "thumb" }]);
+      reply = prev;
+    } finally {
+      console.log = () => {};
+    }
+    const ocena = lines.filter((a) => a[0] === "[thumbnails] ocena").map((a) => a[1]);
+    assert.strictEqual(ocena.length, 3);
+    assert.deepStrictEqual([ocena[0].zdjecia.model, ocena[1].zdjecia.pamiec, ocena[2].zdjecia.bezOceny], [1, 1, 1]);
+    assert.strictEqual(ocena[0].zrodla, "thumb");
+    assert.ok(ocena[0].kosztUsd > 0 && ocena[1].kosztUsd === 0);
+    assert.match(ocena[2].pierwszyBlad, /401/);
+    assert.ok(!JSON.stringify(ocena).includes("test-key-atrapa"), "klucz nie trafia do logu");
   });
 
   await test("klasyfikacja: ta sama treść (pHash) i tytuł na innej ofercie → cache, mimo innych adresów", async () => {

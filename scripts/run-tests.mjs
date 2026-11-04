@@ -40,6 +40,7 @@ export const PURE_TESTS = [
   "publication-outcome",
   "republish-offers",
   "dup-audit",
+  "anthropic-key-check",
 ];
 
 export const SERVER_TESTS = [

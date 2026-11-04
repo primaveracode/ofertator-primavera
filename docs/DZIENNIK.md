@@ -4,7 +4,9 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
-## 2026-11-04 — 08: zawieszenie skanu („death loop”) — NAPRAWIONE, NIEWDROŻONE
+## 2026-11-04 — 08: zawieszenie skanu („death loop”) — WDROŻONE (`ad81c35` = `dpl_GuTdSZWXCLcAMhActh1Q9oVcoUTC`)
+- Zgoda „Tak, wdrażaj”. Bramka zielona; potwierdzenie: logi builda (ORT, Compiled, Build Completed, Deployment completed),
+  alias = ten sam `dpl_`, `/` → 307, `/login` → 200.
 - Logi produkcji (okno ~1 h, 09:54–10:47): lista 4 kont 09:54:34–09:55:12 (~61 żądań `list`), potem 0 `galleries` przez 50 min;
   10:46–10:47 historia (`/api/ean-photos/history` ×7 — „Znajdź zestawy”), 0 `/api/ean-photos/undo` w oknie — przywracania
   zestawów z logów nie da się potwierdzić (było wcześniej albo nie wysłane).

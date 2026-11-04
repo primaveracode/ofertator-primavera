@@ -4,7 +4,9 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
-## 2026-11-04 — 08: zestawy bez zmian + przywracanie — GOTOWE, NIEWDROŻONE
+## 2026-11-04 — 08: zestawy bez zmian + przywracanie — WDROŻONE (`21efa71` = `dpl_DyKwrEHkm3HyLZRoyPSZHdjAVbzD`)
+- Zgoda „Tak, wdrażaj”. Między wdrożeniami w `main` tylko dokumentacja. Bramka zielona; potwierdzenie: logi builda (ORT, Compiled,
+  Build Completed, Deployment completed), alias = ten sam `dpl_`, `/` → 307, `/login` → 200. Bez wpisu „Co nowego” (prośba).
 - Zgłoszenie zespołu: zdjęcia zestawów zamienione na pojedyncze. Prośba: zestawy (4x, Zestaw, 4 sztuki) bez zmian, zmienione
   przywrócić; BEZ wpisu w „Aktualizacjach” (wyjątek od zasady domu nr 10 — decyzja użytkownika).
 - Kod: `lib/thumbnail-multipack.ts`, trasy 08 (wykluczenie jak NIVEA), `keepMultipacks` w zapisie z 08,

@@ -541,6 +541,7 @@ export function OfferDuplicates() {
   ): Promise<{ ids: string[]; complete: boolean; note?: string }> => {
     if (!activeId) return { ids: [], complete: true };
     const ids: string[] = [];
+    const seen = new Set<string>();
     let off = 0;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
       const params = new URLSearchParams({
@@ -565,7 +566,9 @@ export function OfferDuplicates() {
           }. Skan obejmie ${ids.length} ofert — to NIE jest całe konto.`,
         };
       }
-      ids.push(...r.offers.map((o) => o.id).filter(Boolean));
+      // Stronicowanie po `offset` na żywym koncie potrafi oddać tę samą ofertę na dwóch
+      // stronach — powtórka dawała fałszywą grupę „oferta sama ze sobą" (audyt 04.11).
+      for (const o of r.offers) if (o.id && !seen.has(o.id)) { seen.add(o.id); ids.push(o.id); }
       off += r.offers.length;
       if (r.offers.length === 0 || off >= r.totalCount) {
         return { ids, complete: true };
@@ -648,6 +651,7 @@ export function OfferDuplicates() {
     setAutoSelectPending(true);
     setVisibleGroups(GROUPS_PAGE);
     setApplyResult(null);
+    setAllowWholeGroup(false);
     setProgress({ done: 0, total: ids.length });
 
     const collected: DedupOfferInput[] = [];
@@ -1033,6 +1037,9 @@ export function OfferDuplicates() {
       setApplying(false);
       setEndProgress({ done: 0, total: 0 });
       if (!keepDialogOpen) setConfirmOpen(false);
+      // Zgoda na zamknięcie całej grupy dotyczy JEDNEGO przebiegu — nie przechodzi
+      // na kolejny (audyt 30.10: flaga zostawała zaznaczona do końca sesji).
+      if (!dryRun && !keepDialogOpen) setAllowWholeGroup(false);
     }
   };
 

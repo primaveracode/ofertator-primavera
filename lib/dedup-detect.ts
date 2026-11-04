@@ -439,6 +439,15 @@ export const DEFAULT_SET_WORDS = [
   "4w1",
   "2 w 1",
   "3 w 1",
+  // 04.11 (audyt 30.10, pkt 3): zestawy dotąd nierozpoznawane. „duo" bez gwiazdki —
+  // nazwa kleju do rzęs DUO też zapali sygnał, ale to pomyłka w bezpieczną stronę
+  // (grupa do weryfikacji, bez podpowiedzi zamknięcia).
+  "duo",
+  "coffret",
+  "giftset",
+  "gift set",
+  "kpl",
+  "z kosmetyczk*",
 ];
 
 /**
@@ -451,13 +460,17 @@ export const DEFAULT_SET_WORDS = [
 export const DEFAULT_QUANTITY_PATTERNS = [
   "\\b\\d+\\s*x\\s*\\d", // „2x50 ml", „2 x 50"
   "\\b\\d+\\s*x\\b", // „2x", „3 x"
-  "\\bx\\s*\\d+\\b", // „x2"
+  // „x2"… „x12" — wielopak. Nie „X 50" (nazwa produktu, audyt 30.10).
+  "\\bx\\s*(?:[2-9]|1[0-2])\\b",
   "\\b\\d+\\s*szt\\b", // „3 szt"
   "\\bsztuk\\w*\\b",
-  "\\bopak\\w*\\b",
+  // „2 opakowania" — samo „opakowanie 50 ml" to jeden produkt (audyt 30.10).
+  "\\b\\d+\\s*opak\\w*\\b",
   "\\bzgrzewk\\w*\\b",
   "\\bkarton\\w*\\b",
-  "\\bpalet\\w*\\b",
+  // „2-pack", „3 pack" (myślnik znika przy zwijaniu tekstu).
+  "\\b\\d+\\s*pack\\w*\\b",
+  // Bez „palet*": w kosmetykach „paleta cieni" to jeden produkt (audyt 30.10).
 ];
 
 /**
@@ -490,7 +503,9 @@ const PLUS_TWO_PRODUCTS_RE = new RegExp(
  * z co najmniej 3 liter PO nim, bo „Anti-Age+ krem" i „Vitamin C + E" to nazwy,
  * nie dodatki.
  */
-const PLUS_EXTRA_WORD_RE = /(?:^|\s)\+\s*([a-z]{3,})/;
+// Przed „+" odstęp albo jednostka: „100ml+krem" po zwinięciu to „100 ml+krem" (audyt
+// 30.10). Bez samej liczby przed plusem — „SPF 50+ krem" to filtr, nie dodatek.
+const PLUS_EXTRA_WORD_RE = /(?:^|\s)(?:ml|l|g|kg|mg)?\+\s*([a-z]{3,})/;
 
 export interface SetDetectionConfig {
   setWords: string[];

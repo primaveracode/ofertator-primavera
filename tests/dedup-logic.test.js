@@ -1118,6 +1118,23 @@ check(
 );
 check("P2: same zera w opisie nie są EAN-em", d.findEansInText("kod 0000000000000"), []);
 
+// 3. Słownik zestawów: nierozpoznane zestawy i fałszywe sygnały.
+const isSetTitle = (name) => d.detectSetSignals({ id: "1", name }, { ...d.DEFAULT_DEDUP_CONFIG.set, scanDescription: false }).length > 0;
+check("P3: »100ml+krem« (bez spacji) to zestaw", isSetTitle("Perfumy Alfa EDP 100ml+krem"), true);
+check("P3: »2-pack« to zestaw", isSetTitle("Płatki kosmetyczne 2-pack"), true);
+check("P3: »duo« to zestaw", isSetTitle("Lancome Idole duo perfumy i balsam"), true);
+check("P3: »coffret« to zestaw", isSetTitle("Dior Sauvage coffret EDT 100 ml"), true);
+check("P3: »giftset« to zestaw", isSetTitle("Hugo Boss giftset EDT"), true);
+check("P3: »kpl« to zestaw", isSetTitle("Pędzle do makijażu kpl 12"), true);
+check("P3: »z kosmetyczką« to zestaw", isSetTitle("Perfumy damskie 50 ml z kosmetyczką"), true);
+check("P3: »opakowanie 50 ml« to NIE zestaw", isSetTitle("Krem nawilżający opakowanie 50 ml"), false);
+check("P3: »2 opakowania« to zestaw", isSetTitle("Krem nawilżający 2 opakowania"), true);
+check("P3: »paleta cieni« to NIE zestaw", isSetTitle("Paleta cieni do powiek Nude 12 kolorów"), false);
+check("P3: »X 50« w nazwie to NIE zestaw", isSetTitle("Lakier Kolor X 50 ml"), false);
+check("P3: »x2« to zestaw", isSetTitle("Szampon 400 ml x2"), true);
+check("P3: »SPF 50+ krem« to NIE dodatek po plusie", isSetTitle("Krem do opalania SPF 50+ krem dla dzieci"), false);
+check("P3: »Anti-Age+ krem« nadal NIE dodatek", isSetTitle("Serum Anti-Age+ krem 30 ml"), false);
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

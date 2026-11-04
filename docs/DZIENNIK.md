@@ -4,11 +4,13 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
-## 2026-11-04 — audyt duplikatów: Etap 4 (sprzątanie) — zbudowany, NIEWDROŻONY
+## 2026-11-04 — audyt duplikatów: Etap 4 (sprzątanie) — WDROŻONY (`38fa5e6` = `dpl_ETRQJEe2YqvvbBf9X19k3DzrFW78`)
 - Wybór użytkownika: C (sprzątanie przed Etapem 2); kryteria „sprzedane → obserwujący → promowanie → wizyty → starsza”,
   wszystkie potwierdzone błędy 06 naprawione (7 commitów z testami), bez „kto”. Szczegóły: D-30, `docs/DUPLICATES_AUDIT.md` Etap 4.
-- Gałąź audytu zawiera teraz `357209a` (08, innej sesji) — po fast-forward do `main` 04.11. Wdrożenie Etapu 4 wypuści
-  też tę zmianę, chyba że zostanie wdrożona osobno — do decyzji użytkownika.
+- `357209a` i reguła zestawów 08 zostały wdrożone przez inną sesję; `main` scalony do gałęzi, bramka zielona.
+- Wdrożenie (zgoda „Tak, wdrażaj”): logi builda (ORT, `Compiled successfully`, `/api/dedup/promo`, `/api/dup-audit/*`,
+  `Build Completed`, `Deployment completed`), alias = ten sam `dpl_`, `/` → 307, `/login` → 200.
+- Zostało (użytkownik): pierwsze sprzątanie konta i logi `[dedup]`.
 
 ## 2026-11-04 — 08: zestawy bez zmian + przywracanie — WDROŻONE (`21efa71` = `dpl_DyKwrEHkm3HyLZRoyPSZHdjAVbzD`)
 - Zgoda „Tak, wdrażaj”. Między wdrożeniami w `main` tylko dokumentacja. Bramka zielona; potwierdzenie: logi builda (ORT, Compiled,

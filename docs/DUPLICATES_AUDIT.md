@@ -3,7 +3,7 @@
 Zlecenie z 2026-11-03 (etapy 0–5). Każdy etap kończy się pokazaniem wyników; żadna oferta nie jest
 kończona ani zmieniana bez akceptacji użytkownika.
 
-Stan: **Etap 0 przyjęty 2026-11-03 (D1 A, D2 A, D3 A).** Etap 1 zakończony 04.11 (przyczyny: 1b.3). Etap 4 (sprzątanie) zbudowany 04.11 — przed Etapem 2 na prośbę użytkownika (wybór C); Etapy 2, 3, 5 czekają.
+Stan: **Etap 0 przyjęty 2026-11-03 (D1 A, D2 A, D3 A).** Etap 1 zakończony 04.11 (przyczyny: 1b.3). Etap 4 (sprzątanie) wdrożony 04.11 — przed Etapem 2 na prośbę użytkownika (wybór C); Etapy 2, 3, 5 czekają.
 Odpowiedzi na 0.5 (2026-11-03): 1 — **tak**, oferty są wystawiane także poza ofertatorem: **własny program zrobiony
 przez IT** (kodu nie widzimy — do ustalenia z IT: czy ustawia sygnaturę `external.id`, czy ponawia POST po
 timeoucie / 5xx, czy obsługuje 202, czy sprawdza istniejące oferty przed wystawieniem);
@@ -329,7 +329,7 @@ Analiza eksportu CSV (`duble-wszystkie-konta-2026-11-04.csv` u użytkownika, 1 7
 
 ---
 
-## Etap 4. Sprzątanie istniejących dubli (zbudowane 2026-11-04, decyzja D-30)
+## Etap 4. Sprzątanie istniejących dubli (WDROŻONE 2026-11-04: `dpl_ETRQJEe2YqvvbBf9X19k3DzrFW78`, decyzja D-30)
 
 Kolejność na prośbę użytkownika (C): sprzątanie przed Etapem 2. Odpowiedzi: kryteria „sprzedane → obserwujący →
 promowanie → wizyty → starsza”, najpierw poprawić wszystkie potwierdzone błędy wykrywania, bez pola „kto”.

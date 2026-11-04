@@ -1,23 +1,27 @@
 /**
- * Duplikaty ofert — PODPOWIEDŹ, którą ofertę w grupie zamknąć (21.10, decyzja D-28).
+ * Duplikaty ofert — PODPOWIEDŹ, którą ofertę w grupie zamknąć (D-28 z 21.10, kryteria D-30 z 04.11).
  *
  * Użytkownik 21.10: „niech ofertator od razu zaznacza ofertę mniej atrakcyjną
  * checkboxem, żebym mógł jednym kliknięciem to usunąć”. To zastępuje D-7/D-12
  * (nic nie zaznaczone z góry) — ale tylko tam, gdzie wybór jest jednoznaczny.
  *
- * Reguła (wybrana przez użytkownika): zostaje oferta z najlepszymi wynikami,
- * porównywanymi KOLEJNO — sprzedane → wizyty → obserwujący. Reszta grupy jest
- * podpowiadana do zamknięcia.
+ * Reguła (D-30, wybrana przez użytkownika 04.11): zostaje oferta, która wygrywa
+ * porównanie kryteriów z `config/dedup-keeper.ts` KOLEJNO — sprzedane →
+ * obserwujący → promowanie → wizyty → starsza. Reszta grupy jest podpowiadana
+ * do zamknięcia.
  *
  * 🔴 Bez podpowiedzi (nic nie zaznaczamy), gdy:
  *  - grupa jest „DO WERYFIKACJI” (zestaw/gratis, sprzeczny wariant, wiele EAN-ów — D-29),
- *  - którejkolwiek ofercie brakuje danych handlowych — „najlepsza” policzona
- *    z niepełnych danych wskazałaby złą ofertę,
- *  - najlepsze oferty remisują na wszystkich trzech liczbach — wybór byłby losowy.
+ *  - porównanie dochodzi do kryterium, którego którejś z porównywanych ofert brakuje
+ *    — „najlepsza” policzona z niepełnych danych wskazałaby złą ofertę,
+ *  - oferty remisują na wszystkich kryteriach — wybór byłby losowy,
+ *  - zwycięzca nie jest na pewno aktywny (ACTIVATING / brak statusu) — zostawić
+ *    trzeba ofertę, która na pewno sprzedaje (audyt 30.10).
  * Nigdy nie podpowiadamy zamknięcia CAŁEJ grupy — jedna oferta zawsze zostaje.
  *
- * CZYSTY moduł: bez sieci, bez AI (testy: `tests/dedup-logic.test.js`).
+ * CZYSTY moduł: bez sieci, bez AI (testy: `tests/dedup-suggest.test.js`).
  */
+import { KEEPER_CRITERIA, type KeeperCriterion } from "@/config/dedup-keeper";
 import type { DuplicateGroup, DuplicateOffer } from "@/types";
 
 export type GroupSuggestion =
@@ -30,36 +34,53 @@ export type GroupSuggestion =
     }
   | { kind: "none"; why: string };
 
-const METRICS = [
-  { key: "sold30d", label: "sprzedane" },
-  { key: "visitsCount", label: "wizyty" },
-  { key: "watchersCount", label: "obserwujący" },
-] as const;
-
-type MetricKey = (typeof METRICS)[number]["key"];
-
-const value = (o: DuplicateOffer, k: MetricKey): number | undefined => {
-  const v = o[k];
-  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+const LABEL: Record<KeeperCriterion, string> = {
+  sold30d: "sprzedane",
+  watchersCount: "obserwujący",
+  promoted: "promowanie",
+  visitsCount: "wizyty",
+  createdAt: "utworzona",
 };
 
-/** Ujemne = `a` lepsza (wyżej w rankingu). */
-function compareOffers(a: DuplicateOffer, b: DuplicateOffer): number {
-  for (const m of METRICS) {
-    const d = (value(b, m.key) ?? 0) - (value(a, m.key) ?? 0);
-    if (d !== 0) return d;
+/** Wartość kryterium: WIĘKSZA = lepsza; `undefined` = brak danych. */
+function value(o: DuplicateOffer, c: KeeperCriterion): number | undefined {
+  if (c === "promoted") return typeof o.promoted === "boolean" ? (o.promoted ? 1 : 0) : undefined;
+  if (c === "createdAt") {
+    const t = o.createdAt ? Date.parse(o.createdAt) : NaN;
+    return Number.isFinite(t) ? -t : undefined; // starsza = lepsza
   }
-  return 0;
+  const v = o[c];
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
-/** „sprzedane: 0 (zostaje: 3)” — pierwsza liczba, na której oferta przegrywa. */
-function lossReason(o: DuplicateOffer, keep: DuplicateOffer): string {
-  for (const m of METRICS) {
-    const mine = value(o, m.key) ?? 0;
-    const theirs = value(keep, m.key) ?? 0;
-    if (mine !== theirs) return `${m.label}: ${mine} (zostaje oferta z ${theirs})`;
+function shown(o: DuplicateOffer, c: KeeperCriterion): string {
+  if (c === "promoted") return o.promoted ? "tak" : "nie";
+  if (c === "createdAt") return (o.createdAt ?? "").slice(0, 10);
+  return String(value(o, c) ?? 0);
+}
+
+type Comparison =
+  | { kind: "decided"; better: DuplicateOffer; worse: DuplicateOffer; by: KeeperCriterion }
+  | { kind: "missing"; by: KeeperCriterion }
+  | { kind: "tie" };
+
+/** Porównanie dwóch ofert po kolejnych kryteriach (pierwsze rozróżniające rozstrzyga). */
+function compare(a: DuplicateOffer, b: DuplicateOffer): Comparison {
+  for (const c of KEEPER_CRITERIA) {
+    const va = value(a, c);
+    const vb = value(b, c);
+    if (va === undefined || vb === undefined) return { kind: "missing", by: c };
+    if (va !== vb) return va > vb ? { kind: "decided", better: a, worse: b, by: c } : { kind: "decided", better: b, worse: a, by: c };
   }
-  return "wyniki takie same jak oferty, która zostaje";
+  return { kind: "tie" };
+}
+
+/** „obserwujący: 0 (zostaje oferta z 3)” — kryterium, na którym oferta przegrywa. */
+function lossReason(o: DuplicateOffer, keep: DuplicateOffer): string {
+  const r = compare(keep, o);
+  if (r.kind !== "decided") return "wyniki takie same jak oferty, która zostaje";
+  if (r.by === "createdAt") return `utworzona ${shown(o, r.by)} (zostaje starsza z ${shown(keep, r.by)})`;
+  return `${LABEL[r.by]}: ${shown(o, r.by)} (zostaje oferta z ${shown(keep, r.by)})`;
 }
 
 export function suggestInGroup(group: DuplicateGroup): GroupSuggestion {
@@ -70,26 +91,33 @@ export function suggestInGroup(group: DuplicateGroup): GroupSuggestion {
     return { kind: "none", why: "w grupie jest zestaw — wybierz ofertę ręcznie" };
   }
   if (group.offers.length < 2) return { kind: "none", why: "w grupie jest jedna oferta" };
-  const missing = group.offers.filter((o) => METRICS.some((m) => value(o, m.key) === undefined));
-  if (missing.length > 0) {
-    return {
-      kind: "none",
-      why: `brak danych sprzedażowych dla ${missing.length === 1 ? "1 oferty" : `${missing.length} ofert`} — wybierz ręcznie`,
-    };
+
+  // Turniej: zwycięzca musi wygrać z KAŻDĄ ofertą grupy.
+  let keep = group.offers[0];
+  for (const o of group.offers.slice(1)) {
+    const r = compare(keep, o);
+    if (r.kind === "missing") {
+      return { kind: "none", why: `brak danych „${LABEL[r.by]}” potrzebnych do wyboru — wybierz ręcznie` };
+    }
+    if (r.kind === "tie") {
+      return { kind: "none", why: "najlepsze oferty mają takie same wyniki we wszystkich kryteriach — wybierz ręcznie" };
+    }
+    keep = r.better;
   }
-  // Sortowanie stabilne: przy tej samej punktacji zostaje kolejność z raportu.
-  const ranked = [...group.offers].sort(compareOffers);
-  const [keep, second] = ranked;
-  if (compareOffers(keep, second) === 0) {
-    return {
-      kind: "none",
-      why: "najlepsze oferty mają takie same wyniki (sprzedane, wizyty, obserwujący) — wybierz ręcznie",
-    };
+  for (const o of group.offers) {
+    if (o === keep) continue;
+    const r = compare(keep, o);
+    if (r.kind !== "decided" || r.better !== keep) {
+      return { kind: "none", why: "nie da się jednoznacznie wskazać najlepszej oferty — wybierz ręcznie" };
+    }
+  }
+  if (String(keep.status ?? "").toUpperCase() !== "ACTIVE") {
+    return { kind: "none", why: "najlepsza oferta nie jest na pewno aktywna — wybierz ręcznie" };
   }
   return {
     kind: "suggest",
     keepId: keep.offerId,
-    end: ranked.slice(1).map((o) => ({ offerId: o.offerId, reason: lossReason(o, keep) })),
+    end: group.offers.filter((o) => o !== keep).map((o) => ({ offerId: o.offerId, reason: lossReason(o, keep) })),
   };
 }
 

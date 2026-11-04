@@ -417,8 +417,8 @@ export function OfferDuplicates() {
 
   /**
    * Podpowiedź „którą ofertę zamknąć” (D-28, prośba użytkownika 21.10): w czystej
-   * grupie zostaje oferta z najlepszymi wynikami (sprzedane → wizyty →
-   * obserwujący), resztę zaznaczamy. Remis, brak danych albo grupa do
+   * grupie zostaje oferta z najlepszymi wynikami (D-30: sprzedane → obserwujący →
+   * promowanie → wizyty → starsza), resztę zaznaczamy. Remis, brak danych albo grupa do
    * weryfikacji = nic nie zaznaczamy (`lib/dedup-suggest.ts`).
    */
   const suggestions = React.useMemo(() => suggestOffersToEnd(report.groups), [report.groups]);
@@ -715,6 +715,22 @@ export function OfferDuplicates() {
           (errors.length > 0 ? ` Nie udało się pobrać ${errors.length}.` : ""),
       );
       if (statsWarn) toast.warning(statsWarn);
+      // D-30: promowanie rozstrzyga, która oferta zostaje — dociągamy je raz na konto
+      // i tylko, gdy są grupy duplikatów. Best-effort: przy błędzie nieznane oferty
+      // zostają bez danych, a podpowiedź zatrzyma się na tym kryterium, gdy do niego dojdzie.
+      if (!controller.signal.aborted && buildDedupReport(collected, config).groups.some((g) => g.status === "DUPLIKAT")) {
+        const promo = await fetchPromotions(controller.signal);
+        if (!promo) {
+          toast.warning("Nie udało się sprawdzić promowania. Grupy, w których rozstrzyga promowanie, zostaną bez podpowiedzi.");
+        } else {
+          const ids = new Set(promo.promoted);
+          for (const o of collected) o.promoted = ids.has(o.id) ? true : promo.complete ? false : null;
+          setOffers([...collected]);
+          if (!promo.complete) {
+            toast.warning(`Nie udało się sprawdzić promowania wszystkich ofert${promo.error ? `: ${promo.error}` : ""}. Grupy, w których rozstrzyga promowanie, zostaną bez podpowiedzi.`);
+          }
+        }
+      }
     } catch (err) {
       if ((err as Error)?.name === "AbortError") {
         toast.info("Przerwano. Pokazuję to, co udało się pobrać.");
@@ -738,6 +754,25 @@ export function OfferDuplicates() {
         if (r.statsWarning) statsWarn = r.statsWarning;
         publish();
       }
+    }
+  };
+
+  /** Oferty konta z aktywnym promowaniem (`/api/dedup/promo`); `null` = nie udało się zapytać. */
+  const fetchPromotions = async (
+    signal: AbortSignal,
+  ): Promise<{ promoted: string[]; complete: boolean; error?: string } | null> => {
+    try {
+      const res = await fetch("/api/dedup/promo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({ accountId: activeId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) return null;
+      return data as { promoted: string[]; complete: boolean; error?: string };
+    } catch {
+      return null;
     }
   };
 
@@ -1418,7 +1453,7 @@ export function OfferDuplicates() {
         description={
           <>
               Znajduje oferty o tym samym numerze EAN. W każdej grupie ofertator sam
-              zaznacza oferty o słabszych wynikach (sprzedane, potem wizyty i obserwujący);
+              zaznacza oferty o słabszych wynikach (sprzedane, potem obserwujący, promowanie, wizyty i wiek oferty);
               nic nie jest kończone bez Twojego potwierdzenia.
           </>
         }
@@ -1778,7 +1813,7 @@ export function OfferDuplicates() {
             size="sm"
             onClick={() => selectSuggestions(true)}
             disabled={scanning || applying || suggestions.endIds.length === 0}
-            title="W czystych grupach zostaje oferta z najlepszymi wynikami (sprzedane → wizyty → obserwujący); pozostałe zostaną zaznaczone. Remis albo brak danych — nic nie zaznaczam."
+            title="W czystych grupach zostaje oferta z najlepszymi wynikami (sprzedane → obserwujący → promowanie → wizyty → starsza); pozostałe zostaną zaznaczone. Remis, brak potrzebnych danych albo najlepsza oferta nieaktywna — nic nie zaznaczam."
           >
             Zaznacz podpowiedzi ({suggestions.endIds.length})
           </Button>
@@ -2625,7 +2660,7 @@ function GroupCardInner({
                   {suggestion.kind === "suggest" && suggestion.keepId === o.offerId && (
                     <Badge
                       variant="success"
-                      title="Najlepsze wyniki w grupie (sprzedane → wizyty → obserwujący) — ofertator jej nie zaznacza."
+                      title="Najlepsze wyniki w grupie (sprzedane → obserwujący → promowanie → wizyty → starsza) — ofertator jej nie zaznacza."
                     >
                       zostaje — najlepsze wyniki
                     </Badge>
@@ -2652,6 +2687,8 @@ function GroupCardInner({
                   <span>{fmtPrice(o)}</span>
                   <span>stan: {o.stockAvailable ?? "—"}</span>
                   <span>od: {fmtDate(o.startedAt)}</span>
+                  <span>utworzona: {fmtDate(o.createdAt)}</span>
+                  <span>promowanie: {o.promoted === undefined ? "—" : o.promoted ? "tak" : "nie"}</span>
                   {o.externalId && <span>sygn.: {o.externalId}</span>}
                 </div>
                 {o.setSignals.length > 0 && (

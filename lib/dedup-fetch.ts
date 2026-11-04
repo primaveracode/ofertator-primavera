@@ -113,6 +113,7 @@ export function offerToDedupInput(
     id?: unknown;
     name?: unknown;
     publication?: { status?: unknown; startedAt?: unknown };
+    createdAt?: unknown;
     sellingMode?: { price?: { amount?: unknown; currency?: unknown } };
     stock?: { available?: unknown; sold?: unknown };
     stats?: { watchersCount?: unknown; visitsCount?: unknown };
@@ -177,6 +178,7 @@ export function offerToDedupInput(
     visitsCount: numberOrNull(o?.stats?.visitsCount),
     externalId: stringOrNull(o?.external?.id),
     thumbnail: firstImage ?? stringOrNull(o?.primaryImage?.url),
+    createdAt: stringOrNull(o?.createdAt),
     descriptionText,
     eansInDescription,
   };
@@ -295,4 +297,85 @@ export async function fetchDedupOffers(opts: {
   }
 
   return { offers, errors, statsWarning };
+}
+
+// ---- Promowanie (kryterium „która oferta zostaje”, D-30) ------------------------------------
+
+/** Ile wpisów na stronę `GET /sale/offers/promo-options` (maksimum Allegro). */
+const PROMO_PAGE = 5000;
+/** Pułap stron (200 tys. ofert) — chroni przed pętlą przy błędnym `totalCount`. */
+const PROMO_MAX_PAGES = 40;
+
+interface PromoPackage {
+  validTo?: unknown;
+}
+
+/** Pakiet jest aktywny, gdy istnieje i nie wygasł (brak `validTo` = bezterminowo). */
+function packageActive(p: PromoPackage | null | undefined, now: number): boolean {
+  if (!p || typeof p !== "object") return false;
+  const to = typeof p.validTo === "string" ? Date.parse(p.validTo) : NaN;
+  return !Number.isFinite(to) || to > now;
+}
+
+/**
+ * Strona `GET /sale/offers/promo-options` → numery ofert z AKTYWNYM promowaniem
+ * (pakiet bazowy albo dodatkowy). CZYSTA funkcja.
+ */
+export function parsePromoOptionsPage(
+  raw: unknown,
+  now: number,
+): { promoted: string[]; count: number; totalCount: number | null } {
+  const data = raw as { promoOptions?: unknown; count?: unknown; totalCount?: unknown } | null;
+  const list = Array.isArray(data?.promoOptions) ? data.promoOptions : [];
+  const promoted: string[] = [];
+  for (const entry of list as Array<{ offerId?: unknown; basePackage?: PromoPackage; extraPackages?: unknown }>) {
+    const id = entry?.offerId == null ? "" : String(entry.offerId);
+    if (!id) continue;
+    const extras = Array.isArray(entry.extraPackages) ? (entry.extraPackages as PromoPackage[]) : [];
+    if (packageActive(entry.basePackage, now) || extras.some((p) => packageActive(p, now))) promoted.push(id);
+  }
+  const total = Number(data?.totalCount);
+  return { promoted, count: list.length, totalCount: Number.isFinite(total) ? total : null };
+}
+
+export interface PromotedOffersResult {
+  /** Oferty konta z aktywnym promowaniem. */
+  promoted: string[];
+  /** Czy przejrzano całą listę — tylko wtedy brak oferty na liście znaczy „nie promowana”. */
+  complete: boolean;
+  error?: string;
+}
+
+/**
+ * Wszystkie oferty konta z aktywnym promowaniem — kilka żądań na całe konto
+ * zamiast jednego na ofertę. Best-effort: błąd nie rzuca, tylko `complete: false`
+ * (podpowiedź zatrzyma się wtedy na kryterium „promowanie”, gdy do niego dojdzie).
+ */
+export async function fetchPromotedOfferIds(accountId: string, budgetMs: number): Promise<PromotedOffersResult> {
+  const deadline = Date.now() + budgetMs;
+  const promoted = new Set<string>();
+  let offset = 0;
+  try {
+    for (let page = 0; page < PROMO_MAX_PAGES; page++) {
+      if (Date.now() > deadline) {
+        return { promoted: [...promoted], complete: false, error: "Nie zdążono przejrzeć całej listy promowania." };
+      }
+      const res = await allegroFetchForAccount(accountId, `/sale/offers/promo-options?limit=${PROMO_PAGE}&offset=${offset}`, {
+        method: "GET",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        return { promoted: [...promoted], complete: false, error: await readAllegroError(res) };
+      }
+      const pageData = parsePromoOptionsPage(await res.json(), Date.now());
+      for (const id of pageData.promoted) promoted.add(id);
+      offset += pageData.count;
+      if (pageData.count === 0 || (pageData.totalCount !== null && offset >= pageData.totalCount)) {
+        return { promoted: [...promoted], complete: true };
+      }
+    }
+    return { promoted: [...promoted], complete: false, error: "Lista promowania dłuższa niż pułap stron." };
+  } catch (err) {
+    return { promoted: [...promoted], complete: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }

@@ -64,6 +64,28 @@ const withEans = { id: "1", name: "Krem 50 ml", eansInDescription: [EAN_A, EAN_B
 check("skan opisu włączony → sygnał", detect.detectSetSignals(withEans, { ...detect.DEFAULT_DEDUP_CONFIG.set, scanDescription: true }).length, 1);
 check("skan opisu wyłączony → brak sygnału", detect.detectSetSignals(withEans, { ...detect.DEFAULT_DEDUP_CONFIG.set, scanDescription: false }).length, 0);
 
+// Promowanie (D-30): aktywny pakiet bazowy albo dodatkowy; wygasły się nie liczy.
+{
+  const { parsePromoOptionsPage } = require(path.join(OUT, "lib", "dedup-fetch.js"));
+  const now = Date.parse("2026-11-04T10:00:00Z");
+  const page = parsePromoOptionsPage(
+    {
+      promoOptions: [
+        { offerId: "1", basePackage: { id: "emphasized10d", validTo: "2026-11-10T00:00:00Z" } },
+        { offerId: "2", basePackage: { id: "emphasized1d", validTo: "2026-11-01T00:00:00Z" } },
+        { offerId: "3", extraPackages: [{ id: "departmentPage" }] },
+        { offerId: "4" },
+      ],
+      count: 4,
+      totalCount: 4,
+    },
+    now,
+  );
+  check("promowanie: aktywny bazowy i bezterminowy dodatkowy", page.promoted, ["1", "3"]);
+  check("promowanie: liczniki strony", [page.count, page.totalCount], [4, 4]);
+  check("promowanie: pusta odpowiedź", parsePromoOptionsPage(null, now), { promoted: [], count: 0, totalCount: null });
+}
+
 if (failures.length) {
   console.error(`dedup-fetch: ${failures.length} błędów, ${pass} OK\n` + failures.join("\n"));
   process.exit(1);

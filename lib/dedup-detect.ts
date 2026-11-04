@@ -1078,6 +1078,8 @@ export function buildDedupReport(
         visitsCount: toNumberOrUndefined(c.input.visitsCount),
         externalId: toStringOrUndefined(c.input.externalId),
         thumbnail: toStringOrUndefined(c.input.thumbnail),
+        createdAt: toStringOrUndefined(c.input.createdAt),
+        promoted: typeof c.input.promoted === "boolean" ? c.input.promoted : undefined,
       };
     });
 

@@ -1004,6 +1004,10 @@ export interface DuplicateOffer {
   visitsCount?: number;
   externalId?: string;
   thumbnail?: string;
+  /** Data utworzenia oferty (`createdAt` pełnej oferty) — „starsza zostaje” (D-30). */
+  createdAt?: string;
+  /** Aktywny pakiet promowania (wyróżnienie itp.); brak = nie wiadomo (D-30). */
+  promoted?: boolean;
 }
 
 /** Grupa ofert o tym samym, poprawnym EAN (zawsze ≥ 2 oferty). */
@@ -1273,6 +1277,10 @@ export interface DedupOfferInput {
   visitsCount?: number | null;
   externalId?: string | null;
   thumbnail?: string | null;
+  /** Data utworzenia oferty (`createdAt` z `GET /sale/product-offers/{id}`). */
+  createdAt?: string | null;
+  /** Aktywne promowanie (z `GET /sale/offers/promo-options`); null = nie wiadomo. */
+  promoted?: boolean | null;
   /** Tekst opisu (bez HTML) — skanowany pod kątem sygnałów zestawu. */
   descriptionText?: string | null;
   /** Poprawne EAN-y znalezione w treści opisu — wiele z nich sugeruje zestaw. */

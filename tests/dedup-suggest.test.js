@@ -38,6 +38,9 @@ const offer = (id, stats, extra = {}) => ({
   sold30d: stats[0],
   visitsCount: stats[1],
   watchersCount: stats[2],
+  // D-30: promowanie i data utworzenia — domyślnie równe, żeby nie rozstrzygały.
+  promoted: false,
+  createdAt: "2026-01-01T00:00:00Z",
   ...extra,
 });
 const groupOf = (offers) => {
@@ -46,7 +49,9 @@ const groupOf = (offers) => {
   return r.groups[0];
 };
 
-/* 1. Przykład użytkownika: 1 wizyta vs 0 → zamknąć ofertę z 0. */
+/* Kolejność D-30 (04.11): sprzedane → obserwujący → promowanie → wizyty → starsza. */
+
+/* 1. Przykład użytkownika z 21.10: 1 wizyta vs 0 (reszta równa) → zamknąć ofertę z 0. */
 {
   const g = groupOf([offer("100", [0, 0, 0]), offer("200", [0, 1, 0])]);
   const r = s.suggestInGroup(g);
@@ -56,37 +61,65 @@ const groupOf = (offers) => {
   check("1 wizyta vs 0: powód", r.end[0].reason, "wizyty: 0 (zostaje oferta z 1)");
 }
 
-/* 2. Sprzedaż ma pierwszeństwo przed wizytami. */
+/* 2. Sprzedaż ma pierwszeństwo przed wszystkim. */
 {
-  const g = groupOf([offer("100", [5, 10, 0]), offer("200", [1, 900, 50])]);
+  const g = groupOf([offer("100", [5, 10, 0]), offer("200", [1, 900, 50], { promoted: true })]);
   const r = s.suggestInGroup(g);
-  check("sprzedaż przed wizytami: zostaje 100", r.keepId, "100");
-  check("sprzedaż przed wizytami: powód", r.end[0].reason, "sprzedane: 1 (zostaje oferta z 5)");
+  check("sprzedaż pierwsza: zostaje 100", r.keepId, "100");
+  check("sprzedaż pierwsza: powód", r.end[0].reason, "sprzedane: 1 (zostaje oferta z 5)");
 }
 
-/* 3. Wizyty równe → decydują obserwujący. */
+/* 3. Obserwujący przed wizytami (zmiana względem D-28). */
 {
-  const r = s.suggestInGroup(groupOf([offer("100", [2, 7, 3]), offer("200", [2, 7, 4])]));
-  check("obserwujący rozstrzygają", [r.keepId, r.end[0].offerId], ["200", "100"]);
+  const r = s.suggestInGroup(groupOf([offer("100", [2, 900, 3]), offer("200", [2, 7, 4])]));
+  check("obserwujący przed wizytami", [r.keepId, r.end[0].offerId], ["200", "100"]);
+  check("obserwujący: powód", r.end[0].reason, "obserwujący: 3 (zostaje oferta z 4)");
 }
 
-/* 4. Pełny remis → nic nie zaznaczamy. */
+/* 4. Promowanie przed wizytami. */
+{
+  const r = s.suggestInGroup(groupOf([offer("100", [0, 900, 0]), offer("200", [0, 1, 0], { promoted: true })]));
+  check("promowanie przed wizytami", r.keepId, "200");
+  check("promowanie: powód", r.end[0].reason, "promowanie: nie (zostaje oferta z tak)");
+}
+
+/* 5. Na końcu starsza oferta — remis 0/0/0 nie blokuje już podpowiedzi. */
+{
+  const r = s.suggestInGroup(
+    groupOf([offer("100", [0, 0, 0], { createdAt: "2026-03-01T10:00:00Z" }), offer("200", [0, 0, 0], { createdAt: "2025-01-10T10:00:00Z" })]),
+  );
+  check("starsza zostaje", r.keepId, "200");
+  check("starsza: powód", r.end[0].reason, "utworzona 2026-03-01 (zostaje starsza z 2025-01-10)");
+}
+
+/* 6. Pełny remis (także ta sama data) → nic nie zaznaczamy. */
 {
   const r = s.suggestInGroup(groupOf([offer("100", [0, 0, 0]), offer("200", [0, 0, 0])]));
-  check("remis 0/0/0: brak podpowiedzi", r.kind, "none");
+  check("remis wszędzie: brak podpowiedzi", r.kind, "none");
   const r2 = s.suggestInGroup(groupOf([offer("100", [3, 5, 1]), offer("200", [3, 5, 1]), offer("300", [0, 0, 0])]));
   check("remis na górze przy 3 ofertach: brak podpowiedzi", r2.kind, "none");
 }
 
-/* 5. Brak danych sprzedażowych którejkolwiek oferty → brak podpowiedzi. */
+/* 7. Brak danych — tylko gdy porównanie do nich dochodzi. */
 {
   const r = s.suggestInGroup(groupOf([offer("100", [0, 0, 0]), offer("200", [null, 5, 0])]));
-  check("brak sold30d: brak podpowiedzi", r.kind, "none");
-  const r2 = s.suggestInGroup(groupOf([offer("100", [0, 0, 0]), offer("200", [1, undefined, 0])]));
-  check("brak wizyt: brak podpowiedzi", r2.kind, "none");
+  check("brak sprzedanych: brak podpowiedzi", r.kind, "none");
+  check("brak sprzedanych: powód", r.why, "brak danych „sprzedane” potrzebnych do wyboru — wybierz ręcznie");
+  const r2 = s.suggestInGroup(groupOf([offer("100", [0, 0, 0], { promoted: undefined }), offer("200", [0, 5, 0])]));
+  check("brak promowania przy remisie wyżej: brak podpowiedzi", r2.kind, "none");
+  const r3 = s.suggestInGroup(groupOf([offer("100", [0, 0, 0], { promoted: undefined, createdAt: undefined }), offer("200", [3, 5, 0])]));
+  check("brak promowania i daty, ale sprzedane rozstrzygają: podpowiedź", r3.keepId, "200");
 }
 
-/* 6. Grupa 3 ofert: zostaje najlepsza, dwie pozostałe do zamknięcia (nigdy cała grupa). */
+/* 8. Zwycięzca nie jest na pewno aktywny → brak podpowiedzi. */
+{
+  const r = s.suggestInGroup(groupOf([offer("100", [0, 0, 0]), offer("200", [5, 0, 0], { status: "ACTIVATING" })]));
+  check("najlepsza ACTIVATING: brak podpowiedzi", r.kind, "none");
+  const r2 = s.suggestInGroup(groupOf([offer("100", [9, 0, 0]), offer("200", [0, 0, 0], { status: "ACTIVATING" })]));
+  check("słabsza ACTIVATING może być podpowiedziana", [r2.keepId, r2.end[0].offerId], ["100", "200"]);
+}
+
+/* 9. Grupa 3 ofert: zostaje najlepsza, dwie pozostałe do zamknięcia (nigdy cała grupa). */
 {
   const r = s.suggestInGroup(groupOf([offer("100", [0, 3, 0]), offer("200", [4, 1, 0]), offer("300", [0, 3, 0])]));
   check("3 oferty: zostaje 200", r.keepId, "200");

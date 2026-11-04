@@ -1090,6 +1090,24 @@ check(
   "DO_WERYFIKACJI",
 );
 
+/* ---------- Poprawki 04.11 (audyt duplikatów, Etap 4) ---------- */
+// 1. Wariant liczony z licznościami, nie jako zbiór słów.
+check(
+  "P1: »SPF 30 50 ml« vs »SPF 50 50 ml« -> DO_WERYFIKACJI (drugie »50« to własny znacznik)",
+  groupStatusFor("Krem do twarzy SPF 30 50 ml", "Krem do twarzy SPF 50 50 ml"),
+  "DO_WERYFIKACJI",
+);
+check(
+  "P1: wskazane tokeny różnicy",
+  d.findVariantDifferences("Krem do twarzy SPF 30 50 ml", "Krem do twarzy SPF 50 50 ml").map((x) => x.token),
+  ["30", "50"],
+);
+check(
+  "P1: ta sama liczba zapisana dwa razy po jednej stronie to nie sprzeczność",
+  groupStatusFor("Krem 50 ml 50ml nawilżający", "Krem 50 ml nawilżający"),
+  "DUPLIKAT",
+);
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

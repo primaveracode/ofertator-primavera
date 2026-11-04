@@ -339,6 +339,15 @@ function classifyVariantToken(token: string): VariantDifferenceKind | null {
   return null;
 }
 
+/** Tokeny tytułu z licznościami (bez odduplikowania, w przeciwieństwie do `tokenize`). */
+function countTokens(value: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const token of foldText(value).split(" ")) {
+    if (token) counts.set(token, (counts.get(token) ?? 0) + 1);
+  }
+  return counts;
+}
+
 const VARIANT_LABEL: Record<VariantDifferenceKind, string> = {
   measure: "różna WIELKOŚĆ / liczba w tytule",
   color: "różna NAZWA KOLORU w tytule",
@@ -358,13 +367,16 @@ const VARIANT_LABEL: Record<VariantDifferenceKind, string> = {
  * duplikaty („jeżeli nie ma dodatkowych informacji, tylko tytuł trochę inny").
  */
 export function findVariantDifferences(a: string, b: string): VariantDifference[] {
-  const tokensA = new Set(tokenize(a));
-  const tokensB = new Set(tokenize(b));
+  // Liczności, nie zbiory (poprawka 04.11, audyt 30.10): „SPF 30 50 ml" vs „SPF 50 50 ml"
+  // jako zbiory dawały {30, 50} ⊃ {50} — brak różnicy po stronie B i „czysty duplikat".
+  // Drugie „50" po stronie B to własny znacznik, którego A nie ma.
+  const tokensA = countTokens(a);
+  const tokensB = countTokens(b);
 
-  const unmatched = (from: Set<string>, other: Set<string>) => {
+  const unmatched = (from: Map<string, number>, other: Map<string, number>) => {
     const byKind: Record<VariantDifferenceKind, string[]> = { measure: [], color: [] };
-    for (const token of from) {
-      if (other.has(token)) continue;
+    for (const [token, count] of from) {
+      if (count <= (other.get(token) ?? 0)) continue;
       const kind = classifyVariantToken(token);
       if (kind) byKind[kind].push(token);
     }

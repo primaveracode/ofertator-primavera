@@ -24,8 +24,8 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    id: "2026-11-03-miniatury-rygor-sedzia",
-    date: "2026-11-03",
+    id: "2026-11-04-miniatury-rygor-sedzia",
+    date: "2026-11-04",
     area: "08 · Poprawa miniatur",
     title: "Surowsza ocena miniatur: dokładniejszy model i sprawdzanie treści białych miniatur",
     items: [

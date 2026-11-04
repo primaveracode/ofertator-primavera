@@ -105,12 +105,17 @@ export function normalizeEan(raw: string | null | undefined): EanNormalization {
       reason: "błędna cyfra kontrolna EAN-u",
     };
   }
+  // Same zera przechodzą cyfrę kontrolną (suma 0 → cyfra 0), ale to wypełniacz,
+  // nie kod produktu — zgrupowałyby RÓŻNE produkty (audyt 30.10, pkt 2).
+  if (/^0+$/.test(digits)) {
+    return { key: null, ean: digits, valid: false, reason: "EAN z samych zer (wypełniacz, nie kod produktu)" };
+  }
   return { key: digits.padStart(14, "0"), ean: digits, valid: true };
 }
 
-/** Czy ciąg cyfr jest poprawnym kodem GTIN (długość + cyfra kontrolna). */
+/** Czy ciąg cyfr jest poprawnym kodem GTIN (długość + cyfra kontrolna, nie same zera). */
 function isValidGtin(digits: string): boolean {
-  return ACCEPTED_GTIN_LENGTHS.includes(digits.length) && gtinChecksumValid(digits);
+  return ACCEPTED_GTIN_LENGTHS.includes(digits.length) && gtinChecksumValid(digits) && !/^0+$/.test(digits);
 }
 
 /**

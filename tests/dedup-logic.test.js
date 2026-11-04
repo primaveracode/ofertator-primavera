@@ -1108,6 +1108,16 @@ check(
   "DUPLIKAT",
 );
 
+// 2. EAN z samych zer nie jest kodem produktu.
+check("P2: EAN-8 z zer odrzucony", d.normalizeEan("00000000").valid, false);
+check("P2: EAN-13 z zer odrzucony z powodem", d.normalizeEan("0000000000000").reason, "EAN z samych zer (wypełniacz, nie kod produktu)");
+check(
+  "P2: dwie różne oferty z EAN-em z zer nie tworzą grupy",
+  d.buildDedupReport([variantOffer("1", "Krem A 50 ml", "0000000000000"), variantOffer("2", "Szampon B 400 ml", "0000000000000")]).groups.length,
+  0,
+);
+check("P2: same zera w opisie nie są EAN-em", d.findEansInText("kod 0000000000000"), []);
+
 /* ---------- Podsumowanie ---------- */
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {

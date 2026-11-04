@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-04-duplikaty-sprzatanie",
+    date: "2026-11-04",
+    area: "Duplikaty ofert",
+    title: "Duplikaty: sprzątanie dubli z panelu wszystkich kont i nowe zasady wyboru",
+    items: [
+      "W panelu „Duble na wszystkich kontach” przy każdym koncie jest przycisk „Sprzątaj”. Przełącza konto i od razu skanuje w „Skanie konta” oferty z grup twardych — dalej działa jak zwykle: podpowiedzi, „Tryb próbny”, zamknięcie z kopią i sprawdzeniem w Allegro, możliwość przywrócenia.",
+      "Nowa kolejność wyboru oferty, która zostaje: sprzedane, potem obserwujący, promowanie (wyróżnienie), wizyty, a na końcu starsza oferta. Dzięki temu remis rzadziej zostawia grupę bez podpowiedzi. Przy każdej ofercie widać datę utworzenia i promowanie.",
+      "Podpowiedź nie zostawia oferty, która nie jest na pewno aktywna, a brak danych blokuje ją tylko wtedy, gdy są potrzebne do wyboru.",
+      "Dokładniejsze wykrywanie: inna pojemność lub filtr („SPF 30 50 ml” i „SPF 50 50 ml”) trafia do weryfikacji, rozpoznawane są zestawy typu „100ml+krem”, „2-pack”, „duo”, „coffret”, „z kosmetyczką”, a „opakowanie 50 ml” i „paleta cieni” nie są już brane za zestaw. EAN z samych zer i oferty z kilkoma produktami nie dają czystego duplikatu.",
+    ],
+    note: "Przeładuj stronę (F5). Nic nie jest kończone automatycznie — zaznaczenie zawsze zatwierdza się ręcznie w „Skanie konta”.",
+  },
+  {
     id: "2026-11-03-miniatury-rygor-sedzia",
     date: "2026-11-03",
     area: "08 · Poprawa miniatur",

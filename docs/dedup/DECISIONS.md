@@ -291,6 +291,24 @@ do 200**, **dłuższe sprawdzanie + przycisk „Zakończ ponownie”** (bez auto
 
 ---
 
+## D-30. Kryteria „która oferta zostaje”, poprawki wykrywania, sprzątanie z panelu wszystkich kont — [PRZYJĘTE 2026-11-04, ZMIENIA D-28]
+**Kontekst:** Etap 4 audytu duplikatów (`docs/DUPLICATES_AUDIT.md`). Odpowiedzi użytkownika (04.11): kolejność
+„sprzedane → obserwujący → promowanie → wizyty → starsza”, najpierw naprawić wszystkie potwierdzone błędy wykrywania,
+bez pola „kto” (aplikacja ma jedno hasło).
+- **Kryteria** w `config/dedup-keeper.ts` (`KEEPER_CRITERIA`), porównywane kolejno; pierwsze rozróżniające rozstrzyga.
+  Promowanie = aktywny pakiet z `GET /sale/offers/promo-options` (raz na konto po skanie, `/api/dedup/promo`,
+  best-effort; Allegro Ads niewidoczne). Starsza = `createdAt` pełnej oferty.
+- **Brak danych** blokuje podpowiedź tylko, gdy porównanie do danego kryterium dochodzi (D-28: każdy brak blokował).
+  Pełny remis — bez podpowiedzi. Zwycięzca musi mieć status ACTIVE (audyt 30.10).
+- **Poprawki wykrywania** (osobne commity z testami): wariant z licznościami słów; EAN z zer odrzucany; słownik zestawów
+  („100ml+krem”, „2-pack”, „duo”, „coffret”, „giftset”, „kpl”, „z kosmetyczką”; bez fałszywych „opakowanie 50 ml”,
+  „paleta”, „X 50”; „& balsam” pominięte — „Dolce & Gabbana”); kilka kodów / produktów = niejednoznaczna; własny EAN
+  w opisie jako GTIN-14; sygnał EAN-ów w opisie tylko przy skanie opisu; skan konta bez powtórzeń; zgoda na całą grupę
+  na jeden przebieg. Migawka `dedup-regression` bez zmian (dane syntetyczne nie mają tych przypadków).
+- **Sprzątanie:** w panelu „Duble na wszystkich kontach” przycisk „Sprzątaj (N)” przy koncie — przełącza konto i skanuje
+  w 06 oferty z grup twardych; dalej zwykła ścieżka 06 (podpowiedzi, tryb próbny, wpisanie liczby od 25, kopia,
+  odczyt kontrolny, dziennik, przywracanie). Nigdy automatycznego kończenia.
+
 ## Odpowiedzi użytkownika (2026-08-12)
 
 | Pytanie | Odpowiedź |

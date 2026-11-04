@@ -16,7 +16,7 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 - U użytkownika: pierwsze „Szukaj” w 10 (dosprawdza ~62 tys. ofert, ~20–30 min, karta otwarta) → zaraz `vercel logs` (`[ean-index] krok` z `wznawianieDoSprawdzenia`, `[republish] szukaj`) → w panelu Allegro 2–3 oferty z listy + 1 spoza (`docs/OFERTY_Z_WZNAWIANIEM.md` §5).
 - U użytkownika: pierwszy realny przebieg 06 po D-29 (skan → „Tryb próbny” → zamknięcie); zaraz potem `vercel logs` (`[dedup] END konto`).
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.
-- W toku (03.11, gałąź `claude/primavera-offer-duplicates-audit-3ffd35`): audyt duplikatów — `docs/DUPLICATES_AUDIT.md`. Etap 0 (definicja) przyjęty; 1a (przyczyny w kodzie, B1–B10) gotowy; 1b ZROBIONY 04.11 (§1b.2–1b.3): 497 grup twardych / 527 nadmiarowych; ~91 % to ta sama sygnatura liczbowa, odstęp tygodnie–miesiące, od 07.2026 — źródło poza ofertatorem (najpewniej program IT). Czeka decyzja o Etapie 2. Oferty wystawia też własny program IT; wszystkie konta = jedna firma.
+- W toku (03.11, gałąź `claude/primavera-offer-duplicates-audit-3ffd35`): audyt duplikatów — `docs/DUPLICATES_AUDIT.md`. Etap 0 (definicja) przyjęty; 1a (przyczyny w kodzie, B1–B10) gotowy; 1b ZROBIONY 04.11 (§1b.2–1b.3): 497 grup twardych / 527 nadmiarowych; ~91 % to ta sama sygnatura liczbowa, odstęp tygodnie–miesiące, od 07.2026 — źródło poza ofertatorem (najpewniej program IT). Etap 4 (sprzątanie, D-30: kryteria, poprawki wykrywania 06, „Sprzątaj” z panelu) zbudowany 04.11, NIEWDROŻONY; potem Etapy 2/3/5. Oferty wystawia też własny program IT; wszystkie konta = jedna firma.
 - W toku (przerwane 30.10): analiza kodu 06 i 08 — 1 z 6 przeglądów zrobiony, 4 potwierdzone błędy wykrywania duplikatów, NIENAPRAWIONE; wznowienie i lista: `docs/DZIENNIK.md` (30.10).
 - 08 rygor (wariant A, 03.11): sędzia Sonnet 5.5 + sprawdzanie treści białych miniatur + reguły (bez obróbki scen/kilku sztuk) — gotowe lokalnie, NIEWDROŻONE (`docs/THUMBNAIL_FIX.md` §17).
 - 28.10: wklejanie zdjęć ze schowka i szukanie zdjęć produktu zbadane, wstrzymane („Nic nie rób”) — `docs/DZIENNIK.md`.
@@ -118,7 +118,6 @@ Czeka na decyzję:
 - Wklejanie zdjęć ze schowka w 09 i źródła zdjęć produktu (wstrzymane 28.10, `docs/DZIENNIK.md`).
 - Stan zakładki w URL; Tailwind 4; reguły React Compiler w lincie; ESLint 10, gdy `eslint-config-next` pozwoli; Batch API; ostrzeżenie przy F5 w trakcie skanu.
 - Słabości: `isAllegroHostedImage` (`lib/offer-description.ts`) sprawdza host bez kropki granicznej; CSRF tylko `SameSite=Lax`; CSP tylko `frame-ancestors`; `/api/ean-photos/upload` ufa typowi z nagłówka; brak serwerowego limitu wydatków Anthropic (pułap na żądanie dzieli pracę, budżetu nie chroni).
-- 06 wykrywanie (potwierdzone 30.10): warianty liczone jako zbiór tokenów, EAN z samych zer ważny, zestawy „+krem” / „2-pack” / „duo” nierozpoznane, kilka produktów w `productSet` nie daje „niejednoznaczny”.
 - 08: bez płatnych funkcji brak poprawek (biały brzeg = OK do czasu „Sprawdź treść miniatur”); wyniki tylko w karcie; KATALOG/NIVEA bez testu pikseli; kafel wyników pokazuje ofertę wyróżnioną (nie zawsze naszą).
 - D-14 (07): limit sekcji opisu Allegro nieznany (powyżej 20 tylko ostrzeżenie). 04: pełny ruleset na Haiku 5.5 niezmierzony.
 

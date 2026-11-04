@@ -3,7 +3,7 @@
 Zlecenie z 2026-11-03 (etapy 0–5). Każdy etap kończy się pokazaniem wyników; żadna oferta nie jest
 kończona ani zmieniana bez akceptacji użytkownika.
 
-Stan: **Etap 0 przyjęty 2026-11-03 (D1 A, D2 A, D3 A).** Etap 1a gotowy; 1b: narzędzie wdrożone 2026-11-03, czeka na pierwszy przebieg.
+Stan: **Etap 0 przyjęty 2026-11-03 (D1 A, D2 A, D3 A).** Etap 1 zakończony 04.11 (przyczyny: 1b.3). Etap 4 (sprzątanie) zbudowany 04.11 — przed Etapem 2 na prośbę użytkownika (wybór C); Etapy 2, 3, 5 czekają.
 Odpowiedzi na 0.5 (2026-11-03): 1 — **tak**, oferty są wystawiane także poza ofertatorem: **własny program zrobiony
 przez IT** (kodu nie widzimy — do ustalenia z IT: czy ustawia sygnaturę `external.id`, czy ponawia POST po
 timeoucie / 5xx, czy obsługuje 202, czy sprawdza istniejące oferty przed wystawieniem);
@@ -326,3 +326,41 @@ Analiza eksportu CSV (`duble-wszystkie-konta-2026-11-04.csv` u użytkownika, 1 7
    ale nie widać ich skutków; naprawa ich chroni na przyszłość, nie usuwa obecnego strumienia dubli.
 4. Prawdopodobne (298): więcej szybkich odstępów (32 < 10 min) — w dużej części zestawy / warianty pod tym samym EAN-em
    (świadome oferty) albo oferty bez EAN-u; wymagają oceny, nie są podstawą do wniosków o przyczynie.
+
+---
+
+## Etap 4. Sprzątanie istniejących dubli (zbudowane 2026-11-04, decyzja D-30)
+
+Kolejność na prośbę użytkownika (C): sprzątanie przed Etapem 2. Odpowiedzi: kryteria „sprzedane → obserwujący →
+promowanie → wizyty → starsza”, najpierw poprawić wszystkie potwierdzone błędy wykrywania, bez pola „kto”.
+
+**Co już było w 06 i zostaje (✅ kod):** tryb próbny domyślny, wpisanie liczby od 25, ponowna klasyfikacja na serwerze
+(D-25), lista wyjątków, blokada „cała grupa”, **pełna kopia oferty przed END** (`dedup-snapshot:{konto}:{oferta}`),
+END przez `changeOffersPublicationDetailed`, **odczyt kontrolny** (zamknięta = `CLOSE_CONFIRMED` dopiero po odczycie),
+dosprawdzanie ~2 min, „Zakończ ponownie”, **dziennik** (kiedy, oferta, EAN, decyzja, powód, wynik, status przed, kopia),
+przywracanie z podglądem.
+
+**Nowe (commity 04.11):**
+| Commit | Zmiana |
+|---|---|
+| `6645cde` | wariant porównywany z licznościami słów („SPF 30 50 ml” vs „SPF 50 50 ml” → do weryfikacji) |
+| `aa7249d` | EAN z samych zer odrzucany (też w opisie i w indeksie 09) |
+| `629fc6a` | słownik zestawów: nowe zestawy, bez fałszywych „opakowanie”, „paleta”, „X 50” |
+| `ee0c4c4` | kilka kodów / produktów = niejednoznaczna; własny EAN w opisie jako GTIN-14; sygnał opisu tylko przy skanie opisu |
+| `b85c09c` | skan konta bez powtórzonych ofert; zgoda na całą grupę tylko na jeden przebieg |
+| `32dc3ad` | kryteria D-30 (`config/dedup-keeper.ts`), promowanie (`/api/dedup/promo`), data utworzenia |
+| (kolejny) | „Sprzątaj (N)” w panelu wszystkich kont → przełączenie konta i skan 06 grup twardych |
+
+Nie zrobione z listy audytu: „& balsam” jako zestaw (fałszywe „Dolce & Gabbana”). „Kto” — świadomie pominięte (decyzja).
+
+**Sprawdzone:** `npm test` (wszystkie, w tym nowe `dedup-fetch` 13, `dedup-suggest` 36, `dedup-logic` +24),
+`dedup-regression` bez `--update` (identyczne), `tsc`, lint, czysty build; przeglądarka w izolacji: „Sprzątaj (32)”
+przełącza konto, skanuje 32 oferty, dociąga promowanie, zaznacza 16 słabszych w 16 grupach z uzasadnieniami
+(sprzedane / promowanie / wizyty), przy ofercie „utworzona” i „promowanie”, 375 px bez przewijania, konsola czysta.
+
+**Instrukcja (po wdrożeniu):** 06 → „Policz duble” → przy koncie „Sprzątaj (N)” → po skanie przejrzyj podpowiedzi
+(pieczątka z powodem przy każdej ofercie) → „Tryb próbny” → „Zakończ zaznaczone” (od 25 ofert wpisanie liczby) →
+raport z odczytem kontrolnym; „Przywróć zakończone” cofa. Limit jednego zamknięcia: 200 ofert (Prymulka 198 i TagoMago
+199 nadmiarowych mieszczą się w jednym przebiegu, jeśli wszystkie dostaną podpowiedź).
+
+Narzędzie analizy eksportu: `scripts/dedup/analyze-dup-audit-csv.js` (`node scripts/dedup/analyze-dup-audit-csv.js <plik.csv>`).

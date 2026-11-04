@@ -4,6 +4,12 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-04 — audyt duplikatów: Etap 4 (sprzątanie) — zbudowany, NIEWDROŻONY
+- Wybór użytkownika: C (sprzątanie przed Etapem 2); kryteria „sprzedane → obserwujący → promowanie → wizyty → starsza”,
+  wszystkie potwierdzone błędy 06 naprawione (7 commitów z testami), bez „kto”. Szczegóły: D-30, `docs/DUPLICATES_AUDIT.md` Etap 4.
+- Gałąź audytu zawiera teraz `357209a` (08, innej sesji) — po fast-forward do `main` 04.11. Wdrożenie Etapu 4 wypuści
+  też tę zmianę, chyba że zostanie wdrożona osobno — do decyzji użytkownika.
+
 ## 2026-11-04 — audyt duplikatów: wyniki 1b z produkcji
 - Pierwszy przebieg panelu (logi `[dup-audit]` + CSV użytkownika): 497 grup twardych (527 nadmiarowych), 298 prawdopodobnych,
   17 667 EAN-ów z ≥ 3 ofertami na różnych kontach. 1 725 dat bez błędów i bez 429.

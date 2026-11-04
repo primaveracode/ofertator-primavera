@@ -4,6 +4,12 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-04 — 08: wariant A WDROŻONY (`9f5ea3f` = `dpl_73ENMKJ4wRtz7uCTSfxcx7833q8t`)
+- Zgoda „Tak, wdrażaj”. `main` zawierał już scalony panel dubli 06 (`855ef42`), więc wdrożenie = produkcja `a950eb5` + 08.
+- Bramka: `npm test`, tsc, lint, build zielone. Potwierdzenie: logi builda (ORT 1.30.0, Compiled, Build Completed, Deployment
+  completed), alias = ten sam `dpl_`, `/` → 307, `/login` → 200. Wpis „Co nowego” `2026-11-04-miniatury-rygor-sedzia`.
+- Czeka: F5 i pierwszy realny przebieg 08 u użytkownika, logi zaraz po nim.
+
 ## 2026-11-04 — audyt duplikatów: wyniki 1b z produkcji
 - Pierwszy przebieg panelu (logi `[dup-audit]` + CSV użytkownika): 497 grup twardych (527 nadmiarowych), 298 prawdopodobnych,
   17 667 EAN-ów z ≥ 3 ofertami na różnych kontach. 1 725 dat bez błędów i bez 429.

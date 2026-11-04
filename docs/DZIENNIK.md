@@ -10,6 +10,24 @@ pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 - Gałąź audytu zawiera teraz `357209a` (08, innej sesji) — po fast-forward do `main` 04.11. Wdrożenie Etapu 4 wypuści
   też tę zmianę, chyba że zostanie wdrożona osobno — do decyzji użytkownika.
 
+## 2026-11-04 — 08: zestawy bez zmian + przywracanie — WDROŻONE (`21efa71` = `dpl_DyKwrEHkm3HyLZRoyPSZHdjAVbzD`)
+- Zgoda „Tak, wdrażaj”. Między wdrożeniami w `main` tylko dokumentacja. Bramka zielona; potwierdzenie: logi builda (ORT, Compiled,
+  Build Completed, Deployment completed), alias = ten sam `dpl_`, `/` → 307, `/login` → 200. Bez wpisu „Co nowego” (prośba).
+- Zgłoszenie zespołu: zdjęcia zestawów zamienione na pojedyncze. Prośba: zestawy (4x, Zestaw, 4 sztuki) bez zmian, zmienione
+  przywrócić; BEZ wpisu w „Aktualizacjach” (wyjątek od zasady domu nr 10 — decyzja użytkownika).
+- Kod: `lib/thumbnail-multipack.ts`, trasy 08 (wykluczenie jak NIVEA), `keepMultipacks` w zapisie z 08,
+  `components/multipack-restore.tsx` w historii (istniejące „Cofnij”). Szczegóły: `docs/THUMBNAIL_FIX.md` §18.
+- Testy: logika 367 (+26 tytułów zestaw/nie-zestaw), trasy 46 (+2), apply 23 (+2: 08 zestaw pominięty, 09 bez blokady), całość,
+  tsc, lint, build. Przeglądarka w izolacji (atrapa historii przez `fetch`): znaleziono 2 z 5 pozycji (bez zwykłej oferty,
+  już cofniętej i operacji 09), tryb próbny i przywrócenie wysyłają tylko zaznaczone, 375 px poprawione.
+- Czeka: zgoda na wdrożenie; potem u użytkownika „Znajdź zestawy do przywrócenia” → przegląd → „Sprawdź bez zapisu” → „Przywróć”.
+
+## 2026-11-04 — 08: wariant A WDROŻONY (`9f5ea3f` = `dpl_73ENMKJ4wRtz7uCTSfxcx7833q8t`)
+- Zgoda „Tak, wdrażaj”. `main` zawierał już scalony panel dubli 06 (`855ef42`), więc wdrożenie = produkcja `a950eb5` + 08.
+- Bramka: `npm test`, tsc, lint, build zielone. Potwierdzenie: logi builda (ORT 1.30.0, Compiled, Build Completed, Deployment
+  completed), alias = ten sam `dpl_`, `/` → 307, `/login` → 200. Wpis „Co nowego” `2026-11-04-miniatury-rygor-sedzia`.
+- Czeka: F5 i pierwszy realny przebieg 08 u użytkownika, logi zaraz po nim.
+
 ## 2026-11-04 — audyt duplikatów: wyniki 1b z produkcji
 - Pierwszy przebieg panelu (logi `[dup-audit]` + CSV użytkownika): 497 grup twardych (527 nadmiarowych), 298 prawdopodobnych,
   17 667 EAN-ów z ≥ 3 ofertami na różnych kontach. 1 725 dat bez błędów i bez 429.

@@ -1721,7 +1721,7 @@ export function ThumbnailFix() {
                 value={count("NIE_SPRAWDZONO") + count("BLAD") + count("W_TOKU")}
                 hint="błąd odczytu albo skan przerwany"
               />
-              <Stat label="Pominięte" value={count("POMINIETE") + count("KATALOG")} hint="NIVEA i oferty na zdjęciach z karty produktu" />
+              <Stat label="Pominięte" value={count("POMINIETE") + count("KATALOG")} hint="NIVEA, zestawy i oferty na zdjęciach z karty produktu" />
             </StatGrid>
 
             {report.toScreen.length > 0 && (

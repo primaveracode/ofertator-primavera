@@ -37,8 +37,8 @@ export const CHANGELOG: ChangelogEntry[] = [
     note: "Przeładuj stronę (F5). Nic nie jest kończone automatycznie — zaznaczenie zawsze zatwierdza się ręcznie w „Skanie konta”.",
   },
   {
-    id: "2026-11-03-miniatury-rygor-sedzia",
-    date: "2026-11-03",
+    id: "2026-11-04-miniatury-rygor-sedzia",
+    date: "2026-11-04",
     area: "08 · Poprawa miniatur",
     title: "Surowsza ocena miniatur: dokładniejszy model i sprawdzanie treści białych miniatur",
     items: [

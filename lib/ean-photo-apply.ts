@@ -45,6 +45,7 @@ import { collectImageUrls, getOfferDescription, replaceDescriptionImage } from "
 import { listAccounts } from "@/lib/token-store";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
+import { multipackMessage, multipackReason } from "@/lib/thumbnail-multipack";
 
 /** Ile kont zapisujemy naraz w jednej paczce (oferty jednego konta — po kolei). */
 const ACCOUNT_CONCURRENCY = 4;
@@ -148,7 +149,14 @@ export function extraMessage(extra: readonly string[], before: readonly string[]
 }
 
 /** Zapis zdjęć jednej oferty. Nie rzuca — każdy wynik trafia do raportu. */
-export async function applyOfferPhotos(it: ApplyItemInput, opts: { dryRun: boolean; label?: string }): Promise<ApplyItemResult> {
+/**
+ * `keepMultipacks` (04.11, zapis z zakładki 08): oferta z sygnałem zestawu w tytule (odczyt z Allegro,
+ * nie z przeglądarki) zostaje bez zmian — zdjęcia zestawów zostają takie, jakie są (decyzja użytkownika).
+ */
+export async function applyOfferPhotos(
+  it: ApplyItemInput,
+  opts: { dryRun: boolean; label?: string; keepMultipacks?: boolean },
+): Promise<ApplyItemResult> {
   const base: ApplyItemResult = {
     accountId: it.accountId,
     accountLabel: opts.label ?? it.accountId,
@@ -173,6 +181,8 @@ export async function applyOfferPhotos(it: ApplyItemInput, opts: { dryRun: boole
     return { ...base, message: err instanceof Error ? err.message : String(err) };
   }
   const withPre = { ...base, title: pre.name, before: pre.images };
+  const set = opts.keepMultipacks ? multipackReason(pre.name) : null;
+  if (set) return { ...withPre, status: "skipped", actual: pre.images, message: multipackMessage(set) };
   if (!sameGallery(pre.images, it.expected)) {
     return {
       ...withPre,
@@ -265,7 +275,7 @@ export async function applyOfferPhotos(it: ApplyItemInput, opts: { dryRun: boole
 
 export async function applyOfferPhotosBatch(
   items: ApplyItemInput[],
-  opts: { dryRun: boolean; deadline: number },
+  opts: { dryRun: boolean; deadline: number; keepMultipacks?: boolean },
 ): Promise<ApplyItemResult[]> {
   const labelOf = await labels();
   /*
@@ -318,7 +328,9 @@ export async function applyOfferPhotosBatch(
       });
       return;
     }
-    out.push(await applyOfferPhotos(it, { dryRun: opts.dryRun, label: labelOf.get(it.accountId) }));
+    out.push(
+      await applyOfferPhotos(it, { dryRun: opts.dryRun, label: labelOf.get(it.accountId), keepMultipacks: opts.keepMultipacks }),
+    );
   }
 }
 

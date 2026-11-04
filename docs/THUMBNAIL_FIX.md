@@ -941,3 +941,21 @@ Zmiany:
 - Atrapa UI (`scripts/thumbnails/ui-mock.js`): oferta Eveline (sędzia → zła kolejność, 6) i 18900000008 (próbka na
   bieli → zastrzeżenie → sędzia → zła kolejność). Test w izolacji 03.11: oba przypadki zgodnie z oczekiwaniem, 375 px bez
   przewijania w poziomie; koszt testu ok. $0,07.
+
+## 18. Zestawy bez zmian + przywracanie (2026-11-04, decyzja użytkownika)
+
+Zgłoszenie zespołu: 08 zamieniało miniaturę ZESTAWU na zdjęcie pojedynczego produktu (werdykt woli kandydata z `multiple = 0`).
+Decyzja: „zdjęcia zestawów (np. 4x, Zestaw, 4 sztuki) zostają takie, jakie są; zmienione — przywrócić”. Bez wpisu w „Co nowego”
+(prośba użytkownika — wyjątek od zasady domu nr 10).
+
+- `lib/thumbnail-multipack.ts`: `multipackReason` (słownik zestawów z Duplikatów bez „2w1”, plus duo/trio/multipak, ilości
+  „4x”, „x3”, „2 x 50”, „N szt/sztuk” od 2, „2-pack”, „+ krem”, „gratis”); szeroki — fałszywy alarm zostawia miniaturę bez zmian.
+  `thumbnailExclusionFor` = zakaz NIVEA albo zestaw — w trasach 08 `list`, `galleries`, `classify` (też `thumb`), `catalog`;
+  zestaw = „pominięte (NIVEA, zestaw)”, 0 wywołań modelu.
+- Zapis: `/api/ean-photos/apply` z trybem `THUMBNAIL_OP_MODE` → `keepMultipacks` — tytuł z ŚWIEŻEGO odczytu Allegro wskazuje
+  zestaw → `skipped`, bez kopii i bez PATCH. 09 bez blokady (zmiana celowa).
+- Przywracanie: `components/multipack-restore.tsx` w historii (08 krok 5 i 09 „Historia”) — „Znajdź zestawy do przywrócenia”
+  przegląda operacje 08, wybiera pozycje `canUndo` z tytułem zestawu, pokazuje „przed → po” z zaznaczeniem; „Sprawdź bez
+  zapisu” i „Przywróć” idą istniejącą trasą `/api/ean-photos/undo` (kopia sprzed zmiany, odmowa przy późniejszej zmianie
+  galerii, zapis w historii); od 25 ofert potwierdzenie liczbą. Nie rozróżnia „pojedyncze” od „poprawione tło zestawu” —
+  przegląd zdjęć i odznaczenie przed zapisem robi człowiek.

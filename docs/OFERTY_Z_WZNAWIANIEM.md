@@ -56,9 +56,21 @@ niezamówionych (np. masowego wyłączania); propozycje na końcu.
   nieobecna; błąd tokenu przy koncie; sortowanie, filtr, liczniki, link `allegro.pl/oferta/{id}`; po usunięciu `rp`
   z 395 wierszy „Szukaj” dosprawdził dokładnie 395 i wynik wrócił do 44; 375 px bez przewijania strony w poziomie.
 
-## 5. Na żywym koncie (do zrobienia)
-- Pierwsze „Szukaj” po wdrożeniu dosprawdzi ok. 62 tys. wierszy (60–70 ofert/s → ok. 20–30 min, karta otwarta).
-  Zaraz potem `vercel logs`: `[ean-index] krok` (`wznawianieDoSprawdzenia`), `[republish] szukaj`.
-- Ręcznie w panelu Allegro: 2–3 oferty z listy mają „wystaw ponownie z pełną liczbą sztuk”, jedna spoza listy — nie.
+## 5. Na żywym koncie
+- Pierwsze „Szukaj” (przed 04.11, logi już niedostępne) dosprawdziło stare wiersze. Ponowne „Szukaj” 04.11 08:06 UTC,
+  log `[republish] szukaj` (6,2 s, bez kroków `[ean-index] krok` — nic do dosprawdzenia):
+
+  | Konto | Z wznawianiem | W indeksie | Na Allegro | Niesprawdzone | Bez pola | Z indeksu | Błąd |
+  |---|---|---|---|---|---|---|---|
+  | TagoMago | 4546 | 20 340 | 20 608 | 0 | 0 | 0 | — |
+  | DrogeriaPrymulka | 2068 | 18 485 | 18 519 | 0 | 0 | 0 | — |
+  | SMA-Kenvue | 5 | 174 | 174 | 0 | 0 | 0 | — |
+  | Perfumeria | 555 | 20 074 | 20 182 | 0 | 0 | 0 | — |
+
+  Razem 7174 oferty; tytuł, status i liczba sztuk dla wszystkich odczytane na żywo. 410 ofert z Allegro nie ma jeszcze
+  w indeksie (nowe od ostatniej synchronizacji 09) — zakładka pokazuje to w uwagach konta.
+- DO ZROBIENIA (użytkownik) — ręcznie w panelu Allegro: 2–3 oferty z listy mają „wystaw ponownie z pełną liczbą sztuk”, jedna spoza listy — nie.
 - Jeśli są aukcje (`AUCTION`): `republish: true` znaczy tam co innego (wznowienie tylko bez zakupu) — w razie potrzeby
   dodać typ oferty do wiersza i kolumnę/filtr.
+- Propozycja odłożona 04.11 („Nie teraz”): „Szukaj” mógłby dociągać do indeksu oferty, których w nim jeszcze nie ma
+  (04.11: 410 na 4 kontach) — tani przegląd listy (`diffListing`) + odczyt tylko nowych.

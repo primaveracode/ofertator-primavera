@@ -172,7 +172,7 @@ export const BUCKET_LABEL: Record<ReportBucket, string> = {
   FIX_NEEDS_PHOTO: FIX_STATUS_LABEL.NEEDS_PHOTO,
   FIX_NEEDS_DECISION: FIX_STATUS_LABEL.NEEDS_DECISION,
   FIX_FAILED: FIX_STATUS_LABEL.FAILED,
-  POMINIETE: "pominięte (zakaz)",
+  POMINIETE: "pominięte (NIVEA, zestaw)",
   KATALOG: "zdjęcia z karty produktu",
   BLAD: "błąd odczytu",
   W_TOKU: "w toku",

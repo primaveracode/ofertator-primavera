@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { isAllowedVisionModel } from "@/config/models";
 import { AllegroError } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
-import { analysisExclusionFor } from "@/lib/analysis-exclusions";
+// Zakaz NIVEA (analysisExclusionFor) + zestawy (04.11) — lib/thumbnail-multipack.ts
+import { thumbnailExclusionFor } from "@/lib/thumbnail-multipack";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { classifyGallery, emptyUsage } from "@/lib/thumbnail-classify";
 import { encodeImageClass } from "@/lib/thumbnail-contract";
@@ -124,7 +125,7 @@ export async function POST(req: NextRequest) {
     }
     try {
       const data = await readOfferForThumbnails(accountId, offerId);
-      const exclusion = analysisExclusionFor(data.title);
+      const exclusion = thumbnailExclusionFor(data.title);
       if (exclusion) {
         results.push({ offerId, source, ok: true, excluded: exclusion.reason, title: data.title, images: [] });
         return;

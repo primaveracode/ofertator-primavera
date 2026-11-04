@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError, listOffersForAccount } from "@/lib/allegro";
-import { analysisExclusionFor } from "@/lib/analysis-exclusions";
+// Zakaz NIVEA (analysisExclusionFor) + zestawy (04.11) — lib/thumbnail-multipack.ts
+import { thumbnailExclusionFor } from "@/lib/thumbnail-multipack";
 import type { ApiErrorBody, ThumbnailListResponse } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
     });
     const body: ThumbnailListResponse = {
       offers: data.offers.map((o) => {
-        const exclusion = analysisExclusionFor(o.name);
+        const exclusion = thumbnailExclusionFor(o.name);
         return {
           id: o.id,
           name: o.name,

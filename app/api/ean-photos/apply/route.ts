@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { applyOfferPhotosBatch, type ApplyItemInput } from "@/lib/ean-photo-apply";
 import { isValidOpId, recordApplyResults, type OpMeta } from "@/lib/ean-photo-history";
 import { APPLY_MAX_OFFERS } from "@/lib/ean-photo-publish";
+import { THUMBNAIL_OP_MODE } from "@/lib/thumbnail-publish";
 import type { ApiErrorBody } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -68,7 +69,12 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const results = await applyOfferPhotosBatch(items, { dryRun, deadline: Date.now() + TIME_BUDGET_MS });
+  // Zapis z zakładki 08 nie rusza zestawów (decyzja użytkownika 04.11) — 09 zmienia zdjęcia celowo, więc bez blokady.
+  const results = await applyOfferPhotosBatch(items, {
+    dryRun,
+    deadline: Date.now() + TIME_BUDGET_MS,
+    keepMultipacks: meta.mode === THUMBNAIL_OP_MODE,
+  });
   if (!dryRun) {
     try {
       await recordApplyResults(

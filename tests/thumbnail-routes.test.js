@@ -48,6 +48,7 @@ const CATEGORIES = {
 const OFFERS = [
   { id: "18982111806", name: "ESSENCE Poutline Soft Glide Lip Pencil 04 Cocoa", categoryId: "111", images: [IMG(1), IMG(2), IMG(3), IMG(4)], ean: "4059729585226", productId: "afc0a7c0-d7de-4b9c-b0c6-ad1716804df9", productImages: [IMG(90)] },
   { id: "22222222222", name: "Nivea Men Sensitive pianka do golenia", categoryId: "111", images: [IMG(5)] },
+  { id: "88888888881", name: "Gillette Blue3 maszynki do golenia 4x zestaw", categoryId: "111", images: [IMG(8), IMG(9)] },
   { id: "33333333333", name: "Gadżet testowy masażer", categoryId: "222", images: [IMG(6), IMG(7)] },
   { id: "44444444444", name: "Kopia: ESSENCE Poutline Soft Glide Lip Pencil 04 Cocoa", categoryId: "111", images: [IMG(11), IMG(12)] },
   { id: "55555555555", name: "Oferta na zdjęciach katalogu", categoryId: "111", images: [], productImages: [IMG(91)] },
@@ -135,6 +136,19 @@ async function main() {
     const res = await listRoute.GET(new NextRequest(`http://localhost/api/thumbnails/list?accountId=${env.accountId}`));
     const body = await res.json();
     assert.ok(body.offers.find((o) => o.id === "22222222222").excluded.includes("NIVEA"));
+  });
+  await test("lista: zestaw („4x … zestaw”) oznaczony jako wykluczony (04.11)", async () => {
+    const res = await listRoute.GET(new NextRequest(`http://localhost/api/thumbnails/list?accountId=${env.accountId}`));
+    const body = await res.json();
+    assert.match(body.offers.find((o) => o.id === "88888888881").excluded, /zestaw/i);
+  });
+  await test("klasyfikacja i miniatura: zestaw → 0 wywołań modelu", async () => {
+    calls = [];
+    const g = await classify([{ offerId: "88888888881" }]);
+    const t = await classify([{ offerId: "88888888881", source: "thumb" }]);
+    assert.strictEqual(calls.length, 0);
+    assert.match(g.body.results[0].excluded, /zestaw/i);
+    assert.match(t.body.results[0].excluded, /zestaw/i);
   });
   await test("lista: bez konta → 400 (activeId nie jest domyślnym kontem skanu)", async () => {
     const res = await listRoute.GET(new NextRequest("http://localhost/api/thumbnails/list"));

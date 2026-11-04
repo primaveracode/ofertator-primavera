@@ -11,7 +11,7 @@
  */
 import * as React from "react";
 import { toast } from "sonner";
-import { AlertTriangle, CalendarClock, Download, ExternalLink, Loader2, Pause, ScanSearch } from "lucide-react";
+import { AlertTriangle, CalendarClock, Download, ExternalLink, Loader2, Pause, ScanSearch, Eraser } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -84,7 +84,15 @@ const sleep = (ms: number, signal: AbortSignal) =>
     });
   });
 
-export function DupAuditPanel() {
+export function DupAuditPanel({
+  onCleanup,
+  busy = false,
+}: {
+  /** Przenosi oferty z grup twardych konta do skanu 06 (tam podpowiedzi, kopie i zamykanie). */
+  onCleanup?: (accountId: string, accountLabel: string, offerIds: string[]) => void;
+  /** Skan albo zamykanie w 06 trwa — przycisk sprzątania nieaktywny. */
+  busy?: boolean;
+} = {}) {
   const [result, setResult] = useSessionState<DupAuditResponse | null>("dupaudit.result", null);
   const [loading, setLoading] = useSessionState<boolean>("dupaudit.loading", false);
   const [error, setError] = useSessionState<string | null>("dupaudit.error", null);
@@ -255,6 +263,16 @@ export function DupAuditPanel() {
       probable: acc.reduce((n, a) => n + a.probableGroups, 0),
     };
   }, [result]);
+  /** Oferty z grup twardych konta (do skanu 06). */
+  const hardIdsByAccount = React.useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const g of hardGroups) {
+      const list = map.get(g.accountId) ?? [];
+      for (const o of g.offers) list.push(o.id);
+      map.set(g.accountId, list);
+    }
+    return map;
+  }, [hardGroups]);
   const notBuilt = result?.coverage.filter((c) => !c.built || c.error) ?? [];
   const oldestStep = result?.coverage.reduce<number | null>((min, c) => (c.lastStepAt && (min === null || c.lastStepAt < min) ? c.lastStepAt : min), null) ?? null;
   const detailsDone = Object.keys(details).length;
@@ -325,10 +343,10 @@ export function DupAuditPanel() {
               </p>
 
               <div className="overflow-x-auto rounded-lg border border-hairline/60">
-                <table className="w-full min-w-[640px] text-[13px]">
+                <table className="w-full min-w-[760px] text-[13px]">
                   <thead>
                     <tr className="border-b border-hairline/60 text-left">
-                      {["Konto", "Żywe oferty", "Grupy twarde", "Nadmiarowe", "Prawdopodobne", "Indeks"].map((h) => (
+                      {["Konto", "Żywe oferty", "Grupy twarde", "Nadmiarowe", "Prawdopodobne", "Indeks", "Sprzątanie"].map((h) => (
                         <th key={h} className="overline px-3 py-2.5 font-medium text-muted-foreground">
                           {h}
                         </th>
@@ -352,6 +370,21 @@ export function DupAuditPanel() {
                               <span className="text-muted-foreground">gotowy</span>
                             ) : (
                               <span className="text-warning-ink">niezbudowany</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            {onCleanup && (hardIdsByAccount.get(c.accountId)?.length ?? 0) > 0 ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy || run.running}
+                                onClick={() => onCleanup(c.accountId, c.accountLabel, hardIdsByAccount.get(c.accountId) ?? [])}
+                                title="Przełącza konto i skanuje oferty z grup twardych w „Skanie konta” niżej — tam podpowiedzi, tryb próbny i zamykanie z kopią."
+                              >
+                                <Eraser /> Sprzątaj ({fmtNum(hardIdsByAccount.get(c.accountId)?.length ?? 0)})
+                              </Button>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
                             )}
                           </td>
                         </tr>

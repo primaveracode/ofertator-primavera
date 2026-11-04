@@ -281,7 +281,7 @@ function statusBadge(status?: string) {
 }
 
 export function OfferDuplicates() {
-  const { allegro } = useSettings();
+  const { allegro, selectAccount } = useSettings();
   const activeId = allegro?.activeId ?? null;
 
   /*
@@ -775,6 +775,39 @@ export function OfferDuplicates() {
       return null;
     }
   };
+
+  // ---- Sprzątanie z panelu „Duble na wszystkich kontach” (Etap 4 audytu, D-30) ----
+  // Panel podaje konto i oferty z grup twardych; tu przełączamy konto i puszczamy
+  // ZWYKŁY skan 06 — podpowiedzi, tryb próbny, kopie, odczyt kontrolny i dziennik
+  // działają bez zmian. Stan pola i skanu jest per konto, więc pole wypełniamy
+  // dopiero po przełączeniu (efekt niżej).
+  const [pendingScan, setPendingScan] = React.useState<{ accountId: string; ids: string[] } | null>(null);
+  const runScanRef = React.useRef(runScan);
+  runScanRef.current = runScan;
+  const startCleanup = async (accountId: string, accountLabel: string, ids: string[]) => {
+    if (scanning || applying) {
+      toast.error("Poczekaj na koniec bieżącego skanu albo zamykania.");
+      return;
+    }
+    if (accountId !== activeId) {
+      try {
+        await selectAccount(accountId);
+        toast.info(`Przełączono konto na ${accountLabel}.`);
+      } catch {
+        toast.error("Nie udało się przełączyć konta.");
+        return;
+      }
+    }
+    setPendingScan({ accountId, ids });
+    document.getElementById("dedup-scan")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  React.useEffect(() => {
+    if (!pendingScan || activeId !== pendingScan.accountId || !allegro?.connected || scanning) return;
+    const ids = pendingScan.ids;
+    setPendingScan(null);
+    setText(ids.join("\n"));
+    void runScanRef.current(ids);
+  }, [pendingScan, activeId, allegro?.connected, scanning, setText]);
 
   const handleScanWholeAccount = async () => {
     if (!allegro?.connected || !activeId) {
@@ -1460,10 +1493,10 @@ export function OfferDuplicates() {
       />
 
       {/* ---------------- Duble na wszystkich kontach (z indeksu 09) ---------------- */}
-      <DupAuditPanel />
+      <DupAuditPanel onCleanup={(accountId, label, ids) => void startCleanup(accountId, label, ids)} busy={scanning || applying} />
 
       {/* ---------------- Wejście ---------------- */}
-      <Card>
+      <Card id="dedup-scan">
         <CardHeader>
           <PanelHeader step="1" title="Skan konta" />
         </CardHeader>

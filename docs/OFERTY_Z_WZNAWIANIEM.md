@@ -72,3 +72,5 @@ niezamówionych (np. masowego wyłączania); propozycje na końcu.
 - DO ZROBIENIA (użytkownik) — ręcznie w panelu Allegro: 2–3 oferty z listy mają „wystaw ponownie z pełną liczbą sztuk”, jedna spoza listy — nie.
 - Jeśli są aukcje (`AUCTION`): `republish: true` znaczy tam co innego (wznowienie tylko bez zakupu) — w razie potrzeby
   dodać typ oferty do wiersza i kolumnę/filtr.
+- Propozycja odłożona 04.11 („Nie teraz”): „Szukaj” mógłby dociągać do indeksu oferty, których w nim jeszcze nie ma
+  (04.11: 410 na 4 kontach) — tani przegląd listy (`diffListing`) + odczyt tylko nowych.

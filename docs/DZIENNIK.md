@@ -4,6 +4,16 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-04 — 08: zestawy bez zmian + przywracanie — GOTOWE, NIEWDROŻONE
+- Zgłoszenie zespołu: zdjęcia zestawów zamienione na pojedyncze. Prośba: zestawy (4x, Zestaw, 4 sztuki) bez zmian, zmienione
+  przywrócić; BEZ wpisu w „Aktualizacjach” (wyjątek od zasady domu nr 10 — decyzja użytkownika).
+- Kod: `lib/thumbnail-multipack.ts`, trasy 08 (wykluczenie jak NIVEA), `keepMultipacks` w zapisie z 08,
+  `components/multipack-restore.tsx` w historii (istniejące „Cofnij”). Szczegóły: `docs/THUMBNAIL_FIX.md` §18.
+- Testy: logika 367 (+26 tytułów zestaw/nie-zestaw), trasy 46 (+2), apply 23 (+2: 08 zestaw pominięty, 09 bez blokady), całość,
+  tsc, lint, build. Przeglądarka w izolacji (atrapa historii przez `fetch`): znaleziono 2 z 5 pozycji (bez zwykłej oferty,
+  już cofniętej i operacji 09), tryb próbny i przywrócenie wysyłają tylko zaznaczone, 375 px poprawione.
+- Czeka: zgoda na wdrożenie; potem u użytkownika „Znajdź zestawy do przywrócenia” → przegląd → „Sprawdź bez zapisu” → „Przywróć”.
+
 ## 2026-11-04 — 08: wariant A WDROŻONY (`9f5ea3f` = `dpl_73ENMKJ4wRtz7uCTSfxcx7833q8t`)
 - Zgoda „Tak, wdrażaj”. `main` zawierał już scalony panel dubli 06 (`855ef42`), więc wdrożenie = produkcja `a950eb5` + 08.
 - Bramka: `npm test`, tsc, lint, build zielone. Potwierdzenie: logi builda (ORT 1.30.0, Compiled, Build Completed, Deployment

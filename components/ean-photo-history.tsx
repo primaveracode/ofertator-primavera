@@ -12,6 +12,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { ChevronDown, ChevronRight, ExternalLink, History, Loader2, RefreshCw, ShieldCheck, Undo2 } from "lucide-react";
 
+import { MultipackRestore } from "@/components/multipack-restore";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -201,6 +202,14 @@ export function EanPhotoHistory() {
           <RefreshCw /> Odśwież
         </Button>
       </div>
+
+      <MultipackRestore
+        ops={ops}
+        onDone={() => {
+          void load();
+          if (open) void loadDetail(open);
+        }}
+      />
 
       {ops.map((op) => {
         const isOpen = open === op.id;

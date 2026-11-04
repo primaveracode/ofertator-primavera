@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError } from "@/lib/allegro";
-import { analysisExclusionFor } from "@/lib/analysis-exclusions";
+// Zakaz NIVEA (analysisExclusionFor) + zestawy (04.11) — lib/thumbnail-multipack.ts
+import { thumbnailExclusionFor } from "@/lib/thumbnail-multipack";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { isEroticaCategory, readOfferForThumbnails } from "@/lib/thumbnail-scan";
 import type { ApiErrorBody, ThumbnailGalleriesResponse, ThumbnailGalleryItem } from "@/types";
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
     }
     try {
       const data = await readOfferForThumbnails(accountId, offerId);
-      const exclusion = analysisExclusionFor(data.title);
+      const exclusion = thumbnailExclusionFor(data.title);
       if (exclusion) {
         // Zakaz NIVEA: nie zwracamy zdjęć — klient nie ma czego analizować.
         return { offerId, ok: true, excluded: exclusion.reason, title: data.title, status: data.status };

@@ -18,6 +18,7 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 - U użytkownika: obejrzeć raporty z danymi w 04/06/08/09 w nowym wyglądzie; realne przebiegi z sekcji 11.
 - W toku (03.11, gałąź `claude/primavera-offer-duplicates-audit-3ffd35`): audyt duplikatów — `docs/DUPLICATES_AUDIT.md`. Etap 0 (definicja) przyjęty; 1a (przyczyny w kodzie, B1–B10) gotowy; 1b ZROBIONY 04.11 (§1b.2–1b.3): 497 grup twardych / 527 nadmiarowych; ~91 % to ta sama sygnatura liczbowa, odstęp tygodnie–miesiące, od 07.2026 — źródło poza ofertatorem (najpewniej program IT). Czeka decyzja o Etapie 2. Oferty wystawia też własny program IT; wszystkie konta = jedna firma.
 - W toku (przerwane 30.10): analiza kodu 06 i 08 — 1 z 6 przeglądów zrobiony, 4 potwierdzone błędy wykrywania duplikatów, NIENAPRAWIONE; wznowienie i lista: `docs/DZIENNIK.md` (30.10).
+- 08 zestawy (04.11, bez wpisu „Co nowego” na prośbę): 08 pomija zestawy, zapis z 08 do zestawu odrzucany, „Znajdź zestawy do przywrócenia” w historii — gotowe lokalnie, NIEWDROŻONE (`docs/THUMBNAIL_FIX.md` §18).
 - U użytkownika: F5 → 08 pierwszy realny przebieg po 04.11 (skan → „Sprawdź treść miniatur” → „Oceń modelem” → publikacja); zaraz potem `vercel logs` (`zużycie tokenów`, model `claude-sonnet-5-5`, `[ean-photos]`).
 - 28.10: wklejanie zdjęć ze schowka i szukanie zdjęć produktu zbadane, wstrzymane („Nic nie rób”) — `docs/DZIENNIK.md`.
 - Gałęzie: `ofertator-2-0`, `migracja-next-16` scalone (do usunięcia); `kopia-przed-zmiana-autora` NIGDY nie usuwaj bez zgody (stare skróty commitów sprzed 30.09).

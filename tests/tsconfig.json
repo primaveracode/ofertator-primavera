@@ -42,6 +42,7 @@
     "../lib/thumbnail-contract.ts",
     "../lib/thumbnail-verdict.ts",
     "../lib/thumbnail-report.ts",
+    "../lib/thumbnail-multipack.ts",
     "../lib/image-resample.ts",
     "../lib/thumbnail-mask.ts",
     "../lib/thumbnail-compose.ts",

@@ -31,6 +31,7 @@ const ph = require(path.join(OUT, "image-phash.js"));
 const ct = require(path.join(OUT, "thumbnail-contract.js"));
 const vd = require(path.join(OUT, "thumbnail-verdict.js"));
 const rp = require(path.join(OUT, "thumbnail-report.js"));
+const mp = require(path.join(OUT, "thumbnail-multipack.js"));
 const CFG = cfgMod.HEURISTICS_CONFIG;
 
 let pass = 0;
@@ -568,6 +569,27 @@ const erotica = { erotica: true };
   check("etapy: 5000 losowych galerii — werdykt, kandydat i pewność jak przy ocenie całości", mismatches, 0);
   if (mismatches) console.error(examples.join("\n"));
   checkTrue(`etapy: wysłano mniej zdjęć (${sentStaged} zamiast ${sentFull})`, sentStaged < sentFull);
+}
+
+/* =========================================================================
+ * ZESTAWY (04.11) — zdjęcia zestawów zostają bez zmian
+ * ========================================================================= */
+{
+  const sets = [
+    "Gillette Blue3 maszynki 4x", "ZESTAW Maybelline tusz + kredka", "Tampony o.b. 4 sztuki", "Krem 2 x 50 ml",
+    "Mydło x3 Nesti Dante", "Chusteczki WaterWipes 18x60", "Szampon 2-pack", "Perfumy 100 ml + krem",
+    "Kosmetyczka w komplecie z kremem", "Gift Set Hugo Boss", "Dwupak pomadek", "Krem 50 ml GRATIS serum", "Maseczki 10 szt",
+  ];
+  for (const t of sets) checkTrue(`zestaw: »${t}«`, mp.multipackReason(t) !== null);
+  const singles = [
+    "EVELINE Better Than Perfect gąbka do makijażu", "Szampon 2w1 Head & Shoulders 400 ml", "Eveline Gold Lift 50+ krem-serum",
+    "Krem SPF 50+ do twarzy", "Paleta cieni do powiek CATRICE 9 g", "Setting spray NYX", "Pomadka 1 szt.", "CK One EDT 200ml",
+    "Variete Lashes Show X tusz", "",
+  ];
+  for (const t of singles) check(`nie zestaw: »${t}«`, mp.multipackReason(t), null);
+  checkTrue("wykluczenie 08: NIVEA dalej pierwsza", /NIVEA/.test(mp.thumbnailExclusionFor("NIVEA krem 2x50 ml").reason));
+  checkTrue("wykluczenie 08: zestaw z powodem", /zestaw/i.test(mp.thumbnailExclusionFor("Szampon 4x").reason));
+  check("wykluczenie 08: zwykła oferta → brak", mp.thumbnailExclusionFor("Szampon 400 ml"), null);
 }
 
 /* =========================================================================

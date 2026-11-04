@@ -341,6 +341,32 @@ const offers = [
     assert.notStrictEqual(r.body.results[0].status, "ok", "sam zgodny ZBIÓR zdjęć nie może dać sukcesu przy zmianie kolejności");
   });
 
+  await test("19a. Poprawa miniatur: ZESTAW (tytuł z Allegro „4x …”) → pominięty, galeria bez zmian, bez kopii (04.11)", async () => {
+    const g = [img("de", "01"), img("de", "02"), img("de", "03")];
+    mock.putOffer({ id: "70100000012", token: TA, name: "Szampon 4x 400ml zestaw", ean: EAN, images: g });
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { id: "miniatury-test-0003", note: "", ean: null, title: "Poprawa miniatur — 1 oferta", mode: "Poprawa miniatur (zakładka 08)", files: [] },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000012", expected: g, target: [g[2], g[0], g[1]] }],
+    });
+    const res = r.body.results[0];
+    assert.strictEqual(res.status, "skipped", res.message);
+    assert.match(res.message, /zestaw/i);
+    assert.deepStrictEqual(mock.offerImages("70100000012"), g, "galeria w Allegro bez zmian");
+    assert.strictEqual(res.backupTimestamp, null, "bez kopii — nic nie zmieniano");
+  });
+
+  await test("19b. Zmiana zdjęć po EAN (09) — zestaw NIE jest blokowany (zmiana celowa)", async () => {
+    const g = [img("df", "01"), img("df", "02")];
+    mock.putOffer({ id: "70100000013", token: TA, name: "Szampon 4 sztuki zestaw", ean: EAN, images: g });
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { id: "op-test-zestaw-09", note: "", ean: EAN, title: "Zestaw", mode: "Nowe zdjęcie główne", files: [] },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000013", expected: g, target: [g[1], g[0]] }],
+    });
+    assert.strictEqual(r.body.results[0].status, "ok", r.body.results[0].message);
+  });
+
   await test("20. galeria docelowa > 16 zdjęć → odmowa serwera, NIC nie zapisano (P3c)", async () => {
     const g = [img("ee", "01"), img("ee", "02")];
     mock.putOffer({ id: "70100000011", token: TA, name: "Szampon (limit 16)", ean: EAN, images: g });

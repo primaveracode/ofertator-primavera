@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError } from "@/lib/allegro";
-import { analysisExclusionFor } from "@/lib/analysis-exclusions";
+// Zakaz NIVEA (analysisExclusionFor) + zestawy (04.11) — lib/thumbnail-multipack.ts
+import { thumbnailExclusionFor } from "@/lib/thumbnail-multipack";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { lookupCatalog, readOfferForThumbnails } from "@/lib/thumbnail-scan";
 import type { ApiErrorBody, ThumbnailCatalogItem, ThumbnailCatalogResponse } from "@/types";
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
     }
     try {
       const data = await readOfferForThumbnails(accountId, offerId);
-      const exclusion = analysisExclusionFor(data.title);
+      const exclusion = thumbnailExclusionFor(data.title);
       if (exclusion) return { offerId, ok: true, excluded: exclusion.reason, title: data.title };
       const catalog = await lookupCatalog(accountId, data);
       return { offerId, ok: true, title: data.title, catalog };

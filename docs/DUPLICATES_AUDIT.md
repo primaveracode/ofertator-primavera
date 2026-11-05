@@ -3,7 +3,7 @@
 Zlecenie z 2026-11-03 (etapy 0–5). Każdy etap kończy się pokazaniem wyników; żadna oferta nie jest
 kończona ani zmieniana bez akceptacji użytkownika.
 
-Stan: **Etap 0 przyjęty 2026-11-03.** Etap 1 zakończony 04.11. Etap 4 wdrożony 04.11 (Perfumeria posprzątana 05.11). Etap 3 (checker) zbudowany 05.11. Etapy 2 i 5 czekają.
+Stan: **Etap 0 przyjęty 2026-11-03.** Etap 1 zakończony 04.11. Etap 4 wdrożony 04.11 (Perfumeria posprzątana 05.11). Etap 3 (checker) wdrożony 05.11. Etapy 2 i 5 czekają.
 Odpowiedzi na 0.5 (2026-11-03): 1 — **tak**, oferty są wystawiane także poza ofertatorem: **własny program zrobiony
 przez IT** (kodu nie widzimy — do ustalenia z IT: czy ustawia sygnaturę `external.id`, czy ponawia POST po
 timeoucie / 5xx, czy obsługuje 202, czy sprawdza istniejące oferty przed wystawieniem);
@@ -378,7 +378,7 @@ Narzędzie analizy eksportu: `scripts/dedup/analyze-dup-audit-csv.js` (`node scr
 
 ---
 
-## Etap 3. Checker dubli na żywo (zbudowany 2026-11-05, decyzja D-31)
+## Etap 3. Checker dubli na żywo (WDROŻONY 2026-11-05: `dpl_5rpxr6f2JFBWus84YgdLLaLE2vm8`, decyzja D-31)
 
 **Jak najtaniej śledzić zmiany (📗):** `GET /sale/offer-events` — zdarzenia z 24 h, tylko oferty ACTIVE/ACTIVATING
 (nowa oferta = `OFFER_ACTIVATED`, koniec = `OFFER_ENDED`), do 1000 na żądanie, kursor `from`. Pełny skan ofert to

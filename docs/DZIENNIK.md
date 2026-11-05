@@ -4,12 +4,14 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
-## 2026-11-05 — audyt duplikatów: Etap 3 (checker „Nowe duble”) — zbudowany, NIEWDROŻONY
+## 2026-11-05 — audyt duplikatów: Etap 3 (checker „Nowe duble”) — WDROŻONY (`87044d1` = `dpl_5rpxr6f2JFBWus84YgdLLaLE2vm8`)
 - Decyzje: cron + otwarta karta (co 10 min), obecne duble = punkt startu, dziennik kopii 02 jako źródło (D-31).
 - Reużyty przyrost indeksu 09 (dziennik zdarzeń); stan checkera w `dup-watch.state`; trasy `/api/dup-watch/*`; krok po cronie.
 - Znalezione w teście: atrapa oddawała zdarzenia wszystkich kont każdemu tokenowi (konto utknęło na cudzej ofercie) —
   atrapa poprawiona; luka „konto niegotowe = zniknięcie / nowe duble” naprawiona przed testami (punkt startu per konto).
 - Testy, `tsc`, lint, build, przeglądarka w izolacji — zielone. Szczegóły: `docs/DUPLICATES_AUDIT.md` Etap 3.
+- Wdrożenie (zgoda „Tak, wdrażaj”): logi builda (ORT, `Compiled successfully`, `/api/dup-watch/*`, `Build Completed`,
+  `Deployment completed`), alias = ten sam `dpl_`, `/` → 307, `/login` → 200.
 
 ## 2026-11-05 — audyt duplikatów: pierwsze sprzątanie (Perfumeria)
 - Logi `[dedup]` (`vercel logs -q dedup --since 24h` — zwykłe `vercel logs` zasypały wpisy 08): promowanie 91 ofert

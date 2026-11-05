@@ -171,6 +171,8 @@ export interface CopyOfferResponse {
   dryRun: boolean;
   /** Co podstawiono na koncie docelowym — ustalane RAZ dla całej paczki. */
   resolved: CopyResolvedSettings;
+  /** Zapis numerów nowych ofert do dziennika kopii (checker dubli) — pomocniczy. */
+  journal?: { saved: number; missing: number };
 }
 
 export interface AllegroSaveRequestItem {

@@ -62,6 +62,8 @@
     "../lib/title-cost.ts",
     "../lib/publication-outcome.ts",
     "../lib/republish-offers.ts",
-    "../lib/dup-audit.ts"
+    "../lib/dup-audit.ts",
+    "../lib/dup-watch.ts",
+    "../config/dup-watch.ts"
   ]
 }

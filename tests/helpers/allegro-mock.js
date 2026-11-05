@@ -219,8 +219,14 @@ async function startAllegroMock(options) {
         const i = offerEvents.findIndex((e) => e.id === from);
         start = i >= 0 ? i + 1 : 0;
       }
+      // Jak prawdziwe Allegro: tylko zdarzenia ofert sprzedawcy z tokenu (oferta bez
+      // właściciela albo już usunięta z atrapy — widoczna dla wszystkich, jak dotąd).
+      const own = (e) => {
+        const owner = offers.get(String(e.offerId))?.token;
+        return !owner || owner === bearer;
+      };
       return send(200, {
-        offerEvents: offerEvents.slice(start, start + limit).map((e) => ({
+        offerEvents: offerEvents.slice(start).filter(own).slice(0, limit).map((e) => ({
           id: e.id,
           type: e.type,
           occurredAt: "2026-10-09T10:00:00.000Z",

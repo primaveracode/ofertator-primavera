@@ -40,6 +40,7 @@ export const PURE_TESTS = [
   "publication-outcome",
   "republish-offers",
   "dup-audit",
+  "dup-watch",
   "anthropic-key-check",
 ];
 
@@ -67,6 +68,7 @@ export const SERVER_TESTS = [
   "republish-search",
   "dup-audit-routes",
   "dedup-fetch",
+  "dup-watch-routes",
 ];
 
 function run(cmd, args) {

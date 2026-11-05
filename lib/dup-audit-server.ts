@@ -14,7 +14,8 @@ import {
   type DupAuditReport,
   type OfferDetail,
 } from "@/lib/dup-audit";
-import { readAccountRows, readIndexStates } from "@/lib/ean-index-store";
+import { EAN_INDEX_BUCKETS, type EanIndexRow } from "@/lib/ean-index";
+import { readBuckets, readIndexStates } from "@/lib/ean-index-store";
 import { listAccounts } from "@/lib/token-store";
 
 /** Stan indeksu konta pokazywany przy raporcie (raport jest tak świeży jak indeks). */
@@ -66,33 +67,73 @@ function compactGroups(groups: AuditGroup[]): AuditGroup[] {
   }));
 }
 
-export async function buildDupAuditFromIndex(): Promise<DupAuditResponse> {
-  const started = Date.now();
+// ---- Wiersze indeksu z pamięcią kubełków (ciepła funkcja) ------------------------------
+// Jak w `lib/ean-index-search.ts`: kubełek czytamy ponownie tylko, gdy zmieniła się jego
+// wersja w stanie konta. Checker (Etap 3) liczy grupy co kilka minut — bez pamięci każdy
+// krok czytałby cały indeks (~20 MB z Upstash).
+interface AccountMemo {
+  ver: number[];
+  buckets: Map<number, Record<string, EanIndexRow>>;
+}
+const memo = new Map<string, AccountMemo>();
+
+export interface IndexRows {
+  rows: AuditRow[];
+  coverage: AuditCoverage[];
+  /** Odcisk wersji kubełków wszystkich kont — bez zmian = te same dane. */
+  fingerprint: string;
+}
+
+export async function loadIndexRows(): Promise<IndexRows> {
   const accounts = await listAccounts(getAllegroConfig().env);
   const states = await readIndexStates(accounts.map((a) => a.id));
   const coverage: AuditCoverage[] = [];
   const rows: AuditRow[] = [];
+  const prints: string[] = [];
 
   await Promise.all(
     accounts.map(async (acc, i) => {
+      const state = states[i];
       const cov: AuditCoverage = {
         accountId: acc.id,
         accountLabel: acc.label,
-        built: states[i].fullDoneAt !== null,
-        lastStepAt: states[i].lastStepAt,
+        built: state.fullDoneAt !== null,
+        lastStepAt: state.lastStepAt,
       };
       coverage.push(cov);
+      prints.push(`${acc.id}:${state.bucketVer.join(".")}`);
       try {
-        const own = await readAccountRows(acc.id);
-        for (const r of own.values()) {
-          rows.push({ id: r.id, t: r.t, s: r.s, ean: r.ean, pid: r.pid, ext: r.ext, th: r.th, accountId: acc.id, accountLabel: acc.label });
+        let m = memo.get(acc.id);
+        if (!m) memo.set(acc.id, (m = { ver: [], buckets: new Map() }));
+        const stale: number[] = [];
+        for (let k = 0; k < EAN_INDEX_BUCKETS; k++) {
+          if (!m.buckets.has(k) || m.ver[k] !== (state.bucketVer[k] ?? 0)) stale.push(k);
+        }
+        if (stale.length > 0) {
+          const fresh = await readBuckets(acc.id, stale);
+          for (const k of stale) {
+            m.buckets.set(k, fresh.get(k) ?? {});
+            m.ver[k] = state.bucketVer[k] ?? 0;
+          }
+        }
+        for (const bucket of m.buckets.values()) {
+          for (const r of Object.values(bucket)) {
+            rows.push({ id: r.id, t: r.t, s: r.s, ean: r.ean, pid: r.pid, ext: r.ext, th: r.th, accountId: acc.id, accountLabel: acc.label });
+          }
         }
       } catch (err) {
+        memo.delete(acc.id);
         cov.error = `Nie udało się odczytać indeksu: ${errorText(err)}`;
       }
     }),
   );
   coverage.sort((a, b) => a.accountLabel.localeCompare(b.accountLabel, "pl"));
+  return { rows, coverage, fingerprint: prints.sort().join("|") };
+}
+
+export async function buildDupAuditFromIndex(): Promise<DupAuditResponse> {
+  const started = Date.now();
+  const { rows, coverage } = await loadIndexRows();
 
   const report = buildDupAudit(rows);
   const all = compactGroups(report.groups);

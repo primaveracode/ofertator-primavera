@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { runDupWatchTick } from "@/lib/dup-watch-server";
 import { syncAllAccounts } from "@/lib/ean-index-sync";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-/** Budżet pod `maxDuration = 300` (z zapasem na zapis stanu). */
-const CRON_BUDGET_MS = 270_000;
+/** Budżet pod `maxDuration = 300` (z zapasem na zapis stanu i krok checkera dubli). */
+const CRON_BUDGET_MS = 235_000;
+/** Krok checkera dubli po synchronizacji (bez ponownego przyrostu indeksu). */
+const DUP_WATCH_BUDGET_MS = 35_000;
 
 /**
  * GET /api/cron/ean-index — Vercel Cron (plan Hobby: raz na dobę, `vercel.json`).
@@ -31,5 +34,14 @@ export async function GET(req: NextRequest) {
     odczytane: r.fetched, usuniete: r.removed, zdarzenia: r.events, bledy: r.failed,
     zajete: r.busy, komunikat: r.message,
   }))));
-  return NextResponse.json({ results });
+  // Checker dubli na żywo (Etap 3 audytu): w nocy nie ma otwartych kart — cron dopełnia.
+  // Best-effort: błąd checkera nie psuje odpowiedzi crona indeksu.
+  let dupWatch: { pending: number; added?: number; busy?: boolean } | { error: string };
+  try {
+    const s = await runDupWatchTick({ budgetMs: DUP_WATCH_BUDGET_MS, sync: false, source: "cron" });
+    dupWatch = { pending: s.pending, added: s.added, busy: s.busy };
+  } catch (err) {
+    dupWatch = { error: err instanceof Error ? err.message : String(err) };
+  }
+  return NextResponse.json({ results, dupWatch });
 }

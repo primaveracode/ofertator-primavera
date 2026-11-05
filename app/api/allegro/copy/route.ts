@@ -5,6 +5,7 @@ import {
   COPY_MAX_OFFERS_PER_REQUEST,
   copyOffers,
 } from "@/lib/allegro";
+import { appendCopyJournal } from "@/lib/copy-journal";
 import { extractIdsFromPastedText } from "@/lib/parse-offer-ids";
 import type {
   ApiErrorBody,
@@ -114,7 +115,15 @@ export async function POST(req: NextRequest) {
       dryRun,
       timeBudgetMs: TIME_BUDGET_MS,
     });
-    return NextResponse.json<CopyOfferResponse>({ results, dryRun, resolved });
+    // Dziennik utworzonych ofert — źródło „ofertator” w checkerze dubli. Pomocniczy:
+    // nie blokuje odpowiedzi, wynik w polu `journal`.
+    const created = dryRun
+      ? []
+      : results
+          .filter((r) => r.newOfferId)
+          .map((r) => ({ id: String(r.newOfferId), from: r.offerId, sourceAccountId, targetAccountId, at: Date.now() }));
+    const journal = await appendCopyJournal(created);
+    return NextResponse.json<CopyOfferResponse>({ results, dryRun, resolved, journal });
   } catch (err) {
     if (err instanceof AllegroError) {
       return NextResponse.json<ApiErrorBody>(

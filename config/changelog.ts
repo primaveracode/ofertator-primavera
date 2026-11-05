@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-05-nowe-duble",
+    date: "2026-11-05",
+    area: "Duplikaty ofert",
+    title: "Duplikaty: nowe duble wykrywane same, licznik w menu",
+    items: [
+      "Ofertator sam sprawdza wszystkie konta co 10 minut, gdy jest otwarty w przeglądarce, i raz w nocy. Każdy nowy dubel — także oferta wystawiona poza ofertatorem — trafia na listę „Nowe duble” na górze „Duplikatów”, a przy „Duplikatach ofert” w menu pojawia się licznik.",
+      "Przy każdym dublu widać konto, oferty z datą utworzenia i sygnaturą, która oferta jest nowa oraz źródło: „Z ofertatora (kopiowanie)” albo „Zewnętrzne”.",
+      "„Sprzątaj” przełącza konto i skanuje oferty tej grupy w „Skanie konta” — dalej jak zwykle: podpowiedź, „Tryb próbny”, zamknięcie z kopią. „Przejrzane” zdejmuje dubel z licznika, a posprzątany dubel znika z niego sam.",
+      "Obecne duble są punktem startu — lista pokazuje tylko to, co powstanie od teraz. Do sprzątania istniejących służy panel „Duble na wszystkich kontach”.",
+    ],
+    note: "Przeładuj stronę (F5). Pierwsze sprawdzenie odbywa się kilkanaście sekund po otwarciu ofertatora i tylko zapamiętuje obecny stan. Konto bez zbudowanego indeksu ofert nie jest sprawdzane.",
+  },
+  {
     id: "2026-11-04-sprawdz-klucz-api",
     date: "2026-11-04",
     area: "Cała aplikacja",

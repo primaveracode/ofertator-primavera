@@ -309,6 +309,20 @@ bez pola „kto” (aplikacja ma jedno hasło).
   w 06 oferty z grup twardych; dalej zwykła ścieżka 06 (podpowiedzi, tryb próbny, wpisanie liczby od 25, kopia,
   odczyt kontrolny, dziennik, przywracanie). Nigdy automatycznego kończenia.
 
+## D-31. Checker dubli na żywo — [PRZYJĘTE 2026-11-05]
+**Kontekst:** Etap 3 audytu (`docs/DUPLICATES_AUDIT.md`). Odpowiedzi użytkownika (05.11): harmonogram „cron + otwarta
+karta”, obecne duble = punkt startu, dziennik kopii z zakładki 02 jako źródło „ofertator”.
+- **Źródło zmian:** przyrost indeksu 09 (`GET /sale/offer-events`, 24 h, tylko ACTIVE/ACTIVATING; nowa oferta =
+  `OFFER_ACTIVATED`; kursor > 23 h → tani przegląd listy). Pełny skan ofert odrzucony (1 odczyt na ofertę).
+- **Krok** (`lib/dup-watch-server.ts`): przyrost na kontach z gotowym indeksem (poza pełną przebudową) → grupy
+  z indeksu tylko przy zmianie wersji kubełków (pamięć kubełków w ciepłej funkcji) → porównanie ze stanem
+  (`lib/dup-watch.ts`) → świeży odczyt nowych ofert (data, sygnatura). Jeden krok naraz (`tryLock`).
+- **Konto niegotowe** (błąd odczytu, budowa indeksu) — stan przenoszony, bez „zniknięć” i „nowych”; konto gotowe po
+  raz pierwszy dostaje punkt startu.
+- **Harmonogram** (`config/dup-watch.ts`): otwarta karta co 10 min (pierwszy krok 15 s po starcie), cron raz na dobę
+  po synchronizacji indeksu. W nocy bez otwartej karty — opóźnienie do rana.
+- **Źródło:** `lib/copy-journal.ts` (trasa `/api/allegro/copy`, pomocniczo, wynik w `journal`; `copyOffer` bez zmian).
+
 ## Odpowiedzi użytkownika (2026-08-12)
 
 | Pytanie | Odpowiedź |

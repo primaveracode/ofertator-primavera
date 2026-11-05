@@ -3,7 +3,7 @@
 Zlecenie z 2026-11-03 (etapy 0–5). Każdy etap kończy się pokazaniem wyników; żadna oferta nie jest
 kończona ani zmieniana bez akceptacji użytkownika.
 
-Stan: **Etap 0 przyjęty 2026-11-03 (D1 A, D2 A, D3 A).** Etap 1 zakończony 04.11 (przyczyny: 1b.3). Etap 4 (sprzątanie) wdrożony 04.11 — przed Etapem 2 na prośbę użytkownika (wybór C); Etapy 2, 3, 5 czekają.
+Stan: **Etap 0 przyjęty 2026-11-03.** Etap 1 zakończony 04.11. Etap 4 wdrożony 04.11 (Perfumeria posprzątana 05.11). Etap 3 (checker) zbudowany 05.11. Etapy 2 i 5 czekają.
 Odpowiedzi na 0.5 (2026-11-03): 1 — **tak**, oferty są wystawiane także poza ofertatorem: **własny program zrobiony
 przez IT** (kodu nie widzimy — do ustalenia z IT: czy ustawia sygnaturę `external.id`, czy ponawia POST po
 timeoucie / 5xx, czy obsługuje 202, czy sprawdza istniejące oferty przed wystawieniem);
@@ -375,3 +375,37 @@ Narzędzie analizy eksportu: `scripts/dedup/analyze-dup-audit-csv.js` (`node scr
 - Razem **150 ofert zakończonych i potwierdzonych** (raport 1b liczył 129 nadmiarowych w grupach twardych tego konta
   — reszta to najpewniej grupy z pełnego skanu konta i oferty wybrane ręcznie; logi tego nie rozróżniają).
 - Pozostałe konta (Prymulka, TagoMago, SMA-Kenvue) — nie sprzątane w tym przebiegu.
+
+---
+
+## Etap 3. Checker dubli na żywo (zbudowany 2026-11-05, decyzja D-31)
+
+**Jak najtaniej śledzić zmiany (📗):** `GET /sale/offer-events` — zdarzenia z 24 h, tylko oferty ACTIVE/ACTIVATING
+(nowa oferta = `OFFER_ACTIVATED`, koniec = `OFFER_ENDED`), do 1000 na żądanie, kursor `from`. Pełny skan ofert to
+1 odczyt na ofertę (~60 tys.) — odrzucony. Indeks 09 już z tego korzysta (przyrost, kursor > 23 h → tani przegląd
+listy, rolowane odświeżanie), więc checker go reużywa zamiast budować drugi mechanizm.
+
+**Działanie:** krok = przyrost indeksu na każdym koncie z gotowym indeksem → grupy dubli z indeksu (tylko przy zmianie)
+→ porównanie z zapamiętanym stanem → zdarzenia „nowy dubel” (nowa grupa albo nowa oferta w istniejącej grupie) →
+świeży odczyt nowych ofert (data utworzenia, sygnatura). Źródło: oferta z dziennika kopii 02 = „ofertator”, inaczej
+„zewnętrzne”. Grupa, która zniknęła (posprzątana), zamyka zdarzenie sama.
+
+**Harmonogram (plan Hobby):** otwarta karta co 10 min (`config/dup-watch.ts`) + cron raz na dobę po synchronizacji
+indeksu. Kilka kart i cron — jeden krok naraz (`tryLock`). Bez otwartej karty w nocy wykrycie najpóźniej rano.
+
+**Odporność:** błąd jednego konta (token, 429, odczyt indeksu) nie zatrzymuje pozostałych i jest pokazany przy koncie;
+konto niegotowe nie daje fałszywych „zniknięć” ani „nowych”; konto gotowe pierwszy raz dostaje punkt startu;
+zapis stanu pod blokadą (przejrzenie w trakcie kroku nie przepada); 429 przy odczycie nowych ofert — bez dat, reszta
+bez zmian. Koszt: z Allegro 1 żądanie zdarzeń na konto + odczyt zmienionych ofert; Upstash — tylko zmienione kubełki
+(pamięć wersji w ciepłej funkcji; zimny start czyta cały indeks, ~20 MB).
+
+**Pliki:** `lib/dup-watch.ts` (czysta, 23 testy), `lib/dup-watch-server.ts`, `lib/copy-journal.ts`,
+`/api/dup-watch/{tick,status,ack}` (10 testów na atrapie), krok w `/api/cron/ean-index`, `components/dup-watch.tsx`,
+licznik w `components/app-rail.tsx`. Atrapa Allegro oddaje teraz zdarzenia tylko ofert sprzedawcy z tokenu (jak Allegro).
+
+**Sprawdzone:** `npm test` (wszystkie), `tsc`, lint, czysty build; przeglądarka w izolacji: licznik w menu (2),
+prawdziwy krok z otwartej karty (punkt startu bez zalania listy, błąd tokenu atrapy przy kontach), „Przejrzane” → licznik 1,
+„Sprzątaj” ze zdarzenia przełącza konto i skanuje 2 oferty grupy, 375 px bez przewijania, konsola czysta.
+
+**Instrukcja:** 06 → „Nowe duble” (licznik też w menu). „Sprawdź teraz” wymusza krok. Przy dublu: „Sprzątaj” albo
+„Przejrzane”. Logi: `vercel logs -q dup-watch` (`[dup-watch] krok`).

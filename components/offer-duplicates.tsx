@@ -40,6 +40,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { PanelHeader, SectionHeader } from "@/components/ui/section";
 import { DupAuditPanel } from "@/components/dup-audit-panel";
+import { DupWatchPanel } from "@/components/dup-watch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -1491,6 +1492,9 @@ export function OfferDuplicates() {
           </>
         }
       />
+
+      {/* ---------------- Nowe duble (checker na żywo) ---------------- */}
+      <DupWatchPanel onCleanup={(accountId, label, ids) => void startCleanup(accountId, label, ids)} busy={scanning || applying} />
 
       {/* ---------------- Duble na wszystkich kontach (z indeksu 09) ---------------- */}
       <DupAuditPanel onCleanup={(accountId, label, ids) => void startCleanup(accountId, label, ids)} busy={scanning || applying} />

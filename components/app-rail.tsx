@@ -32,12 +32,15 @@ export function AppRail({
   onSelect,
   open,
   onClose,
+  badges = {},
 }: {
   groups: RailGroup[];
   activeId: string;
   onSelect: (id: string) => void;
   open: boolean;
   onClose: () => void;
+  /** Liczniki przy narzędziach (np. „Nowe duble” przy Duplikatach); 0 = brak. */
+  badges?: Record<string, number>;
 }) {
   React.useEffect(() => {
     if (!open) return;
@@ -124,6 +127,14 @@ export function AppRail({
                           strokeWidth={1.75}
                         />
                         <span className="min-w-0 flex-1 truncate">{label}</span>
+                        {(badges[id] ?? 0) > 0 && (
+                          <span
+                            className="num shrink-0 rounded-full bg-pill-warning-bg px-1.5 text-[12px] font-medium leading-5 text-pill-warning-ink"
+                            title={`Nowe duble do przejrzenia: ${badges[id]}`}
+                          >
+                            {badges[id]}
+                          </span>
+                        )}
                       </button>
                     </li>
                   );

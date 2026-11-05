@@ -4,6 +4,11 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-05 — audyt duplikatów: pierwsze sprzątanie (Perfumeria)
+- Logi `[dedup]` (`vercel logs -q dedup --since 24h` — zwykłe `vercel logs` zasypały wpisy 08): promowanie 91 ofert
+  (komplet), dwa zamknięcia: 94 + 56 = **150 zakończonych, 150 potwierdzonych odczytem**, 0 błędów / pominiętych / w toku.
+- Zostały konta: Prymulka, TagoMago, SMA-Kenvue. Szczegóły: `docs/DUPLICATES_AUDIT.md` (Etap 4).
+
 ## 2026-11-04 — klucz Anthropic: „Sprawdź klucz” + log oceny 08 — WDROŻONE (`696a149` = `dpl_D2DS7iyDTQ4tFMsdrWquoczyrc72`)
 - Zgoda „Tak, wdrażaj”. Bramka zielona; potwierdzenie: logi builda (ORT, Compiled, trasa `/api/settings/anthropic-key/verify`,
   Build Completed, Deployment completed), alias = ten sam `dpl_`, `/` → 307, `/login` → 200.

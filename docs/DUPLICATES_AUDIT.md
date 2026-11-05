@@ -364,3 +364,14 @@ raport z odczytem kontrolnym; „Przywróć zakończone” cofa. Limit jednego z
 199 nadmiarowych mieszczą się w jednym przebiegu, jeśli wszystkie dostaną podpowiedź).
 
 Narzędzie analizy eksportu: `scripts/dedup/analyze-dup-audit-csv.js` (`node scripts/dedup/analyze-dup-audit-csv.js <plik.csv>`).
+
+### Etap 4 — pierwsze sprzątanie na produkcji (2026-11-05, logi `[dedup]`)
+
+- Konto **Perfumeria** (`22739879`): skan 06 (09:29–09:34, porcje po 200, wszystkie 200), promowanie: **91** ofert
+  z aktywnym pakietem, lista kompletna.
+- Zamknięcie 1 (09:34:58): wskazano 94, wysłano 94 — **potwierdzone odczytem 94**, w toku 0, nieodczytane 0,
+  rozbieżne 0, błędy 0, pominięte 0 (8 s).
+- Zamknięcie 2 (09:40:25): wskazano 56, wysłano 56 — **potwierdzone 56**, reszta 0 (6 s).
+- Razem **150 ofert zakończonych i potwierdzonych** (raport 1b liczył 129 nadmiarowych w grupach twardych tego konta
+  — reszta to najpewniej grupy z pełnego skanu konta i oferty wybrane ręcznie; logi tego nie rozróżniają).
+- Pozostałe konta (Prymulka, TagoMago, SMA-Kenvue) — nie sprzątane w tym przebiegu.

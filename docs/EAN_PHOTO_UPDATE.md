@@ -451,7 +451,7 @@ następnym razem log pokaże, czy się powtarza.
 - Atrapa: tryby PATCH `slug` i `extra` (`extraImage`); testy: `ean-photo-publish` 63 (+13), `ean-photo-apply` 18 (+2,
   w tym „Cofnij” po dołożonym zdjęciu).
 
-## 4i. Zdjęcia z OPISU trzymają galerię (09.11) — galeria i opis jednym zapisem (ZACOMMITOWANE `f6694c0`, czeka na wdrożenie)
+## 4i. Zdjęcia z OPISU trzymają galerię (09.11) — galeria i opis jednym zapisem (WDROŻONE 09.11: `c76baee` = `dpl_84AgqTF2RE5848MDZfC8fuFKFGXz`)
 
 **Zgłoszenie:** po podmianie pierwszego zdjęcia miniatura się zmienia, ale kolejne stare zdjęcia zostają. Przy „Zastąp całą
 galerię” (stary przód + tył, nowy tylko przód) tył zostaje w galerii, a w opisie dalej są stare zdjęcia — trzeba je zmieniać ręcznie.

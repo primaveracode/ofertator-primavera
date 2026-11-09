@@ -4,7 +4,7 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
-## 2026-11-09 — 09: stare zdjęcia wracają do galerii — przyczyna i poprawka (ZACOMMITOWANE `f6694c0`, czeka na wdrożenie)
+## 2026-11-09 — 09: stare zdjęcia wracają do galerii — przyczyna i poprawka — WDROŻONE (`c76baee` = `dpl_84AgqTF2RE5848MDZfC8fuFKFGXz`)
 - Zgłoszenie: po podmianie zostają stare zdjęcia (przy „Zastąp całą galerię” stary tył), w opisie stare zdjęcia.
 - Przyczyna (logi 09.11, Oway 18990511305 / 18982412109 / 18990069793): Allegro trzyma w galerii każde zdjęcie z OPISU
   i dokłada je na koniec `images`. Dawna opcja opisu: tylko 2 tryby, domyślnie wyłączona, osobny zapis po galerii.
@@ -15,7 +15,11 @@ pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
   „N usuwane zdjęcia zostaną”, tekst okna „Cofnij”, `npm ci` w worktree, build, test UI 28/28
   (`scripts/ean-photos/run-ui-test.sh`, nowy), „Co nowego”, `.gitattributes` (`*.sh` = LF).
 - Pułapki z testu UI dopisane do `docs/TESTY_UI.md` (`.next` po buildzie psuje `next dev`, rodzic `next dev` wskrzesza serwer).
-- Czeka: zgoda na wdrożenie; potem pierwsza publikacja na JEDNEJ ofercie i logi `[ean-photos]`.
+- Wdrożenie (zgoda „Wdrażaj na produkcję”): `main` (kopia GitHub) scalony do gałęzi, bramka w `main` zielona. `vercel deploy`
+  zgubił połączenie przy odpytywaniu (ECONNRESET, exit 1) — stan rozstrzygnięty odczytem, bez drugiego wdrożenia: `vercel inspect`
+  Ready, logi builda (ORT, Compiled, `/api/ean-photos/*`, Build Completed, Deployment completed), alias = ten sam `dpl_`,
+  `/` → 307, `/login` → 200. Powrót: `dpl_5rpxr6f2JFBWus84YgdLLaLE2vm8`.
+- Czeka: pierwsza publikacja na JEDNEJ ofercie i logi `[ean-photos]`.
 
 ## 2026-11-09 — kopia repo na GitHubie
 - `gh` 2.103.3 zainstalowany przez winget dla użytkownika (`--scope user`; wersja na cały komputer wymagała UAC,

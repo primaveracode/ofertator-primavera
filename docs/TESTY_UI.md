@@ -30,14 +30,21 @@ Przeniesione z `CLAUDE.md` (sekcje 8 i 10) i z pamięci agenta 29.10, uzupełnio
 ## Sprzątanie (zawsze)
 - Usuń `.env.development.local` i atrapy (`.data/` = `settings.json`).
 - Zatrzymaj serwer i sprawdź, że port 3000 jest wolny (`netstat -ano | grep ":3000 .*LISTEN"`). Zatrzymanie zadania
-  w tle zostawia proces `node` → `taskkill //PID <pid> //T //F`.
+  w tle zostawia proces `node` → `taskkill //PID <pid> //T //F`. PID z portu 3000 to tylko dziecko: rodzic `next dev`
+  postawi serwer ponownie (09.11; nowy `next dev` wypisze „Another next dev server is already running”). Zabijaj
+  drzewo od procesu startowego (`/proc/$!/winpid` w Git Bash) i sprawdź `Get-CimInstance Win32_Process` po wierszu poleceń.
 - `next dev` dopisuje w repo `AGENTS.md` (reguły Next dla agentów) — usuń przed commitem.
-- NIGDY nie buduj przy działającym `next dev` (psuje `.next`).
+- NIGDY nie buduj przy działającym `next dev` (psuje `.next`). I odwrotnie: `.next` po `npm run build` wywraca `next dev`
+  na fontach (Turbopack: „next/font/google queries have exactly one entry”, 09.11) — `rm -rf .next` przed `next dev`.
+- Worktree (`.claude/worktrees/…`) bez własnego `node_modules`: testy i `tsc` działają (Node sięga do repo nadrzędnego),
+  ale `prebuild` nie znajdzie ORT — przed buildem `npm ci` w worktree.
 
 ## Playwright (bez panelu podglądu)
 - `playwright-core` NIE jest zależnością projektu: instaluj poza repo (`npm i --no-save playwright-core` w katalogu
   tymczasowym), przeglądarka = lokalny Chrome (`C:/Program Files/Google/Chrome/Application/chrome.exe`).
 - Gotowy test Duplikatów: `scripts/dedup/ui-test.js` (sposób uruchomienia w nagłówku pliku).
+- Gotowy test 09 (pełny serwer na atrapie Allegro, z izolacją i sprzątaniem w jednym poleceniu):
+  `bash scripts/ean-photos/run-ui-test.sh <katalog-wyników> <katalog>/node_modules/playwright-core`.
 - Klikaj dopiero po `waitUntil: "networkidle"` — wcześniej React nie jest podpięty i klik w zakładkę nic nie robi.
 - Przy 375 px nawigacja jest zwinięta: przejdź do zakładki na szerokim oknie, potem `setViewportSize({ width: 375 })`.
 - Sprawdzaj tekst strony i liczby (`innerText`, `scrollWidth`), zrzut tylko gdy oceniasz wygląd — obraz kosztuje

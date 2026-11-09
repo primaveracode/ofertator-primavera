@@ -451,6 +451,52 @@ następnym razem log pokaże, czy się powtarza.
 - Atrapa: tryby PATCH `slug` i `extra` (`extraImage`); testy: `ean-photo-publish` 63 (+13), `ean-photo-apply` 18 (+2,
   w tym „Cofnij” po dołożonym zdjęciu).
 
+## 4i. Zdjęcia z OPISU trzymają galerię (09.11) — galeria i opis jednym zapisem (ZACOMMITOWANE `f6694c0`, czeka na wdrożenie)
+
+**Zgłoszenie:** po podmianie pierwszego zdjęcia miniatura się zmienia, ale kolejne stare zdjęcia zostają. Przy „Zastąp całą
+galerię” (stary przód + tył, nowy tylko przód) tył zostaje w galerii, a w opisie dalej są stare zdjęcia — trzeba je zmieniać ręcznie.
+
+**Przyczyna (logi produkcji 09.11, 08:22 i 08:59 UTC, + strona oferty):** Oway Soothing Remedy (EAN 8029352236907), 3 oferty na
+3 kontach (18990511305, 18982412109, 18990069793): `przed: [stare]`, `wyslano: [nowe]`, `poZapisie: [nowe, stare]`, `ocena: extra`.
+Stare zdjęcie było w OPISIE oferty. **Reguła Allegro: każde zdjęcie z opisu jest też w galerii — brakujące Allegro dokłada na koniec
+`images`.** To samo tłumaczy „dołożone poprzednie zdjęcie” z 12–14.10 (OLIVIA GARDEN, WIBO; §4h) — domysł „zdjęcie z karty
+produktu” był tam błędny. Dawna opcja „podmień w opisie” działała tylko w `replace-main`/`replace-at`, była domyślnie wyłączona
+(§4f pkt 2) i szła DRUGIM zapisem, po galerii.
+
+**Decyzje użytkownika (09.11, zastępują §4f pkt 2):** przy „Zastąp całą galerię” z mniejszą liczbą nowych zdjęć nadmiarowe stare
+znikają z opisu (tekst zostaje); zmiana zdjęć w opisie domyślnie WŁĄCZONA (nowy klucz sesji `ean.editor.descSync`).
+
+**Co zmieniono:**
+- `lib/ean-photo-plan.ts` (czyste): `planDescription` — zdjęcie opisu, którego plik znika z galerii, dostaje nowe z tej samej pozycji
+  galerii; brak nowego na tej pozycji → znika z opisu; gdyby opis został bez zdjęć, pierwsze dostaje nowe główne. `descriptionHeld` —
+  co zostanie w galerii przy niezmienianym opisie (podgląd, pieczątka „O”); `summarizePlans` liczy `descriptions` i `heldImages`.
+- `lib/ean-photo-publish.ts` (czyste): `resolveDescriptionActions` (`new:N` → adres na koncie; brak = odmowa), `applyDescriptionActions`
+  (na świeżym opisie, po `imageId`; pusta sekcja znika), `descriptionByFile` (porównanie opisu „po pliku”). Usunięte
+  `descriptionPairs`, `descriptionReplacements`.
+- `lib/ean-photo-apply.ts`: przy zmianie opisu kopia opisu (`description-backup…`, powód `image`), potem PATCH `images` +
+  `description` RAZEM (`patchGalleryWithDescription`: limit 60 s, 4xx = odmowa całości, 5xx / brak odpowiedzi → rozstrzyga odczyt,
+  drugi odczyt po 2,5 s, bez ponawiania zapisu). Bez zmiany opisu — jak dotąd `patchOfferImages`. Walidacja: nowe zdjęcie opisu
+  musi być w galerii docelowej. Opis z nieznanym elementem nie jest zmieniany (`descUnsupported`, podgląd to mówi). `extraMessage`
+  rozpoznaje zdjęcia z opisu; log `[ean-photos] galeria po zapisie…` ma `wOpisie` i `opisZmieniany`.
+- „Cofnij”: wpis z kopią opisu → galeria i opis wracają RAZEM jednym PATCH-em, tylko gdy oba są nadal nasze (odcisk opisu po
+  pliku), z kopiami `before-restore` obu pól. Stare wpisy (opis zmieniany osobno) — najpierw opis, potem galeria.
+- `lib/ean-photo-prepare.ts`: `descImages`, `descUnsupported` do podglądu. Trasa `apply` przyjmuje `newUrl: null` (usunięcie z opisu).
+- UI krok 3: opcja „Zmień też zdjęcia w opisie” przy wyborze trybu (poza „Wstaw na pozycję”), wiersz „W opisie: przed → po”,
+  ostrzeżenie o zdjęciach zatrzymanych przez opis; dialog liczy oferty ze zmianą opisu. Historia: liczba podmienionych i usuniętych.
+- Atrapa: `descriptionImagesInGallery` (reguła Allegro), 422 opisu odrzuca cały PATCH.
+
+**Jak sprawdzono:** `ean-photo-plan` 135, `ean-photo-publish` 67, `ean-photo-apply` 32, `ean-photo-prepare` 10; `npm test` całość,
+`tsc`, lint, build — zielone. Test 29 (kolejność cofania starego wpisu) sprawdzony odwróceniem kodu — łapie błąd. Przeglądarka
+w izolacji: `scripts/ean-photos/run-ui-test.sh` (pełny serwer na atrapie z regułą Allegro, 2 konta, przód + tył w galerii i opisie)
+— 28/28: podgląd opisu, opcja domyślnie włączona, ostrzeżenie po wyłączeniu, publikacja 2 ofert (galeria = nowe zdjęcie; w opisie
+przód podmieniony, tył usunięty, tekst nietknięty), historia, „Sprawdź bez zapisu”, „Cofnij” (galeria i opis jak przed), 375 px.
+
+**Niesprawdzone na żywym Allegro (pierwsza publikacja = test; zacząć od JEDNEJ oferty):** czy PATCH `images` + `description`
+razem przechodzi (05 i 07 wysyłają sam opis) i daje galerię `exact`; czy Allegro nie przerabia opisu tak, że odcisk się nie
+zgadza (wtedy „niepotwierdzone”, a „Cofnij” odmawia — bez szkody). Oferty Oway poprawione 09.11 ręcznie — sprawdzić.
+❓ Ta sama reguła może tłumaczyć zdjęcia „wracające” w 04 (`docs/AUDYT_04_USUWANIE_2026-11-03.md`, oferta 18484251898) —
+sprawdzić, czy są w opisie.
+
 ## 6. ETAP 3 — PLAN (✅ ZROBIONY 12.10 — wynik w §4f; zostawione jako historia)
 
 Zakres ze zlecenia: widok zmiany zdjęć dla wybranego EAN-u (z wyniku po ofercie ALBO z grupy linii) — porównanie,

@@ -4,6 +4,19 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-09 — 09: stare zdjęcia wracają do galerii — przyczyna i poprawka (ZACOMMITOWANE `f6694c0`, czeka na wdrożenie)
+- Zgłoszenie: po podmianie zostają stare zdjęcia (przy „Zastąp całą galerię” stary tył), w opisie stare zdjęcia.
+- Przyczyna (logi 09.11, Oway 18990511305 / 18982412109 / 18990069793): Allegro trzyma w galerii każde zdjęcie z OPISU
+  i dokłada je na koniec `images`. Dawna opcja opisu: tylko 2 tryby, domyślnie wyłączona, osobny zapis po galerii.
+- Decyzje: nadmiarowe stare zdjęcia znikają z opisu (tekst zostaje); opcja opisu domyślnie włączona.
+- Poprawka: galeria + opis jednym PATCH-em z kopią opisu, „Cofnij” obu pól razem, podgląd zdjęć z opisu i ostrzeżenie
+  o zatrzymanych — szczegóły `docs/EAN_PHOTO_UPDATE.md` §4i.
+- Sesja przerwana limitem (10:52) po `npm test`; dokończona w nowej: brakujące sprawdzenie w teście `prepare`, odmiana
+  „N usuwane zdjęcia zostaną”, tekst okna „Cofnij”, `npm ci` w worktree, build, test UI 28/28
+  (`scripts/ean-photos/run-ui-test.sh`, nowy), „Co nowego”, `.gitattributes` (`*.sh` = LF).
+- Pułapki z testu UI dopisane do `docs/TESTY_UI.md` (`.next` po buildzie psuje `next dev`, rodzic `next dev` wskrzesza serwer).
+- Czeka: zgoda na wdrożenie; potem pierwsza publikacja na JEDNEJ ofercie i logi `[ean-photos]`.
+
 ## 2026-11-05 — audyt duplikatów: Etap 3 (checker „Nowe duble”) — WDROŻONY (`87044d1` = `dpl_5rpxr6f2JFBWus84YgdLLaLE2vm8`)
 - Decyzje: cron + otwarta karta (co 10 min), obecne duble = punkt startu, dziennik kopii 02 jako źródło (D-31).
 - Reużyty przyrost indeksu 09 (dziennik zdarzeń); stan checkera w `dup-watch.state`; trasy `/api/dup-watch/*`; krok po cronie.

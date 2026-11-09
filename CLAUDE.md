@@ -4,7 +4,7 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 
 ## 1. Projekt
 - Wewnętrzne narzędzie do masowej pracy na ofertach Allegro sklepu beauty/perfumeria (PL; w asortymencie też erotyka). Next.js 16.4.2 App Router + Turbopack, React 19.3, TypeScript, Tailwind 3.4 + shadcn/ui, ESLint 9. Anthropic przez `fetch`, bez SDK.
-- Vercel (Hobby, region `fra1`), wdrożenia z katalogu przez Vercel CLI. Git: `main` BEZ remote — jedyna kopia historii jest na dysku.
+- Vercel (Hobby, region `fra1`), wdrożenia z katalogu przez Vercel CLI. Git: `origin` = prywatne `github.com/primaveracode/ofertator-primavera` (od 09.11: `main` + `kopia-przed-zmiana-autora`); push tylko na prośbę, wdrożenia nadal z katalogu. `gh` (konto `primaveracode`) zainstalowany dla użytkownika Windows.
 - Magazyn: Upstash Redis na produkcji (Pay as You Go, limit budżetu 20 $), lokalnie `.data/` (`lib/storage.ts` wybiera sam).
 - Dostęp: hasło `APP_PASSWORD` (`proxy.ts`, `lib/auth.ts`). Korzysta zespół — teksty UI neutralne rodzajowo.
 

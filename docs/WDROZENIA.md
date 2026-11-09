@@ -10,6 +10,7 @@ z produkcji po promowaniu TEGO wiersza (czyli zmianę z wiersza nad nim).
 ## Przepis B — wdrożenie i logi
 Przeniesione z `CLAUDE.md` (sekcja 9) i z pamięci agenta 29.10. Wdrożenie tylko za każdorazową zgodą użytkownika.
 
+0. Cała bramka `.claude/skills/pelny-test-przed-wdrozeniem/SKILL.md` zielona, z dowodami w raporcie (stała zasada użytkownika 09.11.2026) — bez niej nie wdrażaj.
 1. `git status` czysty, `.data/` = `settings.json`, brak `.env.development.local` i `.env.production.local`, port 3000 wolny, testy zielone.
 2. Bash: `export PATH="$PATH:$APPDATA/npm"` (hook sesji błędnie twierdzi, że Vercel CLI nie jest zainstalowane); `.env.local` do scratchpada z `trap` przywracającym go na `EXIT` (brak `.vercelignore`; jego dodanie wyłącza ignorowanie z `.gitignore`, więc musiałby wymieniać `node_modules`, `.next`, `.data`, `.env*`; produkcja ma zmienne w Vercel env, więc brak `.env.local` niczego nie zmienia); `vercel deploy --prod --yes`. Exit 255 bywa sukcesem — czytaj `READY` / `Aliased`; sprawdź, że `.env.local` wrócił.
 3. Potwierdzaj WYŁĄCZNIE: `vercel inspect <url> --logs` (prebuild ORT, `Compiled successfully`, `Build Completed`, `Deployment completed`), `vercel inspect ofertator-primavera.vercel.app` = ten sam `dpl_`, `curl` `/` → 307, `/login` → 200. „401 = trasa istnieje” to BŁĘDNA metoda (`proxy.ts` odpowiada przed routingiem). Od Next 16 build nie pokazuje rozmiarów stron, a hashe chunków z chmury różnią się od lokalnych — nie porównuj ich.

@@ -35,7 +35,9 @@ next-env.d.ts
 
 # lokalne ustawienia Claude Code (nie współdzielimy w repo)
 .claude/settings.local.json
-.claude/skills/
+.claude/skills/*
+# bramka pełnego testu przed wdrożeniem — stała zasada projektu, idzie z repo
+!.claude/skills/pelny-test-przed-wdrozeniem/
 # skille instalowane przez `npx skills add` (pliki + plik blokady) — też tylko lokalnie
 .agents/
 skills-lock.json

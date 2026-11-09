@@ -100,7 +100,7 @@ Zwięzła instrukcja pracy. Szczegóły i historia: sekcja 12.
 
 ## 8. Testy i izolacja
 - `npm test` = `scripts/run-tests.mjs` (`--pure` / `--server`). NIE importuj go — uruchamia cały zestaw.
-- Przed wdrożeniem: `npm test`, `npx tsc --noEmit`, `npm run lint`, `rm -rf .next && npm run build`.
+- Przed KAŻDYM wdrożeniem cała bramka `.claude/skills/pelny-test-przed-wdrozeniem` (testy, `tsc`, lint, build, UI, regresja); bez dowodu nie wdrażaj.
 - Atrapy: `tests/helpers/allegro-mock.js`, `tests/helpers/server-env.js`, `scripts/thumbnails/ui-mock.js`, `scripts/perf/README.md`, `scripts/dedup/ui-test.js`.
 - Przed `npm run dev` sprawdź `UPSTASH_*` w `.env.local` — wypełnione = dev na produkcyjnych kontach.
 - Test UI tylko w izolacji — przepis, sprzątanie, Playwright i pułapki: `docs/TESTY_UI.md` (przeczytaj przed `next dev`). Po teście: brak `.env.development.local` i `AGENTS.md`, `.data/` = `settings.json`, port 3000 wolny.

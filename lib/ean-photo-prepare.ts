@@ -17,6 +17,7 @@ import { runWithConcurrency } from "@/lib/concurrency";
 import { extractIndexRecord, isIndexedStatus, type EanIndexRecord } from "@/lib/ean-index";
 import { patchIndex } from "@/lib/ean-index-search";
 import { trustBlocksImages, trustedPaths, type TrustState } from "@/lib/ean-photo-plan";
+import { collectImageUrls, parseDescription } from "@/lib/offer-description";
 import { listAccounts } from "@/lib/token-store";
 
 /** Ile ofert najwyżej w jednym żądaniu (klient dzieli większe listy). */
@@ -48,6 +49,13 @@ export interface PreparedOffer {
    * na koniec galerii po zmianie zdjęć (logi 13–14.10).
    */
   catalogImages: string[];
+  /**
+   * Zdjęcia z OPISU oferty (w kolejności). Allegro trzyma w galerii każde z nich, więc
+   * usunięcie takiego zdjęcia z galerii działa tylko razem ze zmianą opisu (09.11).
+   */
+  descImages: string[];
+  /** Powód, dla którego opisu nie da się bezpiecznie zmienić (nieznany element) — brak = da się. */
+  descUnsupported?: string;
   pid: string | null;
   trust: TrustState;
   /** Ścieżki `trustedContent` karty (null — karta ich nie ma albo nie czytano). */
@@ -202,6 +210,7 @@ export async function prepareOffers(refs: Array<{ accountId: string; offerId: st
       images: [],
       catImgs: 0,
       catalogImages: [] as string[],
+      descImages: [] as string[],
       pid: null,
       trust: "none" as TrustState,
       trustPaths: null,
@@ -221,6 +230,7 @@ export async function prepareOffers(refs: Array<{ accountId: string; offerId: st
     const inOffer = trustInOffer(res.raw);
     if (inOffer !== null) trust = trustFromPaths(inOffer);
     else if (rec.pid) trust = trustOf.get(rec.pid) ?? { trust: "unknown", paths: null };
+    const desc = parseDescription((res.raw as { description?: unknown })?.description);
     out.push({
       ...base,
       readState: "ok",
@@ -230,6 +240,8 @@ export async function prepareOffers(refs: Array<{ accountId: string; offerId: st
       images: rec.imgs,
       catImgs: rec.catImgs,
       catalogImages: catalogImagesOf(res.raw),
+      descImages: collectImageUrls(desc.description),
+      ...(desc.unsupported ? { descUnsupported: desc.unsupported } : {}),
       pid: rec.pid,
       trust: trust.trust,
       trustPaths: trust.paths,

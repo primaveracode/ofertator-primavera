@@ -61,14 +61,17 @@ import {
   PHOTO_MODE_NOTE,
   checkUploadFile,
   defaultSelected,
+  descriptionHeld,
   isSelectable,
   mainPhotoConflicts,
   newImagesRange,
   newMainSha,
   newTokenIndex,
   offerEligibility,
+  planDescription,
   planGallery,
   summarizePlans,
+  type DescriptionPlan,
   type Eligibility,
   type FileCheck,
   type GalleryPlan,
@@ -78,8 +81,8 @@ import {
 import {
   PUBLISH_STATUS_LABEL,
   TYPED_CONFIRM_FROM,
-  descriptionPairs,
   fitSide,
+  resolveDescriptionActions,
   resolveTarget,
   type PublishStatus,
 } from "@/lib/ean-photo-publish";
@@ -268,6 +271,15 @@ function plOffersN(n: number): string {
   return `${n} ofert`;
 }
 
+/** „1 usuwane zdjęcie zostanie / 2 usuwane zdjęcia zostaną / 5 usuwanych zdjęć zostanie” */
+function plHeldPhotos(n: number): string {
+  const last = n % 10;
+  const last2 = n % 100;
+  if (n === 1) return "1 usuwane zdjęcie zostanie";
+  if (last >= 2 && last <= 4 && (last2 < 12 || last2 > 14)) return `${n} usuwane zdjęcia zostaną`;
+  return `${n} usuwanych zdjęć zostanie`;
+}
+
 function plOffersAcc(n: number): string {
   // biernik: „zmienisz 1 ofertę / 2 oferty / 5 ofert"
   return n === 1 ? "1 ofertę" : plOffersN(n);
@@ -323,9 +335,9 @@ const RUN_BADGE: Record<RunItem["status"], "success" | "warning" | "destructive"
 const APPLY_CHUNK = 5;
 
 const DESCRIPTION_LABEL: Record<string, string> = {
-  ok: "podmieniono też zdjęcie w opisie (potwierdzone).",
-  pending: "zmiana zdjęcia w opisie niepotwierdzona — sprawdź opis.",
-  error: "nie udało się podmienić zdjęcia w opisie.",
+  ok: "zdjęcia w opisie zmienione razem z galerią (potwierdzone).",
+  pending: "zmiana zdjęć w opisie niepotwierdzona — sprawdź opis.",
+  error: "opisu nie zmieniono.",
 };
 
 /** Bajty pliku do wysłania: wersja z białym tłem albo oryginał; za duży → zmniejszenie (`lib/upload-blob.ts`). */
@@ -401,6 +413,10 @@ interface RowData {
   live: PreparedOffer | null;
   eligibility: Eligibility | null;
   plan: GalleryPlan | null;
+  /** Zmiana zdjęć w OPISIE (null — opis bez zmian). */
+  desc: DescriptionPlan | null;
+  /** Zdjęcia, które plan usuwa, a Allegro zostawi w galerii, bo są w niezmienianym opisie. */
+  held: string[];
   /** Wynik publikacji w tej sesji (etap 4). */
   run: RunItem | null;
 }
@@ -420,9 +436,11 @@ const OfferRow = React.memo(function OfferRow({
   targetId: string | null;
   onPickTarget: (id: string) => void;
 }) {
-  const { offer, live, eligibility, plan, run } = row;
+  const { offer, live, eligibility, plan, desc, held, run } = row;
   const selectable = eligibility !== null && isSelectable(eligibility);
   const changed = new Set(plan?.ok ? plan.changedPositions : []);
+  const heldIds = new Set(held.map((u) => imageId(u) ?? u));
+  const descImages = live?.descImages ?? [];
   // Zdjęcia karty produktu (po identyfikatorze pliku) — pieczątka „K” w podglądzie.
   const cardIds = new Set(
     (live?.catalogImages ?? []).map((u) => imageId(u)).filter((x): x is string => !!x),
@@ -496,7 +514,7 @@ const OfferRow = React.memo(function OfferRow({
             {live.images.map((u, i) => {
               const id = imageId(u);
               const isTarget = !!targetId && id === targetId;
-              const removed = !!plan?.ok && plan.removed.includes(u);
+              const removed = !!plan?.ok && plan.removed.includes(u) && !heldIds.has(id ?? u);
               const fromCard = !!id && cardIds.has(id);
               return (
                 <span key={`${u}#${i}`} className={removed ? "opacity-45" : undefined}>
@@ -535,6 +553,17 @@ const OfferRow = React.memo(function OfferRow({
                       />
                     );
                   })}
+                  {held.map((u, i) => (
+                    <Tile
+                      key={`held${u}#${i}`}
+                      src={thumb(u)}
+                      size={44}
+                      label={String(plan.after.length + i + 1)}
+                      ring="moved"
+                      badge="O"
+                      title="Zostanie w galerii: to zdjęcie jest w OPISIE oferty, a Allegro trzyma w galerii każde zdjęcie z opisu. Włącz „Zmień też zdjęcia w opisie”, żeby zniknęło."
+                    />
+                  ))}
                 </div>
               ) : (
                 <span className="text-[12px] text-destructive-ink">{plan.issues.map((x) => x.message).join(" ")}</span>
@@ -557,6 +586,61 @@ const OfferRow = React.memo(function OfferRow({
                 <span className="text-warning-ink">
                   {cardInGallery === 1 ? "1 zdjęcie galerii jest" : `${cardInGallery} zdjęć galerii jest`} z karty produktu (pieczątka „K”).
                 </span>
+              )}
+            </div>
+          )}
+          {descImages.length > 0 && (
+            <div className="flex w-full flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground" aria-label="Zdjęcia w opisie">
+              <span>W opisie:</span>
+              {descImages.map((u, i) => {
+                const goes = !!desc && desc.actions.length > 0 && desc.after[i] !== u;
+                return (
+                  <span key={`d${u}#${i}`} className={goes ? "opacity-45" : undefined}>
+                    <Tile
+                      src={thumb(u)}
+                      size={32}
+                      badge="O"
+                      title={
+                        goes
+                          ? desc?.after[i] === null
+                            ? "Zniknie z opisu (nie ma nowego zdjęcia na tę pozycję)"
+                            : "Zostanie podmienione w opisie"
+                          : "Zdjęcie z opisu oferty — Allegro trzyma je też w galerii"
+                      }
+                    />
+                  </span>
+                );
+              })}
+              {desc && desc.actions.length > 0 && plan?.ok && selectable && (
+                <>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  {desc.after.map((e, i) => {
+                    if (e === null) return null;
+                    const n = newTokenIndex(e);
+                    return (
+                      <Tile
+                        key={`da${e}#${i}`}
+                        src={n !== null ? newUrls[n] ?? null : thumb(e)}
+                        size={32}
+                        ring={n !== null ? "new" : null}
+                        title={n !== null ? `Nowe zdjęcie ${n + 1}` : "Bez zmian"}
+                      />
+                    );
+                  })}
+                  <span>
+                    opis: podmienione {desc.replaced}
+                    {desc.removed > 0 ? `, usunięte ${desc.removed}` : ""}
+                  </span>
+                </>
+              )}
+              {held.length > 0 && selectable && (
+                <span className="text-warning-ink">
+                  {plHeldPhotos(held.length)} w galerii (pieczątka „O”), bo{" "}
+                  {held.length === 1 ? "jest" : "są"} w opisie.
+                </span>
+              )}
+              {live.descUnsupported && (
+                <span className="text-warning-ink">Opisu nie da się bezpiecznie zmienić: {live.descUnsupported}</span>
               )}
             </div>
           )}
@@ -592,7 +676,9 @@ export function EanPhotoEditor() {
   const [run, setRun] = useSessionState<RunState | null>("ean.editor.run", null);
   const [publishOpen, setPublishOpen] = React.useState(false);
   const [bokNote, setBokNote] = useSessionState("ean.editor.note", "");
-  const [withDescription, setWithDescription] = useSessionState("ean.editor.withDesc", false);
+  // Domyślnie WŁĄCZONE (decyzja użytkownika 09.11): Allegro trzyma w galerii każde zdjęcie z opisu,
+  // więc bez zmiany opisu usuwane zdjęcie wraca na koniec galerii. Nowy klucz — stary trzymał „wyłączone”.
+  const [withDescription, setWithDescription] = useSessionState("ean.editor.descSync", true);
   const [typed, setTyped] = React.useState("");
   const publishAbortRef = useSessionRef<AbortController | null>("ean.editor.publishAbort", null);
   const [, setHistoryVersion] = useSessionState("ean.history.version", 0);
@@ -881,9 +967,14 @@ export function EanPhotoEditor() {
         live && eligibility && isSelectable(eligibility) && files.length > 0 && filesOk
           ? planGallery(live.images, change, newImages, { maxImages: MAX_OFFER_IMAGES, catalogImages: live.catImgs })
           : null;
-      return { key, offer, live, eligibility, plan, run: null };
+      // Opis: zdjęcia, które znikają z galerii, a są w opisie, zmieniamy razem z galerią (inaczej
+      // Allegro je zostawi). Wyłączone albo opis nie do edycji → podgląd pokazuje, co zostanie.
+      const descImages = live?.descImages ?? [];
+      const desc = plan?.ok && withDescription && !live?.descUnsupported ? planDescription(plan, descImages) : null;
+      const held = plan?.ok ? descriptionHeld(plan, descImages, desc?.actions ?? []) : [];
+      return { key, offer, live, eligibility, plan, desc: desc && desc.actions.length > 0 ? desc : null, held, run: null };
     });
-  }, [target, prepared, change, newImages, files.length, filesOk]);
+  }, [target, prepared, change, newImages, files.length, filesOk, withDescription]);
   const viewRows: RowData[] = React.useMemo(
     () => (run ? rows.map((r) => ({ ...r, run: run.items[r.key] ?? null })) : rows),
     [rows, run],
@@ -891,7 +982,10 @@ export function EanPhotoEditor() {
 
   const selectedSet = React.useMemo(() => new Set(selected), [selected]);
   const summary = React.useMemo(
-    () => summarizePlans(rows.map((r) => ({ accountId: r.offer.accountId, selected: selectedSet.has(r.key), plan: r.plan }))),
+    () =>
+      summarizePlans(
+        rows.map((r) => ({ accountId: r.offer.accountId, selected: selectedSet.has(r.key), plan: r.plan, description: r.desc, held: r.held })),
+      ),
     [rows, selectedSet],
   );
   const conflicts = React.useMemo(
@@ -959,7 +1053,6 @@ export function EanPhotoEditor() {
 
   // ---- publikacja (etap 4) -------------------------------------------------------------------------
   const toPublish = viewRows.filter((r) => selectedSet.has(r.key) && r.plan?.ok);
-  const descAvailable = mode === "replace-main" || mode === "replace-at";
   const publishBlocker = run?.running
     ? "Publikacja trwa."
     : loading
@@ -1004,7 +1097,6 @@ export function EanPhotoEditor() {
     const t = target;
     const opId = `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const modeNow = mode;
-    const useDesc = withDescription && (modeNow === "replace-main" || modeNow === "replace-at");
     const meta = { id: opId, note: bokNote.trim(), ean: t.ean, title: t.title, mode: PHOTO_MODE_LABEL[modeNow], files: files.map((f) => f.name) };
     const ac = new AbortController();
     publishAbortRef.current = ac;
@@ -1069,7 +1161,9 @@ export function EanPhotoEditor() {
         for (const r of chunk) {
           const plan = r.plan as GalleryPlan;
           const resolved = resolveTarget(plan.after, urls);
-          if (!resolved.ok) {
+          // Opis zmienia się RAZEM z galerią (jednym zapisem na serwerze) — inaczej Allegro zostawi stare zdjęcie.
+          const descResolved = resolveDescriptionActions(r.desc?.actions ?? [], urls);
+          if (!resolved.ok || !descResolved.ok) {
             update({ [r.key]: { status: "error", message: "Brak adresu nowego zdjęcia na tym koncie — nic nie zapisano." } });
             continue;
           }
@@ -1079,11 +1173,7 @@ export function EanPhotoEditor() {
             offerId: r.offer.offerId,
             expected: plan.before,
             target: resolved.images,
-            description: useDesc
-              ? descriptionPairs(plan, modeNow)
-                  .filter((p) => urls[p.newIndex])
-                  .map((p) => ({ oldId: p.oldId, newUrl: urls[p.newIndex] }))
-              : [],
+            description: descResolved.actions,
           });
         }
         if (payload.length === 0) continue;
@@ -1344,6 +1434,17 @@ export function EanPhotoEditor() {
             ))}
           </div>
           <p className="text-[13px] text-muted-foreground">{PHOTO_MODE_NOTE[mode]}</p>
+          {mode !== "insert-at" && (
+            <label className="flex cursor-pointer items-start gap-2 text-[13px]">
+              <Checkbox checked={withDescription} onCheckedChange={(v) => setWithDescription(v === true)} className="mt-0.5" />
+              <span>
+                Zmień też zdjęcia w <strong>opisie</strong> (zalecane). Allegro trzyma w galerii każde zdjęcie użyte w opisie —
+                bez tej zmiany usuwane zdjęcie wraca na koniec galerii. Zdjęcie z opisu dostaje nowe zdjęcie z tej samej
+                pozycji galerii, a gdy nowych zdjęć jest mniej — znika z opisu. Tekst opisu zostaje nietknięty; galeria i opis
+                zapisują się razem.
+              </span>
+            </label>
+          )}
           {(mode === "replace-at" || mode === "insert-at") && (
             <div className="flex flex-wrap items-center gap-3 text-[13px]">
               <Label htmlFor="ean-pos">Pozycja</Label>
@@ -1401,6 +1502,14 @@ export function EanPhotoEditor() {
       </StatGrid>
 
       {fileProblem && <p className="text-[13px] text-muted-foreground">{fileProblem} Podgląd „po” pojawi się, gdy zdjęcia będą gotowe.</p>}
+      {summary.heldImages > 0 && (
+        <p className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-warning-ink">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          {plHeldPhotos(summary.heldImages)} w galeriach
+          (pieczątka „O”), bo {summary.heldImages === 1 ? "jest" : "są"} w opisie ofert, a opisu nie zmieniamy. Allegro trzyma w
+          galerii każde zdjęcie z opisu.
+        </p>
+      )}
       {counts.uncertain > 0 && (
         <p className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-warning-ink">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1481,7 +1590,7 @@ export function EanPhotoEditor() {
           <span className="text-[13px] text-muted-foreground">
             {publishBlocker && !run?.running
               ? publishBlocker
-              : `Zmienisz ${plOffersAcc(toPublish.length)} na ${plAccountsLoc(publishAccounts.length)}. Przed zmianą każda oferta jest czytana jeszcze raz, a jej galeria zapisywana w kopii („Cofnij” w historii niżej).`}
+              : `Zmienisz ${plOffersAcc(toPublish.length)} na ${plAccountsLoc(publishAccounts.length)}. Przed zmianą każda oferta jest czytana jeszcze raz, a jej galeria (i opis, gdy się zmienia) zapisywana w kopii („Cofnij” w historii niżej).`}
           </span>
         </div>
         {run && (
@@ -1512,7 +1621,7 @@ export function EanPhotoEditor() {
             <DialogTitle>Opublikować zmianę zdjęć w {plOffersLoc(toPublish.length)}?</DialogTitle>
             <DialogDescription>
               To jest zapis na żywych ofertach Allegro. Nowe zdjęcia zostaną wgrane osobno na każde konto, a w każdej
-              ofercie przed zmianą zapisze się kopia galerii — z historii niżej da się to cofnąć.
+              ofercie przed zmianą zapisze się kopia galerii (i opisu, gdy się zmienia) — z historii niżej da się to cofnąć.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 text-[13px]">
@@ -1526,6 +1635,16 @@ export function EanPhotoEditor() {
               <li>
                 Miniatura zmieni się w {summary.mainChanged} · zdjęć zniknie z galerii: {summary.removedImages}
               </li>
+              <li>
+                {summary.descriptions > 0
+                  ? `Opis zmieni się w ${plOffersLoc(summary.descriptions)} (zdjęcia w opisie razem z galerią; tekst bez zmian).`
+                  : "Opis ofert zostaje bez zmian."}
+              </li>
+              {summary.heldImages > 0 && (
+                <li className="text-warning-ink">
+                  Zostanie w galeriach, bo jest w opisie: {summary.heldImages} zdj.
+                </li>
+              )}
               {conflicts.length > 0 && <li className="text-destructive-ink">Potwierdzono: to samo zdjęcie główne dla różnych EAN-ów.</li>}
             </ul>
             <div className="space-y-1.5">
@@ -1539,17 +1658,6 @@ export function EanPhotoEditor() {
                 placeholder="np. BOK #1234 — nowe opakowanie od dostawcy"
               />
             </div>
-            {descAvailable ? (
-              <label className="flex cursor-pointer items-start gap-2">
-                <Checkbox checked={withDescription} onCheckedChange={(v) => setWithDescription(v === true)} className="mt-0.5" />
-                <span>
-                  Podmień też to zdjęcie w <strong>opisie</strong> ofert, gdzie jest jego kopia (tylko obrazy z tym samym plikiem;
-                  tekst opisu zostaje nietknięty).
-                </span>
-              </label>
-            ) : (
-              <p className="text-[12px] text-muted-foreground">Opis ofert zostaje bez zmian (podmiana w opisie działa przy nowym zdjęciu głównym i podmianie wskazanego zdjęcia).</p>
-            )}
             {needsTyped && (
               <div className="space-y-1.5">
                 <Label htmlFor="ean-typed">Wpisz liczbę ofert ({toPublish.length}), żeby potwierdzić</Label>

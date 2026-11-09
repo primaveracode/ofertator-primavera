@@ -51,9 +51,34 @@ const http = require("node:http");
  * @property {string[]} [deadUrls]        adresy, których Allegro NIE przyjmie w PATCH-u (422)
  * @property {boolean|null} [republish]   `publication.republish` w pełnej ofercie (domyślnie false;
  *   `null` = pole pominięte w odpowiedzi)
+ * @property {boolean} [descriptionImagesInGallery] REGUŁA ALLEGRO (09.11): każde zdjęcie z OPISU jest też
+ *   w galerii — brakujące Allegro dokłada na koniec `images` (po pliku, nie po adresie). Domyślnie wyłączona,
+ *   żeby nie zmieniać starszych scenariuszy; włącza ją też opcja atrapy o tej samej nazwie.
  */
 
+/** Identyfikator pliku allegroimg (`ab1/cd1`) — jak `imageId` w `lib/ean-index.ts`. */
+function mockImageKey(url) {
+  const m = String(url ?? "").match(/^https?:\/\/[a-z0-9-]+\.allegroimg\.com\/(?:original|s\d+)\/([0-9a-z]+\/[0-9a-z]+)/i);
+  return m ? m[1].toLowerCase() : String(url ?? "");
+}
+
+/** Reguła Allegro: zdjęcia opisu, których nie ma w galerii, lądują na jej końcu (stan zapamiętany). */
+function enforceDescriptionImages(spec) {
+  if (!spec.descriptionImagesInGallery) return;
+  const have = new Set((spec.images ?? []).map(mockImageKey));
+  for (const s of spec.description?.sections ?? []) {
+    for (const it of s.items ?? []) {
+      if (String(it?.type).toUpperCase() !== "IMAGE" || !it.url) continue;
+      const k = mockImageKey(it.url);
+      if (have.has(k)) continue;
+      have.add(k);
+      spec.images = [...(spec.images ?? []), it.url];
+    }
+  }
+}
+
 function offerPayload(spec) {
+  enforceDescriptionImages(spec);
   return {
     id: spec.id,
     name: spec.name ?? `Oferta ${spec.id}`,
@@ -104,10 +129,12 @@ function offerPayload(spec) {
  */
 async function startAllegroMock(options) {
   const offers = new Map();
+  const descRule = options.descriptionImagesInGallery === true;
   for (const spec of options.offers ?? []) {
     // `status` ustawiamy JAWNIE, bo atrapa trzyma „prawde o marketplace"
     // i testy porownuja z nia raport.
     offers.set(String(spec.id), {
+      ...(descRule ? { descriptionImagesInGallery: true } : {}),
       ...spec,
       id: String(spec.id),
       status: spec.status ?? "ACTIVE",
@@ -365,6 +392,12 @@ async function startAllegroMock(options) {
           parsed = JSON.parse(body || "{}");
         } catch {
           /* puste ciało */
+        }
+        // Odmowa walidacji OPISU odrzuca CAŁY zapis — także `images` wysłane w tym samym PATCH-u.
+        if (parsed.description && (spec.descriptionPatchScript ?? [])[0] === "422") {
+          spec.descriptionPatchLog = [...(spec.descriptionPatchLog ?? []), parsed.description];
+          spec.descriptionPatchScript.shift();
+          return send(422, { errors: [{ userMessage: "Walidacja odrzuciła opis." }] });
         }
         // Allegro przyjmuje `images` jako tablicę STRINGÓW (CLAUDE.md sekcja 4).
         if (Array.isArray(parsed.images)) {
@@ -659,7 +692,12 @@ async function startAllegroMock(options) {
     },
     /** Dokłada albo podmienia ofertę „w Allegro". */
     putOffer: (spec) => {
-      offers.set(String(spec.id), { ...spec, id: String(spec.id), status: spec.status ?? "ACTIVE" });
+      offers.set(String(spec.id), {
+        ...(descRule ? { descriptionImagesInGallery: true } : {}),
+        ...spec,
+        id: String(spec.id),
+        status: spec.status ?? "ACTIVE",
+      });
     },
     removeOffer: (id) => offers.delete(String(id)),
     setOfferStatus: (id, status) => {

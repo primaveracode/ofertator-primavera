@@ -8,7 +8,8 @@
  * cofnięcie jest bezpieczne, i podsumowanie operacji do historii.
  */
 import { imageId } from "@/lib/ean-index";
-import { newTokenIndex, type GalleryPlan, type PhotoMode } from "@/lib/ean-photo-plan";
+import { newTokenIndex, type DescriptionAction } from "@/lib/ean-photo-plan";
+import type { AllegroDescription, DescriptionItem } from "@/types";
 
 /** Ofert w jednym żądaniu zapisu / cofnięcia (powyżej — odmowa całego żądania). */
 export const APPLY_MAX_OFFERS = 10;
@@ -132,57 +133,123 @@ export function verifyGallery(sent: readonly string[], actual: readonly string[]
   return { kind, extra, missing, mainOk, orderOk };
 }
 
-// ---- Zdjęcie w opisie --------------------------------------------------------------------
+// ---- Zdjęcia w opisie --------------------------------------------------------------------
+//
+// Allegro trzyma w galerii każde zdjęcie z OPISU (`lib/ean-photo-plan.ts`, `planDescription`),
+// więc galeria i opis zmieniają się RAZEM, jednym zapisem. Plan opisu liczy przeglądarka
+// (podgląd), a serwer stosuje go do ŚWIEŻO odczytanego opisu — po identyfikatorach plików.
 
-export interface DescriptionPair {
-  /** Identyfikator starego pliku (`imageId`). */
+/** Zmiana jednego pliku w opisie: nowy adres albo null (usunąć obraz z opisu). */
+export interface DescriptionChangeInput {
   oldId: string;
-  /** Indeks nowego zdjęcia (znacznik `new:N`). */
-  newIndex: number;
+  newUrl: string | null;
 }
 
-/**
- * Pary „stare zdjęcie → nowe" do podmiany w OPISIE (decyzja 6.2-2 A: opcja,
- * domyślnie wyłączona). Tylko tryby, w których nowe zdjęcie zastępuje
- * konkretne stare na TEJ SAMEJ pozycji (`replace-main`, `replace-at`) — przy
- * wstawianiu nic nie znika, a przy wymianie całej galerii nie wiadomo, które
- * nowe zdjęcie odpowiada któremu staremu.
- */
-export function descriptionPairs(plan: GalleryPlan, mode: PhotoMode): DescriptionPair[] {
-  if (!plan.ok || (mode !== "replace-main" && mode !== "replace-at")) return [];
-  const removed = new Set(plan.removed);
-  const out: DescriptionPair[] = [];
-  plan.slots.forEach((s, i) => {
-    if (s.kind !== "new") return;
-    const old = plan.before[i];
-    const n = newTokenIndex(s.entry);
-    if (!old || n === null || !removed.has(old)) return;
-    const id = imageId(old);
-    if (id) out.push({ oldId: id, newIndex: n });
-  });
-  return out;
+export type ResolveDescriptionResult = { ok: true; actions: DescriptionChangeInput[] } | { ok: false; missing: number[] };
+
+/** Znaczniki `new:N` w planie opisu → adresy wgrane na TO konto (brak adresu = odmowa, nic nie zgadujemy). */
+export function resolveDescriptionActions(
+  actions: readonly DescriptionAction[],
+  uploaded: readonly (string | null | undefined)[],
+): ResolveDescriptionResult {
+  const out: DescriptionChangeInput[] = [];
+  const missing: number[] = [];
+  for (const a of actions) {
+    if (a.newToken === null) {
+      out.push({ oldId: a.oldId, newUrl: null });
+      continue;
+    }
+    const n = newTokenIndex(a.newToken);
+    const url = n === null ? undefined : uploaded[n];
+    if (typeof url === "string" && url) out.push({ oldId: a.oldId, newUrl: url });
+    else if (n !== null && !missing.includes(n)) missing.push(n);
+    else if (n === null) missing.push(-1);
+  }
+  return missing.length > 0 ? { ok: false, missing } : { ok: true, actions: out };
 }
 
 export interface DescriptionReplacement {
-  /** Pozycja wśród zdjęć opisu, 1-indeksowana. */
+  /** Pozycja wśród zdjęć opisu PRZED zmianą, 1-indeksowana. */
   index: number;
   oldUrl: string;
   newUrl: string;
 }
 
-/** Zdjęcia opisu, które są kopią zastępowanego zdjęcia galerii (po identyfikatorze pliku). */
-export function descriptionReplacements(
-  descriptionImages: readonly string[],
-  pairs: readonly { oldId: string; newUrl: string }[],
-): DescriptionReplacement[] {
-  const byId = new Map(pairs.map((p) => [p.oldId, p.newUrl]));
-  const out: DescriptionReplacement[] = [];
-  descriptionImages.forEach((u, i) => {
-    const id = imageId(u);
-    const next = id ? byId.get(id) : undefined;
-    if (next) out.push({ index: i + 1, oldUrl: u, newUrl: next });
-  });
-  return out;
+export interface DescriptionRemoval {
+  /** Pozycja wśród zdjęć opisu PRZED zmianą, 1-indeksowana. */
+  index: number;
+  oldUrl: string;
+}
+
+export interface DescriptionEdit {
+  next: AllegroDescription;
+  replaced: DescriptionReplacement[];
+  removed: DescriptionRemoval[];
+}
+
+/**
+ * Nowy opis: obrazy wskazanych plików podmienione albo usunięte (sekcja, która
+ * zostaje pusta, znika; tekst zostaje nietknięty). Gdyby opis stracił wszystkie
+ * obrazy, pierwszy usuwany dostaje `fallbackUrl` (nowe zdjęcie główne) — ta sama
+ * zasada co w podglądzie. `null` = w opisie nie ma czego zmieniać. Czysta funkcja.
+ */
+export function applyDescriptionActions(
+  description: AllegroDescription | null,
+  actions: readonly DescriptionChangeInput[],
+  fallbackUrl: string | null,
+): DescriptionEdit | null {
+  if (!description || actions.length === 0) return null;
+  const byId = new Map(actions.map((a) => [a.oldId, a.newUrl]));
+  const key = (u: string) => imageId(u) ?? u;
+  // Decyzja dla każdego obrazu opisu (w kolejności): undefined = bez zmian.
+  const decisions: Array<string | null | undefined> = [];
+  const images: string[] = [];
+  for (const s of description.sections) {
+    for (const it of s.items) {
+      if (it.type !== "IMAGE") continue;
+      images.push(it.url);
+      decisions.push(byId.has(key(it.url)) ? byId.get(key(it.url)) ?? null : undefined);
+    }
+  }
+  if (decisions.every((d) => d === undefined)) return null;
+  if (images.length > 0 && !decisions.some((d) => d !== null) && fallbackUrl) decisions[0] = fallbackUrl;
+
+  const replaced: DescriptionReplacement[] = [];
+  const removed: DescriptionRemoval[] = [];
+  let i = 0;
+  const sections = description.sections
+    .map((s) => ({
+      items: s.items.flatMap((it): DescriptionItem[] => {
+        if (it.type !== "IMAGE") return [it];
+        const idx = i++;
+        const d = decisions[idx];
+        if (d === undefined) return [it];
+        if (d === null) {
+          removed.push({ index: idx + 1, oldUrl: it.url });
+          return [];
+        }
+        replaced.push({ index: idx + 1, oldUrl: it.url, newUrl: d });
+        return [{ type: "IMAGE", url: d }];
+      }),
+    }))
+    .filter((s) => s.items.length > 0);
+  return { next: { sections }, replaced, removed };
+}
+
+/**
+ * Opis do porównania „po pliku”: adresy obrazów zamienione na kanoniczne
+ * `…/original/{imageId}`. Allegro potrafi oddać ten sam plik z doklejoną nazwą
+ * (12.10), więc porównanie adresów co do znaku dawałoby fałszywe „niepotwierdzone”.
+ */
+export function descriptionByFile(description: AllegroDescription | null): AllegroDescription | null {
+  if (!description) return null;
+  return {
+    sections: description.sections.map((s) => ({
+      items: s.items.map((it): DescriptionItem =>
+        it.type === "IMAGE" ? { type: "IMAGE", url: `https://a.allegroimg.com/original/${imageId(it.url) ?? it.url}` } : it,
+      ),
+    })),
+  };
 }
 
 // ---- „Zmieniono tylko zdjęcia" ------------------------------------------------------------

@@ -75,26 +75,54 @@ check("weryfikacja: brak — wskazany", vg([NEW_A, u(2)], [NEW_A, u(3)]).missing
 check("weryfikacja: zamieniona kolejność naszych → mismatch", vg([NEW_A, u(2), u(3)], [NEW_A, u(3), u(2)]).kind, "mismatch");
 check("weryfikacja: pusta galeria → mismatch", vg([NEW_A], []).kind, "mismatch");
 
-// ---- opis -------------------------------------------------------------------------------------------
+// ---- opis (galeria i opis jednym zapisem, 09.11) ----------------------------------------------------
 {
-  const p = plan.planGallery(G, { mode: "replace-main" }, [{ sha256: "a" }], O);
-  check("opis: replace-main → para stare główne → nowe 0", pub.descriptionPairs(p, "replace-main"), [{ oldId: "11/a101", newIndex: 0 }]);
-  const at = plan.planGallery(G, { mode: "replace-at", position: 3 }, [{ sha256: "a" }], O);
-  check("opis: replace-at → para z pozycji 3", pub.descriptionPairs(at, "replace-at"), [{ oldId: "13/a303", newIndex: 0 }]);
-  const ins = plan.planGallery(G, { mode: "insert-at", position: 1 }, [{ sha256: "a" }], O);
-  check("opis: wstawienie nic nie zastępuje", pub.descriptionPairs(ins, "insert-at"), []);
-  const all = plan.planGallery(G, { mode: "replace-all" }, [{ sha256: "a" }], O);
-  check("opis: cała galeria — brak par (nie wiadomo, co czemu odpowiada)", pub.descriptionPairs(all, "replace-all"), []);
-  const bad = plan.planGallery(G, { mode: "replace-main" }, [], O);
-  check("opis: plan z błędem — brak par", pub.descriptionPairs(bad, "replace-main"), []);
+  const all = plan.planGallery([u(1), u(2)], { mode: "replace-all" }, [{ sha256: "a" }], O);
+  const d = plan.planDescription(all, [u(1), u(2)]);
+  check("opis: znaczniki → adresy konta, usunięcie zostaje null", pub.resolveDescriptionActions(d.actions, [NEW_A]), {
+    ok: true,
+    actions: [{ oldId: "11/a101", newUrl: NEW_A }, { oldId: "12/a202", newUrl: null }],
+  });
+  check("opis: brak adresu nowego zdjęcia → odmowa", pub.resolveDescriptionActions(d.actions, []), { ok: false, missing: [0] });
+  check("opis: bez akcji → pusto", pub.resolveDescriptionActions([], [NEW_A]), { ok: true, actions: [] });
 }
 {
-  const desc = [u(1).replace("/original/", "/s1440/"), u(4), u(1)];
-  check("opis: wszystkie kopie starego zdjęcia (po pliku, nie adresie)", pub.descriptionReplacements(desc, [{ oldId: "11/a101", newUrl: NEW_A }]), [
-    { index: 1, oldUrl: desc[0], newUrl: NEW_A },
-    { index: 3, oldUrl: desc[2], newUrl: NEW_A },
-  ]);
-  check("opis: brak starego zdjęcia w opisie → nic", pub.descriptionReplacements([u(4)], [{ oldId: "11/a101", newUrl: NEW_A }]), []);
+  const T = (c) => ({ type: "TEXT", content: c });
+  const I = (url) => ({ type: "IMAGE", url });
+  // Typowy opis: tytuł, zdjęcie przodu z tekstem, zdjęcie tyłu samo w sekcji.
+  const desc = {
+    sections: [
+      { items: [T("<h1>Krem</h1>")] },
+      { items: [I(u(1).replace("/original/", "/s1440/")), T("<p>Opis przodu</p>")] },
+      { items: [I(u(2))] },
+      { items: [T("<p>Skład</p>")] },
+    ],
+  };
+  const e = pub.applyDescriptionActions(desc, [{ oldId: "11/a101", newUrl: NEW_A }, { oldId: "12/a202", newUrl: null }], NEW_A);
+  check("opis: przód podmieniony (po pliku), sekcja z samym tyłem znika, tekst nietknięty", e.next, {
+    sections: [{ items: [T("<h1>Krem</h1>")] }, { items: [I(NEW_A), T("<p>Opis przodu</p>")] }, { items: [T("<p>Skład</p>")] }],
+  });
+  check("opis: lista podmian", e.replaced, [{ index: 1, oldUrl: desc.sections[1].items[0].url, newUrl: NEW_A }]);
+  check("opis: lista usunięć", e.removed, [{ index: 2, oldUrl: u(2) }]);
+  const onlyBack = { sections: [{ items: [I(u(2)), T("<p>x</p>")] }] };
+  check(
+    "opis: nie zostaje bez zdjęcia — jedyne usuwane dostaje nowe główne",
+    pub.applyDescriptionActions(onlyBack, [{ oldId: "12/a202", newUrl: null }], NEW_A).next,
+    { sections: [{ items: [I(NEW_A), T("<p>x</p>")] }] },
+  );
+  check("opis: brak tych plików w opisie → null (bez zapisu opisu)", pub.applyDescriptionActions(desc, [{ oldId: "19/a909", newUrl: NEW_A }], NEW_A), null);
+  check("opis: brak opisu → null", pub.applyDescriptionActions(null, [{ oldId: "11/a101", newUrl: NEW_A }], NEW_A), null);
+  check(
+    "opis: zdjęcie spoza akcji nietknięte",
+    pub.applyDescriptionActions({ sections: [{ items: [I(u(3)), I(u(1))] }] }, [{ oldId: "11/a101", newUrl: NEW_B }], NEW_B).next,
+    { sections: [{ items: [I(u(3)), I(NEW_B)] }] },
+  );
+  check(
+    "opis po pliku: adres z nazwą i wariantem = ten sam plik",
+    JSON.stringify(pub.descriptionByFile({ sections: [{ items: [I(slug(NEW_A))] }] })) ===
+      JSON.stringify(pub.descriptionByFile({ sections: [{ items: [I(NEW_A.replace("/original/", "/s720/"))] }] })),
+    true,
+  );
 }
 
 // ---- odcisk pól -------------------------------------------------------------------------------------

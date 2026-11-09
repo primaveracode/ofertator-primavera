@@ -9,7 +9,7 @@
  * Zapisy pod `withLock` (read-modify-write z kilku paczek naraz).
  */
 import { countOpItems, type OpCounts, type PublishStatus, type UndoStatus } from "@/lib/ean-photo-publish";
-import type { DescriptionReplacement } from "@/lib/ean-photo-publish";
+import type { DescriptionRemoval, DescriptionReplacement } from "@/lib/ean-photo-publish";
 import { readJson, withLock, writeJson } from "@/lib/storage";
 
 const INDEX_KEY = "ean-photo-ops";
@@ -30,7 +30,16 @@ export interface OpMeta {
 export interface OpItemDescription {
   status: "ok" | "pending" | "error";
   replaced: DescriptionReplacement[];
+  /** Obrazy usunięte z opisu (od 09.11: nadmiarowe przy „Zastąp całą galerię”). */
+  removed?: DescriptionRemoval[];
   message?: string;
+  /**
+   * Od 09.11 (galeria i opis jednym zapisem): znacznik kopii opisu sprzed zmiany
+   * (`description-backup.{konto}.{oferta}`) i odcisk opisu „po pliku” po naszym
+   * zapisie — „Cofnij” przywraca oba pola naraz i tylko wtedy, gdy opis jest nadal nasz.
+   */
+  backupTimestamp?: number;
+  fingerprint?: string;
 }
 
 export interface OpItemUndo {

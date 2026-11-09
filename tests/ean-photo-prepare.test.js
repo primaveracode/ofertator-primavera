@@ -45,7 +45,15 @@ const offers = [
   // A: tylko zdjęcia karty produktu (bez własnych)
   { id: "50100000003", token: TA, name: "Wibo bez zdjęć", ean: EAN, productId: "P-CAT", productImages: [img("ee", "06")] },
   // A: bez karty produktu
-  { id: "50100000004", token: TA, name: "Wibo bez karty", ean: EAN, images: [img("ff", "07")] },
+  // A: bez karty produktu; w opisie to samo zdjęcie co w galerii (09.11: Allegro trzyma w galerii zdjęcia z opisu)
+  {
+    id: "50100000004",
+    token: TA,
+    name: "Wibo bez karty",
+    ean: EAN,
+    images: [img("ff", "07")],
+    description: { sections: [{ items: [{ type: "TEXT", content: "<p>Wibo</p>" }] }, { items: [{ type: "IMAGE", url: img("ff", "07") }] }] },
+  },
 ];
 const mockOptions = {
   offers,
@@ -120,6 +128,10 @@ const mockOptions = {
     assert.strictEqual(o.ean, EAN);
     assert.strictEqual(o.status, "ACTIVE");
     assert.strictEqual(o.readState, "ok");
+    assert.deepStrictEqual(o.descImages, [], "opis bez zdjęć");
+    const d = first.find((x) => x.offerId === "50100000004");
+    assert.deepStrictEqual(d.descImages, [img("ff", "07")], "zdjęcia z opisu idą do podglądu (09.11)");
+    assert.strictEqual(d.descUnsupported, undefined);
   });
 
   await test("3. karta wspólna dla dwóch ofert czytana RAZ; kolejny podgląd z pamięci (0 odczytów kart)", async () => {

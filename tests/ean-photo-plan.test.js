@@ -221,7 +221,56 @@ check("bramka: miniatura bez zmian (null) się nie liczy", p.mainPhotoConflicts(
     { accountId: "D", selected: false, plan: ok },
     { accountId: "E", selected: true, plan: null },
   ]);
-  check("podsumowanie (plan null = jeszcze nie policzony, nie problem)", s, { offers: 3, accounts: 2, withIssues: 1, mainChanged: 2, removedImages: 2 });
+  check("podsumowanie (plan null = jeszcze nie policzony, nie problem)", s, { offers: 3, accounts: 2, withIssues: 1, mainChanged: 2, removedImages: 2, descriptions: 0, heldImages: 0 });
+}
+
+// ---- opis: Allegro trzyma w galerii każde zdjęcie z opisu (09.11) ---------------------------------------------------
+{
+  // Zgłoszenie 09.11: stary przód + stary tył, nowy tylko przód, „Zastąp całą galerię”.
+  const F = u(1); // stary przód
+  const B = u(2); // stary tył
+  const all = p.planGallery([F, B], { mode: "replace-all" }, N1, O);
+  const d = p.planDescription(all, [F, B]);
+  check("opis/replace-all: stary przód → nowe 1, stary tył znika z opisu", d.after, ["new:0", null]);
+  check("opis/replace-all: akcje po plikach", d.actions, [{ oldId: "11/a101", newToken: "new:0" }, { oldId: "12/a202", newToken: null }]);
+  check("opis/replace-all: liczniki", [d.replaced, d.removed], [1, 1]);
+  check("opis/replace-all: nic nie zostaje w galerii przez opis", p.descriptionHeld(all, [F, B], d.actions), []);
+  check("opis wyłączony: oba stare zostaną w galerii (Allegro)", p.descriptionHeld(all, [F, B]), [F, B]);
+
+  const two = p.planGallery([F, B], { mode: "replace-all" }, N2, O);
+  check("opis/replace-all 2 nowe: 1→1, 2→2 (po pozycji w galerii, nie w opisie)", p.planDescription(two, [B, F]).after, ["new:1", "new:0"]);
+
+  // Opis ma TYLKO stary tył (bez odpowiednika) — nie zostawiamy opisu bez zdjęcia: dostaje nowe główne.
+  check("opis/replace-all: jedyne zdjęcie opisu bez odpowiednika → nowe główne", p.planDescription(all, [B]).after, ["new:0"]);
+
+  // Ten sam plik w innym rozmiarze / z inną nazwą = to samo zdjęcie.
+  const variant = F.replace("/original/", "/s720/") + "/inna-nazwa";
+  check("opis: kopia po pliku, nie po adresie", p.planDescription(all, [variant]).after, ["new:0"]);
+
+  const main = p.planGallery([F, B, u(3)], { mode: "replace-main" }, N1, O);
+  const dm = p.planDescription(main, [F, B]);
+  check("opis/replace-main: stare główne → nowe, tył zostaje (zostaje też w galerii)", dm.after, ["new:0", B]);
+  check("opis/replace-main: bez zmian, gdy opis nie ma starego głównego", p.planDescription(main, [B, u(3)]).actions, []);
+  check("opis/replace-main wyłączony: stare główne zostanie w galerii", p.descriptionHeld(main, [F]), [F]);
+  check("opis/replace-main: zdjęcie spoza opisu znika normalnie", p.descriptionHeld(main, [B]), []);
+
+  const at = p.planGallery([F, B, u(3)], { mode: "replace-at", targetImageId: "12/a202" }, N1, O);
+  check("opis/replace-at: podmienione zdjęcie → nowe w opisie", p.planDescription(at, [B, F]).after, ["new:0", F]);
+
+  const ins = p.planGallery([F, B], { mode: "insert-at", position: 1 }, N1, O);
+  check("opis/insert-at: nic nie znika — opis bez zmian", p.planDescription(ins, [F, B]).actions, []);
+  check("opis: plan z błędem — opis bez zmian", p.planDescription(p.planGallery([F], { mode: "replace-main" }, [], O), [F]).actions, []);
+  check("opis: pusty opis", p.planDescription(all, []).actions, []);
+
+  // Duplikat głównego w galerii: plik nadal jest w galerii po zmianie → opisu nie ruszamy.
+  const dup = p.planGallery([F, B, F], { mode: "replace-main" }, N1, O);
+  check("opis: plik zostaje w galerii (kopia) → opis bez zmian", p.planDescription(dup, [F]).actions, []);
+
+  const s = p.summarizePlans([
+    { accountId: "A", selected: true, plan: all, description: d, held: [] },
+    { accountId: "B", selected: true, plan: all, description: null, held: [F, B] },
+  ]);
+  check("podsumowanie: zdjęcia trzymane przez opis nie liczą się do „zniknie”", [s.removedImages, s.heldImages, s.descriptions], [2, 2, 1]);
 }
 
 // ---- plik ------------------------------------------------------------------------------------------------------------

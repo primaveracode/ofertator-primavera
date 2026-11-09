@@ -53,10 +53,11 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+    // Zmiana zdjęć w opisie: nowy adres albo null (usunąć obraz z opisu — „Zastąp całą galerię”, 09.11).
     const description = Array.isArray(r.description)
       ? (r.description as Array<Record<string, unknown>>)
-          .filter((d) => typeof d?.oldId === "string" && typeof d?.newUrl === "string")
-          .map((d) => ({ oldId: String(d.oldId), newUrl: String(d.newUrl) }))
+          .filter((d) => typeof d?.oldId === "string" && (typeof d?.newUrl === "string" || d?.newUrl === null))
+          .map((d) => ({ oldId: String(d.oldId), newUrl: typeof d.newUrl === "string" ? d.newUrl : null }))
       : undefined;
     items.push({ accountId: r.accountId, offerId: r.offerId, expected, target, description });
   }

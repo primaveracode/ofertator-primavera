@@ -286,6 +286,117 @@ export function diffGallery(
   return { slots, removed, changedPositions, mainChanged: slots.length === 0 || slots[0].kind !== "kept" };
 }
 
+// ---- Opis oferty: zdjęcia, które trzymają galerię -----------------------------------
+//
+// REGUŁA ALLEGRO (logi produkcji 09.11 + strony ofert): każde zdjęcie użyte w OPISIE
+// oferty jest też w jej galerii. Zapis galerii bez takiego zdjęcia Allegro przyjmuje,
+// ale dokłada je z powrotem na koniec `images` — klient dalej je widzi. Dlatego
+// usunięcie zdjęcia z galerii działa tylko razem ze zmianą opisu (jednym zapisem).
+
+export interface DescriptionAction {
+  /** Identyfikator pliku (`imageId`) starego zdjęcia w opisie. */
+  oldId: string;
+  /** Znacznik nowego zdjęcia (`new:N`), które je zastąpi, albo null — usunąć z opisu. */
+  newToken: string | null;
+}
+
+export interface DescriptionPlan {
+  /** Zdjęcia opisu przed zmianą (adresy, w kolejności występowania). */
+  before: string[];
+  /** Po zmianie, pozycja w pozycję z `before`: adres (bez zmian), znacznik `new:N` albo null (usunięte). */
+  after: Array<string | null>;
+  /** Co zrobić z każdym plikiem (po `imageId`) — to idzie do zapisu. */
+  actions: DescriptionAction[];
+  /** Ile obrazów opisu zostanie podmienionych / usuniętych. */
+  replaced: number;
+  removed: number;
+}
+
+/** Pliki (po `imageId`), które naprawdę znikną z galerii — nie te, których kopia zostaje. */
+function goneKeys(plan: GalleryPlan): Set<string> {
+  const stay = new Set(plan.after.map(keyOf));
+  return new Set(plan.removed.map(keyOf).filter((k) => !stay.has(k)));
+}
+
+/**
+ * Zmiana zdjęć w OPISIE, bez której zmiana galerii nie wejdzie (reguła wyżej).
+ * Każde zdjęcie opisu, którego plik znika z galerii, dostaje zastępstwo:
+ *  - nowe zdjęcie z TEJ SAMEJ pozycji galerii (stara pozycja i → nowa pozycja i:
+ *    nowe główne za stare główne, podmienione za podmienione, w „Zastąp całą
+ *    galerię” nowe 1, 2… za stare 1, 2…),
+ *  - gdy na tej pozycji nie ma nowego zdjęcia (mniej nowych zdjęć niż starych) —
+ *    znika z opisu (decyzja użytkownika 09.11: „Usuń nadmiarowe”; tekst zostaje),
+ *  - wyjątek: gdyby opis stracił WSZYSTKIE zdjęcia, pierwsze z nich dostaje nowe
+ *    zdjęcie główne (opis produktu nie zostaje bez zdjęcia).
+ * Zdjęcia opisu, które zostają w galerii, nie są ruszane. Czysta funkcja.
+ */
+export function planDescription(plan: GalleryPlan, descImages: readonly string[]): DescriptionPlan {
+  const before = descImages.filter((u) => typeof u === "string" && u.trim().length > 0);
+  const empty: DescriptionPlan = { before, after: before.slice(), actions: [], replaced: 0, removed: 0 };
+  if (!plan.ok || before.length === 0) return empty;
+  const gone = goneKeys(plan);
+  if (gone.size === 0) return empty;
+
+  // Plik → pozycja w galerii PRZED zmianą (pierwsze wystąpienie).
+  const posOf = new Map<string, number>();
+  plan.before.forEach((u, i) => {
+    const k = keyOf(u);
+    if (!posOf.has(k)) posOf.set(k, i);
+  });
+  const tokenFor = (k: string): string | null => {
+    const i = posOf.get(k);
+    const t = i === undefined ? undefined : plan.after[i];
+    return t && isNewToken(t) ? t : null;
+  };
+
+  const actionOf = new Map<string, string | null>();
+  for (const u of before) {
+    const k = keyOf(u);
+    if (gone.has(k) && !actionOf.has(k)) actionOf.set(k, tokenFor(k));
+  }
+  if (actionOf.size === 0) return empty;
+
+  const resolve = () => before.map((u) => (actionOf.has(keyOf(u)) ? actionOf.get(keyOf(u)) ?? null : u));
+  let after = resolve();
+  if (after.every((x) => x === null)) {
+    const main = plan.after[0];
+    if (main && isNewToken(main)) {
+      actionOf.set(keyOf(before[0]), main);
+      after = resolve();
+    }
+  }
+  return {
+    before,
+    after,
+    actions: [...actionOf.entries()].map(([oldId, newToken]) => ({ oldId, newToken })),
+    replaced: after.filter((x) => x !== null && isNewToken(x)).length,
+    removed: after.filter((x) => x === null).length,
+  };
+}
+
+/**
+ * Zdjęcia, które plan usuwa z galerii, a Allegro i tak ZOSTAWI, bo są w opisie,
+ * a opisu nie zmieniamy (`actions` — co zmieniamy w opisie; brak = nic). Pokazujemy
+ * je w podglądzie „po” uczciwie, zamiast obiecywać galerię, której nie będzie.
+ */
+export function descriptionHeld(
+  plan: GalleryPlan,
+  descImages: readonly string[],
+  actions: readonly DescriptionAction[] = [],
+): string[] {
+  if (!plan.ok || descImages.length === 0) return [];
+  const inDesc = new Set(descImages.map(keyOf));
+  const acted = new Set(actions.map((a) => a.oldId));
+  const gone = goneKeys(plan);
+  const seen = new Set<string>();
+  return plan.removed.filter((u) => {
+    const k = keyOf(u);
+    if (!gone.has(k) || !inDesc.has(k) || acted.has(k) || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 // ---- Karta produktu: „zaufane wartości" ------------------------------------------
 
 /**
@@ -422,6 +533,10 @@ export interface PlanSummaryEntry {
   accountId: string;
   selected: boolean;
   plan: GalleryPlan | null;
+  /** Zmiana opisu tej oferty (brak = opis bez zmian). */
+  description?: DescriptionPlan | null;
+  /** Zdjęcia, które zostaną w galerii, bo są w niezmienianym opisie (`descriptionHeld`). */
+  held?: readonly string[];
 }
 
 export interface PlanSummary {
@@ -432,13 +547,17 @@ export interface PlanSummary {
   withIssues: number;
   /** Zaznaczone, w których zmienia się miniatura. */
   mainChanged: number;
-  /** Ile zdjęć zniknie łącznie z galerii. */
+  /** Ile zdjęć zniknie łącznie z galerii (bez tych, które zatrzyma opis). */
   removedImages: number;
+  /** W ilu ofertach zmieni się opis (podmiana albo usunięcie zdjęć). */
+  descriptions: number;
+  /** Ile zdjęć zostanie w galeriach wbrew planowi, bo są w niezmienianym opisie. */
+  heldImages: number;
 }
 
 export function summarizePlans(entries: readonly PlanSummaryEntry[]): PlanSummary {
   const accounts = new Set<string>();
-  const s: PlanSummary = { offers: 0, accounts: 0, withIssues: 0, mainChanged: 0, removedImages: 0 };
+  const s: PlanSummary = { offers: 0, accounts: 0, withIssues: 0, mainChanged: 0, removedImages: 0, descriptions: 0, heldImages: 0 };
   for (const e of entries) {
     // `plan: null` = planu jeszcze nie ma (brak nowych zdjęć, odczyt trwa) — to nie jest problem oferty.
     if (!e.selected || !e.plan) continue;
@@ -449,7 +568,10 @@ export function summarizePlans(entries: readonly PlanSummaryEntry[]): PlanSummar
     s.offers++;
     accounts.add(e.accountId);
     if (e.plan.mainChanged) s.mainChanged++;
-    s.removedImages += e.plan.removed.length;
+    const held = e.held?.length ?? 0;
+    s.removedImages += Math.max(0, e.plan.removed.length - held);
+    s.heldImages += held;
+    if (e.description && e.description.actions.length > 0) s.descriptions++;
   }
   s.accounts = accounts.size;
   return s;

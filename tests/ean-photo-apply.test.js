@@ -46,7 +46,8 @@ const offers = [
 ];
 
 (async () => {
-  const mockOptions = { offers, listFiltersAndPages: true };
+  // Reguła Allegro (09.11): zdjęcia z OPISU są zawsze w galerii — brakujące Allegro dokłada na koniec.
+  const mockOptions = { offers, listFiltersAndPages: true, descriptionImagesInGallery: true };
   const mock = await startAllegroMock(mockOptions);
   const env = loadServerModules({ apiOrigin: mock.origin });
   fs.writeFileSync(
@@ -62,6 +63,8 @@ const offers = [
   const sync = require(path.join(OUT_DIR, "lib", "ean-index-sync.js"));
   const store = require(path.join(OUT_DIR, "lib", "ean-index-store.js"));
   const backups = require(path.join(OUT_DIR, "lib", "image-backup-store.js"));
+  const descBackups = require(path.join(OUT_DIR, "lib", "description-backup-store.js"));
+  const storage = require(path.join(OUT_DIR, "lib", "storage.js"));
   const apply = require(path.join(OUT_DIR, "lib", "ean-photo-apply.js"));
   const R = (name) => require(path.join(OUT_DIR, "app", "api", "ean-photos", name, "route.js"));
   const uploadRoute = R("upload");
@@ -382,6 +385,154 @@ const offers = [
     assert.deepStrictEqual(mock.offerImages("70100000011"), g, "galeria w Allegro bez zmian");
     // 16 zdjęć to jeszcze dozwolone (walidacja wejścia).
     assert.strictEqual(apply.validateApplyItem({ accountId: A, offerId: "70100000011", expected: g, target: target.slice(0, 16) }), null);
+  });
+
+  // =================== 09.11: Allegro trzyma w galerii każde zdjęcie z OPISU ===================
+  // Zgłoszenie: „Zastąp całą galerię” jednym zdjęciem (nowy przód) — stary tył (i przód) zostawał w galerii,
+  // a w opisie zostawały stare zdjęcia. Logi produkcji 09.11 (Oway, 3 konta): wysłano [nowe], po zapisie [nowe, stare].
+  const PF = img("f1", "01"); // stary przód
+  const PB = img("f1", "02"); // stary tył
+  const T = (c) => ({ type: "TEXT", content: c });
+  const I = (url) => ({ type: "IMAGE", url });
+  const frontBackDesc = () => ({
+    sections: [{ items: [T("<h1>Oway Soothing Remedy</h1>")] }, { items: [I(PF), T("<p>Krem kojący</p>")] }, { items: [I(PB)] }, { items: [T("<p>Skład</p>")] }],
+  });
+  const fixItem = (offerId) => ({
+    accountId: A,
+    offerId,
+    expected: [PF, PB],
+    target: [urlA],
+    description: [
+      { oldId: "f1/01", newUrl: urlA },
+      { oldId: "f1/02", newUrl: null },
+    ],
+  });
+
+  await test("21. błąd odtworzony: „Zastąp całą galerię” BEZ zmiany opisu → Allegro zostawia stare zdjęcia z opisu; komunikat mówi dlaczego", async () => {
+    mock.putOffer({ id: "70100000020", token: TA, name: "Oway A (bez opisu)", ean: EAN, images: [PF, PB], description: frontBackDesc() });
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { ...OP, id: "op-test-0021", mode: "Zastąp całą galerię" },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000020", expected: [PF, PB], target: [urlA] }],
+    });
+    const res = r.body.results[0];
+    assert.deepStrictEqual(mock.offerImages("70100000020"), [urlA, PF, PB], "Allegro dołożyło zdjęcia z opisu");
+    assert.match(res.message, /z OPISU/);
+    assert.doesNotMatch(res.message, /karty produktu/);
+  });
+
+  await test("22. tryb próbny z opisem → nic nie zapisano, komunikat liczy zmiany w opisie", async () => {
+    mock.putOffer({ id: "70100000021", token: TA, name: "Oway A", ean: EAN, images: [PF, PB], description: frontBackDesc() });
+    const r = await post(applyRoute, "/api/ean-photos/apply", { op: { ...OP, id: "op-test-0022" }, items: [fixItem("70100000021")] });
+    assert.strictEqual(r.body.results[0].status, "dry-run");
+    assert.match(r.body.results[0].message, /podmienione zdjęcia — 1, usunięte — 1/);
+    assert.strictEqual(patches("70100000021"), 0);
+    assert.strictEqual(mock.descriptionPatchLog("70100000021").length, 0);
+  });
+
+  await test("23. POPRAWKA: galeria + opis jednym zapisem → w galerii tylko nowe zdjęcie; w opisie przód podmieniony, tył usunięty, tekst nietknięty", async () => {
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { ...OP, id: "op-test-0023", mode: "Zastąp całą galerię" },
+      dryRun: false,
+      items: [fixItem("70100000021")],
+    });
+    const res = r.body.results[0];
+    assert.strictEqual(res.status, "ok", res.message);
+    assert.match(res.message, /potwierdzone odczytem/);
+    assert.deepStrictEqual(mock.offerImages("70100000021"), [urlA], "stare zdjęcia zniknęły z galerii");
+    assert.deepStrictEqual(mock.offerDescription("70100000021"), {
+      sections: [{ items: [T("<h1>Oway Soothing Remedy</h1>")] }, { items: [I(urlA), T("<p>Krem kojący</p>")] }, { items: [T("<p>Skład</p>")] }],
+    });
+    assert.strictEqual(mock.patchLog("70100000021").length, 1, "jeden PATCH");
+    assert.strictEqual(mock.descriptionPatchLog("70100000021").length, 1, "opis w tym samym PATCH-u");
+    assert.strictEqual(res.description.status, "ok");
+    assert.deepStrictEqual(res.description.replaced, [{ index: 1, oldUrl: PF, newUrl: urlA }]);
+    assert.deepStrictEqual(res.description.removed, [{ index: 2, oldUrl: PB }]);
+    assert.strictEqual(typeof res.description.backupTimestamp, "number");
+    assert.strictEqual(res.otherChanged, undefined, "inne pola bez zmian (opis zmieniony celowo)");
+    const kopia = (await backups.listOfferImageBackups("70100000021", A))[0];
+    assert.deepStrictEqual(kopia.images, [PF, PB]);
+    const kopiaOpisu = (await descBackups.listOfferDescriptionBackups("70100000021", A)).find((e) => e.timestamp === res.description.backupTimestamp);
+    assert.deepStrictEqual(kopiaOpisu.description, frontBackDesc(), "kopia opisu sprzed zmiany");
+  });
+
+  await test("24. „Cofnij” (galeria + opis) → oba pola wracają razem, jednym zapisem, potwierdzone", async () => {
+    const n = patches("70100000021");
+    const dry = await post(undoRoute, "/api/ean-photos/undo", { opId: "op-test-0023", items: [{ accountId: A, offerId: "70100000021" }] });
+    assert.strictEqual(dry.body.results[0].undo.status, "dry-run");
+    assert.strictEqual(patches("70100000021"), n);
+    const u = await post(undoRoute, "/api/ean-photos/undo", { opId: "op-test-0023", dryRun: false, items: [{ accountId: A, offerId: "70100000021" }] });
+    assert.strictEqual(u.body.results[0].undo.status, "ok", u.body.results[0].undo.message);
+    assert.deepStrictEqual(mock.offerImages("70100000021"), [PF, PB]);
+    assert.deepStrictEqual(mock.offerDescription("70100000021"), frontBackDesc());
+    assert.strictEqual(patches("70100000021"), n + 1, "jeden PATCH");
+  });
+
+  await test("25. „Cofnij” po późniejszej zmianie OPISU → odmowa, nic nie zapisano", async () => {
+    mock.putOffer({ id: "70100000022", token: TA, name: "Oway A2", ean: EAN, images: [PF, PB], description: frontBackDesc() });
+    const r = await post(applyRoute, "/api/ean-photos/apply", { op: { ...OP, id: "op-test-0025" }, dryRun: false, items: [fixItem("70100000022")] });
+    assert.strictEqual(r.body.results[0].status, "ok", r.body.results[0].message);
+    const d = mock.offerDescription("70100000022");
+    mock.setOfferDescription("70100000022", { sections: [...d.sections, { items: [T("<p>Dopisek BOK</p>")] }] });
+    const n = patches("70100000022");
+    const u = await post(undoRoute, "/api/ean-photos/undo", { opId: "op-test-0025", dryRun: false, items: [{ accountId: A, offerId: "70100000022" }] });
+    assert.strictEqual(u.body.results[0].undo.status, "stale");
+    assert.strictEqual(patches("70100000022"), n);
+  });
+
+  await test("26. walidacja: nowe zdjęcie opisu spoza galerii docelowej → odmowa bez zapisu", async () => {
+    const before = writes().length;
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { ...OP, id: "op-test-0026" },
+      dryRun: false,
+      items: [{ ...fixItem("70100000020"), expected: mock.offerImages("70100000020"), description: [{ oldId: "f1/01", newUrl: img("ff", "99") }] }],
+    });
+    assert.strictEqual(r.body.results[0].status, "error");
+    assert.match(r.body.results[0].message, /musi być też w galerii/);
+    assert.strictEqual(writes().length, before);
+  });
+
+  await test("27. Allegro odrzuca opis (422) → błąd; galeria i opis bez zmian", async () => {
+    mock.putOffer({ id: "70100000024", token: TA, name: "Oway A4", ean: EAN, images: [PF, PB], description: frontBackDesc(), descriptionPatchScript: ["422"] });
+    const r = await post(applyRoute, "/api/ean-photos/apply", { op: { ...OP, id: "op-test-0027" }, dryRun: false, items: [fixItem("70100000024")] });
+    assert.strictEqual(r.body.results[0].status, "error");
+    assert.match(r.body.results[0].message, /odrzuciło/);
+    assert.deepStrictEqual(mock.offerImages("70100000024"), [PF, PB]);
+    assert.deepStrictEqual(mock.offerDescription("70100000024"), frontBackDesc());
+  });
+
+  await test("28. „Nowe zdjęcie główne” z opisem: stare główne znika z galerii i z opisu, tył zostaje w obu", async () => {
+    mock.putOffer({ id: "70100000025", token: TA, name: "Oway A5", ean: EAN, images: [PF, PB], description: frontBackDesc() });
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { ...OP, id: "op-test-0028" },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000025", expected: [PF, PB], target: [urlA, PB], description: [{ oldId: "f1/01", newUrl: urlA }] }],
+    });
+    assert.strictEqual(r.body.results[0].status, "ok", r.body.results[0].message);
+    assert.deepStrictEqual(mock.offerImages("70100000025"), [urlA, PB]);
+    const urls = mock.offerDescription("70100000025").sections.flatMap((s) => s.items.filter((i) => i.type === "IMAGE").map((i) => i.url));
+    assert.deepStrictEqual(urls, [urlA, PB]);
+  });
+
+  await test("29. stary wpis historii (opis zmieniany osobno, sprzed 09.11): „Cofnij” przywraca NAJPIERW opis → galeria dokładnie sprzed zmiany", async () => {
+    // Stan po starym przebiegu: galeria [nowe, tył, przód dołożony przez Allegro], opis z nowym zdjęciem.
+    mock.putOffer({ id: "70100000026", token: TA, name: "Oway A6", ean: EAN, images: [PF, PB], description: { sections: [{ items: [I(PF)] }] } });
+    const r = await post(applyRoute, "/api/ean-photos/apply", {
+      op: { ...OP, id: "op-test-0029" },
+      dryRun: false,
+      items: [{ accountId: A, offerId: "70100000026", expected: [PF, PB], target: [urlA, PB] }],
+    });
+    assert.deepStrictEqual(mock.offerImages("70100000026"), [urlA, PB, PF], "Allegro zostawiło przód (jest w opisie)");
+    mock.setOfferDescription("70100000026", { sections: [{ items: [I(urlA)] }] }); // stara osobna podmiana w opisie
+    const key = "ean-photo-op.op-test-0029";
+    const rec = await storage.readJson(key);
+    rec.items[0].description = { status: "ok", replaced: [{ index: 1, oldUrl: PF, newUrl: urlA }] };
+    await storage.writeJson(key, rec);
+    assert.strictEqual(r.body.results[0].status, "ok");
+    const u = await post(undoRoute, "/api/ean-photos/undo", { opId: "op-test-0029", dryRun: false, items: [{ accountId: A, offerId: "70100000026" }] });
+    assert.strictEqual(u.body.results[0].undo.status, "ok", u.body.results[0].undo.message);
+    assert.deepStrictEqual(mock.offerImages("70100000026"), [PF, PB]);
+    assert.deepStrictEqual(mock.offerDescription("70100000026"), { sections: [{ items: [I(PF)] }] });
   });
 
   await mock.close();

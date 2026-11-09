@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-09-ean-zdjecia-z-opisem",
+    date: "2026-11-09",
+    area: "09 · Zmiana zdjęć po EAN",
+    title: "Stare zdjęcia nie wracają już do galerii — zdjęcia w opisie zmieniają się razem z nią",
+    items: [
+      "Przyczyna błędu: Allegro trzyma w galerii każde zdjęcie, które jest użyte w opisie oferty. Gdy zmienialiśmy samą galerię, stare zdjęcie (np. tył opakowania) wracało na jej koniec, a w opisie zostawały stare zdjęcia.",
+      "Teraz galeria i zdjęcia w opisie zapisują się razem. Zdjęcie z opisu dostaje nowe zdjęcie z tej samej pozycji galerii (nowy przód za stary przód). Gdy nowych zdjęć jest mniej niż starych, nadmiarowe znikają z opisu. Tekst opisu zostaje nietknięty.",
+      "Opcja „Zmień też zdjęcia w opisie” jest przy wyborze trybu i jest domyślnie włączona — działa także przy „Zastąp całą galerię”. Po jej wyłączeniu podgląd pokazuje z pieczątką „O”, które zdjęcia zostaną w galerii przez opis.",
+      "Przy każdej ofercie widać zdjęcia z opisu przed i po zmianie. Przed zapisem robiona jest też kopia opisu, a „Cofnij” w historii przywraca galerię i opis razem.",
+    ],
+    note: "Przeładuj stronę (F5). Oferty poprawione wcześniej tylko w galerii (stary tył na końcu) można przejść jeszcze raz — zacznij od jednej oferty i sprawdź ją w Allegro.",
+  },
+  {
     id: "2026-11-05-nowe-duble",
     date: "2026-11-05",
     area: "Duplikaty ofert",

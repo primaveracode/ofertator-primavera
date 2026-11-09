@@ -278,7 +278,12 @@ export function EanPhotoHistory() {
                           <div className="mt-1 text-muted-foreground">{it.message}</div>
                           {it.description && (
                             <div className="text-muted-foreground">
-                              Opis: {it.description.status === "ok" ? "podmieniono zdjęcie" : it.description.message ?? it.description.status}
+                              Opis:{" "}
+                              {it.description.status === "ok"
+                                ? `zmieniony razem z galerią — podmienione zdjęcia: ${it.description.replaced.length}${
+                                    it.description.removed?.length ? `, usunięte z opisu: ${it.description.removed.length}` : ""
+                                  }.`
+                                : it.description.message ?? it.description.status}
                             </div>
                           )}
                           {it.otherChanged && it.otherChanged.length > 0 && (
@@ -319,8 +324,8 @@ export function EanPhotoHistory() {
             </DialogTitle>
             <DialogDescription>
               Galeria wróci dokładnie do stanu sprzed publikacji (z kopii). Oferty, w których ktoś zmienił zdjęcia już po
-              publikacji, zostaną pominięte — cofnięcie skasowałoby tamte zmiany. Jeśli w opisie podmieniono zdjęcie, wróci
-              stare.
+              publikacji, zostaną pominięte — cofnięcie skasowałoby tamte zmiany. Jeśli zmieniono też zdjęcia w opisie, opis
+              wróci razem z galerią.
             </DialogDescription>
           </DialogHeader>
           {checkResult && (

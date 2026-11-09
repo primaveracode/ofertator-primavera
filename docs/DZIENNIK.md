@@ -4,6 +4,14 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-09 — kopia repo na GitHubie
+- `gh` 2.103.3 zainstalowany przez winget dla użytkownika (`--scope user`; wersja na cały komputer wymagała UAC,
+  anulowana). Logowanie urządzeniem w przeglądarce → konto `primaveracode` (token w keyringu Windows); `gh auth setup-git`.
+- Przed wysłaniem: skan całej historii (282 commity, wszystkie gałęzie) — sekretów brak (w repo tylko atrapy:
+  `.env.example`, testy, dokumentacja); `.env*`, `.data/`, `.vercel` nigdy nie były w historii.
+- Utworzone prywatne `primaveracode/ofertator-primavera` jako `origin`; wysłane `main` (śledzi `origin/main`) i
+  `kopia-przed-zmiana-autora` — skróty zgodne z lokalnymi, 282 / 282 commity. Pozostałe 7 gałęzi scalone z `main`, nie wysłane.
+
 ## 2026-11-05 — audyt duplikatów: Etap 3 (checker „Nowe duble”) — WDROŻONY (`87044d1` = `dpl_5rpxr6f2JFBWus84YgdLLaLE2vm8`)
 - Decyzje: cron + otwarta karta (co 10 min), obecne duble = punkt startu, dziennik kopii 02 jako źródło (D-31).
 - Reużyty przyrost indeksu 09 (dziennik zdarzeń); stan checkera w `dup-watch.state`; trasy `/api/dup-watch/*`; krok po cronie.

@@ -1,0 +1,2 @@
+# Skrypty Git Bash muszą mieć LF (core.autocrlf=true zamieniłby je na CRLF i bash by się wywrócił).
+*.sh text eol=lf

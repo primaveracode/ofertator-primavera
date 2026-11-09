@@ -4,6 +4,11 @@ Najnowsze na górze. Wpis = data, co zrobiono, co ustalono, co zostało. Stan bi
 (sekcja 2), wdrożenia — `docs/WDROZENIA.md`. Historia sprzed 28.10 (bloki sesji 12.08–27.10, incydenty,
 pomiary, uzasadnienia decyzji) jest w `docs/archiwum/claude-md-2026-10-28.md`.
 
+## 2026-11-09 — pełna konserwacja kodu (PRZERWANA na prośbę użytkownika, bez zmian w kodzie)
+- Prośba: pełna konserwacja — zero błędów i fałszywych wyników. Bazowo: testy, `tsc`, lint zielone; `npm audit` prod 0.
+- 8 równoległych przeglądów tylko do odczytu; skończone 4 (rdzeń, 04, 05, 07 — 63 znaleziska, niezweryfikowane),
+  4 zatrzymane (01/02/03/10, 06, 08, 09). Wszystko i plan wznowienia: `docs/KONSERWACJA_2026-11.md`.
+
 ## 2026-11-09 — 09: stare zdjęcia wracają do galerii — przyczyna i poprawka — WDROŻONE (`c76baee` = `dpl_84AgqTF2RE5848MDZfC8fuFKFGXz`)
 - Zgłoszenie: po podmianie zostają stare zdjęcia (przy „Zastąp całą galerię” stary tył), w opisie stare zdjęcia.
 - Przyczyna (logi 09.11, Oway 18990511305 / 18982412109 / 18990069793): Allegro trzyma w galerii każde zdjęcie z OPISU

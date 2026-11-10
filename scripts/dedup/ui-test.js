@@ -130,6 +130,10 @@ async function scan(page, ids) {
     check("po przerwaniu widać „Zakończ ponownie (1)”", true);
     endPlan = (body) => resp(body.offerIds.map((id) => ({ offerId: id, name: "x", status: "CLOSE_CONFIRMED", message: "Oferta zakończona — POTWIERDZONE" })));
     await page.getByRole("button", { name: /Zakończ ponownie \(1\)/ }).click();
+    // Audyt 10.11 (M10): ponowne zakończenie to realny END — najpierw dialog, dopiero potem żądanie.
+    await page.waitForFunction(() => /Zakończyć ponownie\?/.test(document.body.innerText), null, { timeout: 10000 });
+    check("„Zakończ ponownie” otwiera dialog i nic jeszcze nie wysyła", endCalls.length === 1, String(endCalls.length));
+    await page.getByRole("button", { name: /Tak, zakończ ponownie/ }).click();
     await page.waitForFunction(() => !/Zakończ ponownie/.test(document.body.innerText), null, { timeout: 20000 });
     check("ponowienie wysyła tylko 402", endCalls.length === 2 && endCalls[1].offerIds.join() === "402", JSON.stringify(endCalls[1] && endCalls[1].offerIds));
     const text2 = await page.evaluate(() => document.body.innerText);
@@ -208,6 +212,32 @@ async function scan(page, ids) {
     check("ponowienie pobrało 401 i dołożyło do raportu", offersCalls.length === 2 && offersCalls[1].join() === "401" && /Czyste duplikaty\s*2/.test(t4), JSON.stringify(offersCalls));
     await p4.close();
     offersPlan = null;
+
+    // ---------- Scenariusz 5 (audyt 10.11, M19): nieudany odczyt listy wyjątków blokuje „Zapisz" ----------
+    const p5 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p5, SMALL);
+    let allowlistFails = true;
+    const allowlistPosts = [];
+    await p5.route("**/api/dedup/allowlist", async (route) => {
+      if (route.request().method() === "POST") {
+        allowlistPosts.push(route.request().postDataJSON());
+        return route.fulfill({ json: { offerIds: [], eans: [] } });
+      }
+      if (allowlistFails) return route.fulfill({ status: 500, json: { error: "atrapa: magazyn niedostępny" } });
+      return route.fulfill({ json: { offerIds: ["18484251898"], eans: [] } });
+    });
+    await openTab(p5);
+    await p5.getByRole("button", { name: /Lista wyjątków/ }).click();
+    await p5.waitForFunction(() => /zapis jest zablokowany/.test(document.body.innerText), null, { timeout: 15000 });
+    const saveBtn = p5.getByRole("button", { name: /^Zapisz$/ });
+    check("lista wyjątków: po nieudanym odczycie „Zapisz” jest nieaktywne", await saveBtn.isDisabled());
+    await p5.getByRole("button", { name: /^Anuluj$/ }).click();
+    allowlistFails = false;
+    await p5.getByRole("button", { name: /Lista wyjątków/ }).click();
+    await p5.waitForFunction(() => (document.getElementById("al-offers") || {}).value === "18484251898", null, { timeout: 15000 });
+    check("lista wyjątków: po udanym odczycie „Zapisz” aktywne, lista wczytana", await p5.getByRole("button", { name: /^Zapisz$/ }).isEnabled());
+    check("lista wyjątków: żaden zapis nie poszedł po nieudanym odczycie", allowlistPosts.length === 0, String(allowlistPosts.length));
+    await p5.close();
   } catch (e) {
     log.push("WYJĄTEK: " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : e));
   } finally {

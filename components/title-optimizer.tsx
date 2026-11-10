@@ -589,6 +589,22 @@ export function TitleOptimizer() {
           return;
         }
         if (!res.ok) {
+          // Błąd krytyczny w trakcie paczki: serwer oddaje też wyniki ofert, które już
+          // rozstrzygnął. Zapisane / w toku / niepotwierdzone dostają WŁASNY status —
+          // resztę (bez statusu) oznaczy błędem `catch` wyżej (audyt 10.11, M2).
+          const partial = (data as Partial<AllegroSaveResponseBody>).results;
+          if (Array.isArray(partial)) {
+            const done = new Map(partial.map((r) => [r.offerId, r]));
+            batch.forEach((row) => {
+              const r = done.get(row.id);
+              if (!r || (r.status !== "saved" && r.status !== "pending" && r.status !== "unconfirmed")) return;
+              settled.add(row.key);
+              updateRow(row.key, { allegroStatus: r.status, allegroMessage: r.message });
+              if (r.status === "saved") saved++;
+              else if (r.status === "pending") pendingTotal++;
+              else unconfirmed++;
+            });
+          }
           throw new Error((data as ApiErrorBody)?.error || "Błąd zapisu.");
         }
         const results = (data as AllegroSaveResponseBody).results ?? [];

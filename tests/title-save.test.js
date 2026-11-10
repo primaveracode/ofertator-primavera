@@ -139,6 +139,24 @@ async function main() {
       assert.strictEqual(mock.countCalls("PATCH"), 0);
     }));
 
+  await test("błąd krytyczny (brak konta) → kod błędu RAZEM z wynikami per oferta (audyt 10.11, M2)", () =>
+    scenario(async (mock) => {
+      fs.rmSync(path.join(env.dataDir, ".data", "allegro-accounts.json"), { force: true });
+      const r = await save({
+        dryRun: false,
+        items: [
+          { offerId: OFFER, title: NEW },
+          { offerId: "20000000001", title: NEW },
+        ],
+      });
+      assert.strictEqual(r.status, 401);
+      assert.strictEqual(r.body.code, "not_connected");
+      assert.ok(Array.isArray(r.body.results), "odpowiedź z błędem niesie `results`");
+      assert.deepStrictEqual(r.body.results.map((x) => x.offerId), [OFFER, "20000000001"]);
+      assert.ok(r.body.results.every((x) => x.status === "error"));
+      assert.strictEqual(mock.countCalls("PATCH"), 0);
+    }));
+
   console.log(`\ntitle-save: ${passed} testów OK, ${failures.length} nie przeszło`);
   if (failures.length > 0) process.exit(1);
 }

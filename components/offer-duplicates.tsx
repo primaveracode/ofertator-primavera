@@ -362,6 +362,8 @@ export function OfferDuplicates() {
   const [allowlistOfferIds, setAllowlistOfferIds] = React.useState("");
   const [allowlistEans, setAllowlistEans] = React.useState("");
   const [allowlistSaving, setAllowlistSaving] = React.useState(false);
+  /** Stan odczytu listy wyjątków — zapis dozwolony wyłącznie po udanym odczycie. */
+  const [allowlistState, setAllowlistState] = React.useState<"loading" | "ready" | "failed">("loading");
   const [auditOpen, setAuditOpen] = React.useState(false);
   const [audit, setAudit] = React.useState<DedupAuditEntry[]>([]);
 
@@ -791,13 +793,10 @@ export function OfferDuplicates() {
       return;
     }
     if (accountId !== activeId) {
-      try {
-        await selectAccount(accountId);
-        toast.info(`Przełączono konto na ${accountLabel}.`);
-      } catch {
-        toast.error("Nie udało się przełączyć konta.");
-        return;
-      }
+      // `selectAccount` nie rzuca — o porażce mówi wynik (komunikat pokazał już sam).
+      // Wcześniej nieudane przełączenie zostawiało skan czekający bez końca (audyt 10.11, L28).
+      if (!(await selectAccount(accountId))) return;
+      toast.info(`Przełączono konto na ${accountLabel}.`);
     }
     setPendingScan({ accountId, ids });
     document.getElementById("dedup-scan")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1237,8 +1236,22 @@ export function OfferDuplicates() {
     [applyResult],
   );
 
-  const retryEnd = () => {
+  /**
+   * „Zakończ ponownie” to realny END — jak każdy zapis masowy idzie przez dialog,
+   * a od `TYPE_CONFIRM_FROM` ofert przez wpisanie liczby (zasada domu 4; audyt 10.11, M10).
+   */
+  const [retryConfirmOpen, setRetryConfirmOpen] = React.useState(false);
+  const [retryTyped, setRetryTyped] = React.useState("");
+  const retryCount = Math.min(retryIds.length, MAX_PER_RUN);
+  const retryTypedOk = retryCount < TYPE_CONFIRM_FROM || retryTyped.trim() === String(retryCount);
+  const askRetryEnd = () => {
     if (retryIds.length === 0) return;
+    setRetryTyped("");
+    setRetryConfirmOpen(true);
+  };
+  const retryEnd = () => {
+    if (retryIds.length === 0 || !retryTypedOk) return;
+    setRetryConfirmOpen(false);
     followUpAbortRef.current?.abort();
     void callEnd(false, false, retryIds.slice(0, MAX_PER_RUN));
   };
@@ -1368,14 +1381,22 @@ export function OfferDuplicates() {
 
   const openAllowlist = async () => {
     setAllowlistOpen(true);
+    // Zapis NADPISUJE całą listę, więc bez udanego odczytu „Zapisz” jest zablokowane —
+    // inaczej nieudany odczyt + zapis czyściłby listę ochronną (audyt 10.11, M19).
+    setAllowlistState("loading");
     try {
       const res = await fetch("/api/dedup/allowlist");
       const data = await res.json();
       if (res.ok) {
         setAllowlistOfferIds((data?.offerIds ?? []).join("\n"));
         setAllowlistEans((data?.eans ?? []).join("\n"));
+        setAllowlistState("ready");
+      } else {
+        setAllowlistState("failed");
+        toast.error(data?.error || "Nie udało się odczytać listy wyjątków.");
       }
     } catch {
+      setAllowlistState("failed");
       toast.error("Nie udało się odczytać listy wyjątków.");
     }
   };
@@ -2076,7 +2097,7 @@ export function OfferDuplicates() {
                       <Button
                         variant="destructive"
                         size="sm"
-                        onClick={retryEnd}
+                        onClick={askRetryEnd}
                         disabled={rechecking || applying}
                       >
                         {applying ? (
@@ -2310,6 +2331,48 @@ export function OfferDuplicates() {
         </DialogContent>
       </Dialog>
 
+      {/* ---------------- Ponowne zakończenie — potwierdzenie ---------------- */}
+      <Dialog open={retryConfirmOpen} onOpenChange={setRetryConfirmOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Zakończyć ponownie?</DialogTitle>
+            <DialogDescription>
+              Wyślę do Allegro polecenie zakończenia dla{" "}
+              <strong>
+                {retryCount} {plOffersAcc(retryCount)}
+              </strong>
+              , których zakończenia nie udało się potwierdzić. To realna zmiana na koncie — zakończenie
+              każdej oferty potwierdzę odczytem.
+              {retryIds.length > MAX_PER_RUN ? ` Pozostałe ${retryIds.length - MAX_PER_RUN} w kolejnym kroku.` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {retryCount >= TYPE_CONFIRM_FROM && (
+            <div className="space-y-1.5">
+              <Label htmlFor="dup-retry-typed" className="text-xs">
+                Wpisz liczbę ofert do zakończenia (<strong>{retryCount}</strong>), żeby potwierdzić:
+              </Label>
+              <Input
+                id="dup-retry-typed"
+                inputMode="numeric"
+                value={retryTyped}
+                onChange={(e) => setRetryTyped(e.target.value)}
+                className="w-32 font-mono"
+                autoComplete="off"
+              />
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRetryConfirmOpen(false)}>
+              Anuluj
+            </Button>
+            <Button variant="destructive" onClick={retryEnd} disabled={applying || !retryTypedOk}>
+              <PowerOff className="mr-1.5 h-4 w-4" />
+              Tak, zakończ ponownie
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* ---------------- Lista wyjątków ---------------- */}
       <Dialog open={allowlistOpen} onOpenChange={setAllowlistOpen}>
         <DialogContent className="max-w-lg">
@@ -2339,12 +2402,21 @@ export function OfferDuplicates() {
                 className="min-h-[100px] font-mono text-sm"
               />
             </div>
+            {allowlistState === "failed" && (
+              <p className="text-xs font-medium text-destructive">
+                Nie udało się odczytać zapisanej listy — zapis jest zablokowany, żeby nie nadpisać jej
+                pustą. Zamknij okno i otwórz je ponownie.
+              </p>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setAllowlistOpen(false)}>
               Anuluj
             </Button>
-            <Button onClick={() => void saveAllowlist()} disabled={allowlistSaving}>
+            <Button
+              onClick={() => void saveAllowlist()}
+              disabled={allowlistSaving || allowlistState !== "ready"}
+            >
               {allowlistSaving && (
                 <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
               )}

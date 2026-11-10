@@ -12,6 +12,10 @@ description: >-
 Stała zasada użytkownika (09.11.2026): przed wdrożeniem czegokolwiek wykonaj PEŁNY test. Bez pośpiechu i świadomie,
 punkt po punkcie. Celem jest pewność, że to, co trafia na produkcję, działa i nie jest „ślepym slopem”.
 
+Dokumenty (od 10.11.2026) są w skarbcu, nie w repo: `CLAUDE.md` i `docs/…` niżej =
+`C:\Users\Oskar\Documents\ClaudeVault\Projekty\Ofertator Primavera\Dokumentacja\<ta sama ścieżka>`;
+„`CLAUDE.md` sekcja 2” = `C:\Users\Oskar\Documents\ClaudeVault\Projekty\Ofertator Primavera\Stan.md`.
+
 ## Zasady bramki
 - **Dowód albo nic.** Punkt jest zaliczony tylko wtedy, gdy w tej sesji, na tym stanie kodu, uruchomiłeś
   polecenie i PRZECZYTAŁEŚ jego wynik. „Powinno działać”, „przeszło wcześniej”, „to drobiazg” = niezaliczony.
@@ -90,7 +94,7 @@ punkt po punkcie. Celem jest pewność, że to, co trafia na produkcję, działa
 1. Dokładnie według „Przepis B” w `docs/WDROZENIA.md` (przeczytaj go przed wdrożeniem).
 2. Potwierdzenie WYŁĄCZNIE: logi builda (`vercel inspect <url> --logs`), alias = ten sam `dpl_`,
    `curl` `/` → 307 i `/login` → 200. Dopiero wtedy „wdrożone”.
-3. Dokumentacja: wiersz w `docs/WDROZENIA.md`, `CLAUDE.md` sekcja 2, `docs/DZIENNIK.md`.
+3. Dokumentacja (w skarbcu): wiersz w `docs/WDROZENIA.md`, `Stan.md`, `docs/DZIENNIK.md`, dzień w `ClaudeVault\Dziennik\`.
 4. Po pierwszym realnym przebiegu użytkownika: logi od razu i porównanie z kryteriami z punktu 0.
 
 ## Gdy czegoś nie da się wykonać

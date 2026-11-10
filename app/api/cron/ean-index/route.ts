@@ -1,3 +1,5 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+
 import { NextRequest, NextResponse } from "next/server";
 
 import { runDupWatchTick } from "@/lib/dup-watch-server";
@@ -25,7 +27,9 @@ export async function GET(req: NextRequest) {
   if (!secret) {
     return NextResponse.json({ error: "CRON_SECRET nie jest ustawiony." }, { status: 503 });
   }
-  if (req.headers.get("authorization") !== `Bearer ${secret}`) {
+  // Porównanie w stałym czasie (audyt 10.11, L26): skróty mają równą długość, więc czas nie zdradza sekretu.
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  if (!timingSafeEqual(digest(req.headers.get("authorization") ?? ""), digest(`Bearer ${secret}`))) {
     return NextResponse.json({ error: "Brak dostępu." }, { status: 401 });
   }
   const results = await syncAllAccounts(CRON_BUDGET_MS);

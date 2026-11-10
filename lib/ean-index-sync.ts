@@ -293,6 +293,10 @@ export async function syncAccountStep(
         // Koniec po `totalCount`, nie po „krótszej stronie" — gdyby Allegro
         // oddało stronę mniejszą niż `limit`, nie urwiemy przeglądu w połowie.
         const finished = page.offers.length === 0 || state.listOffset >= page.totalCount;
+        // 🔴 Pusta strona PRZED `totalCount` = lista urwana, nie koniec konta. Z niepełnej
+        // listy nie wolno wnioskować, że oferty zniknęły — usuwanie z indeksu czeka na
+        // następny, kompletny przegląd (audyt 10.11, M11).
+        const truncated = page.offers.length === 0 && state.listOffset < page.totalCount;
         if (finished) {
           const listing = await readListPages(accountId, state.listPages);
           const rows = await readAccountRows(accountId);
@@ -300,8 +304,18 @@ export async function syncAccountStep(
           const toFetch = state.full
             ? [...new Set(listing.filter((i) => isIndexedStatus(i.status)).map((i) => i.id))]
             : diff.toFetch;
-          await applyIndexChanges(state, [], diff.toRemove);
-          stats.removed += diff.toRemove.length;
+          const toRemove = truncated ? [] : diff.toRemove;
+          if (truncated) {
+            message = `Lista ofert z Allegro urwała się na ${state.listOffset} z ${page.totalCount} — nie usuwam ofert z indeksu do następnego przeglądu.`;
+            console.warn("[ean-index] lista urwana przed końcem — bez usuwania z indeksu", {
+              konto: accountId,
+              odczytane: state.listOffset,
+              wedlugAllegro: page.totalCount,
+              pominieteUsuniecia: diff.toRemove.length,
+            });
+          }
+          await applyIndexChanges(state, [], toRemove);
+          stats.removed += toRemove.length;
           state.queue = mergeQueue(state.queue, toFetch);
           await clearListPages(accountId, state.listPages);
           state.listPages = 0;

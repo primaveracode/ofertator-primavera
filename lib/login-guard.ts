@@ -53,6 +53,27 @@ export async function recordLoginFailure(ip: string, now: number = Date.now()): 
   });
 }
 
+/**
+ * Jedna próba logowania: sprawdzenie blokady i zliczenie próby W JEDNEJ sekcji
+ * krytycznej (audyt 10.11, M13). Wcześniej blokadę czytało się przed zliczeniem,
+ * więc równoległe żądania mijały limit — każde widziało licznik sprzed pozostałych.
+ * Próbę liczymy z góry; udane logowanie i tak zeruje licznik (`clearLoginFailures`).
+ */
+export async function registerLoginAttempt(
+  ip: string,
+  now: number = Date.now(),
+): Promise<{ blockedFor: number; count: number }> {
+  const key = keyFor(ip);
+  return withLock(key, async () => {
+    const rec = active(await readJson<FailRecord>(key), now) ?? { count: 0, first: now };
+    const remaining = Math.max(1, Math.ceil((rec.first + LOGIN_WINDOW_SECONDS * 1000 - now) / 1000));
+    if (rec.count >= LOGIN_MAX_FAILURES) return { blockedFor: remaining, count: rec.count };
+    const next: FailRecord = { count: rec.count + 1, first: rec.first };
+    await writeJsonMany([{ key, value: next }], remaining);
+    return { blockedFor: 0, count: next.count };
+  });
+}
+
 /** Udane logowanie: licznik do zera. */
 export async function clearLoginFailures(ip: string): Promise<void> {
   await deleteKey(keyFor(ip));

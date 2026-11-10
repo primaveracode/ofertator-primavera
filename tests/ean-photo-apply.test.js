@@ -252,6 +252,28 @@ const offers = [
     assert.strictEqual((await getHistory()).body.ops[0].counts.undone, 1);
     const again = await post(undoRoute, "/api/ean-photos/undo", { opId: OP.id, dryRun: false, items: [{ accountId: A, offerId: "70100000001" }] });
     assert.strictEqual(again.body.results[0].undo.status, "skipped");
+    // Audyt 10.11, L8: „Już cofnięte” nie kasuje w historii statusu udanego cofnięcia.
+    const opAfter = (await getHistory(`?id=${OP.id}`)).body.op;
+    assert.strictEqual(opAfter.items.find((i) => i.offerId === "70100000001").undo.status, "ok");
+    assert.strictEqual((await getHistory()).body.ops[0].counts.undone, 1);
+  });
+
+  await test("12a. awaria zapisu historii po cofnięciu → 200 z wynikami i `historyError`, nie 500 (audyt 10.11, M12)", async () => {
+    const origWrite = storage.writeJson;
+    storage.writeJson = async () => {
+      throw new Error("magazyn niedostępny");
+    };
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      const r = await post(undoRoute, "/api/ean-photos/undo", { opId: OP.id, dryRun: false, items: [{ accountId: A, offerId: "70100000001" }] });
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.body.results.length, 1);
+      assert.ok(String(r.body.historyError ?? "").includes("historii"));
+    } finally {
+      storage.writeJson = origWrite;
+      console.error = origError;
+    }
   });
 
   await test("13. „Cofnij” po późniejszej zmianie galerii → odmowa, galeria nietknięta", async () => {

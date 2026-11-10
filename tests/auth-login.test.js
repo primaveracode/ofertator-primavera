@@ -120,6 +120,14 @@ async function main() {
     assert.strictEqual((await login(PASSWORD, "198.51.100.1")).status, 200, "inny adres może się zalogować");
   });
 
+  await test("logowanie: 15 RÓWNOLEGŁYCH złych prób → hasło sprawdzone najwyżej 10 razy (audyt 10.11, M13)", async () => {
+    resetStore(env.dataDir);
+    const statuses = (await Promise.all(Array.from({ length: 15 }, () => login("zle", "203.0.113.50")))).map((r) => r.status);
+    assert.strictEqual(statuses.filter((s) => s === 401).length, 9, statuses.join(","));
+    assert.strictEqual(statuses.filter((s) => s === 429).length, 6, statuses.join(","));
+    assert.strictEqual((await login(PASSWORD, "203.0.113.50")).status, 429, "po limicie także dobre hasło czeka");
+  });
+
   await test("logowanie: udane czyści licznik nieudanych", async () => {
     resetStore(env.dataDir);
     for (let i = 0; i < 9; i++) await login("zle", "192.0.2.5");
@@ -147,6 +155,12 @@ async function main() {
     assert.ok(passes(await gate("/api/cron/ean-index")));
     assert.strictEqual((await gate("/api/cron/inny")).status, 401);
     assert.ok(passes(await gate("/login")));
+  });
+
+  await test("middleware: wyjątek dokładnie dla /api/login, nie dla prefiksu (audyt 10.11, L6)", async () => {
+    assert.ok(passes(await gate("/api/login")));
+    assert.strictEqual((await gate("/api/login/cokolwiek")).status, 401);
+    assert.strictEqual((await gate("/api/login-inne")).status, 401);
   });
 
   console.log(`\nauth-login: ${passed} testów OK, ${failures.length} nie przeszło`);

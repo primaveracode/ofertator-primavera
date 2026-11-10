@@ -579,16 +579,24 @@ const ENTITIES: Record<string, string> = {
   mdash: "—",
 };
 
+/**
+ * Numer znaku, który `String.fromCodePoint` przyjmie. Poza zakresem (np. `&#99999999;`)
+ * rzuca `RangeError` — encja zostaje wtedy bez zmian (audyt 10.11, L7).
+ */
+function isCodePoint(n: number): boolean {
+  return Number.isInteger(n) && n >= 0 && n <= 0x10ffff;
+}
+
 /** Dekoduje podstawowe encje HTML (na potrzeby porównań i podglądu tekstowego). */
 export function decodeEntities(value: string): string {
   return value.replace(/&(#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g, (all, code: string) => {
     if (code.startsWith("#x") || code.startsWith("#X")) {
       const n = Number.parseInt(code.slice(2), 16);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : all;
+      return isCodePoint(n) ? String.fromCodePoint(n) : all;
     }
     if (code.startsWith("#")) {
       const n = Number.parseInt(code.slice(1), 10);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : all;
+      return isCodePoint(n) ? String.fromCodePoint(n) : all;
     }
     return ENTITIES[code.toLowerCase()] ?? all;
   });

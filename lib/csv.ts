@@ -6,8 +6,19 @@ export interface CsvRow {
   status: string;
 }
 
+/**
+ * Tekst zaczynający się od `=`, `+`, `-`, `@`, tabulatora albo CR Excel wykonuje
+ * jako formułę. Taką komórkę poprzedzamy apostrofem (audyt 10.11, L2). Zwykłe
+ * liczby („-5”, „+48”) zostają bez zmian — to nie formuły.
+ */
+export function neutralizeFormula(value: string): string {
+  if (!/^[=+\-@\t\r]/.test(value)) return value;
+  if (/^[+-]?\d+([.,]\d+)?$/.test(value)) return value;
+  return `'${value}`;
+}
+
 function escapeCsv(value: string): string {
-  const v = value ?? "";
+  const v = neutralizeFormula(value ?? "");
   if (/[";\n\r,]/.test(v)) {
     return `"${v.replace(/"/g, '""')}"`;
   }

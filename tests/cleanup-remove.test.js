@@ -703,6 +703,141 @@ async function main() {
       assert.strictEqual(mock.patchLog(OFFER).length, 0);
     }));
 
+  // ====== 10.11: zdjęcie w OPISIE — galeria i opis jednym zapisem (reguła Allegro z 09.11) ======
+  const descStore = require(path.join(OUT_DIR, "lib", "description-backup-store.js"));
+  const T = (t) => ({ type: "TEXT", content: `<p>${t}</p>` });
+  const P = (url) => ({ type: "IMAGE", url });
+  const DESC = { sections: [{ items: [T("Opis produktu")] }, { items: [P(IMG(4))] }, { items: [P(IMG(5)), T("Skład")] }] };
+  const RULE = { descriptionImagesInGallery: true };
+  const descOffer = (extra = {}) => offer({ description: DESC, ...extra });
+  const descImages = (d) => (d?.sections ?? []).flatMap((s) => s.items.filter((i) => i.type === "IMAGE").map((i) => i.url));
+
+  await test("zdjęcie z opisu: znika z galerii I z opisu jednym zapisem, tekst zostaje, ok po odczycie", () =>
+    scenario([descOffer()], RULE, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2), IMG(4)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "ok", res.message);
+      assert.strictEqual(res.removed, 2);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(5)]);
+      assert.deepStrictEqual(mock.offerDescription(OFFER), {
+        sections: [{ items: [T("Opis produktu")] }, { items: [P(IMG(5)), T("Skład")] }],
+      });
+      assert.strictEqual(res.descriptionRemoved, 1);
+      assert.strictEqual(res.descriptionConfirmed, true);
+      assert.match(res.message, /Z opisu usunięto 1 zdjęcie/);
+      assert.strictEqual(mock.patchLog(OFFER).length, 1, "jeden zapis");
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 1, "opis w tym samym zapisie");
+      // Kopie: galeria (remove) i opis (cleanup) z TYM SAMYM znacznikiem.
+      const d = await descStore.listOfferDescriptionBackups(OFFER, env.accountId);
+      assert.strictEqual(d.length, 1);
+      assert.strictEqual(d[0].reason, "cleanup");
+      assert.strictEqual(d[0].timestamp, res.backupTimestamp);
+      assert.deepStrictEqual(d[0].description, DESC);
+      assert.ok(d[0].after, "odcisk zapisanego opisu");
+    }));
+
+  await test("zdjęcie z opisu, tryb próbny: zero zapisów, raport mówi, ile zniknie z opisu", () =>
+    scenario([descOffer()], RULE, async (mock) => {
+      const r = await remove({ targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      const res = r.body.results[0];
+      assert.strictEqual(res.status, "dry-run");
+      assert.strictEqual(res.descriptionRemoved, 1);
+      assert.match(res.message, /Z OPISU oferty zniknie 1 zdjęcie/);
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 0);
+    }));
+
+  await test("zdjęcie SPOZA opisu: dotychczasowa ścieżka, opis nietknięty (bez zapisu opisu)", () =>
+    scenario([descOffer()], RULE, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      assert.strictEqual(r.body.results[0].status, "ok");
+      assert.strictEqual(r.body.results[0].descriptionRemoved, undefined);
+      assert.deepStrictEqual(mock.offerImages(OFFER), [IMG(1), IMG(3), IMG(4), IMG(5)]);
+      assert.deepStrictEqual(mock.offerDescription(OFFER), DESC);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 0);
+    }));
+
+  await test("opis byłby pusty: opisu NIE zmieniamy, zdjęcie wraca, raport uczciwie mówi dlaczego", () =>
+    scenario([offer({ description: { sections: [{ items: [P(IMG(4))] }] } })], RULE, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      const res = r.body.results[0];
+      assert.notStrictEqual(res.status, "ok");
+      assert.match(res.message, /byłby pusty/);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 0);
+      assert.ok(mock.offerImages(OFFER).includes(IMG(4)), "Allegro zatrzymało zdjęcie z opisu");
+    }));
+
+  await test("Allegro odrzuca opis (422): błąd, galeria i opis nietknięte", () =>
+    scenario([descOffer({ descriptionPatchScript: ["422"] })], RULE, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      assert.strictEqual(r.body.results[0].status, "error");
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+      assert.deepStrictEqual(mock.offerDescription(OFFER), DESC);
+    }));
+
+  await test("miniatura z opisu bez zgody: pominięta, zero zapisów", () =>
+    scenario([descOffer({ description: { sections: [{ items: [T("x"), P(IMG(1))] }] } })], RULE, async (mock) => {
+      const r = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(1)] }] });
+      assert.strictEqual(r.body.results[0].status, "skipped");
+      assert.strictEqual(mock.patchLog(OFFER).length, 0);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 0);
+    }));
+
+  await test("przywrócenie po usunięciu z opisem: galeria i opis wracają (podgląd, potem zapis)", () =>
+    scenario([descOffer()], RULE, async (mock) => {
+      const rm = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      const ts = rm.body.results[0].backupTimestamp;
+      const preview = await restore({ items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      assert.strictEqual(preview.body.results[0].status, "dry-run");
+      assert.match(preview.body.results[0].message, /Opis też wróci/);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 1, "podgląd nic nie zapisał");
+      const done = await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      assert.strictEqual(done.body.results[0].status, "ok", done.body.results[0].message);
+      assert.match(done.body.results[0].message, /Opis przywrócony/);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+      assert.deepStrictEqual(mock.offerDescription(OFFER), DESC);
+    }));
+
+  await test("przywrócenie: opis zmieniony później przez kogoś → galeria wraca, opisu NIE nadpisujemy", () =>
+    scenario([descOffer()], RULE, async (mock) => {
+      const rm = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      const later = { sections: [{ items: [T("Nowy opis zespołu")] }, { items: [P(IMG(5))] }] };
+      mock.setOfferDescription(OFFER, later);
+      const done = await restore({
+        dryRun: false,
+        items: [{ offerId: OFFER, backupTimestamp: rm.body.results[0].backupTimestamp }],
+      });
+      assert.match(done.body.results[0].message, /Opisu NIE przywrócono/);
+      assert.deepStrictEqual(mock.offerDescription(OFFER), later);
+      assert.ok(mock.offerImages(OFFER).includes(IMG(4)), "galeria wróciła");
+    }));
+
+  await test("karta otwarta przed poprawką: „Przywróć” ze STARSZEJ kopii galerii cofa też opis", () =>
+    scenario([descOffer({ images: [IMG(1), IMG(2), IMG(3), IMG(5), IMG(4)] })], RULE, async (mock) => {
+      // Stan po dawnej próbie (sama galeria): Allegro dołożyło IMG(4) na koniec; karta pamięta kopię T0.
+      const t0 = Date.now() - 60_000;
+      await backupStore.saveImageBackup({ offerId: OFFER, accountId: env.accountId, name: "x", images: GALLERY, timestamp: t0, reason: "remove" });
+      const rm = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(4)] }] });
+      assert.strictEqual(rm.body.results[0].status, "ok", rm.body.results[0].message);
+      assert.ok(rm.body.results[0].backupTimestamp > t0);
+      const done = await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: t0 }] });
+      assert.strictEqual(done.body.results[0].status, "ok", done.body.results[0].message);
+      assert.deepStrictEqual(mock.offerImages(OFFER), GALLERY);
+      assert.deepStrictEqual(descImages(mock.offerDescription(OFFER)), [IMG(4), IMG(5)]);
+    }));
+
+  await test("przywrócenie kopii BEZ zmiany opisu: opisu nie ruszamy (status jak dotąd)", () =>
+    scenario([descOffer()], RULE, async (mock) => {
+      const rm = await remove({ dryRun: false, targets: [{ offerId: OFFER, removeUrls: [IMG(2)] }] });
+      const done = await restore({
+        dryRun: false,
+        items: [{ offerId: OFFER, backupTimestamp: rm.body.results[0].backupTimestamp }],
+      });
+      assert.strictEqual(done.body.results[0].status, "ok");
+      assert.doesNotMatch(done.body.results[0].message, /Opis/);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 0);
+    }));
+
   if (failures.length) {
     console.error(`\n${passed} OK, ${failures.length} NIE PRZESZŁO`);
     process.exit(1);

@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-10-zasmiecone-zdjecia-z-opisem",
+    date: "2026-11-10",
+    area: "04 · Analiza zaśmieconych ofert",
+    title: "Infografiki z opisu oferty dają się wreszcie usunąć, nowy przycisk „Zaznacz wszystkie”",
+    items: [
+      "Przyczyna: Allegro trzyma w galerii każde zdjęcie, które jest użyte w opisie oferty. Usunięcie takiej infografiki z samej galerii Allegro przyjmowało, ale od razu dokładało ją z powrotem na koniec — dlatego część ofert „nie chciała się usunąć”.",
+      "Teraz zaznaczone zdjęcie, które jest też w opisie, znika z galerii i z opisu jednym zapisem. Tekst opisu zostaje; znika tylko obraz (a sekcja, w której był sam obraz). Podgląd zmian pokazuje, ile zdjęć zniknie z opisu, a raport — czy Allegro to potwierdziło.",
+      "Przed zmianą robiona jest kopia galerii i opisu. „Przywróć poprzednie zdjęcia” cofa oba — opis tylko wtedy, gdy nikt go w międzyczasie nie zmienił.",
+      "Gdy opis składałby się wyłącznie z usuwanych zdjęć, opisu nie zmieniamy, a raport mówi wprost, że te zdjęcia zostaną.",
+      "Nowy przycisk „Zaznacz wszystkie” w pasku usuwania zaznacza wszystkie zdjęcia ocenione jako naruszenie (bez niepewnych i bez oceny).",
+    ],
+    note: "Usuwanie działa po nowemu od razu, także w karcie otwartej przed aktualizacją. Przycisk „Zaznacz wszystkie” pojawi się po przeładowaniu strony (F5) — przed F5 zrób eksport XLSX wyników.",
+  },
+  {
     id: "2026-11-09-ean-zdjecia-z-opisem",
     date: "2026-11-09",
     area: "09 · Zmiana zdjęć po EAN",

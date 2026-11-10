@@ -601,6 +601,13 @@ export interface ImageRemovalResult {
   retryUseless?: boolean;
   /** Zaznaczone zdjęcia z karty produktu — pominięte, bo Allegro przywraca je po każdym zapisie. */
   catalogLocked?: string[];
+  /**
+   * Ile obrazów usunięto (albo w trybie próbnym: zostanie usuniętych) z OPISU oferty.
+   * Allegro trzyma w galerii każde zdjęcie z opisu (09.11) — galeria i opis idą jednym zapisem.
+   */
+  descriptionRemoved?: number;
+  /** Zapis opisu potwierdzony odczytem; `false` = galeria zmieniona, opis niepotwierdzony. */
+  descriptionConfirmed?: boolean;
 }
 
 export interface RemoveImagesResponse {
@@ -939,9 +946,17 @@ export interface DescriptionBackupEntry {
   /**
    * Po jakiej operacji powstała kopia: `edit` (zapis w 05), `image` (podmiana
    * zdjęcia w opisie), `before-restore` (stan sprzed przywrócenia — tej kopii
-   * „Przywróć" sam NIE wybiera, żeby dwa kliknięcia nie przełączały opisu).
+   * „Przywróć" sam NIE wybiera, żeby dwa kliknięcia nie przełączały opisu),
+   * `cleanup` (zakładka 04: zdjęcie usunięte z galerii i opisu jednym zapisem;
+   * `timestamp` = znacznik kopii galerii z tego samego usunięcia).
    */
-  reason?: "edit" | "image" | "before-restore";
+  reason?: "edit" | "image" | "before-restore" | "cleanup";
+  /**
+   * Tylko `cleanup`: odcisk opisu „po pliku”, który ZAPISALIŚMY. „Przywróć” w 04
+   * cofa opis tylko wtedy, gdy oferta ma nadal ten opis — inaczej skasowałby
+   * późniejszą zmianę zrobioną przez kogoś innego.
+   */
+  after?: string;
 }
 
 export interface DescriptionBackupsResponse {

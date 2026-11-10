@@ -102,7 +102,7 @@ const toUrl = (img: unknown): string | null => {
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Odcisk opisu „po pliku” (adres z nazwą = ten sam plik). */
-const descFp = (d: AllegroDescription | null) => descriptionFingerprint(descriptionByFile(d));
+export const descFp = (d: AllegroDescription | null) => descriptionFingerprint(descriptionByFile(d));
 
 async function readRaw(accountId: string, offerId: string): Promise<RawRead> {
   const res = await allegroFetchForAccount(accountId, `/sale/product-offers/${encodeURIComponent(offerId)}`, { method: "GET" });
@@ -183,7 +183,7 @@ interface CombinedOutcome {
  * mogłaby nadpisać zmianę zrobioną w międzyczasie (ta sama zasada co `patchDescriptionConfirmed`).
  * Odmowa 4xx = Allegro niczego nie zapisało → wyjątek.
  */
-async function patchGalleryWithDescription(
+export async function patchGalleryWithDescription(
   accountId: string,
   offerId: string,
   images: string[],

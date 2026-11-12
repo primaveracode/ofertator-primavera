@@ -88,6 +88,7 @@ import { imageId } from "@/lib/ean-index";
 import { catalogImageKeys, isCatalogLocked } from "@/lib/catalog-locked-images";
 import { estimateImageCost } from "@/lib/image-cost";
 import { cn } from "@/lib/utils";
+import { allegroPreviewUrl, allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
 import type {
   AnalysisMode,
   AnalysisSettings,
@@ -393,6 +394,412 @@ const FULL_RULESET_OUTPUT_TOKENS = 200;
 /** Odpowiedź, której nie da się przeczytać, albo 5xx = stan ofert NIEZNANY. */
 const UNKNOWN_STATE_NOTE =
   "NIE WIADOMO, czy zmiana doszła do Allegro — wczytaj zdjęcia tej oferty ponownie („Wczytaj zdjęcia (bez analizy)”) przed ponowieniem.";
+
+/** Kafel zdjęcia w wariancie podglądu (`s512`); gdy serwer wariantu nie odda — oryginał. */
+function PreviewImg({ url, alt, className }: { url: string; alt: string; className?: string }) {
+  const [failed, setFailed] = React.useState(false);
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={failed ? url : (allegroPreviewUrl(url) ?? url)}
+      alt={alt}
+      className={className}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+/**
+ * Wiersz wyniku (oferta + rozwinięcie ze zdjęciami). Osobny, zapamiętywany komponent:
+ * kliknięcie jednego pola wyboru renderuje JEDEN wiersz, a nie wszystkie pokazane
+ * (przy „Pokaż wszystkie" kilkaset wierszy × do 16 kafli). Warunek: stabilne funkcje
+ * z rodzica (`useCallback`) i niezmieniane obiekty ofert / zbiory zaznaczeń.
+ * `content-visibility: auto` — wiersze poza ekranem nie są układane ani malowane.
+ */
+const OfferResultRow = React.memo(function OfferResultRow({
+  offer,
+  isOpen,
+  sel,
+  onToggleOffer,
+  onToggleExpanded,
+  onToggleImage,
+  onReplace,
+}: {
+  offer: OfferAnalysisResult;
+  isOpen: boolean;
+  sel: Set<string> | undefined;
+  onToggleOffer: (offer: OfferAnalysisResult) => void;
+  onToggleExpanded: (offerId: string) => void;
+  onToggleImage: (offerId: string, url: string) => void;
+  onReplace: (
+    offer: OfferAnalysisResult,
+    position: number,
+    oldUrl: string,
+    kind?: "gallery" | "description",
+  ) => void;
+}) {
+  const cardKeys = catalogImageKeys(offer.catalogImages);
+  return (
+    <div className="border-b last:border-0 [contain-intrinsic-size:auto_57px] [content-visibility:auto]">
+      {/* Wiersz oferty */}
+      <div className="flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted/30">
+        <Checkbox
+          checked={Boolean(sel && sel.size > 0)}
+          onCheckedChange={() => onToggleOffer(offer)}
+          disabled={offer.catalogOnly || offer.images.length === 0}
+          aria-label="Zaznacz ofertę"
+        />
+        <span className="w-12">
+          {offer.thumbnail ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={allegroThumbnailUrl(offer.thumbnail) ?? offer.thumbnail}
+              alt=""
+              className="h-10 w-10 rounded border object-cover"
+              loading="lazy"
+              decoding="async"
+            />
+          ) : (
+            <span className="flex h-10 w-10 items-center justify-center rounded border bg-muted">
+              <ImageOff className="h-4 w-4 text-muted-foreground" />
+            </span>
+          )}
+        </span>
+        <a
+          href={`https://allegro.pl/oferta/${offer.offerId}`}
+          target="_blank"
+          rel="noreferrer"
+          className="w-28 font-mono text-xs text-primary underline-offset-4 hover:underline"
+        >
+          {offer.offerId}
+        </a>
+        <span className="min-w-0 flex-1 truncate">
+          {offer.name || "—"}
+          {offer.catalogOnly && (
+            <Badge variant="secondary" className="ml-2 font-normal">
+              zdjęcia z katalogu — brak edycji
+            </Badge>
+          )}
+          {offer.excluded && (
+            <>
+              <Badge variant="secondary" className="ml-2 font-normal">
+                pominięta — zakaz analizy
+              </Badge>
+              <span className="ml-2 text-xs text-muted-foreground">
+                {offer.excluded}
+              </span>
+            </>
+          )}
+          {offer.error && !offer.catalogOnly && (
+            <span className="ml-2 text-xs text-muted-foreground">
+              {offer.error}
+            </span>
+          )}
+        </span>
+        <span className="w-16 text-center">{offer.imageCount}</span>
+        <span className="w-20 text-center">
+          {/*
+            🔴 Naruszenia, niepewne i brak oceny to TRZY RÓŻNE
+            rzeczy i muszą wyglądać różnie. „0" na zielono ma
+            znaczyć „sprawdzone, czyste" — nigdy „nie udało się
+            sprawdzić". Dlatego brak oceny wygrywa nad zerem.
+          */}
+          {offer.violationCount > 0 ? (
+            <Badge variant="destructive" className="font-normal">
+              {offer.violationCount}
+            </Badge>
+          ) : offer.uncertainCount > 0 ? (
+            <Badge variant="warning" className="font-normal">
+              ? {offer.uncertainCount}
+            </Badge>
+          ) : offer.failedCount > 0 ? (
+            <Badge variant="secondary" className="font-normal">
+              bez oceny: {offer.failedCount}
+            </Badge>
+          ) : (
+            <Badge variant="success" className="font-normal">
+              0
+            </Badge>
+          )}
+        </span>
+        <span className="w-20 text-center text-xs text-muted-foreground">
+          {offer.violationCount > 0
+            ? `${Math.round(offer.maxConfidence * 100)}%`
+            : "—"}
+        </span>
+        <span className="flex w-32 justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onToggleExpanded(offer.offerId)}
+            disabled={offer.images.length === 0}
+          >
+            {isOpen ? (
+              <ChevronDown className="h-4 w-4" />
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+            Szczegóły
+          </Button>
+          <Button variant="ghost" size="sm" asChild>
+            <a
+              href={`https://allegro.pl/oferta/${offer.offerId}`}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Otwórz w Allegro"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </Button>
+        </span>
+      </div>
+
+      {/* Rozwinięcie: siatka zdjęć */}
+      {isOpen && offer.images.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 bg-muted/20 p-3 sm:grid-cols-3 lg:grid-cols-4">
+          {offer.images.map((img) => {
+            if (img.removedFromOffer) {
+              return (
+                <div
+                  key={img.url}
+                  className="space-y-2 rounded-lg border border-dashed border-hairline/70 bg-surface-2/40 p-2.5"
+                >
+                  <PreviewImg
+                    url={img.url}
+                    alt="Zdjęcie usunięte z oferty"
+                    className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain opacity-40 grayscale"
+                  />
+                  <Badge variant="outline">USUNIĘTE Z OFERTY</Badge>
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    Allegro potwierdziło odczytem, że tego
+                    zdjęcia nie ma już w galerii.
+                  </p>
+                </div>
+              );
+            }
+            const checked = Boolean(sel?.has(img.url));
+            const fromCard = isCatalogLocked(img.url, cardKeys);
+            return (
+              <div
+                key={img.url}
+                className={cn(
+                  "space-y-2 rounded-lg border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40",
+                  img.verdict === "VIOLATION" && !img.skipped
+                    ? "border-destructive/55 bg-destructive/[0.07]"
+                    : img.verdict === "UNCERTAIN" && !img.skipped
+                      ? "border-warning/55 bg-warning/[0.07]"
+                      : !hasVerdict(img.verdict)
+                        ? "border-dashed border-hairline/70"
+                        : "",
+                )}
+              >
+                <div className="relative">
+                  <PreviewImg
+                    url={img.url}
+                    alt={`Zdjęcie ${img.position}`}
+                    className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain"
+                  />
+                  {img.isThumbnail && (
+                    <Badge className="absolute left-1.5 top-1.5 bg-primary text-[11px] text-primary-foreground">
+                      MINIATURA
+                    </Badge>
+                  )}
+                </div>
+                {fromCard && (
+                  <Badge
+                    variant="warning"
+                    className="whitespace-normal text-[11px] leading-snug"
+                    title="To zdjęcie pochodzi z karty produktu Allegro. Allegro przywraca je po każdym zapisie, więc z poziomu oferty nie da się go usunąć — zmiana tylko w karcie produktu w katalogu Allegro."
+                  >
+                    Z KARTY PRODUKTU
+                  </Badge>
+                )}
+                {img.leftByAllegro && !fromCard && (
+                  <Badge
+                    variant="warning"
+                    className="text-[11px]"
+                    title="Allegro zostawiło to zdjęcie w galerii po naszym zapisie — zwykle to zdjęcie z karty produktu, którego z poziomu oferty nie da się usunąć."
+                  >
+                    ZOSTAWIONE PRZEZ ALLEGRO (KARTA PRODUKTU)
+                  </Badge>
+                )}
+                <div className="flex items-center justify-between gap-1">
+                  {img.notAnalyzed ? (
+                    <Badge variant="outline">BEZ OCENY</Badge>
+                  ) : (
+                    verdictBadge(img.verdict, img.skipped, img.analysisMode)
+                  )}
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    #{img.position}
+                    {!img.skipped &&
+                      !img.notAnalyzed &&
+                      img.analysisMode !== "infographic" &&
+                      ` · ${Math.round(img.confidence * 100)}%`}
+                  </span>
+                </div>
+                <p className="min-h-[2.5rem] text-[11px] leading-snug text-muted-foreground">
+                  {img.error ?? img.reason}
+                </p>
+                {img.categories && img.categories.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {img.categories.map((code) => (
+                      <Badge
+                        key={code}
+                        variant="outline"
+                        className="text-[11px]"
+                      >
+                        {CATEGORY_LABELS[code] ?? code}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+                <label
+                  className={cn(
+                    "flex items-center gap-2 text-[11px]",
+                    !hasVerdict(img.verdict) || offer.catalogOnly || fromCard
+                      ? "cursor-not-allowed text-muted-foreground"
+                      : "cursor-pointer",
+                  )}
+                >
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={() =>
+                      onToggleImage(offer.offerId, img.url)
+                    }
+                    /*
+                     * Zdjęcia BEZ OCENY nie wolno zaznaczyć do
+                     * usunięcia. Brak oceny to nie jest łagodna
+                     * wersja naruszenia — o tym zdjęciu nie
+                     * wiemy nic i decyzja należy do człowieka.
+                     * Zdjęcia z karty produktu Allegro przywraca
+                     * po każdym zapisie — zaznaczenie nic by nie dało.
+                     */
+                    disabled={
+                      offer.catalogOnly || !hasVerdict(img.verdict) || fromCard
+                    }
+                  />
+                  {fromCard
+                    ? "z karty produktu — usuwa się w katalogu Allegro"
+                    : !hasVerdict(img.verdict)
+                      ? "brak oceny — sprawdź ręcznie"
+                      : "usuń to zdjęcie"}
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full"
+                  disabled={offer.catalogOnly}
+                  onClick={() =>
+                    onReplace(offer, img.position, img.url)
+                  }
+                >
+                  <ImagePlus className="mr-1.5 h-4 w-4" />
+                  Podmień to zdjęcie
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Zdjęcia z TREŚCI OPISU — inne pole w API niż galeria,
+          więc podmiana zdjęcia galerii ich nie dotyka. */}
+      {isOpen && (offer.descriptionImages?.length ?? 0) > 0 && (
+        <div className="space-y-2 border-t bg-primary/5 p-3">
+          <p className="flex items-start gap-2 text-xs">
+            <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <span>
+              <strong>
+                {offer.descriptionImages?.length} zdjęcie w treści
+                opisu
+              </strong>{" "}
+              — to <strong>osobne miejsce</strong> niż galeria,
+              dlatego podmiana zdjęcia wyżej go nie zmienia. Tu
+              podmienisz je wprost; tekst opisu i układ sekcji
+              zostają nietknięte.
+            </span>
+          </p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {offer.descriptionImages?.map((url, i) => (
+              <div
+                key={`${url}-${i}`}
+                className="space-y-2 rounded-lg border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40"
+              >
+                <PreviewImg
+                  url={url}
+                  alt={`Zdjęcie w opisie ${i + 1}`}
+                  className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain"
+                />
+                <div className="flex items-center justify-between gap-1">
+                  <Badge variant="outline">W OPISIE</Badge>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    #{i + 1}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full"
+                  onClick={() =>
+                    onReplace(offer, i + 1, url, "description")
+                  }
+                >
+                  <ImagePlus className="mr-1.5 h-4 w-4" />
+                  Podmień w opisie
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Zdjęcia z karty produktu — Allegro dokłada je do
+          galerii oferty, ale nie da się ich stąd zmienić. */}
+      {isOpen && (offer.catalogImages?.length ?? 0) > 0 && (
+        <div className="space-y-2 border-t bg-warning/5 p-3">
+          <p className="flex items-start gap-2 text-xs">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <span>
+              <strong>
+                Dodatkowo {offer.catalogImages?.length} zdjęcie
+                z karty produktu Allegro
+              </strong>{" "}
+              — Allegro pokazuje je w tej ofercie razem z Twoimi,
+              ale <strong>nie należy do oferty</strong>, więc nie da
+              się go tu podmienić ani usunąć. Zmiana wymaga edycji
+              produktu w katalogu Allegro (albo odpięcia oferty od
+              produktu).
+            </span>
+          </p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {offer.catalogImages?.map((url) => (
+              <div
+                key={url}
+                className="space-y-1 rounded-lg border border-dashed border-hairline/70 bg-card p-2"
+              >
+                <PreviewImg
+                  url={url}
+                  alt="Zdjęcie z karty produktu"
+                  className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain opacity-80"
+                />
+                <Badge
+                  variant="secondary"
+                  className="w-full justify-center whitespace-normal text-center leading-snug"
+                >
+                  Z KATALOGU — TYLKO PODGLĄD
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
 
 export function OfferCleanup() {
   const { allegro } = useSettings();
@@ -1127,7 +1534,7 @@ export function OfferCleanup() {
   };
 
   // --- Podmiana zdjęcia ---
-  const startReplace = (
+  const startReplace = React.useCallback((
     offer: OfferAnalysisResult,
     position: number,
     oldUrl: string,
@@ -1155,7 +1562,7 @@ export function OfferCleanup() {
     setReplaceResult(null);
     setConfirmThumbReplace(false);
     replaceInputRef.current?.click();
-  };
+  }, []);
 
   /**
    * Sprawdza plik JESZCZE PRZED wysyłką: format i wymiary. Limity są
@@ -1369,16 +1776,34 @@ export function OfferCleanup() {
   };
 
   // --- Selekcja zdjęć ---
-  const toggleImage = (offerId: string, url: string) =>
-    setSelectedImages((prev) => {
-      const next = new Map(prev);
-      const set = new Set(next.get(offerId) ?? []);
-      if (set.has(url)) set.delete(url);
-      else set.add(url);
-      if (set.size === 0) next.delete(offerId);
-      else next.set(offerId, set);
-      return next;
-    });
+  const toggleImage = React.useCallback(
+    (offerId: string, url: string) =>
+      setSelectedImages((prev) => {
+        const next = new Map(prev);
+        const set = new Set(next.get(offerId) ?? []);
+        if (set.has(url)) set.delete(url);
+        else set.add(url);
+        if (set.size === 0) next.delete(offerId);
+        else next.set(offerId, set);
+        return next;
+      }),
+    [setSelectedImages],
+  );
+
+  /** Pole wyboru całej oferty: zdejmuje zaznaczenie albo zaznacza jej potwierdzone naruszenia. */
+  const toggleOfferSelection = React.useCallback(
+    (offer: OfferAnalysisResult) =>
+      setSelectedImages((prev) => {
+        const next = new Map(prev);
+        if (next.has(offer.offerId)) next.delete(offer.offerId);
+        else {
+          const dirty = selectableViolations(offer);
+          if (dirty.length) next.set(offer.offerId, new Set(dirty));
+        }
+        return next;
+      }),
+    [setSelectedImages],
+  );
 
   const clearSelection = () => setSelectedImages(new Map());
 
@@ -1397,13 +1822,16 @@ export function OfferCleanup() {
     setSelectedImages(next);
   };
 
-  const toggleExpanded = (offerId: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(offerId)) next.delete(offerId);
-      else next.add(offerId);
-      return next;
-    });
+  const toggleExpanded = React.useCallback(
+    (offerId: string) =>
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        if (next.has(offerId)) next.delete(offerId);
+        else next.add(offerId);
+        return next;
+      }),
+    [setExpanded],
+  );
 
   // --- Podsumowania ---
   const totalSelected = React.useMemo(
@@ -2429,386 +2857,18 @@ export function OfferCleanup() {
                   Brak ofert dla wybranego filtru.
                 </p>
               ) : (
-                visibleResults.slice(0, shownCount).map((offer) => {
-                  const isOpen = expanded.has(offer.offerId);
-                  const sel = selectedImages.get(offer.offerId);
-                  const cardKeys = catalogImageKeys(offer.catalogImages);
-                  return (
-                    <div key={offer.offerId} className="border-b last:border-0">
-                      {/* Wiersz oferty */}
-                      <div className="flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted/30">
-                        <Checkbox
-                          checked={Boolean(sel && sel.size > 0)}
-                          onCheckedChange={() => {
-                            setSelectedImages((prev) => {
-                              const next = new Map(prev);
-                              if (next.has(offer.offerId)) next.delete(offer.offerId);
-                              else {
-                                const dirty = selectableViolations(offer);
-                                if (dirty.length) next.set(offer.offerId, new Set(dirty));
-                              }
-                              return next;
-                            });
-                          }}
-                          disabled={offer.catalogOnly || offer.images.length === 0}
-                          aria-label="Zaznacz ofertę"
-                        />
-                        <span className="w-12">
-                          {offer.thumbnail ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={offer.thumbnail}
-                              alt=""
-                              className="h-10 w-10 rounded border object-cover"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <span className="flex h-10 w-10 items-center justify-center rounded border bg-muted">
-                              <ImageOff className="h-4 w-4 text-muted-foreground" />
-                            </span>
-                          )}
-                        </span>
-                        <a
-                          href={`https://allegro.pl/oferta/${offer.offerId}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="w-28 font-mono text-xs text-primary underline-offset-4 hover:underline"
-                        >
-                          {offer.offerId}
-                        </a>
-                        <span className="min-w-0 flex-1 truncate">
-                          {offer.name || "—"}
-                          {offer.catalogOnly && (
-                            <Badge variant="secondary" className="ml-2 font-normal">
-                              zdjęcia z katalogu — brak edycji
-                            </Badge>
-                          )}
-                          {offer.excluded && (
-                            <>
-                              <Badge variant="secondary" className="ml-2 font-normal">
-                                pominięta — zakaz analizy
-                              </Badge>
-                              <span className="ml-2 text-xs text-muted-foreground">
-                                {offer.excluded}
-                              </span>
-                            </>
-                          )}
-                          {offer.error && !offer.catalogOnly && (
-                            <span className="ml-2 text-xs text-muted-foreground">
-                              {offer.error}
-                            </span>
-                          )}
-                        </span>
-                        <span className="w-16 text-center">{offer.imageCount}</span>
-                        <span className="w-20 text-center">
-                          {/*
-                            🔴 Naruszenia, niepewne i brak oceny to TRZY RÓŻNE
-                            rzeczy i muszą wyglądać różnie. „0" na zielono ma
-                            znaczyć „sprawdzone, czyste" — nigdy „nie udało się
-                            sprawdzić". Dlatego brak oceny wygrywa nad zerem.
-                          */}
-                          {offer.violationCount > 0 ? (
-                            <Badge variant="destructive" className="font-normal">
-                              {offer.violationCount}
-                            </Badge>
-                          ) : offer.uncertainCount > 0 ? (
-                            <Badge variant="warning" className="font-normal">
-                              ? {offer.uncertainCount}
-                            </Badge>
-                          ) : offer.failedCount > 0 ? (
-                            <Badge variant="secondary" className="font-normal">
-                              bez oceny: {offer.failedCount}
-                            </Badge>
-                          ) : (
-                            <Badge variant="success" className="font-normal">
-                              0
-                            </Badge>
-                          )}
-                        </span>
-                        <span className="w-20 text-center text-xs text-muted-foreground">
-                          {offer.violationCount > 0
-                            ? `${Math.round(offer.maxConfidence * 100)}%`
-                            : "—"}
-                        </span>
-                        <span className="flex w-32 justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => toggleExpanded(offer.offerId)}
-                            disabled={offer.images.length === 0}
-                          >
-                            {isOpen ? (
-                              <ChevronDown className="h-4 w-4" />
-                            ) : (
-                              <ChevronRight className="h-4 w-4" />
-                            )}
-                            Szczegóły
-                          </Button>
-                          <Button variant="ghost" size="sm" asChild>
-                            <a
-                              href={`https://allegro.pl/oferta/${offer.offerId}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              aria-label="Otwórz w Allegro"
-                            >
-                              <ExternalLink className="h-4 w-4" />
-                            </a>
-                          </Button>
-                        </span>
-                      </div>
-
-                      {/* Rozwinięcie: siatka zdjęć */}
-                      {isOpen && offer.images.length > 0 && (
-                        <div className="grid grid-cols-2 gap-3 bg-muted/20 p-3 sm:grid-cols-3 lg:grid-cols-4">
-                          {offer.images.map((img) => {
-                            if (img.removedFromOffer) {
-                              return (
-                                <div
-                                  key={img.url}
-                                  className="space-y-2 rounded-lg border border-dashed border-hairline/70 bg-surface-2/40 p-2.5"
-                                >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={img.url}
-                                    alt="Zdjęcie usunięte z oferty"
-                                    className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain opacity-40 grayscale"
-                                    loading="lazy"
-                                  />
-                                  <Badge variant="outline">USUNIĘTE Z OFERTY</Badge>
-                                  <p className="text-[11px] leading-snug text-muted-foreground">
-                                    Allegro potwierdziło odczytem, że tego
-                                    zdjęcia nie ma już w galerii.
-                                  </p>
-                                </div>
-                              );
-                            }
-                            const checked = Boolean(sel?.has(img.url));
-                            const fromCard = isCatalogLocked(img.url, cardKeys);
-                            return (
-                              <div
-                                key={img.url}
-                                className={cn(
-                                  "space-y-2 rounded-lg border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40",
-                                  img.verdict === "VIOLATION" && !img.skipped
-                                    ? "border-destructive/55 bg-destructive/[0.07]"
-                                    : img.verdict === "UNCERTAIN" && !img.skipped
-                                      ? "border-warning/55 bg-warning/[0.07]"
-                                      : !hasVerdict(img.verdict)
-                                        ? "border-dashed border-hairline/70"
-                                        : "",
-                                )}
-                              >
-                                <div className="relative">
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={img.url}
-                                    alt={`Zdjęcie ${img.position}`}
-                                    className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain"
-                                    loading="lazy"
-                                  />
-                                  {img.isThumbnail && (
-                                    <Badge className="absolute left-1.5 top-1.5 bg-primary text-[11px] text-primary-foreground">
-                                      MINIATURA
-                                    </Badge>
-                                  )}
-                                </div>
-                                {fromCard && (
-                                  <Badge
-                                    variant="warning"
-                                    className="whitespace-normal text-[11px] leading-snug"
-                                    title="To zdjęcie pochodzi z karty produktu Allegro. Allegro przywraca je po każdym zapisie, więc z poziomu oferty nie da się go usunąć — zmiana tylko w karcie produktu w katalogu Allegro."
-                                  >
-                                    Z KARTY PRODUKTU
-                                  </Badge>
-                                )}
-                                {img.leftByAllegro && !fromCard && (
-                                  <Badge
-                                    variant="warning"
-                                    className="text-[11px]"
-                                    title="Allegro zostawiło to zdjęcie w galerii po naszym zapisie — zwykle to zdjęcie z karty produktu, którego z poziomu oferty nie da się usunąć."
-                                  >
-                                    ZOSTAWIONE PRZEZ ALLEGRO (KARTA PRODUKTU)
-                                  </Badge>
-                                )}
-                                <div className="flex items-center justify-between gap-1">
-                                  {img.notAnalyzed ? (
-                                    <Badge variant="outline">BEZ OCENY</Badge>
-                                  ) : (
-                                    verdictBadge(img.verdict, img.skipped, img.analysisMode)
-                                  )}
-                                  <span className="font-mono text-[11px] text-muted-foreground">
-                                    #{img.position}
-                                    {!img.skipped &&
-                                      !img.notAnalyzed &&
-                                      img.analysisMode !== "infographic" &&
-                                      ` · ${Math.round(img.confidence * 100)}%`}
-                                  </span>
-                                </div>
-                                <p className="min-h-[2.5rem] text-[11px] leading-snug text-muted-foreground">
-                                  {img.error ?? img.reason}
-                                </p>
-                                {img.categories && img.categories.length > 0 && (
-                                  <div className="flex flex-wrap gap-1">
-                                    {img.categories.map((code) => (
-                                      <Badge
-                                        key={code}
-                                        variant="outline"
-                                        className="text-[11px]"
-                                      >
-                                        {CATEGORY_LABELS[code] ?? code}
-                                      </Badge>
-                                    ))}
-                                  </div>
-                                )}
-                                <label
-                                  className={cn(
-                                    "flex items-center gap-2 text-[11px]",
-                                    !hasVerdict(img.verdict) || offer.catalogOnly || fromCard
-                                      ? "cursor-not-allowed text-muted-foreground"
-                                      : "cursor-pointer",
-                                  )}
-                                >
-                                  <Checkbox
-                                    checked={checked}
-                                    onCheckedChange={() =>
-                                      toggleImage(offer.offerId, img.url)
-                                    }
-                                    /*
-                                     * Zdjęcia BEZ OCENY nie wolno zaznaczyć do
-                                     * usunięcia. Brak oceny to nie jest łagodna
-                                     * wersja naruszenia — o tym zdjęciu nie
-                                     * wiemy nic i decyzja należy do człowieka.
-                                     * Zdjęcia z karty produktu Allegro przywraca
-                                     * po każdym zapisie — zaznaczenie nic by nie dało.
-                                     */
-                                    disabled={
-                                      offer.catalogOnly || !hasVerdict(img.verdict) || fromCard
-                                    }
-                                  />
-                                  {fromCard
-                                    ? "z karty produktu — usuwa się w katalogu Allegro"
-                                    : !hasVerdict(img.verdict)
-                                      ? "brak oceny — sprawdź ręcznie"
-                                      : "usuń to zdjęcie"}
-                                </label>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  className="w-full"
-                                  disabled={offer.catalogOnly}
-                                  onClick={() =>
-                                    startReplace(offer, img.position, img.url)
-                                  }
-                                >
-                                  <ImagePlus className="mr-1.5 h-4 w-4" />
-                                  Podmień to zdjęcie
-                                </Button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Zdjęcia z TREŚCI OPISU — inne pole w API niż galeria,
-                          więc podmiana zdjęcia galerii ich nie dotyka. */}
-                      {isOpen && (offer.descriptionImages?.length ?? 0) > 0 && (
-                        <div className="space-y-2 border-t bg-primary/5 p-3">
-                          <p className="flex items-start gap-2 text-xs">
-                            <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                            <span>
-                              <strong>
-                                {offer.descriptionImages?.length} zdjęcie w treści
-                                opisu
-                              </strong>{" "}
-                              — to <strong>osobne miejsce</strong> niż galeria,
-                              dlatego podmiana zdjęcia wyżej go nie zmienia. Tu
-                              podmienisz je wprost; tekst opisu i układ sekcji
-                              zostają nietknięte.
-                            </span>
-                          </p>
-                          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                            {offer.descriptionImages?.map((url, i) => (
-                              <div
-                                key={`${url}-${i}`}
-                                className="space-y-2 rounded-lg border border-hairline/60 bg-surface-2/60 p-2.5 transition-colors hover:border-champagne/40"
-                              >
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={url}
-                                  alt={`Zdjęcie w opisie ${i + 1}`}
-                                  className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain"
-                                  loading="lazy"
-                                />
-                                <div className="flex items-center justify-between gap-1">
-                                  <Badge variant="outline">W OPISIE</Badge>
-                                  <span className="font-mono text-[11px] text-muted-foreground">
-                                    #{i + 1}
-                                  </span>
-                                </div>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  className="w-full"
-                                  onClick={() =>
-                                    startReplace(offer, i + 1, url, "description")
-                                  }
-                                >
-                                  <ImagePlus className="mr-1.5 h-4 w-4" />
-                                  Podmień w opisie
-                                </Button>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Zdjęcia z karty produktu — Allegro dokłada je do
-                          galerii oferty, ale nie da się ich stąd zmienić. */}
-                      {isOpen && (offer.catalogImages?.length ?? 0) > 0 && (
-                        <div className="space-y-2 border-t bg-warning/5 p-3">
-                          <p className="flex items-start gap-2 text-xs">
-                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                            <span>
-                              <strong>
-                                Dodatkowo {offer.catalogImages?.length} zdjęcie
-                                z karty produktu Allegro
-                              </strong>{" "}
-                              — Allegro pokazuje je w tej ofercie razem z Twoimi,
-                              ale <strong>nie należy do oferty</strong>, więc nie da
-                              się go tu podmienić ani usunąć. Zmiana wymaga edycji
-                              produktu w katalogu Allegro (albo odpięcia oferty od
-                              produktu).
-                            </span>
-                          </p>
-                          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                            {offer.catalogImages?.map((url) => (
-                              <div
-                                key={url}
-                                className="space-y-1 rounded-lg border border-dashed border-hairline/70 bg-card p-2"
-                              >
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={url}
-                                  alt="Zdjęcie z karty produktu"
-                                  className="aspect-square w-full rounded-lg border border-hairline/40 bg-surface-3 object-contain opacity-80"
-                                  loading="lazy"
-                                />
-                                <Badge
-                                  variant="secondary"
-                                  className="w-full justify-center whitespace-normal text-center leading-snug"
-                                >
-                                  Z KATALOGU — TYLKO PODGLĄD
-                                </Badge>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
+                visibleResults.slice(0, shownCount).map((offer) => (
+                  <OfferResultRow
+                    key={offer.offerId}
+                    offer={offer}
+                    isOpen={expanded.has(offer.offerId)}
+                    sel={selectedImages.get(offer.offerId)}
+                    onToggleOffer={toggleOfferSelection}
+                    onToggleExpanded={toggleExpanded}
+                    onToggleImage={toggleImage}
+                    onReplace={startReplace}
+                  />
+                ))
               )}
             </div>
 

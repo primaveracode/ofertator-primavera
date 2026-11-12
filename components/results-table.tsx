@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import {
   AlertTriangle,
   Check,
@@ -38,6 +39,9 @@ import type {
   RowStatus,
 } from "@/types";
 
+/** Ile wierszy trafia do DOM naraz; reszta po „Pokaż kolejne" (dane i zaznaczenia zawsze pełne). */
+const ROWS_PAGE = 100;
+
 interface ResultsTableProps {
   rows: ResultRow[];
   connected: boolean;
@@ -56,6 +60,22 @@ export function ResultsTable({
   onToggleSelectAll,
 }: ResultsTableProps) {
   const allSelected = rows.length > 0 && rows.every((r) => r.selected);
+  const [shown, setShown] = React.useState(ROWS_PAGE);
+
+  // Funkcje rodzica zmieniają się przy każdym jego renderze — wiersze dostają stałe
+  // pośredniki, które wołają zawsze najnowszą wersję (inaczej `React.memo` nic by nie dał).
+  const latest = React.useRef({ onTitleChange, onRetry, onToggleSelect });
+  React.useEffect(() => {
+    latest.current = { onTitleChange, onRetry, onToggleSelect };
+  });
+  const stable = React.useMemo(
+    () => ({
+      onTitleChange: (key: string, value: string) => latest.current.onTitleChange(key, value),
+      onRetry: (key: string) => latest.current.onRetry(key),
+      onToggleSelect: (key: string, value: boolean) => latest.current.onToggleSelect(key, value),
+    }),
+    [],
+  );
 
   return (
     <div className="overflow-hidden rounded-lg border border-hairline/60">
@@ -77,97 +97,140 @@ export function ResultsTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.key} data-state={row.selected ? "selected" : undefined}>
-              <TableCell className="align-top pt-4">
-                <Checkbox
-                  checked={row.selected}
-                  onCheckedChange={(v) => onToggleSelect(row.key, v === true)}
-                  aria-label={`Zaznacz ofertę ${row.id || row.key}`}
-                />
-              </TableCell>
-
-              <TableCell className="align-top pt-3.5">
-                <span className="font-mono text-xs text-champagne-ink">
-                  {row.id || "—"}
-                </span>
-              </TableCell>
-
-              <TableCell className="align-top pt-3.5">
-                <div className="max-w-[260px] space-y-1">
-                  <p
-                    className="line-clamp-2 text-sm text-muted-foreground"
-                    title={row.originalTitle}
-                  >
-                    {row.originalTitle}
-                  </p>
-                  <span className="font-mono text-[11px] text-muted-foreground">
-                    {countChars(row.originalTitle)} zn.
-                  </span>
-                </div>
-              </TableCell>
-
-              <TableCell className="align-top">
-                {row.status === "loading" ? (
-                  <div className="flex h-9 items-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Generowanie…
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <Input
-                      value={row.newTitle}
-                      placeholder={
-                        row.status === "error"
-                          ? "Błąd — popraw ręcznie lub ponów"
-                          : "—"
-                      }
-                      onChange={(e) => onTitleChange(row.key, e.target.value)}
-                      className="h-9"
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      <CharCounter value={row.newTitle} />
-                      {row.status === "error" && row.error && (
-                        <span className="text-xs text-destructive">
-                          {row.error}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </TableCell>
-
-              <TableCell className="align-top pt-3.5">
-                <div className="flex flex-col items-start gap-1.5">
-                  <StatusBadge status={row.status} />
-                  {connected && <AllegroBadge status={row.allegroStatus} message={row.allegroMessage} />}
-                </div>
-              </TableCell>
-
-              <TableCell className="align-top pt-3 text-right">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8"
-                      disabled={row.status === "loading"}
-                      onClick={() => onRetry(row.key)}
-                      aria-label="Ponów optymalizację"
-                    >
-                      <RefreshCw className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Ponów optymalizację tej oferty</TooltipContent>
-                </Tooltip>
-              </TableCell>
-            </TableRow>
+          {rows.slice(0, shown).map((row) => (
+            <ResultsTableRow
+              key={row.key}
+              row={row}
+              connected={connected}
+              onTitleChange={stable.onTitleChange}
+              onRetry={stable.onRetry}
+              onToggleSelect={stable.onToggleSelect}
+            />
           ))}
         </TableBody>
       </Table>
+      {rows.length > shown && (
+        <div className="flex flex-wrap items-center justify-center gap-3 border-t border-hairline/60 p-3 text-sm text-muted-foreground">
+          <span>
+            Pokazano {shown} z {rows.length}. Zaznaczenia i zapis obejmują wszystkie wiersze.
+          </span>
+          <Button variant="outline" size="sm" onClick={() => setShown((n) => n + ROWS_PAGE)}>
+            Pokaż kolejne {Math.min(ROWS_PAGE, rows.length - shown)}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setShown(rows.length)}>
+            Pokaż wszystkie
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
+
+/**
+ * Jeden wiersz — zapamiętywany: wpisanie znaku w tytule albo dojście wyniku jednej
+ * oferty renderuje JEDEN wiersz, a nie całą tabelę (przy 1000 ofert każde naciśnięcie
+ * klawisza przeliczało 1000 wierszy z polami i podpowiedziami).
+ */
+const ResultsTableRow = React.memo(function ResultsTableRow({
+  row,
+  connected,
+  onTitleChange,
+  onRetry,
+  onToggleSelect,
+}: {
+  row: ResultRow;
+  connected: boolean;
+  onTitleChange: (key: string, value: string) => void;
+  onRetry: (key: string) => void;
+  onToggleSelect: (key: string, value: boolean) => void;
+}) {
+  return (
+    <TableRow data-state={row.selected ? "selected" : undefined}>
+      <TableCell className="align-top pt-4">
+        <Checkbox
+          checked={row.selected}
+          onCheckedChange={(v) => onToggleSelect(row.key, v === true)}
+          aria-label={`Zaznacz ofertę ${row.id || row.key}`}
+        />
+      </TableCell>
+
+      <TableCell className="align-top pt-3.5">
+        <span className="font-mono text-xs text-champagne-ink">
+          {row.id || "—"}
+        </span>
+      </TableCell>
+
+      <TableCell className="align-top pt-3.5">
+        <div className="max-w-[260px] space-y-1">
+          <p
+            className="line-clamp-2 text-sm text-muted-foreground"
+            title={row.originalTitle}
+          >
+            {row.originalTitle}
+          </p>
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {countChars(row.originalTitle)} zn.
+          </span>
+        </div>
+      </TableCell>
+
+      <TableCell className="align-top">
+        {row.status === "loading" ? (
+          <div className="flex h-9 items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Generowanie…
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <Input
+              value={row.newTitle}
+              placeholder={
+                row.status === "error"
+                  ? "Błąd — popraw ręcznie lub ponów"
+                  : "—"
+              }
+              onChange={(e) => onTitleChange(row.key, e.target.value)}
+              className="h-9"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <CharCounter value={row.newTitle} />
+              {row.status === "error" && row.error && (
+                <span className="text-xs text-destructive">
+                  {row.error}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </TableCell>
+
+      <TableCell className="align-top pt-3.5">
+        <div className="flex flex-col items-start gap-1.5">
+          <StatusBadge status={row.status} />
+          {connected && <AllegroBadge status={row.allegroStatus} message={row.allegroMessage} />}
+        </div>
+      </TableCell>
+
+      <TableCell className="align-top pt-3 text-right">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              disabled={row.status === "loading"}
+              onClick={() => onRetry(row.key)}
+              aria-label="Ponów optymalizację"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Ponów optymalizację tej oferty</TooltipContent>
+        </Tooltip>
+      </TableCell>
+    </TableRow>
+  );
+});
 
 function CharCounter({ value }: { value: string }) {
   const len = countChars(value);

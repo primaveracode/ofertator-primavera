@@ -5,7 +5,7 @@
  *   npx tsc -p tests/tsconfig.json && node tests/allegro-thumbnail.test.js
  */
 const path = require("path");
-const { allegroThumbnailUrl, THUMBNAIL_VARIANT } = require(path.join(__dirname, "out", "lib", "allegro-thumbnail.js"));
+const { allegroThumbnailUrl, allegroPreviewUrl, THUMBNAIL_VARIANT, PREVIEW_VARIANT } = require(path.join(__dirname, "out", "lib", "allegro-thumbnail.js"));
 
 let pass = 0;
 const failures = [];
@@ -29,6 +29,13 @@ check("nie-URL bez zmian", allegroThumbnailUrl("to nie jest adres"), "to nie jes
 check("pusty → null", allegroThumbnailUrl(""), null);
 check("null → null", allegroThumbnailUrl(null), null);
 check("adres lokalny (atrapa) bez zmian", allegroThumbnailUrl("http://127.0.0.1:4471/img/1.svg"), "http://127.0.0.1:4471/img/1.svg");
+// Wariant podglądu (kafle 04) — ta sama ochrona hosta, inny rozmiar.
+check("wariant podglądu to s512", PREVIEW_VARIANT, "s512");
+check("podgląd: oryginał → s512", allegroPreviewUrl(`${H}/original/aa/bb`), `${H}/s512/aa/bb`);
+check("podgląd: miniatura → s512", allegroPreviewUrl(`${H}/s80/aa/bb`), `${H}/s512/aa/bb`);
+check("podgląd: obcy host bez zmian", allegroPreviewUrl("https://allegroimg.com.zly.net/original/aa/bb"), "https://allegroimg.com.zly.net/original/aa/bb");
+check("podgląd: adres lokalny bez zmian", allegroPreviewUrl("http://127.0.0.1:4471/img/1.svg"), "http://127.0.0.1:4471/img/1.svg");
+check("podgląd: null → null", allegroPreviewUrl(undefined), null);
 
 if (failures.length) {
   console.error(failures.join("\n"));

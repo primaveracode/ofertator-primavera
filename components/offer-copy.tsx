@@ -29,6 +29,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { OFFSCREEN_ROW, usePaged } from "@/components/ui/show-more";
 import { PanelHeader, SectionHeader } from "@/components/ui/section";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -208,6 +209,7 @@ export function OfferCopy() {
   const [running, setRunning] = React.useState(false);
   const [progress, setProgress] = React.useState({ done: 0, total: 0 });
   const [results, setResults] = React.useState<CopyOfferResultItem[]>([]);
+  const pagedResults = usePaged(results);
   const [resolved, setResolved] = React.useState<CopyResolvedSettings>({});
   const [lastDryRun, setLastDryRun] = React.useState(true);
   const abortRef = React.useRef<AbortController | null>(null);
@@ -978,8 +980,8 @@ export function OfferCopy() {
 
             {/* Lista per oferta */}
             <div className="space-y-2">
-              {results.map((r) => (
-                <div key={r.offerId} className="rounded-lg border p-3">
+              {pagedResults.visible.map((r) => (
+                <div key={r.offerId} className={`rounded-lg border p-3 ${OFFSCREEN_ROW}`}>
                   <div className="flex flex-wrap items-center gap-2">
                     {statusBadge(r.status)}
                     <span className="font-mono text-xs">{r.offerId}</span>
@@ -1045,6 +1047,7 @@ export function OfferCopy() {
                   )}
                 </div>
               ))}
+              {pagedResults.footer}
             </div>
           </CardContent>
         </Card>

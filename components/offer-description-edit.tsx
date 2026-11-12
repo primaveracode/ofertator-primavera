@@ -39,6 +39,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { OFFSCREEN_ROW, usePaged } from "@/components/ui/show-more";
 import {
   PanelHeader,
   SectionHeader,
@@ -308,6 +309,7 @@ export function OfferDescriptionEdit() {
   const [previewing, setPreviewing] = React.useState(false);
   const [progress, setProgress] = React.useState({ done: 0, total: 0 });
   const [items, setItems] = React.useState<DescriptionPreviewItem[]>([]);
+  const pagedItems = usePaged(items);
   const [tokens, setTokens] = React.useState({ input: 0, output: 0 });
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
@@ -1684,11 +1686,11 @@ export function OfferDescriptionEdit() {
           </CardHeader>
 
           <CardContent className="space-y-3">
-            {items.map((item) => {
+            {pagedItems.visible.map((item) => {
               const open = expanded.has(item.offerId);
               const changes = item.diffs.filter((d) => d.kind !== "unchanged");
               return (
-                <div key={item.offerId} className="rounded-lg border">
+                <div key={item.offerId} className={`rounded-lg border ${OFFSCREEN_ROW}`}>
                   <div className="flex items-start gap-3 p-3">
                     <Checkbox
                       className="mt-1"
@@ -1895,6 +1897,7 @@ export function OfferDescriptionEdit() {
                 </div>
               );
             })}
+            {pagedItems.footer}
 
             <Separator />
 

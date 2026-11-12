@@ -16,7 +16,25 @@
  */
 export const THUMBNAIL_VARIANT = "s80";
 
+/**
+ * Wariant PODGLĄDU (kafel do ~300 px, na którym człowiek ocenia treść zdjęcia).
+ * `s512` to wariant, który Allegro oddaje i który dostaje model (lib/image-infographic.ts,
+ * sprawdzone 2026-09-30). Powód: kafel pokazujący oryginał trzyma w pamięci karty
+ * rozkodowany obraz 4 B/piksel — 1600×1600 px to ~10 MB, 2560×2560 px to ~26 MB NA ZDJĘCIE;
+ * kilkaset rozwiniętych zdjęć w „Zaśmieconych" zabijało kartę Chrome (2026-11-12).
+ */
+export const PREVIEW_VARIANT = "s512";
+
 export function allegroThumbnailUrl(url: string | null | undefined): string | null {
+  return allegroVariantUrl(url, THUMBNAIL_VARIANT);
+}
+
+/** Jak `allegroThumbnailUrl`, ale wariant podglądu (`s512`). Obcy adres wraca bez zmian. */
+export function allegroPreviewUrl(url: string | null | undefined): string | null {
+  return allegroVariantUrl(url, PREVIEW_VARIANT);
+}
+
+function allegroVariantUrl(url: string | null | undefined, variant: string): string | null {
   if (!url) return null;
   let parsed: URL;
   try {
@@ -29,7 +47,7 @@ export function allegroThumbnailUrl(url: string | null | undefined): string | nu
   if (host !== "allegroimg.com" && !host.endsWith(".allegroimg.com")) return url;
   const parts = parsed.pathname.split("/"); // ["", "original", "hash", ...]
   if (parts.length < 3 || !/^(original|s\d{2,4})$/.test(parts[1])) return url;
-  parts[1] = THUMBNAIL_VARIANT;
+  parts[1] = variant;
   parsed.pathname = parts.join("/");
   return parsed.toString();
 }

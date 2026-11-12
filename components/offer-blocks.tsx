@@ -29,6 +29,7 @@ import { DescriptionPreview } from "@/components/description-preview";
 import { useSettings } from "@/components/settings-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { OFFSCREEN_ROW, usePaged } from "@/components/ui/show-more";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
@@ -1099,7 +1100,7 @@ function ApplicationsPanel({
     [items, block.fingerprint],
   );
 
-  const shown = React.useMemo(() => {
+  const shownAll = React.useMemo(() => {
     if (filter === "active") {
       return items.filter((i) => i.status === "APPLIED" || i.status === "PENDING");
     }
@@ -1113,6 +1114,7 @@ function ApplicationsPanel({
     }
     return items;
   }, [items, filter]);
+  const { visible: shown, footer: shownFooter } = usePaged(shownAll);
 
   /**
    * Silnik wsadowy panelu: wycofywanie (`remove`) albo aktualizacja bloku
@@ -1502,6 +1504,7 @@ function ApplicationsPanel({
                 </div>
               );
             })}
+            {shownFooter}
           </div>
         </CardContent>
       </Card>
@@ -1658,6 +1661,7 @@ function ReportPanel({
   const s = summarize(results);
   const withProblems = s.error + s.pending + s.manual;
   const [open, setOpen] = React.useState<string | null>(null);
+  const paged = usePaged(results);
 
   return (
     <Card>
@@ -1740,11 +1744,11 @@ function ReportPanel({
         ))}
 
         <div className="space-y-2">
-          {results.map((r) => {
+          {paged.visible.map((r) => {
             const badge = RESULT_BADGE[r.result];
             const hasPreview = Boolean(r.before || r.after);
             return (
-              <div key={r.offerId} className="inset-surface rounded-lg p-3.5">
+              <div key={r.offerId} className={`inset-surface rounded-lg p-3.5 ${OFFSCREEN_ROW}`}>
                 <div className="flex flex-wrap items-center gap-2">
                   {r.result === "ok" ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-success-ink" />
@@ -1809,6 +1813,7 @@ function ReportPanel({
               </div>
             );
           })}
+          {paged.footer}
         </div>
       </CardContent>
     </Card>

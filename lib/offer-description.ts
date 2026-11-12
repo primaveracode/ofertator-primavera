@@ -24,7 +24,7 @@ import {
   listOfferDescriptionBackups,
   saveDescriptionBackup,
 } from "@/lib/description-backup-store";
-import { descriptionFingerprint } from "@/lib/description-fingerprint";
+import { descriptionFingerprint, descriptionFingerprintStrict } from "@/lib/description-fingerprint";
 import { diffDescriptions } from "@/lib/description-diff";
 import type {
   AllegroDescription,
@@ -258,17 +258,54 @@ export async function patchOfferDescription(
   if (res.status === 200 || res.status === 202) return;
 
   const detail = await readAllegroError(res);
-  console.error("[offer-description] Allegro odrzuciło zmianę opisu", {
-    offerId,
-    status: res.status,
-    detail,
-    counts: countDescription(description),
-  });
+  const serverError = res.status >= 500;
+  console.error(
+    serverError
+      ? "[offer-description] błąd serwera Allegro przy zmianie opisu (stan nieznany)"
+      : "[offer-description] Allegro odrzuciło zmianę opisu",
+    { offerId, status: res.status, detail, counts: countDescription(description) },
+  );
   throw new AllegroError(
-    `Allegro odrzuciło zmianę opisu oferty ${offerId}: ${detail}`,
+    serverError
+      ? `Allegro zwróciło błąd serwera (${res.status}) przy zmianie opisu oferty ${offerId}: ${detail}`
+      : `Allegro odrzuciło zmianę opisu oferty ${offerId}: ${detail}`,
     res.status,
     "patch_description_failed",
   );
+}
+
+/**
+ * Czy błąd zapisu oznacza STAN NIEZNANY (zasada domu 3): 5xx albo brak odpowiedzi
+ * (sieć, przerwanie, limit czasu). Allegro mogło zapis przyjąć — rozstrzyga odczyt.
+ * 4xx = jednoznaczna odmowa, zapisu nie było.
+ */
+export function isUnknownWriteError(err: unknown): boolean {
+  if (err instanceof AllegroError) return err.status >= 500;
+  return true;
+}
+
+/**
+ * PATCH opisu, który przy stanie nieznanym NIE rzuca (audyt 10.11, H4): zwraca notatkę,
+ * a wywołujący MUSI sprawdzić wynik odczytem. Odmowa 4xx nadal jest wyjątkiem.
+ * `null` = Allegro przyjęło zapis (200/202).
+ */
+export async function patchOfferDescriptionOrUnknown(
+  accountId: string,
+  offerId: string,
+  description: AllegroDescription,
+): Promise<string | null> {
+  try {
+    await patchOfferDescription(accountId, offerId, description);
+    return null;
+  } catch (err) {
+    if (!isUnknownWriteError(err)) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn("[offer-description] PATCH opisu bez jednoznacznej odpowiedzi — sprawdzam odczytem", {
+      offerId,
+      error: msg,
+    });
+    return `Allegro nie odpowiedziało jednoznacznie na zapis (${msg}).`;
+  }
 }
 
 
@@ -299,26 +336,34 @@ function sleepMs(ms: number): Promise<void> {
  *
  * ⚠️ Celowo BEZ drugiego PATCH-a: opis to cała treść oferty, a powtórka zapisu
  * w ciemno mogłaby nadpisać zmianę zrobioną w międzyczasie przez kogoś innego.
- * Odmowę Allegro (4xx/5xx na PATCH) zgłasza `patchOfferDescription` wyjątkiem.
+ * Odmowę Allegro (4xx na PATCH) zgłasza `patchOfferDescription` wyjątkiem. 5xx / brak
+ * odpowiedzi to STAN NIEZNANY — idziemy do odczytu jak po 200 (audyt 10.11, H4); bez
+ * zgodności wynik to „niepotwierdzone”, nigdy „Allegro odrzuciło”.
  */
 export async function patchDescriptionConfirmed(
   accountId: string,
   offerId: string,
   description: AllegroDescription,
+  /** `true` = porównanie ŚCISŁE (z rodzajem cudzysłowów) — gdy zmiana jest dla zwykłego odcisku niewidoczna (L16). */
+  strictQuotes = false,
 ): Promise<DescriptionWriteOutcome> {
-  await patchOfferDescription(accountId, offerId, description);
-  const expected = descriptionFingerprint(description);
+  const sendNote = await patchOfferDescriptionOrUnknown(accountId, offerId, description);
+  const fingerprintOf = strictQuotes ? descriptionFingerprintStrict : descriptionFingerprint;
+  const expected = fingerprintOf(description);
   let note = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt > 0) await sleepMs(VERIFY_DESCRIPTION_RETRY_MS);
     try {
       const after = await getOfferDescription(accountId, offerId);
-      if (descriptionFingerprint(after.description) === expected) return { confirmed: true };
-      note = "Allegro przyjęło zapis, ale odczyt oferty po nim pokazuje inny opis.";
+      if (fingerprintOf(after.description) === expected) return { confirmed: true };
+      note = sendNote
+        ? `${sendNote} Odczyt oferty pokazuje inny opis — zapis mógł nie dojść.`
+        : "Allegro przyjęło zapis, ale odczyt oferty po nim pokazuje inny opis.";
     } catch (err) {
-      note = `Allegro przyjęło zapis, ale nie udało się odczytać oferty po nim (${
-        err instanceof Error ? err.message : String(err)
-      }).`;
+      const msg = err instanceof Error ? err.message : String(err);
+      note = sendNote
+        ? `${sendNote} Nie udało się też odczytać oferty (${msg}).`
+        : `Allegro przyjęło zapis, ale nie udało się odczytać oferty po nim (${msg}).`;
     }
   }
   console.warn("[descriptions] PATCH opisu bez potwierdzenia", {
@@ -415,10 +460,15 @@ export async function applyOfferDescription(opts: {
     });
   }
 
+  // Zmiana niewidoczna dla zwykłego odcisku (np. same cudzysłowy „ ” → " ") — potwierdzamy
+  // ściśle, inaczej odczyt NIEZMIENIONEGO opisu dawał „potwierdzone” (audyt 10.11, L16).
+  const strictQuotes =
+    descriptionFingerprint(opts.description) === descriptionFingerprint(current.description);
   const outcome = await patchDescriptionConfirmed(
     opts.accountId,
     opts.offerId,
     opts.description,
+    strictQuotes,
   );
   return {
     offerId: current.offerId,
@@ -558,6 +608,8 @@ export interface RestoreDescriptionOutcome extends DescriptionWriteOutcome {
   changedItems: number;
   /** Krótki opis różnicy — do podglądu przed zapisem. */
   summary: string;
+  /** Odcisk opisu w Allegro w chwili odczytu — podgląd odsyła go przy zapisie (audyt 10.11, L17). */
+  currentFingerprint: string;
 }
 
 const BACKUP_REASON_LABELS: Record<string, string> = {
@@ -581,6 +633,8 @@ export async function restoreOfferDescription(opts: {
   offerId: string;
   dryRun: boolean;
   backupTimestamp?: number;
+  /** Odcisk opisu z podglądu (`currentFingerprint` trybu próbnego); wymagany przy zapisie. */
+  baseFingerprint?: string;
 }): Promise<RestoreDescriptionOutcome> {
   const backups = await listOfferDescriptionBackups(opts.offerId, opts.accountId);
   const backup =
@@ -617,6 +671,7 @@ export async function restoreOfferDescription(opts: {
     backupReason: reasonLabel,
     counts,
     changedItems,
+    currentFingerprint: descriptionFingerprint(current.description),
   };
 
   if (descriptionFingerprint(current.description) === descriptionFingerprint(backup.description)) {
@@ -636,6 +691,10 @@ export async function restoreOfferDescription(opts: {
   if (opts.dryRun) {
     return { ...base, kind: "dry-run", confirmed: false, summary };
   }
+
+  // Opis zmienił się od podglądu (np. dodany blok z 07, ręczna poprawka) → odmowa: przywrócenie
+  // skasowałoby tę zmianę, a podgląd jej nie pokazywał (audyt 10.11, L17; ta sama bramka co zapis edycji).
+  assertDescriptionUnchanged(current.description, opts.baseFingerprint);
 
   // Kopia stanu SPRZED przywrócenia — bez niej przywrócenie byłoby nieodwracalne.
   if (current.description) {

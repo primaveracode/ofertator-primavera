@@ -474,6 +474,19 @@ async function startAllegroMock(options) {
           if (dmode === "422") {
             return send(422, { errors: [{ userMessage: "Walidacja odrzuciła opis." }] });
           }
+          // Stan nieznany (audyt H4): 503 bez zapisu / 503 po zapisie / zerwane połączenie po zapisie.
+          if (dmode === "503") {
+            return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          }
+          if (dmode === "503-applied") {
+            spec.description = parsed.description;
+            return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          }
+          if (dmode === "drop-applied") {
+            spec.description = parsed.description;
+            req.socket.destroy();
+            return;
+          }
           if (dmode !== "ignore") spec.description = parsed.description;
         }
         send(200, offerPayload(spec));
@@ -671,7 +684,7 @@ async function startAllegroMock(options) {
     /** Polecenia ilościowe (`offer-quantity-change-commands`): { ids, value }. */
     quantityLog: () => [...quantityLog],
     namePatchLog: (id) => [...(offers.get(String(id))?.namePatchLog ?? [])],
-    /** Scenariusz kolejnych PATCH-y OPISU: "sync" | "ignore" (200 bez zapisu) | "422". */
+    /** Scenariusz kolejnych PATCH-y OPISU: "sync" | "ignore" (200 bez zapisu) | "422" | "503" | "503-applied" | "drop-applied". */
     setDescriptionPatchScript: (id, script) => {
       const spec = offers.get(String(id));
       if (spec) spec.descriptionPatchScript = [...script];

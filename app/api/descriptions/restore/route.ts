@@ -83,6 +83,8 @@ export async function POST(req: NextRequest) {
       offerId,
       backupTimestamp:
         typeof raw?.backupTimestamp === "number" ? raw.backupTimestamp : undefined,
+      baseFingerprint:
+        typeof raw?.baseFingerprint === "string" ? raw.baseFingerprint : undefined,
     });
   }
 
@@ -134,6 +136,7 @@ export async function POST(req: NextRequest) {
           offerId: item.offerId,
           dryRun,
           backupTimestamp: item.backupTimestamp,
+          baseFingerprint: item.baseFingerprint,
         });
         const common = {
           offerId: item.offerId,
@@ -146,7 +149,7 @@ export async function POST(req: NextRequest) {
         if (out.kind === "same") {
           results.push({ ...common, status: "skipped", message: out.summary });
         } else if (out.kind === "dry-run") {
-          results.push({ ...common, status: "dry-run", message: out.summary });
+          results.push({ ...common, status: "dry-run", message: out.summary, baseFingerprint: out.currentFingerprint });
         } else {
           results.push({
             ...common,
@@ -157,7 +160,9 @@ export async function POST(req: NextRequest) {
       } catch (err) {
         const guard =
           err instanceof AllegroError &&
-          (err.code === "no_backup" || err.code === "unsupported_description");
+          (err.code === "no_backup" ||
+            err.code === "unsupported_description" ||
+            err.code === "description_stale");
         results.push({
           offerId: item.offerId,
           status: guard ? "skipped" : "error",

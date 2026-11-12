@@ -917,12 +917,16 @@ export interface DescriptionApplyResult {
   backupTimestamp?: number;
   /** Przywracanie: ile elementów opisu zmieni się po przywróceniu. */
   changedItems?: number;
+  /** Przywracanie (podgląd): odcisk BIEŻĄCEGO opisu — odsyłany przy zapisie (audyt L17). */
+  baseFingerprint?: string;
 }
 
 /** Jedna oferta do przywrócenia opisu — kopia wskazana jawnie z podglądu. */
 export interface DescriptionRestoreItem {
   offerId: string;
   backupTimestamp?: number;
+  /** Odcisk opisu z podglądu przywracania — zapis odmawia, gdy opis zmienił się od tamtej chwili (audyt L17). */
+  baseFingerprint?: string;
 }
 
 export interface DescriptionRestoreRequest {

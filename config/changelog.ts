@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-12-opisy-bezpieczniejsze-zapisy",
+    date: "2026-11-12",
+    area: "05 · Edycja opisów, 07 · Dodatkowe akapity",
+    title: "Opisy i bloki: pewniejsze wyniki zapisu, praca nie ginie po zmianie zakładki",
+    items: [
+      "Gdy Allegro nie odpowie jednoznacznie na zapis opisu (błąd serwera albo zerwane połączenie), sprawdzamy ofertę odczytem: zapisany opis jest „zapisany”, a niepewny — „niepotwierdzony”. Wcześniej taki zapis wyglądał jak odrzucony, choć mógł dojść.",
+      "Dodatkowe akapity: blok dodany przy takim błędzie trafia do ewidencji jako „niepotwierdzony” — da się go sprawdzić i wycofać. „Sprawdź ponownie” rozpoznaje też zmienioną wersję bloku: taki wpis trafia „do weryfikacji” zamiast zwalniać blok do ponownego dodania.",
+      "Edycja opisów: podgląd, raport zapisu i lista do „Przywróć poprzednie opisy” zostają po przejściu do innej zakładki; zapis rozpoczęty przed wyjściem kończy się w tle.",
+      "„Przywróć poprzednie opisy” nie nadpisze opisu, który zmienił się po podglądzie przywracania (np. dodany blok) — taka oferta zostaje pominięta.",
+      "Drobne: zamiana cyfr w regule nie przestawia już chronionych fraz, zmiana samych cudzysłowów jest naprawdę sprawdzana odczytem, a dwa szybkie kliknięcia „Zapisz” dają jeden zapis.",
+    ],
+    note: "Przeładuj stronę (F5) — bez tego „Przywróć poprzednie opisy” w otwartej karcie poprosi o F5.",
+  },
+  {
     id: "2026-11-12-poprawki-po-przegladzie",
     date: "2026-11-12",
     area: "Cała aplikacja",

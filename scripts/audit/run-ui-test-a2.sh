@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test UI poprawek z audytu 10.11 (pakiet A, etap A2) w izolacji, jednym poleceniem: `npm run dev` z odciętym
-# Upstash/Allegro/Anthropic + atrapa konta + Playwright (scripts/dedup/ui-test.js i scripts/audit/ui-test-a2.js)
+# Test UI poprawek z audytu 10.11 (pakiet A etap A2 + pakiet B) w izolacji, jednym poleceniem: `npm run dev` z odciętym
+# Upstash/Allegro/Anthropic + atrapa konta + Playwright (scripts/dedup/ui-test.js, scripts/audit/ui-test-a2.js, scripts/audit/ui-test-b.js)
 # + sprzątanie z docs/TESTY_UI.md (także po błędzie). Wzór: scripts/ean-photos/run-ui-test.sh.
 #
 # Użycie (Git Bash, z katalogu repo albo worktree):
@@ -62,6 +62,8 @@ grep -aq "localhost:3000" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał 
 RC=0
 echo "=== scripts/audit/ui-test-a2.js"
 PLAYWRIGHT_CORE="$PW" node scripts/audit/ui-test-a2.js || RC=1
+echo "=== scripts/audit/ui-test-b.js"
+PLAYWRIGHT_CORE="$PW" node scripts/audit/ui-test-b.js || RC=1
 # SKIP_DEDUP=1 pomija test Duplikatów (ok. 3 min) — do szybkiego powtórzenia samego testu 05/04.
 if [ -z "${SKIP_DEDUP:-}" ]; then
   echo "=== scripts/dedup/ui-test.js"

@@ -16,7 +16,7 @@
  * adres zdjęcia bez query i kotwicy. Dzięki temu kanonizacja HTML po stronie
  * Allegro nie daje fałszywych alarmów, a każda realna zmiana treści — tak.
  */
-import { fingerprintAll, sha256Hex, stableStringify } from "@/lib/content-blocks";
+import { canonicalizeSection, fingerprintAll, sha256Hex, stableStringify } from "@/lib/content-blocks";
 import type { AllegroDescription } from "@/types";
 
 /** Odcisk oferty bez opisu — stały, żeby „brak opisu" też dało się porównać. */
@@ -29,4 +29,21 @@ export function descriptionFingerprint(
     return EMPTY_DESCRIPTION_FINGERPRINT;
   }
   return sha256Hex(stableStringify(fingerprintAll(description)));
+}
+
+/**
+ * Odcisk ŚCISŁY: jak `descriptionFingerprint`, ale cudzysłowy typograficzne („ ” ‘ ’ « »)
+ * NIE są ujednolicane. Tylko do odczytu potwierdzającego zmiany, którą zwykły odcisk
+ * uznaje za „bez zmian” (np. zamiana samych cudzysłowów) — inaczej odczyt potwierdzał
+ * zapis, który do Allegro nie doszedł (audyt 10.11, L16).
+ */
+export function descriptionFingerprintStrict(
+  description: AllegroDescription | null | undefined,
+): string {
+  if (!description || !Array.isArray(description.sections) || description.sections.length === 0) {
+    return EMPTY_DESCRIPTION_FINGERPRINT;
+  }
+  return sha256Hex(
+    stableStringify(description.sections.map((s) => sha256Hex(canonicalizeSection(s, { keepQuotes: true })))),
+  );
 }

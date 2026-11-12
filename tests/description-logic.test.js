@@ -818,6 +818,16 @@ check(
   const r2 = edit.applyDescriptionOperations({ description: desc, offerName: "", protection: off,
     operations: [{ type: "replace", find: "48h", replaceWith: "cena $1", useRegex: false }] });
   check("bez regex: $1 dosłownie", r2.description.sections[0].items[0].content, "<p>Wysyłka w cena $1, zwrot w 14 dni</p>");
+  // Audyt 10.11, L15: zamiana cyfr nie może przestawić numeru w znaczniku frazy chronionej
+  // (wcześniej „0” → „1” podstawiało drugi chroniony kolor w miejsce pierwszego).
+  const colorsOnly = { ...off, freezeColorWords: true };
+  const digits = { sections: [{ items: [{ type: "TEXT", content: "<p>Kolor czarny, biały. Rozmiar 0</p>" }] }] };
+  const r15 = edit.applyDescriptionOperations({ description: digits, offerName: "", protection: colorsOnly,
+    operations: [{ type: "replace", find: "0", replaceWith: "1" }] });
+  check("L15: zamiana cyfr nie przestawia fraz chronionych", r15.description.sections[0].items[0].content, "<p>Kolor czarny, biały. Rozmiar 1</p>");
+  const r15b = edit.applyDescriptionOperations({ description: digits, offerName: "", protection: colorsOnly,
+    operations: [{ type: "replace", find: "\\d", replaceWith: "9", useRegex: true }] });
+  check("L15: regex \\d nie rusza znaczników", r15b.description.sections[0].items[0].content, "<p>Kolor czarny, biały. Rozmiar 9</p>");
   const r3 = edit.applyDescriptionOperations({ description: desc, offerName: "", protection: off,
     operations: [{ type: "replace", find: "(w+ )+48h", replaceWith: "x", useRegex: true }] });
   checkTrue("regex ReDoS w zamianie → pominięta z ostrzeżeniem", r3.warnings.some((w) => /zagnieżdżone/.test(w)));

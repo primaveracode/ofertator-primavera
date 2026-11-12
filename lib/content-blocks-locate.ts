@@ -54,6 +54,13 @@ export interface LocateInput {
    */
   contentHtml?: string;
   textThreshold?: number;
+  /**
+   * Ile elementów ma sekcja bloku (`buildBlockSection(block).items.length`). Sekcja ze
+   * zdjęciem bloku i WIĘKSZĄ liczbą elementów nie jest uznawana za blok — przy bloku
+   * „samo zdjęcie” dopisany obok tekst sprzedawcy zostałby wycięty (audyt 10.11, L32).
+   * Brak = 2 (dawne zachowanie: zdjęcie + najwyżej jeden tekst).
+   */
+  blockItemCount?: number;
 }
 
 export interface LocateOutcome {
@@ -205,10 +212,11 @@ export function locateBlockSection(input: LocateInput): LocateOutcome {
         };
       }
 
-      // Sekcja rozrosła się ponad kształt bloku (zdjęcie + najwyżej jeden tekst)
-      // → mogła wchłonąć treść dopisaną ręcznie. Wycięcie jej skasowałoby
-      // cudzą pracę, więc oddajemy sprawę człowiekowi.
-      if ((sections[pick].items ?? []).length > 2) {
+      // Sekcja rozrosła się ponad kształt bloku (przy „zdjęcie + tekst” najwyżej dwa
+      // elementy, przy „samo zdjęcie” jeden) → mogła wchłonąć treść dopisaną ręcznie.
+      // Wycięcie jej skasowałoby cudzą pracę, więc oddajemy sprawę człowiekowi.
+      const maxItems = Math.max(1, input.blockItemCount ?? 2);
+      if ((sections[pick].items ?? []).length > maxItems) {
         return {
           strategy: "none",
           index: -1,
@@ -280,6 +288,65 @@ export function locateBlockSection(input: LocateInput): LocateOutcome {
     manual: true,
     note: "Nie odnaleziono bloku w opisie tej oferty — opis pozostaje nietknięty.",
   };
+}
+
+// ---- Rozstrzygnięcie wpisu „niepotwierdzonego” (PENDING) ----------------------
+
+export interface PendingBlockInput {
+  description: AllegroDescription | null;
+  /** Odcisk z ewidencji (wersja, którą zapisywano). */
+  recordedFingerprint: string;
+  /** Odcisk AKTUALNEJ wersji bloku z biblioteki (po ewentualnej edycji, D-12). */
+  currentFingerprint: string;
+  imageUrl?: string;
+  contentHtml?: string;
+  textThreshold?: number;
+}
+
+export type PendingBlockVerdict =
+  /** Sekcja bloku jest w opisie co do znaku (zapisana albo aktualna wersja). */
+  | { kind: "present"; fingerprint: string; index: number }
+  /** Odcisku nie ma, ale jest sekcja wyglądająca na blok (zmodyfikowany wariant / starsza wersja). */
+  | { kind: "variant"; indexes: number[] }
+  /** Ani odcisku, ani wariantu — bloku w opisie nie ma. */
+  | { kind: "absent" };
+
+/**
+ * Co jest w opisie oferty dla wpisu „niepotwierdzone” — sam ODCZYT, bez decyzji o zapisie.
+ *
+ * Wcześniej sprawdzenie szukało wyłącznie odcisku z ewidencji, więc wariant bloku
+ * (ręcznie poprawiony, albo nowa wersja po niepotwierdzonej aktualizacji D-12) dawał
+ * „bloku nie ma” → wpis zwolniony, a ponowne dodanie dublowało treść (audyt 10.11, M5).
+ * Wariant szukamy tymi samymi kotwicami co wycofywanie: zdjęcie bloku w dowolnej sekcji,
+ * a dla bloku bez zdjęcia — sekcja z samym tekstem podobna co najmniej w progu.
+ */
+export function classifyPendingBlock(input: PendingBlockInput): PendingBlockVerdict {
+  const sections = input.description?.sections ?? [];
+  const fingerprints = sections.map((s) => sectionFingerprint(s));
+  for (const fp of [input.recordedFingerprint, input.currentFingerprint]) {
+    const index = fp ? fingerprints.indexOf(fp) : -1;
+    if (index >= 0) return { kind: "present", fingerprint: fp, index };
+  }
+
+  const indexes: number[] = [];
+  const canonicalUrl = input.imageUrl ? canonicalImageUrl(input.imageUrl) : "";
+  if (canonicalUrl) {
+    sections.forEach((s, i) => {
+      if (sectionHasImage(s, canonicalUrl)) indexes.push(i);
+    });
+  } else {
+    const anchor = String(input.contentHtml ?? "").trim();
+    if (anchor) {
+      const anchorText = descriptionHtmlToText(canonicalText(anchor));
+      const threshold = input.textThreshold ?? TEXT_MATCH_THRESHOLD;
+      sections.forEach((s, i) => {
+        const items = s.items ?? [];
+        if (items.length === 0 || !items.every((it) => it.type === "TEXT")) return;
+        if (textSimilarity(sectionText(s), anchorText) >= threshold) indexes.push(i);
+      });
+    }
+  }
+  return indexes.length > 0 ? { kind: "variant", indexes } : { kind: "absent" };
 }
 
 /**

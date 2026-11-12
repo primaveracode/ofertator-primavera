@@ -5,6 +5,7 @@ import {
   getConnectionStatus,
   restoreOfferImagesFromBackup,
 } from "@/lib/allegro";
+import { restoreCleanupDescription } from "@/lib/cleanup-remove";
 import { listOfferImageBackups } from "@/lib/image-backup-store";
 import type {
   ApiErrorBody,
@@ -24,6 +25,52 @@ export const maxDuration = 300;
  */
 const MAX_OFFERS_PER_REQUEST = 10;
 const TIME_BUDGET_MS = 200_000;
+
+/**
+ * Po przywróceniu GALERII: opis zmieniony przy usuwaniu w 04 (zdjęcie było też w opisie)
+ * wraca z kopii `cleanup` — tylko gdy oferta ma nadal nasz opis. Galeria idzie pierwsza:
+ * zdjęcie wracające do opisu musi już być w galerii. Awaria przywracania opisu nie udaje
+ * sukcesu — wynik oferty staje się „niepotwierdzony” z wyjaśnieniem.
+ */
+async function withDescription(
+  r: RestoreImagesResult,
+  accountId: string,
+  dryRun: boolean,
+): Promise<RestoreImagesResult> {
+  if (r.backupReason !== "remove") return r;
+  if (r.status !== "ok" && r.status !== "skipped" && r.status !== "dry-run") return r;
+  const join = (extra?: string) => [r.message, extra].filter(Boolean).join(" ");
+  try {
+    const d = await restoreCleanupDescription({
+      accountId,
+      offerId: r.offerId,
+      imageBackupTimestamp: r.backupTimestamp,
+      dryRun,
+    });
+    switch (d.status) {
+      case "none":
+        return r;
+      case "same":
+        return { ...r, message: join(d.message) };
+      case "stale":
+        return { ...r, message: join(d.message) };
+      case "dry-run":
+        return { ...r, status: "dry-run", message: join(d.message) };
+      case "ok":
+        return { ...r, status: r.status === "skipped" ? "ok" : r.status, message: join(d.message) };
+      default:
+        return { ...r, status: "pending", message: join(d.message) };
+    }
+  } catch (err) {
+    return {
+      ...r,
+      status: dryRun ? r.status : "pending",
+      message: join(
+        `Opisu nie udało się przywrócić: ${err instanceof Error ? err.message : String(err)}`,
+      ),
+    };
+  }
+}
 
 async function resolveAccountId(explicit?: string): Promise<string | undefined> {
   if (explicit) return explicit;
@@ -144,14 +191,13 @@ export async function POST(req: NextRequest) {
         continue;
       }
       try {
-        results.push(
-          await restoreOfferImagesFromBackup({
-            accountId,
-            offerId: item.offerId,
-            backupTimestamp: item.backupTimestamp,
-            dryRun,
-          }),
-        );
+        const restored = await restoreOfferImagesFromBackup({
+          accountId,
+          offerId: item.offerId,
+          backupTimestamp: item.backupTimestamp,
+          dryRun,
+        });
+        results.push(await withDescription(restored, accountId, dryRun));
       } catch (err) {
         results.push({
           offerId: item.offerId,

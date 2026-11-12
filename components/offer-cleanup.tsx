@@ -374,7 +374,13 @@ function rebuildOfferImages(
 function selectableViolations(offer: OfferAnalysisResult): string[] {
   const cardKeys = catalogImageKeys(offer.catalogImages);
   return offer.images
-    .filter((im) => !im.skipped && im.verdict === "VIOLATION" && !isCatalogLocked(im.url, cardKeys))
+    .filter(
+      (im) =>
+        !im.skipped &&
+        !im.removedFromOffer &&
+        im.verdict === "VIOLATION" &&
+        !isCatalogLocked(im.url, cardKeys),
+    )
     .map((im) => im.url);
 }
 
@@ -1385,6 +1391,21 @@ export function OfferCleanup() {
 
   const clearSelection = () => setSelectedImages(new Map());
 
+  /**
+   * „Zaznacz wszystkie” — każde POTWIERDZONE naruszenie we wszystkich wynikach (ta sama
+   * reguła co automatyczne zaznaczenie po analizie: bez niepewnych, bez zdjęć bez oceny,
+   * bez zdjęć z karty produktu i już usuniętych). Ręczne odznaczenia zastępuje.
+   */
+  const selectAllViolations = () => {
+    const next = new Map<string, Set<string>>();
+    for (const offer of results) {
+      if (offer.excluded) continue;
+      const violating = selectableViolations(offer);
+      if (violating.length > 0) next.set(offer.offerId, new Set(violating));
+    }
+    setSelectedImages(next);
+  };
+
   const toggleExpanded = (offerId: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -1399,6 +1420,19 @@ export function OfferCleanup() {
     [selectedImages],
   );
   const offersWithSelection = selectedImages.size;
+  /** Ile zdjęć zaznaczy „Zaznacz wszystkie” (potwierdzone naruszenia) i czy wszystkie już są zaznaczone. */
+  const { selectableTotal, allViolationsSelected } = React.useMemo(() => {
+    let total = 0;
+    let all = true;
+    for (const o of results) {
+      if (o.excluded) continue;
+      const urls = selectableViolations(o);
+      total += urls.length;
+      const sel = selectedImages.get(o.offerId);
+      if (all && urls.some((u) => !sel?.has(u))) all = false;
+    }
+    return { selectableTotal: total, allViolationsSelected: all };
+  }, [results, selectedImages]);
 
   // Potwierdzenie wpisaniem liczby ofert od `TYPE_CONFIRM_FROM` (audyt 10.11, M15). Tryb próbny — bez.
   const [removeCountText, setRemoveCountText] = React.useState("");
@@ -2862,6 +2896,15 @@ export function OfferCleanup() {
                   </Button>
                 )}
                 <div className="ml-auto flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={selectAllViolations}
+                    disabled={removing || selectableTotal === 0 || allViolationsSelected}
+                    title="Zaznacza wszystkie zdjęcia ocenione jako naruszenie (bez niepewnych i bez oceny)."
+                  >
+                    Zaznacz wszystkie ({selectableTotal})
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"

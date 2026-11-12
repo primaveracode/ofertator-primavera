@@ -4,9 +4,10 @@ import {
   AllegroError,
   getConnectionStatus,
   getOfferImages,
-  removeOfferImages,
 } from "@/lib/allegro";
 import { catalogLockedMessage, splitCatalogLocked } from "@/lib/catalog-locked-images";
+import { plPhotos } from "@/lib/cleanup-description";
+import { previewDescriptionRemoval, removeImagesWithDescription } from "@/lib/cleanup-remove";
 import { runWithConcurrency } from "@/lib/concurrency";
 import type {
   ApiErrorBody,
@@ -191,10 +192,14 @@ export async function POST(req: NextRequest) {
             });
             return;
           }
+          // Zdjęcia, które są też w OPISIE, znikną z opisu tym samym zapisem (Allegro
+          // trzyma w galerii każde zdjęcie z opisu — bez tego wracałyby na koniec galerii).
+          const desc = await previewDescriptionRemoval(accountId, target.offerId, free, info.descriptionImages);
           results.push({
             offerId: target.offerId,
             status: "dry-run",
             removed: info.images.length - kept.length,
+            descriptionRemoved: desc.removed > 0 ? desc.removed : undefined,
             keptUrls: kept,
             notFound: notFound.length > 0 ? notFound : undefined,
             catalogLocked: catalogLocked.length > 0 ? catalogLocked : undefined,
@@ -203,12 +208,16 @@ export async function POST(req: NextRequest) {
               (notFound.length > 0
                 ? ` ${notFound.length} z zaznaczonych zdjęć nie ma już w ofercie — zostaną pominięte.`
                 : "") +
-              (catalogLocked.length > 0 ? ` ${catalogLockedMessage(catalogLocked.length)}` : ""),
+              (catalogLocked.length > 0 ? ` ${catalogLockedMessage(catalogLocked.length)}` : "") +
+              (desc.removed > 0
+                ? ` Z OPISU oferty zniknie ${plPhotos(desc.removed)} (tekst opisu zostaje) — galeria i opis jednym zapisem.`
+                : "") +
+              (desc.note ? ` ${desc.note}` : ""),
           });
           return;
         }
 
-        const out = await removeOfferImages({
+        const out = await removeImagesWithDescription({
           accountId,
           offerId: target.offerId,
           removeUrls: target.removeUrls,
@@ -223,13 +232,22 @@ export async function POST(req: NextRequest) {
          */
         let status: ImageRemovalResult["status"];
         let message: string | undefined;
-        const lockedNote =
-          out.catalogLocked.length > 0 ? catalogLockedMessage(out.catalogLocked.length) : undefined;
+        const lockedNote = [
+          out.catalogLocked.length > 0 ? catalogLockedMessage(out.catalogLocked.length) : undefined,
+          out.descriptionRemoved
+            ? out.descriptionConfirmed
+              ? `Z opisu usunięto ${plPhotos(out.descriptionRemoved)} (tekst został) — potwierdzone odczytem.`
+              : `Z opisu miało zniknąć ${plPhotos(out.descriptionRemoved)}, ale odczyt nie potwierdził opisu — sprawdź opis oferty.`
+            : undefined,
+          out.descriptionNote,
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined;
 
         if (!out.confirmed) {
           status = "pending";
           message = out.retryUseless
-            ? `Allegro przywraca ${out.stillPresent.length === 1 ? "to zdjęcie" : `te zdjęcia (${out.stillPresent.length})`} na koniec galerii (zwykle zdjęcie z karty produktu, którego z oferty nie da się usunąć) — ponawianie nic nie da.`
+            ? `Allegro przywraca ${out.stillPresent.length === 1 ? "to zdjęcie" : `te zdjęcia (${out.stillPresent.length})`} na koniec galerii${out.descriptionNote ? "" : " (trzyma je coś poza galerią, np. karta produktu)"} — ponawianie nic nie da.`
             : out.stillPresent.length > 0
               ? `Allegro przyjęło zmianę, ale po zapisie ${out.stillPresent.length} z zaznaczonych zdjęć NADAL jest w ofercie. Sprawdź ofertę i w razie potrzeby ponów.`
               : (out.note ??
@@ -267,6 +285,8 @@ export async function POST(req: NextRequest) {
           warning: out.warning,
           retryUseless: out.retryUseless,
           catalogLocked: out.catalogLocked.length > 0 ? out.catalogLocked : undefined,
+          descriptionRemoved: out.descriptionRemoved || undefined,
+          descriptionConfirmed: out.descriptionRemoved ? out.descriptionConfirmed : undefined,
         });
       } catch (err) {
         // Błąd jednej oferty nie może zatrzymać pozostałych — raport per oferta.

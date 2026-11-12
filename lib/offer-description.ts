@@ -563,6 +563,7 @@ export interface RestoreDescriptionOutcome extends DescriptionWriteOutcome {
 const BACKUP_REASON_LABELS: Record<string, string> = {
   edit: "edycja opisu (zakładka 05)",
   image: "podmiana zdjęcia w opisie",
+  cleanup: "usunięcie zdjęć (zakładka 04)",
 };
 
 /**

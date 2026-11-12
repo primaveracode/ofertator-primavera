@@ -56,10 +56,24 @@ export async function POST(req: NextRequest) {
   }
   if (!dryRun) {
     // Do historii tylko próby, które coś rozstrzygnęły (pominięte z limitu czasu — nie).
-    await recordUndo(
-      op.id,
-      results.filter((r) => !timedOut.has(`${r.accountId}:${r.offerId}`)),
-    );
+    try {
+      await recordUndo(
+        op.id,
+        results.filter((r) => !timedOut.has(`${r.accountId}:${r.offerId}`)),
+      );
+    } catch (err) {
+      // Cofnięcia już są w Allegro — awaria zapisu historii nie może zamienić ich wyniku w błąd 500
+      // (audyt 10.11, M12; ten sam wzór co `historyError` w trasie zapisu).
+      console.error("[ean-photos] nie udało się zapisać wyniku cofnięcia w historii", {
+        op: op.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return NextResponse.json({
+        dryRun,
+        results,
+        historyError: "Cofnięcie wykonano w Allegro, ale nie udało się zapisać jego wyniku w historii operacji.",
+      });
+    }
   }
   return NextResponse.json({ dryRun, results });
 }

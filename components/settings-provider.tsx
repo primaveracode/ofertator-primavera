@@ -22,9 +22,10 @@ interface SettingsContextValue {
   // konta Allegro
   allegro: AllegroStatusResponse | null;
   refreshAllegro: () => Promise<void>;
-  selectAccount: (id: string) => Promise<void>;
-  removeAccount: (id: string) => Promise<void>;
-  renameAccount: (id: string, label: string) => Promise<void>;
+  /** Operacje na kontach zwracają `true`, gdy serwer je przyjął (błąd pokazują same). */
+  selectAccount: (id: string) => Promise<boolean>;
+  removeAccount: (id: string) => Promise<boolean>;
+  renameAccount: (id: string, label: string) => Promise<boolean>;
   // dostęp / sesja
   authEnabled: boolean;
   logout: () => Promise<void>;
@@ -144,7 +145,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/settings/anthropic-key", {
         method: "DELETE",
       });
-      setAnthropic((await res.json()) as AnthropicKeyStatus);
+      const data = await res.json().catch(() => null);
+      // Bez tego odmowa serwera wyglądała jak sukces („Usunięto”) i psuła stan klucza (audyt 10.11, L24).
+      if (!res.ok || !data) {
+        toast.error((data as { error?: string } | null)?.error || "Nie udało się usunąć klucza.");
+        return;
+      }
+      setAnthropic(data as AnthropicKeyStatus);
       toast.success("Usunięto zapisany klucz.");
     } catch {
       toast.error("Błąd usuwania klucza.");
@@ -152,7 +159,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const accountAction = React.useCallback(
-    async (action: "select" | "remove" | "rename", id: string, label?: string) => {
+    async (action: "select" | "remove" | "rename", id: string, label?: string): Promise<boolean> => {
+      // Wynik mówi wywołującemu, czy operacja się udała (audyt 10.11, L28) —
+      // np. „Sprzątaj” w 06 nie startuje skanu po nieudanym przełączeniu konta.
       try {
         const res = await fetch("/api/allegro/accounts", {
           method: "POST",
@@ -162,11 +171,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const data = await res.json();
         if (!res.ok) {
           toast.error(data?.error || "Błąd operacji na koncie.");
-          return;
+          return false;
         }
         setAllegro(data as AllegroStatusResponse);
+        return true;
       } catch {
         toast.error("Błąd operacji na koncie.");
+        return false;
       }
     },
     [],

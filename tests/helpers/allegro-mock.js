@@ -213,6 +213,8 @@ async function startAllegroMock(options) {
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Math.min(Number(url.searchParams.get("limit") ?? 20), options.maxListPage ?? 1000);
         picked = picked.slice(offset, offset + limit);
+        // Lista urwana: od tego offsetu pusta strona, choć `totalCount` mówi, że ofert jest więcej.
+        if (options.listEmptyFromOffset != null && offset >= options.listEmptyFromOffset) picked = [];
       }
       return send(200, {
         offers: picked.map((spec) => ({

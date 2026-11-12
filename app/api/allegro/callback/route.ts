@@ -25,7 +25,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(
       home({
         allegro: "error",
-        message: sp.get("error_description") || oauthError,
+        // Tekst z adresu URL trafia do komunikatu — przycinamy go (audyt 10.11, L27).
+        message: (sp.get("error_description") || oauthError).slice(0, 200),
       }),
     );
   }

@@ -26,8 +26,10 @@ export function parseInput(raw: string): ParsedRow[] {
         .replace(/\t/g, " ")
         .trim();
     } else {
-      // Brak TAB-a: spróbuj odczytać wiodące cyfry jako ID.
-      const m = trimmed.match(/^(\d{4,})[\s.;,|–-]+(.+)$/);
+      // Brak TAB-a: spróbuj odczytać wiodące cyfry jako ID. Co najmniej 9 cyfr
+      // (numery ofert Allegro mają 10–11) — przy progu 4 wiersz „1000 ml krem…”
+      // tracił początek tytułu i dostawał ID 1000 (audyt 10.11, L1).
+      const m = trimmed.match(/^(\d{9,})[\s.;,|–-]+(.+)$/);
       if (m) {
         id = m[1];
         title = m[2].trim();

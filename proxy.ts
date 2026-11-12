@@ -25,7 +25,8 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   // Strona logowania i jej API muszą być dostępne bez sesji.
-  if (pathname === "/login" || pathname.startsWith("/api/login")) {
+  // Dokładna ścieżka, nie prefiks (audyt 10.11, L6) — nowa trasa pod `/api/login…` nie staje się publiczna.
+  if (pathname === "/login" || pathname === "/api/login") {
     return NextResponse.next();
   }
 

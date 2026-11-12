@@ -6,7 +6,7 @@ import {
   clearLoginFailures,
   clientIp,
   loginBlockedFor,
-  recordLoginFailure,
+  registerLoginAttempt,
 } from "@/lib/login-guard";
 
 export const dynamic = "force-dynamic";
@@ -45,17 +45,16 @@ export async function POST(req: NextRequest) {
   const ip = clientIp(req.headers);
   // Licznik jest zabezpieczeniem, nie warunkiem działania: gdy magazyn padnie,
   // logowanie dalej działa (bez limitu), a błąd trafia do logów.
-  const blocked = await loginBlockedFor(ip).catch((err) => {
-    console.error("[login] nie udało się odczytać licznika prób", err);
-    return 0;
+  // Blokada i zliczenie próby w jednym kroku (audyt 10.11, M13) — równoległe
+  // żądania nie mijają już limitu. Udane logowanie zeruje licznik niżej.
+  const attempt = await registerLoginAttempt(ip).catch((err) => {
+    console.error("[login] nie udało się zliczyć próby logowania", err);
+    return { blockedFor: 0, count: 0 };
   });
-  if (blocked > 0) return tooMany(blocked);
+  if (attempt.blockedFor > 0) return tooMany(attempt.blockedFor);
 
   if (!(await passwordMatches(provided, password))) {
-    const count = await recordLoginFailure(ip).catch((err) => {
-      console.error("[login] nie udało się zapisać nieudanej próby", err);
-      return 0;
-    });
+    const count = attempt.count;
     if (count >= LOGIN_MAX_FAILURES) {
       console.warn(`[login] blokada prób logowania dla ${ip} (${count} nieudanych)`);
       return tooMany(await loginBlockedFor(ip).catch(() => 900));

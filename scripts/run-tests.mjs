@@ -43,6 +43,7 @@ export const PURE_TESTS = [
   "dup-audit",
   "dup-watch",
   "anthropic-key-check",
+  "audit-a1",
 ];
 
 export const SERVER_TESTS = [

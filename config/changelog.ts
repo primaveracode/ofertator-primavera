@@ -24,6 +24,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-12-poprawki-po-przegladzie",
+    date: "2026-11-12",
+    area: "Cała aplikacja",
+    title: "Poprawki po przeglądzie: bezpieczniejsze zapisy masowe i ponawianie",
+    items: [
+      "Edycja opisów: „Ponów” po przywracaniu opisów ponawia przywracanie. Wcześniej otwierało zapis edycji i mogło nadpisać dopiero co przywrócony opis.",
+      "Od 25 ofert trzeba wpisać ich liczbę, żeby potwierdzić: zapis opisów, usuwanie i przywracanie zdjęć w „Analizie zaśmieconych ofert” oraz „Zakończ ponownie” w „Duplikatach” (ten przycisk ma teraz okno potwierdzenia).",
+      "Duplikaty: gdy listy wyjątków nie uda się odczytać, „Zapisz” jest zablokowane — pusta lista nie nadpisze zapisanej. Nieudane przełączenie konta przy „Sprzątaj” nie zostawia już skanu w zawieszeniu.",
+      "Dodatkowe akapity: „Sprawdź ponownie” działa także przy ponad 50 niepotwierdzonych wpisach.",
+      "Tytuły: gdy połączenie z Allegro zerwie się w trakcie zapisu, tytuły już zapisane zachowują swój status zamiast „błąd”. Wklejony wiersz bez tabulatora zaczynający się od liczby („1000 ml krem…”) nie traci już początku tytułu.",
+      "Analiza zaśmieconych ofert: okno z kosztem pojawia się od 5 ofert; po „Przerwij” i szybkim ponownym starcie przycisk „Przerwij” nadal działa.",
+      "Pliki CSV: tekst zaczynający się od =, +, - lub @ dostaje apostrof, żeby Excel nie potraktował go jak formuły.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-11-10-zasmiecone-zdjecia-z-opisem",
     date: "2026-11-10",
     area: "04 · Analiza zaśmieconych ofert",

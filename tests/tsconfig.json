@@ -65,6 +65,9 @@
     "../lib/republish-offers.ts",
     "../lib/dup-audit.ts",
     "../lib/dup-watch.ts",
-    "../config/dup-watch.ts"
+    "../config/dup-watch.ts",
+    "../lib/parse.ts",
+    "../lib/csv.ts",
+    "../lib/export-table.ts"
   ]
 }

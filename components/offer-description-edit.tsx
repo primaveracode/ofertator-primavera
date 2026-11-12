@@ -112,6 +112,8 @@ const APPLY_PARALLEL = 3;
 const RESTORE_CHUNK = 10;
 /** Od ilu ofert przywrócenie wymaga wpisania liczby (jak w innych zakładkach). */
 const RESTORE_TYPE_COUNT_MIN = 25;
+/** Od tylu ofert realny zapis opisów wymaga wpisania ich liczby (jak przywracanie). */
+const APPLY_TYPE_COUNT_MIN = 25;
 
 /** Odpowiedź, której nie da się przeczytać, albo 5xx przy zapisie = stan NIEZNANY. */
 const UNKNOWN_STATE_NOTE =
@@ -337,6 +339,14 @@ export function OfferDescriptionEdit() {
     DescriptionApplyResult[] | null
   >(null);
   const [lastApplyWasDryRun, setLastApplyWasDryRun] = React.useState(true);
+  /**
+   * Skąd pochodzi raport w `applyResults`. Raport PRZYWRACANIA nie może prowadzić
+   * do dialogu zapisu edycji — „Ponów” zapisałoby edycję ponownie i nadpisało
+   * przywrócony opis (audyt 10.11, H5).
+   */
+  const [resultsKind, setResultsKind] = React.useState<"apply" | "restore">("apply");
+  /** Wpisana liczba ofert — potwierdzenie zapisu od `APPLY_TYPE_COUNT_MIN` ofert (zasada 4). */
+  const [applyCountText, setApplyCountText] = React.useState("");
   const applyAbortRef = React.useRef<AbortController | null>(null);
   /**
    * Oferty, którym W TEJ SESJI zapisaliśmy opis (także „niepotwierdzone").
@@ -727,6 +737,7 @@ export function OfferDescriptionEdit() {
       toast.error("Nie zaznaczono żadnej oferty do zapisania.");
       return;
     }
+    setApplyCountText("");
     setConfirmApply(true);
   };
 
@@ -753,6 +764,7 @@ export function OfferDescriptionEdit() {
     applyAbortRef.current = controller;
     setApplying(true);
     setApplyResults(null);
+    setResultsKind("apply");
     setLastApplyWasDryRun(wasDryRun);
     const collected: DescriptionApplyResult[] = [];
 
@@ -860,6 +872,10 @@ export function OfferDescriptionEdit() {
     applyAbortRef.current?.abort();
   };
 
+  // Realny zapis od 25 ofert wymaga wpisania liczby (zasada domu 4; audyt 10.11, M15). Tryb próbny — nie.
+  const applyNeedsCount = !dryRun && selected.size >= APPLY_TYPE_COUNT_MIN;
+  const applyCountOk = !applyNeedsCount || applyCountText.trim() === String(selected.size);
+
   /** Do ponowienia: błędy, niepotwierdzone i oferty, do których nie podjęto próby. */
   const retryableIds = (applyResults ?? [])
     .filter(
@@ -871,10 +887,17 @@ export function OfferDescriptionEdit() {
     .map((r) => r.offerId);
 
   const retryFailed = () => {
+    // Raport przywracania: ponawiamy PRZYWRACANIE (podgląd + dialog), nigdy zapis edycji.
+    // Nieprzywrócone oferty nadal są w `savedThisSession`, więc podgląd obejmie właśnie je.
+    if (resultsKind === "restore") {
+      void restorePrevious();
+      return;
+    }
     const failed = retryableIds.filter((id) => items.some((i) => i.offerId === id));
     if (failed.length === 0) return;
     setSelected(new Set(failed));
     toast.info(`Do ponowienia: ${failed.length} ${plOffers(failed.length)}.`);
+    setApplyCountText("");
     setConfirmApply(true);
   };
 
@@ -996,6 +1019,7 @@ export function OfferDescriptionEdit() {
     try {
       const out = await callRestore(list, false);
       setApplyResults(out);
+      setResultsKind("restore");
       setLastApplyWasDryRun(false);
       const restored = out.filter((r) => r.status === "ok").map((r) => r.offerId);
       if (restored.length > 0) {
@@ -1957,6 +1981,8 @@ export function OfferDescriptionEdit() {
                 <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                   {lastApplyWasDryRun ? (
                     <Badge>TRYB PRÓBNY — nic nie wysłano</Badge>
+                  ) : resultsKind === "restore" ? (
+                    <Badge variant="success">Przywracanie opisów w Allegro</Badge>
                   ) : (
                     <Badge variant="success">Zapis w Allegro</Badge>
                   )}
@@ -2006,7 +2032,9 @@ export function OfferDescriptionEdit() {
                   {retryableIds.length > 0 && !applying && (
                     <Button variant="outline" size="sm" onClick={retryFailed}>
                       <RotateCcw className="mr-1.5 h-4 w-4" />
-                      Ponów nieudane i niepotwierdzone ({retryableIds.length})
+                      {resultsKind === "restore"
+                        ? `Ponów przywracanie (${retryableIds.length})`
+                        : `Ponów nieudane i niepotwierdzone (${retryableIds.length})`}
                     </Button>
                   )}
                   <Button variant="outline" size="sm" onClick={() => void exportReport("csv")}>
@@ -2094,6 +2122,21 @@ export function OfferDescriptionEdit() {
               </div>
             </DialogDescription>
           </DialogHeader>
+          {applyNeedsCount && (
+            <div className="space-y-1.5">
+              <Label htmlFor="apply-count" className="text-xs">
+                Wpisz liczbę ofert ({selected.size}), żeby potwierdzić
+              </Label>
+              <Input
+                id="apply-count"
+                inputMode="numeric"
+                value={applyCountText}
+                onChange={(e) => setApplyCountText(e.target.value)}
+                className="w-32"
+                autoComplete="off"
+              />
+            </div>
+          )}
           <Separator />
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmApply(false)}>
@@ -2101,6 +2144,7 @@ export function OfferDescriptionEdit() {
             </Button>
             <Button
               variant={dryRun ? "default" : "destructive"}
+              disabled={!applyCountOk}
               onClick={() => void runApply()}
             >
               {dryRun ? (

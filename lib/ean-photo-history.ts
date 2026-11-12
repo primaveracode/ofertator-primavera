@@ -123,7 +123,14 @@ export async function recordUndo(opId: string, results: Array<{ accountId: strin
     const rec = await readJson<OpRecord>(opKey(opId));
     if (!rec) return;
     const byKey = new Map(results.map((r) => [itemKey(r), r.undo]));
-    rec.items = rec.items.map((i) => (byKey.has(itemKey(i)) ? { ...i, undo: byKey.get(itemKey(i)) } : i));
+    rec.items = rec.items.map((i) => {
+      const undo = byKey.get(itemKey(i));
+      if (!undo) return i;
+      // Udane cofnięcie zostaje w historii: ponowne „Cofnij” kończy się „pominięto”
+      // („Już cofnięte”) i nie może skasować statusu „cofnięto” (audyt 10.11, L8).
+      if (i.undo?.status === "ok" && undo.status === "skipped") return i;
+      return { ...i, undo };
+    });
     await writeJson(opKey(opId), rec, RETENTION_MS / 1000);
     saved = rec;
   });

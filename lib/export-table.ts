@@ -8,6 +8,8 @@
  * XLSX: SheetJS ładowany dynamicznie, żeby nie obciążać bundla.
  */
 
+import { neutralizeFormula } from "@/lib/csv";
+
 export type TableCell = string | number;
 
 function download(blob: Blob, filename: string): void {
@@ -23,7 +25,7 @@ function download(blob: Blob, filename: string): void {
 
 /** Komórka CSV: cudzysłowy podwajamy, pola z separatorem/nową linią opakowujemy. */
 export function csvCell(value: TableCell): string {
-  const s = String(value ?? "");
+  const s = neutralizeFormula(String(value ?? ""));
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

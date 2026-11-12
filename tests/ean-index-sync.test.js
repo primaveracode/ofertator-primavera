@@ -49,7 +49,8 @@ console.log = (...a) => {
 };
 
 (async () => {
-  const mock = await startAllegroMock({ offers: baseOffers(), listFiltersAndPages: true, maxListPage: 2 });
+  const mockOptions = { offers: baseOffers(), listFiltersAndPages: true, maxListPage: 2 };
+  const mock = await startAllegroMock(mockOptions);
   const env = loadServerModules({ apiOrigin: mock.origin });
   const sync = require(path.join(OUT_DIR, "lib", "ean-index-sync.js"));
   const store = require(path.join(OUT_DIR, "lib", "ean-index-store.js"));
@@ -149,6 +150,25 @@ console.log = (...a) => {
     // Jedyne odczyty mogą pochodzić z rolowanego odświeżenia — rekordy są świeże (< 7 dni), więc zero.
     const extra = mock.calls.filter((c) => c.path.startsWith("/sale/product-offers/")).slice(before);
     assert.strictEqual(JSON.stringify(extra), "[]");
+  });
+
+  await test("6a. lista urwana (pusta strona przed totalCount) → nic nie znika z indeksu (audyt 10.11, M11)", async () => {
+    const before = [...(await store.readAccountRows(ACC)).keys()].sort();
+    assert.ok(before.length > 2, "w indeksie jest więcej ofert niż jedna strona listy");
+    mockOptions.listEmptyFromOffset = 2;
+    try {
+      const t0 = Date.now() + 72 * 3600 * 1000;
+      let tick = 0;
+      const now = () => t0 + tick++;
+      for (let i = 0; i < 5; i++) {
+        const r = await sync.syncAccountStep(ACC, { budgetMs: 30_000, now });
+        if (r.phase === "idle" && r.queue === 0) break;
+      }
+    } finally {
+      delete mockOptions.listEmptyFromOffset;
+    }
+    const after = [...(await store.readAccountRows(ACC)).keys()].sort();
+    assert.deepStrictEqual(after, before, "oferty spoza urwanej listy zostają w indeksie");
   });
 
   await test("7. oferta, której nie da się odczytać → 3 próby, potem wypada z kolejki z wpisem błędu", async () => {

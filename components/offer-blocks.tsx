@@ -93,6 +93,8 @@ const MAX_OFFERS_PER_RUN = 500;
 const BATCH_SIZE = 10;
 /** Powyżej tylu ofert dialog żąda WPISANIA liczby, nie samego kliknięcia. */
 const TYPED_CONFIRM_THRESHOLD = 25;
+/** Ile wpisów naraz przyjmuje `/api/blocks/verify` (`MAX_OFFERS_PER_REQUEST` w trasie). */
+const VERIFY_CHUNK = 50;
 
 type View = "library" | "editor" | "apply" | "applications";
 
@@ -1229,24 +1231,36 @@ function ApplicationsPanel({
   const verifyPending = async () => {
     setVerifying(true);
     try {
-      const res = await fetch("/api/blocks/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId, blockId: block.id }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data) {
-        toast.error(data?.error ?? `Nie udało się sprawdzić (HTTP ${res.status}).`);
-        return;
+      // Trasa przyjmuje do VERIFY_CHUNK ofert na żądanie i odmawia CAŁEGO większego —
+      // przy > 50 wpisach „niepotwierdzonych” jedno żądanie zawsze kończyło się błędem
+      // (audyt 10.11, M6). Wysyłamy paczkami; pierwsza nieudana zatrzymuje resztę.
+      const pendingIds = items.filter((i) => i.status === "PENDING").map((i) => i.offerId);
+      const list: { outcome: string }[] = [];
+      let failure: string | null = null;
+      for (let i = 0; i < pendingIds.length && !failure; i += VERIFY_CHUNK) {
+        const res = await fetch("/api/blocks/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accountId,
+            blockId: block.id,
+            offerIds: pendingIds.slice(i, i + VERIFY_CHUNK),
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) {
+          failure = data?.error ?? `Nie udało się sprawdzić (HTTP ${res.status}).`;
+          break;
+        }
+        list.push(...((data.items ?? []) as { outcome: string }[]));
       }
-      const list = (data.items ?? []) as { outcome: string }[];
       const present = list.filter((x) => x.outcome === "present").length;
       const absent = list.filter((x) => x.outcome === "absent").length;
       const unknown = list.length - present - absent;
-      toast.info(
-        `Sprawdzono ${list.length}: blok jest w ${present}, nie ma go w ${absent} (wpisy zwolnione)${unknown ? `, bez odczytu: ${unknown}` : ""}.`,
-      );
-      await load();
+      const summary = `Sprawdzono ${list.length} z ${pendingIds.length}: blok jest w ${present}, nie ma go w ${absent} (wpisy zwolnione)${unknown ? `, bez odczytu: ${unknown}` : ""}.`;
+      if (failure) toast.error(`${failure} ${list.length > 0 ? summary : ""}`.trim());
+      else toast.info(summary);
+      if (list.length > 0) await load();
     } finally {
       setVerifying(false);
     }

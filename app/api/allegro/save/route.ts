@@ -131,8 +131,9 @@ export async function POST(req: NextRequest) {
         return {
           offerId,
           status: "error",
-          message:
-            "Nie podjęto próby zapisu (limit czasu żądania) — ponów zapis dla tych ofert.",
+          message: fatal
+            ? "Nie podjęto próby zapisu (wcześniejszy błąd połączenia z Allegro) — ponów zapis dla tych ofert."
+            : "Nie podjęto próby zapisu (limit czasu żądania) — ponów zapis dla tych ofert.",
         };
       }
       if (!/^\d+$/.test(offerId)) {
@@ -247,8 +248,11 @@ export async function POST(req: NextRequest) {
 
   if (fatal) {
     const f = fatal as { message: string; code: string; status: number };
-    return NextResponse.json<ApiErrorBody>(
-      { error: f.message, code: f.code },
+    // 🔴 Razem z błędem oddajemy wyniki ofert, które zdążyły się rozstrzygnąć: zapis idzie
+    // równolegle, więc część tytułów mogła już wejść do Allegro. Bez `results` klient
+    // oznaczał całą paczkę jako błąd — także oferty faktycznie zapisane (audyt 10.11, M2).
+    return NextResponse.json<ApiErrorBody & AllegroSaveResponseBody>(
+      { error: f.message, code: f.code, results },
       { status: f.status },
     );
   }

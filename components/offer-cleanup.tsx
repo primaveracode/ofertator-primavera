@@ -279,6 +279,8 @@ const ANALYSIS_CALM_TO_GROW = 20;
 const RESULTS_FLUSH_MS = 600;
 /** Ile ofert pokazuje lista wyników naraz (reszta pod „Pokaż kolejne"). */
 const RESULTS_PAGE = 100;
+/** Od tylu ofert realny zapis (usuwanie, przywracanie) wymaga wpisania ich liczby (zasada domu 4). */
+const TYPE_CONFIRM_FROM = 25;
 
 const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -1029,7 +1031,8 @@ export function OfferCleanup() {
       return;
     }
     setMergeRun(merge);
-    if (ids.length <= COST_CONFIRM_MIN_OFFERS) {
+    // Dialog kosztu OD `COST_CONFIRM_MIN_OFFERS` ofert (wcześniej `<=` dawało próg o 1 wyższy, audyt 10.11, L19).
+    if (ids.length < COST_CONFIRM_MIN_OFFERS) {
       void runAnalysis(ids, merge);
       return;
     }
@@ -1374,9 +1377,15 @@ export function OfferCleanup() {
       );
     } finally {
       clearInterval(timer);
-      flush();
-      setAnalyzing(false);
-      abortRef.current = null;
+      // Sprzątamy WYŁĄCZNIE po własnym przebiegu. Po „Przerwij” i szybkim starcie
+      // następnego `abortRef` wskazuje już nowy przebieg — wyzerowanie go tutaj
+      // odbierało mu działające „Przerwij” i odblokowywało „Analizuj” w trakcie
+      // (drugi płatny przebieg równolegle; audyt 10.11, M22).
+      if (abortRef.current === controller) {
+        flush();
+        setAnalyzing(false);
+        abortRef.current = null;
+      }
     }
 
     if (fatal) {
@@ -1853,6 +1862,15 @@ export function OfferCleanup() {
     return { selectableTotal: total, allViolationsSelected: all };
   }, [results, selectedImages]);
 
+  // Potwierdzenie wpisaniem liczby ofert od `TYPE_CONFIRM_FROM` (audyt 10.11, M15). Tryb próbny — bez.
+  const [removeCountText, setRemoveCountText] = React.useState("");
+  const [restoreCountText, setRestoreCountText] = React.useState("");
+  const removeNeedsCount = !dryRun && offersWithSelection >= TYPE_CONFIRM_FROM;
+  const removeCountOk = !removeNeedsCount || removeCountText.trim() === String(offersWithSelection);
+  const restoreReadyCount = (restorePreview ?? []).filter((r) => r.status === "dry-run").length;
+  const restoreNeedsCount = restoreReadyCount >= TYPE_CONFIRM_FROM;
+  const restoreCountOk = !restoreNeedsCount || restoreCountText.trim() === String(restoreReadyCount);
+
   const dirtyOffers = results.filter((r) => r.violationCount > 0).length;
   const notCheckedOffers = results.filter((r) => r.notChecked).length;
   const excludedOffers = results.filter((r) => r.excluded).length;
@@ -1925,6 +1943,7 @@ export function OfferCleanup() {
       return;
     }
     setConfirmThumbnail(false);
+    setRemoveCountText("");
     setConfirmRemove(true);
   };
 
@@ -2150,6 +2169,7 @@ export function OfferCleanup() {
     // `plOffers` odmienia w mianowniku („1 oferta"), a po „Ponawiam" trzeba
     // biernika — stąd liczba po dwukropku, niezależna od liczebnika.
     toast.info(`Ponawiam oferty: ${failed.length}.`);
+    setRemoveCountText("");
     setConfirmRemove(true);
   };
 
@@ -2218,6 +2238,7 @@ export function OfferCleanup() {
         })),
         true,
       );
+      setRestoreCountText("");
       setRestorePreview(preview);
     } finally {
       setRestoring(false);
@@ -3285,6 +3306,21 @@ export function OfferCleanup() {
               </li>
             ))}
           </ul>
+          {restoreNeedsCount && (
+            <div className="space-y-1.5">
+              <Label htmlFor="cleanup-restore-count" className="text-xs">
+                Wpisz liczbę ofert ({restoreReadyCount}), żeby potwierdzić
+              </Label>
+              <Input
+                id="cleanup-restore-count"
+                inputMode="numeric"
+                value={restoreCountText}
+                onChange={(e) => setRestoreCountText(e.target.value)}
+                className="w-32"
+                autoComplete="off"
+              />
+            </div>
+          )}
           <Separator />
           <DialogFooter>
             <Button variant="outline" onClick={() => setRestorePreview(null)}>
@@ -3293,7 +3329,7 @@ export function OfferCleanup() {
             <Button
               variant="destructive"
               disabled={
-                !(restorePreview ?? []).some((r) => r.status === "dry-run")
+                !(restorePreview ?? []).some((r) => r.status === "dry-run") || !restoreCountOk
               }
               onClick={() => void runRestore()}
             >
@@ -3368,6 +3404,21 @@ export function OfferCleanup() {
               </div>
             </DialogDescription>
           </DialogHeader>
+          {removeNeedsCount && (
+            <div className="space-y-1.5">
+              <Label htmlFor="cleanup-remove-count" className="text-xs">
+                Wpisz liczbę ofert ({offersWithSelection}), żeby potwierdzić
+              </Label>
+              <Input
+                id="cleanup-remove-count"
+                inputMode="numeric"
+                value={removeCountText}
+                onChange={(e) => setRemoveCountText(e.target.value)}
+                className="w-32"
+                autoComplete="off"
+              />
+            </div>
+          )}
           <Separator />
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmRemove(false)}>
@@ -3375,6 +3426,7 @@ export function OfferCleanup() {
             </Button>
             <Button
               variant={dryRun ? "default" : "destructive"}
+              disabled={!removeCountOk}
               onClick={() => void runRemoval()}
             >
               {dryRun ? (

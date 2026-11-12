@@ -3,6 +3,7 @@
  * Jeden wiersz = jedno zdjęcie (ID oferty, nazwa, URL, pozycja, klasyfikacja,
  * powód, pewność). SheetJS ładujemy dynamicznie, żeby nie obciążać bundla.
  */
+import { neutralizeFormula } from "@/lib/csv";
 import type { CleanupExportRow, OfferAnalysisResult } from "@/types";
 
 export const HEADERS = [
@@ -134,7 +135,7 @@ function triggerDownload(blob: Blob, filename: string): void {
 }
 
 function csvCell(value: string | number): string {
-  const s = String(value ?? "");
+  const s = neutralizeFormula(String(value ?? ""));
   // Cudzysłowy podwajamy; pola z separatorem/nowa linia opakowujemy.
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }

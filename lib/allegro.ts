@@ -73,13 +73,16 @@ const EXPIRY_MARGIN_MS = 6 * 60_000;
  * odświeżania żyje dłużej niż ten limit — drugie żądanie nie użyje tego samego refresh tokenu.
  */
 const TOKEN_REFRESH_TIMEOUT_MS = 20_000;
-const TOKEN_REFRESH_LOCK_TTL_MS = 30_000;
+// Zapas ponad limit POST-a: po odpowiedzi Allegro idzie jeszcze zapis tokenów pod blokadą magazynu kont (do 8 s czekania).
+const TOKEN_REFRESH_LOCK_TTL_MS = 45_000;
 const TOKEN_REFRESH_LOCK_WAIT_MS = 12_000;
 /**
  * Domyślny limit czasu JEDNEJ próby żądania do Allegro (audyt 10.11, M8). Bez limitu zawieszone
  * połączenie trzymało funkcję do `maxDuration` i raport całej paczki ginął.
  */
 const DEFAULT_ALLEGRO_TIMEOUT_MS = 30_000;
+/** Wgranie pliku zdjęcia trwa dłużej niż zwykłe zapytanie; 50 s mieści się pod `maxDuration = 60` trasy wgrywania. */
+const UPLOAD_TIMEOUT_MS = 50_000;
 
 export class AllegroError extends Error {
   status: number;
@@ -2604,6 +2607,7 @@ export async function uploadOfferImageBinary(opts: {
       headers: { "Content-Type": opts.contentType },
       body: opts.data,
     },
+    UPLOAD_TIMEOUT_MS,
   );
 
   if (res.status === 201 || res.status === 200) {

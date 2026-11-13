@@ -8,6 +8,8 @@
 import { readJson, withLock, writeJson } from "@/lib/storage";
 
 const KEY = "copy-journal";
+/** Ile pisarz dziennika czeka na blokadę przy jednym zapisie (domyślne 8 s to za długo pod koniec żądania). */
+const WRITER_LOCK_WAIT_MS = 3_000;
 /** Pułap wpisów — najstarsze wypadają pierwsze. */
 export const COPY_JOURNAL_MAX = 20_000;
 
@@ -64,7 +66,9 @@ export function createCopyJournalWriter(base: { sourceAccountId: string; targetA
     if (pending.length === 0) return;
     const batch = pending;
     pending = [];
-    const out = await appendCopyJournal(batch);
+    // Krótkie czekanie na blokadę: zapis jest pomocniczy, a `finish()` nie może dołożyć
+    // kilkunastu sekund do żądania bliskiego limitu czasu trasy (nieudany wpis i tak wraca do kolejki).
+    const out = await appendCopyJournal(batch, { waitMs: WRITER_LOCK_WAIT_MS });
     if (out.missing > 0) pending = [...batch, ...pending];
     else saved += batch.length;
   };

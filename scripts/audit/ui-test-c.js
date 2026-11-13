@@ -24,8 +24,15 @@ const bodyText = (page) => page.evaluate(() => document.body.innerText);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const item = (offerId, over = {}) => ({ offerId, name: `Oferta ${offerId}`, ok: true, status: "ACTIVE", newOfferId: `9${offerId}`, copied: [], skipped: [], warnings: [], ...over });
 
+/** Błędy JavaScript i konsoli ze wszystkich stron testu (bez „Failed to load resource” — atrapa celowo zwraca 504). */
+const consoleErrors = [];
+
 /** `reply(body, nr żądania)` → { results } albo { raw: { status, body } } dla nieczytelnej odpowiedzi. */
 async function setup(page, calls, reply, opts = {}) {
+  page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/Failed to load resource/.test(m.text())) consoleErrors.push(m.text());
+  });
   await page.route("**/api/allegro/status", (route) =>
     route.fulfill({
       json: {
@@ -110,6 +117,11 @@ async function startCopy(page, count) {
     await page.locator("label", { hasText: "Kopiuj ponownie mimo to" }).getByRole("checkbox").click();
     await page.waitForFunction(() => /Kopiuj oferty \(12\)/.test(document.body.innerText), null, { timeout: 10000 }).catch(() => {});
     check("02 (H1): „Kopiuj ponownie mimo to” świadomie przywraca wszystkie oferty", /Kopiuj oferty \(12\)/.test(await bodyText(page)));
+    // Wąski ekran: ostrzeżenia i raport z nowymi pieczątkami nie mogą rozpychać strony.
+    await page.setViewportSize({ width: 375, height: 800 });
+    await sleep(400);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    check("02: 375 px — brak poziomego przewijania (ostrzeżenia + raport)", overflow <= 0, String(overflow));
     await page.close();
 
     // ---------- H1: nieczytelna odpowiedź serwera przy realnym kopiowaniu ----------
@@ -144,6 +156,7 @@ async function startCopy(page, count) {
     check("02 (M20): wynik przerwanej paczki trafił do raportu (10 aktywnych)", /10 sprawdzonych/.test(stopped) && /10 aktywnych/.test(stopped));
     check("02 (M20): skopiowane oferty nie wracają do kolejki", /Kopiuj oferty \(15\)/.test(stopped), (stopped.match(/Kopiuj oferty \(\d+\)/) || [""])[0]);
     await p3.close();
+    check("02: konsola przeglądarki bez błędów", consoleErrors.length === 0, consoleErrors.slice(0, 3).join(" | "));
   } catch (e) {
     log.push("WYJĄTEK: " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : e));
   } finally {

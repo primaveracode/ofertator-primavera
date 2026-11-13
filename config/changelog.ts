@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-13-pewniejsze-polaczenie-z-allegro",
+    date: "2026-11-13",
+    area: "Cała aplikacja",
+    title: "Połączenie z Allegro: mniej fałszywych błędów i zawieszonych operacji",
+    items: [
+      "Tytuły: gdy Allegro odpowie, że zapis jest jeszcze w toku, czekamy i sprawdzamy tytuł w ofercie, zamiast pokazywać „błąd”. O wyniku zawsze decyduje tytuł odczytany z Allegro.",
+      "Wyłączanie ofert i przywracanie stanów: chwilowy brak odpowiedzi Allegro przy sprawdzaniu wyniku nie przerywa już całej operacji. Oferty bez potwierdzenia są oznaczone „bez potwierdzenia”, a oferta po wyzerowaniu stanu jest mimo to kończona.",
+      "Zawieszone połączenie z Allegro jest przerywane po 30 sekundach — wcześniej potrafiło zablokować całą paczkę do limitu czasu i raport ginął.",
+      "Sesja konta Allegro odświeża się wcześniej (6 minut przed wygaśnięciem) i także wtedy, gdy Allegro odrzuci token przed czasem. Dwa równoczesne odświeżenia nie wchodzą sobie w drogę, więc rzadziej trzeba logować konto ponownie.",
+      "Zdjęcia: komunikat „zdjęcia są bez zmian” pojawia się tylko wtedy, gdy potwierdza to porównanie z galerią sprzed zapisu; w innym razie zapis jest „niepotwierdzony”. Podmiana zdjęcia pokazuje też zastrzeżenia zgłoszone przy zapisie.",
+    ],
+    note: "Przeładuj stronę (F5). Komunikat „sesja jest właśnie odświeżana — spróbuj ponownie za chwilę” oznacza, że wystarczy ponowić po kilku sekundach.",
+  },
+  {
     id: "2026-11-13-kopiowanie-bez-dubli",
     date: "2026-11-13",
     area: "02 · Kopiowanie ofert",

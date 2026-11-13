@@ -48,6 +48,10 @@ const FATAL_CODES = new Set([
   "not_configured",
   "env_mismatch",
   "refresh_failed",
+  // Sesji konta nie udało się teraz odświeżyć (limit czasu / trwa inne odświeżenie) —
+  // kolejne oferty trafiłyby w to samo, każda po kilkunastu sekundach czekania.
+  "refresh_timeout",
+  "refresh_busy",
 ]);
 
 /** Allegro potrafi zwinąć podwójne spacje — porównujemy tytuły po normalizacji. */
@@ -187,20 +191,16 @@ export async function POST(req: NextRequest) {
 
         const patch = await patchOfferName(offerId, title);
         let opNote: string | undefined;
+        let opFailed: string | undefined;
         if (!patch.immediate && patch.operationId) {
           const op = await waitForOperation(offerId, patch.operationId, {
             tries: 6,
             intervalMs: 1200,
           });
-          if (op.status === "FAILED") {
-            return {
-              offerId,
-              status: "error",
-              operationId: patch.operationId,
-              message: op.message || "Operacja edycji nie powiodła się.",
-            };
-          }
-          if (op.status !== "SUCCESS") opNote = op.message;
+          // „FAILED" ze statusu operacji NIE kończy sprawy przed odczytem: o wyniku
+          // decyduje tytuł w Allegro (audyt 10.11, M1 — status bywał fałszywie zły).
+          if (op.status === "FAILED") opFailed = op.message || "Operacja edycji nie powiodła się.";
+          else if (op.status !== "SUCCESS") opNote = op.message;
         }
 
         // 🔴 Odczyt potwierdzający (zasada domu nr 1): o „zapisano" decyduje
@@ -213,6 +213,18 @@ export async function POST(req: NextRequest) {
         }
         if (after !== null && sameTitle(after, title)) {
           return { offerId, status: "saved", operationId: patch.operationId ?? undefined };
+        }
+        if (opFailed) {
+          return {
+            offerId,
+            status: "error",
+            operationId: patch.operationId ?? undefined,
+            currentTitle: after ?? undefined,
+            message:
+              after === null
+                ? `${opFailed} Nie udało się też odczytać tytułu po zapisie — sprawdź ofertę, zanim ponowisz.`
+                : opFailed,
+          };
         }
         if (!patch.immediate && after !== null && sameTitle(after, before.name)) {
           // Operacja jeszcze się nie zakończyła — stary tytuł to oczekiwany stan pośredni.
@@ -235,8 +247,12 @@ export async function POST(req: NextRequest) {
               : `Allegro przyjęło zmianę, ale w ofercie jest „${after}" — sprawdź ofertę, zanim ponowisz.`,
         };
       } catch (err) {
+        // Wyjątek spoza Allegro (zerwane połączenie, limit czasu próby) to BRAK ODPOWIEDZI,
+        // nie odmowa — mówimy to wprost zamiast surowego komunikatu sieci.
         const message =
-          err instanceof Error ? err.message : "Nieznany błąd zapisu.";
+          err instanceof AllegroError
+            ? err.message
+            : `Brak odpowiedzi Allegro (${err instanceof Error ? err.message : String(err)}) — nie wiadomo, czy tytuł się zapisał. Sprawdź ofertę albo ponów zapis (ponowny zapis tego samego tytułu jest bezpieczny).`;
         if (err instanceof AllegroError && FATAL_CODES.has(err.code)) {
           // Problem z połączeniem/konfiguracją — nie zaczynamy kolejnych ofert.
           fatal = fatal ?? { message, code: err.code, status: err.status };

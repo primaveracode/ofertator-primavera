@@ -61,7 +61,25 @@ import type {
 } from "@/types";
 
 const ALLEGRO_MEDIA_TYPE = "application/vnd.allegro.public.v1+json";
-const EXPIRY_MARGIN_MS = 60_000; // odśwież token minutę przed wygaśnięciem
+/**
+ * Odśwież token 6 minut przed wygaśnięciem (audyt 10.11, L5). Trasy pobierają token RAZ
+ * i pracują nim do 265 s (+ czekanie na polecenia) — przy marginesie 60 s token potrafił
+ * wygasnąć w połowie paczki. Token żyje 12 h, więc wcześniejsze odświeżenie nic nie kosztuje.
+ */
+const EXPIRY_MARGIN_MS = 6 * 60_000;
+/**
+ * Limit czasu POST-a odświeżającego token (audyt 10.11, M7). Celowo hojny: refresh token jest
+ * jednorazowy, więc porzucenie WOLNEJ, ale udanej odpowiedzi gubi nową parę tokenów. Blokada
+ * odświeżania żyje dłużej niż ten limit — drugie żądanie nie użyje tego samego refresh tokenu.
+ */
+const TOKEN_REFRESH_TIMEOUT_MS = 20_000;
+const TOKEN_REFRESH_LOCK_TTL_MS = 30_000;
+const TOKEN_REFRESH_LOCK_WAIT_MS = 12_000;
+/**
+ * Domyślny limit czasu JEDNEJ próby żądania do Allegro (audyt 10.11, M8). Bez limitu zawieszone
+ * połączenie trzymało funkcję do `maxDuration` i raport całej paczki ginął.
+ */
+const DEFAULT_ALLEGRO_TIMEOUT_MS = 30_000;
 
 export class AllegroError extends Error {
   status: number;
@@ -338,14 +356,25 @@ export async function exchangeCodeForTokens(code: string): Promise<void> {
  * Refresh token Allegro jest jednorazowy (rotacja), więc jego utrata =
  * invalid_grant aż do ponownego zalogowania konta.
  */
-async function refreshActiveTokens(account: AllegroAccount): Promise<string> {
+async function refreshActiveTokens(
+  account: AllegroAccount,
+  opts: {
+    /**
+     * Token, który Allegro właśnie odrzuciło (401). Mimo „ważnej" daty trzeba go wymienić —
+     * bez tego odświeżenie nic nie robiło i 401 wracało aż do wygaśnięcia tokenu (audyt L4).
+     */
+    rejectedToken?: string;
+  } = {},
+): Promise<string> {
   const cfg = getAllegroConfig();
-  return withLock(`allegro-refresh:${cfg.env}:${account.id}`, async () => {
+  const usable = (a: AllegroAccount) =>
+    Date.now() < a.expiresAt - EXPIRY_MARGIN_MS && a.accessToken !== opts.rejectedToken;
+  const work = async () => {
     // Double-check: równoległe żądanie mogło odświeżyć token, gdy czekaliśmy
     // na blokadę. Użyj najświeższego stanu z magazynu.
     // Z BAZY, nie z pamięci odczytu — refresh token jest jednorazowy (token-store.ts).
     const fresh = (await getAccountByIdFresh(account.id, cfg.env)) ?? account;
-    if (Date.now() < fresh.expiresAt - EXPIRY_MARGIN_MS) {
+    if (usable(fresh)) {
       return fresh.accessToken;
     }
 
@@ -354,14 +383,28 @@ async function refreshActiveTokens(account: AllegroAccount): Promise<string> {
       refresh_token: fresh.refreshToken,
       redirect_uri: cfg.redirectUri,
     });
-    const res = await fetch(`${cfg.authBase}/auth/oauth/token`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        authorization: basicAuthHeader(cfg),
-      },
-      body: params.toString(),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${cfg.authBase}/auth/oauth/token`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          authorization: basicAuthHeader(cfg),
+        },
+        body: params.toString(),
+        signal: AbortSignal.timeout(TOKEN_REFRESH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      console.error("[allegro] odświeżanie tokenu bez odpowiedzi", {
+        accountId: fresh.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw new AllegroError(
+        `Allegro nie odpowiedziało na odświeżenie sesji konta „${fresh.label}" — spróbuj ponownie za chwilę. Jeśli błąd wraca, zaloguj to konto ponownie.`,
+        504,
+        "refresh_timeout",
+      );
+    }
     if (!res.ok) {
       const detail = await safeError(res);
       throw new AllegroError(
@@ -386,7 +429,26 @@ async function refreshActiveTokens(account: AllegroAccount): Promise<string> {
       expiresAt: tokenExpiry(data),
     });
     return data.access_token;
-  });
+  };
+  try {
+    // `strict`: po przekroczeniu czasu czekania NIE odświeżamy bez blokady — dwa żądania
+    // z tym samym (jednorazowym) refresh tokenem kończyły się `invalid_grant` (audyt M7).
+    return await withLock(`allegro-refresh:${cfg.env}:${account.id}`, work, {
+      strict: true,
+      ttlMs: TOKEN_REFRESH_LOCK_TTL_MS,
+      waitMs: TOKEN_REFRESH_LOCK_WAIT_MS,
+    });
+  } catch (err) {
+    if (!(err instanceof Error) || err.message !== "lock_timeout") throw err;
+    // Inne żądanie nadal odświeża ten token. Może właśnie skończyło — wtedy bierzemy jego wynik.
+    const fresh = await getAccountByIdFresh(account.id, cfg.env);
+    if (fresh && usable(fresh)) return fresh.accessToken;
+    throw new AllegroError(
+      `Sesja Allegro konta „${account.label}" jest właśnie odświeżana przez inne żądanie — spróbuj ponownie za chwilę.`,
+      503,
+      "refresh_busy",
+    );
+  }
 }
 
 /** Zwraca ważny access token aktywnego konta, odświeżając go w razie potrzeby. */
@@ -455,13 +517,16 @@ async function allegroFetch(
     ...init,
     headers,
     redirect: "manual",
+    // Każda próba (także powtórka po 401/429) dostaje własny, świeży limit czasu (M8).
+    signal: init.signal ?? AbortSignal.timeout(DEFAULT_ALLEGRO_TIMEOUT_MS),
   });
 
   // Token mógł zostać unieważniony — spróbuj odświeżyć raz i powtórzyć.
   if (res.status === 401 && attemptRefresh) {
     const account = await getActiveAccount(cfg.env);
     if (account) {
-      await refreshActiveTokens(account);
+      // `rejectedToken`: wymuś wymianę, choć data ważności jeszcze nie minęła (L4).
+      await refreshActiveTokens(account, { rejectedToken: token });
       return allegroFetch(pathOrUrl, init, false, retries429);
     }
   }
@@ -572,6 +637,11 @@ export async function getOperationStatus(
   // 303 → operacja zakończona (Location wskazuje przetworzony zasób).
   if (res.status === 303) {
     return { status: "SUCCESS" };
+  }
+  // 202 → operacja nadal w toku (tak Allegro odpowiada, dopóki nie skończy). Wcześniej
+  // wpadało to w „FAILED" i dawało fałszywy błąd zapisu tytułu (audyt 10.11, M1).
+  if (res.status === 202) {
+    return { status: "IN_PROGRESS" };
   }
   if (res.status === 200) {
     try {
@@ -2404,14 +2474,20 @@ export async function patchOfferImages(
 
   // Allegro zgłosiło błąd, a odczyt pokazuje, że zmiany NIE MA — to jest
   // rozstrzygnięta odmowa, nie „niepotwierdzone".
-  if (!confirmed && lastFailure && actual !== null) {
-    console.error("[cleanup] PATCH images odrzucony (błąd + odczyt bez zmian)", {
+  // „Bez zmian" wolno powiedzieć tylko po porównaniu z galerią SPRZED zapisu (audyt 10.11, L3):
+  // błąd + galeria inna niż przed zapisem = zmiana weszła częściowo → „niepotwierdzone", nie odmowa.
+  const unchanged = actual !== null && before ? sameImageOrder(actual, before) : null;
+  if (!confirmed && lastFailure && actual !== null && unchanged !== false) {
+    console.error("[cleanup] PATCH images odrzucony (błąd + odczyt bez zmiany)", {
       offerId,
       blad: failureText,
       prob: MAX_PATCH_ATTEMPTS,
+      porownanoZPrzed: unchanged === true,
     });
     throw new AllegroError(
-      `Allegro nie zapisało zmiany zdjęć oferty ${offerId} (${failureText}). Odczyt oferty potwierdza, że zdjęcia są bez zmian.`,
+      unchanged
+        ? `Allegro nie zapisało zmiany zdjęć oferty ${offerId} (${failureText}). Odczyt oferty potwierdza, że zdjęcia są bez zmian.`
+        : `Allegro nie zapisało zmiany zdjęć oferty ${offerId} (${failureText}). Odczyt oferty nie pokazuje wysłanego zestawu (jest ${actual.length}, wysłano ${images.length}) — sprawdź ofertę przed ponowieniem.`,
       lastFailure.status || 504,
       "patch_images_failed",
     );
@@ -2427,7 +2503,9 @@ export async function patchOfferImages(
         ? lastFailure
           ? `Allegro zgłosiło problem (${failureText}), a odczytu oferty nie udało się wykonać — stan zdjęć jest NIEZNANY. Wczytaj ofertę ponownie przed ponowieniem.`
           : "Nie udało się odczytać oferty po zapisie, więc zmiana jest niepotwierdzona."
-        : `Allegro przyjęło zmianę (HTTP ${patchStatus}), ale po dwóch próbach oferta ma ${actual.length} zdjęć zamiast ${images.length}.`;
+        : lastFailure
+          ? `Allegro zgłosiło problem (${failureText}), a galeria oferty zmieniła się inaczej, niż wysłano (jest ${actual.length} zdjęć, wysłano ${images.length}) — zmiana NIEPOTWIERDZONA. Wczytaj ofertę ponownie przed ponowieniem.`
+          : `Allegro przyjęło zmianę (HTTP ${patchStatus}), ale po dwóch próbach oferta ma ${actual.length} zdjęć zamiast ${images.length}.`;
   } else if (lastFailure) {
     note = `Allegro zgłosiło problem (${failureText}), ale odczyt oferty potwierdza zapis.`;
   } else if (orderMatches === false) {
@@ -2702,9 +2780,15 @@ export async function replaceOfferImage(opts: {
       }
     }
   }
+  // Zapis potwierdzony z zastrzeżeniem (Allegro zgłosiło problem albo ułożyło zdjęcia w innej
+  // kolejności) — nota z `patchOfferImages` nie może ginąć po drodze (audyt 10.11, L37).
+  if (outcome.confirmed && outcome.note) warning = outcome.note;
   if (!outcome.confirmed && !actualImages) {
+    const accepted = outcome.patchStatus === 200 || outcome.patchStatus === 202;
     throw new AllegroError(
-      `Allegro przyjęło podmianę zdjęcia w ofercie ${info.offerId} (HTTP ${outcome.patchStatus}), ale odczyt po zapisie tego nie potwierdził. SPRAWDŹ ofertę przed ponowieniem — powtórka wgra plik drugi raz.`,
+      accepted || !outcome.note
+        ? `Allegro przyjęło podmianę zdjęcia w ofercie ${info.offerId} (HTTP ${outcome.patchStatus}), ale odczyt po zapisie tego nie potwierdził. SPRAWDŹ ofertę przed ponowieniem — powtórka wgra plik drugi raz.`
+        : `Podmiana zdjęcia w ofercie ${info.offerId} niepotwierdzona: ${outcome.note} SPRAWDŹ ofertę przed ponowieniem — powtórka wgra plik drugi raz.`,
       502,
       "patch_unconfirmed",
     );
@@ -3003,6 +3087,9 @@ export async function listOffersForAccount(
   };
 }
 
+/** Limit czasu jednego odpytania o polecenie grupowe / jego zadania (H3). */
+const COMMAND_POLL_TIMEOUT_MS = 15_000;
+
 interface CommandCounts {
   total: number;
   success: number;
@@ -3035,9 +3122,21 @@ async function waitForCommand(
   const deadline = Date.now() + (opts.maxMs ?? 30_000);
   let last: CommandCounts = { total: 0, success: 0, failed: 0, done: false };
   while (Date.now() < deadline) {
-    const res = await allegroFetchByToken(token, `/sale/${resource}/${commandId}`, {
-      method: "GET",
-    });
+    let res: Response;
+    try {
+      res = await allegroFetchByToken(
+        token,
+        `/sale/${resource}/${commandId}`,
+        { method: "GET" },
+        undefined,
+        COMMAND_POLL_TIMEOUT_MS,
+      );
+    } catch {
+      // Brak odpowiedzi przy ODPYTYWANIU nic nie mówi o samym poleceniu (PUT już przyjęty) —
+      // pytamy dalej do końca budżetu, zamiast wywracać całą operację (audyt 10.11, H3).
+      await delay(intervalMs);
+      continue;
+    }
     if (res.ok) {
       const progress = readCommandProgress(await res.json());
       last = {
@@ -3089,11 +3188,23 @@ async function fetchCommandTasks(
   const tasks: OfferTaskRecord[] = [];
   let offset = 0;
   for (let page = 0; page < 100; page++) {
-    const res = await allegroFetchByToken(
-      token,
-      `/sale/${resource}/${commandId}/tasks?limit=1000&offset=${offset}`,
-      { method: "GET" },
-    );
+    let res: Response;
+    try {
+      res = await allegroFetchByToken(
+        token,
+        `/sale/${resource}/${commandId}/tasks?limit=1000&offset=${offset}`,
+        { method: "GET" },
+        undefined,
+        COMMAND_POLL_TIMEOUT_MS,
+      );
+    } catch (err) {
+      // Wyjątek sieci = lista NIEPEŁNA, nie wywrotka całej operacji (H3).
+      return {
+        tasks,
+        readFailed: true,
+        readError: `brak odpowiedzi Allegro (${err instanceof Error ? err.message : String(err)})`,
+      };
+    }
     if (!res.ok) {
       return { tasks, readFailed: true, readError: await safeError(res) };
     }
@@ -3207,13 +3318,25 @@ async function runOfferCommand(
   const settledBatches = await runWithConcurrency(accepted, COMMAND_PUT_CONCURRENCY, async ({ batch, commandId }) => {
     const remaining = POLL_BUDGET_MS - (Date.now() - startedAt);
     if (remaining <= 0) return { batch, taskResult: null as CommandTasksResult | null };
-    await waitForCommand(token, resource, commandId, {
-      maxMs: Math.min(30_000, remaining),
-    });
-    // 🔴 ZADANIA CZYTAMY ZAWSZE, nie tylko przy błędach. To one — a nie liczniki
-    // zbiorcze — mówią, co stało się z KONKRETNĄ ofertą. Koszt: jedno żądanie
-    // na paczkę (paczka to do 1000 ofert), czyli pomijalny.
-    return { batch, taskResult: await fetchCommandTasks(token, resource, commandId) };
+    try {
+      await waitForCommand(token, resource, commandId, {
+        maxMs: Math.min(30_000, remaining),
+      });
+      // 🔴 ZADANIA CZYTAMY ZAWSZE, nie tylko przy błędach. To one — a nie liczniki
+      // zbiorcze — mówią, co stało się z KONKRETNĄ ofertą. Koszt: jedno żądanie
+      // na paczkę (paczka to do 1000 ofert), czyli pomijalny.
+      return { batch, taskResult: await fetchCommandTasks(token, resource, commandId) };
+    } catch (err) {
+      // 🔴 PUT został PRZYJĘTY — wyjątek przy odpytywaniu nie może skończyć operacji błędem
+      // (HARD_END padał po wyzerowaniu stanów i END nie szedł; RESTORE_STOCK gubił raport
+      // wszystkich grup). Paczka = „w toku", o wyniku decyduje odczyt ofert (audyt 10.11, H3).
+      console.error("[allegro] odpytywanie polecenia przerwane wyjątkiem", {
+        resource,
+        commandId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return { batch, taskResult: null as CommandTasksResult | null };
+    }
   });
 
   for (const { batch, taskResult } of settledBatches) {
@@ -3728,6 +3851,8 @@ export async function allegroFetchForAccount(
   accountId: string,
   pathOrUrl: string,
   init: RequestInit = {},
+  /** Limit czasu jednej próby; własny `init.signal` wywołującego ma pierwszeństwo (M8). */
+  timeoutMs: number = DEFAULT_ALLEGRO_TIMEOUT_MS,
 ): Promise<Response> {
   const cfg = getAllegroConfig();
   const account = await getAccountById(accountId, cfg.env);
@@ -3735,7 +3860,7 @@ export async function allegroFetchForAccount(
     throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
   }
   const token = await getValidTokenForAccount(account);
-  return allegroFetchByToken(token, pathOrUrl, init);
+  return allegroFetchByToken(token, pathOrUrl, init, undefined, timeoutMs);
 }
 
 /**

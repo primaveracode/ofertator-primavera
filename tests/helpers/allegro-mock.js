@@ -39,6 +39,7 @@ const http = require("node:http");
  *   "delayed"      — 202, zapis widoczny dopiero po `delayReads` odczytach (domyślnie 1),
  *   "503-applied"  — zapis WYKONANY, a odpowiedź 503 (Allegro zapisało i straciło połączenie),
  *   "503"          — 503 bez zapisu,
+ *   "503-partial"  — 503, a zapis wykonany CZĘŚCIOWO (bez ostatniego wysłanego zdjęcia),
  *   "drop-applied" — zapis wykonany, połączenie zerwane bez odpowiedzi,
  *   "drop"         — połączenie zerwane, bez zapisu,
  *   "422"          — odmowa walidacji, bez zapisu,
@@ -123,6 +124,9 @@ function offerPayload(spec) {
  * @param {boolean} [options.command.omitTaskCount]  zwróć `completedAt` BEZ `taskCount` (odtwarza „znikającą paczkę")
  * @param {number}  [options.command.putStatus]      kod odpowiedzi na PUT (domyślnie 202)
  * @param {boolean} [options.command.tasksUnavailable] `/tasks` zwraca 500
+ * @param {number}  [options.command.statusDropFirstN]    pierwsze N odpytań o status polecenia zrywa połączenie
+ * @param {number}  [options.command.statusGarbageFirstN] pierwsze N odpytań o status zwraca 200 z treścią nie-JSON
+ * @param {number}  [options.command.tasksDropFirstN]     pierwsze N odczytów `/tasks` zrywa połączenie
  * @param {number}  [options.rateLimitFirstN]        pierwsze N żądań zwróci 429
  * @param {number}  [options.serverErrorFirstN]      pierwsze N żądań zwróci 503
  * @param {string[]} [options.unauthorizedTokens]    tokeny, którym KAŻDE żądanie zwróci 401 (unieważniony token)
@@ -141,6 +145,9 @@ async function startAllegroMock(options) {
     });
   }
   const command = options.command ?? {};
+  let statusDropLeft = command.statusDropFirstN ?? 0;
+  let statusGarbageLeft = command.statusGarbageFirstN ?? 0;
+  let tasksDropLeft = command.tasksDropFirstN ?? 0;
   /** Zdarzenia ofert (`GET /sale/offer-events`), w kolejności. */
   const offerEvents = [...(options.offerEvents ?? [])];
   const calls = [];
@@ -361,6 +368,14 @@ async function startAllegroMock(options) {
       const spec = offers.get(opMatch[1]);
       if (!spec) return send(404, { errors: [{ userMessage: "Nie ma oferty." }] });
       const step = (spec.operationScript ?? []).shift() ?? "SUCCESS";
+      if (step === "400-applied") {
+        // Status operacji zgłasza błąd, choć tytuł FAKTYCZNIE się zapisał.
+        if (spec.pendingName !== undefined) {
+          spec.name = spec.pendingName;
+          spec.pendingName = undefined;
+        }
+        return send(400, { errors: [{ userMessage: "Atrapa: operacja zgłasza błąd." }] });
+      }
       if (/^\d{3}$/.test(step)) {
         return send(Number(step), { errors: [{ userMessage: `Atrapa: HTTP ${step}.` }] });
       }
@@ -430,6 +445,10 @@ async function startAllegroMock(options) {
             });
           }
           if (mode === "503") {
+            return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          }
+          if (mode === "503-partial") {
+            spec.images = next.slice(0, -1);
             return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
           }
           if (mode === "drop") {
@@ -612,6 +631,17 @@ async function startAllegroMock(options) {
 
     // ---- GET /sale/offer-publication-commands/{uuid} ----
     if (cmdMatch && req.method === "GET") {
+      if (statusDropLeft > 0) {
+        statusDropLeft--;
+        req.socket.destroy();
+        return;
+      }
+      if (statusGarbageLeft > 0) {
+        statusGarbageLeft--;
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end("<html>przeciążenie</html>");
+        return;
+      }
       const ids = commands.get(cmdMatch[1]) ?? [];
       if (command.omitTaskCount) {
         // 🔴 Odtwarza „znikającą paczkę": Allegro mówi, że skończyło,
@@ -636,6 +666,11 @@ async function startAllegroMock(options) {
     // ---- GET /sale/offer-publication-commands/{uuid}/tasks ----
     const tasksMatch = pathname.match(/^\/sale\/(?:offer-publication-commands|offer-quantity-change-commands)\/([^/]+)\/tasks$/);
     if (tasksMatch && req.method === "GET") {
+      if (tasksDropLeft > 0) {
+        tasksDropLeft--;
+        req.socket.destroy();
+        return;
+      }
       if (command.tasksUnavailable) {
         return send(500, { errors: [{ userMessage: "Zadania niedostępne." }] });
       }

@@ -71,6 +71,8 @@ export const SERVER_TESTS = [
   "dup-audit-routes",
   "dedup-fetch",
   "dup-watch-routes",
+  "audit-d",
+  "token-refresh-lock",
 ];
 
 function run(cmd, args) {

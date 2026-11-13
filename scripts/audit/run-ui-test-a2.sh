@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test UI poprawek z audytu 10.11 (pakiet A etap A2 + pakiet B) w izolacji, jednym poleceniem: `npm run dev` z odciętym
-# Upstash/Allegro/Anthropic + atrapa konta + Playwright (scripts/dedup/ui-test.js, scripts/audit/ui-test-a2.js, scripts/audit/ui-test-b.js)
+# Test UI poprawek z audytu 10.11 (pakiet A etap A2 + pakiety B i C) w izolacji, jednym poleceniem: `npm run dev` z odciętym
+# Upstash/Allegro/Anthropic + atrapa konta + Playwright (scripts/dedup/ui-test.js, scripts/audit/ui-test-a2.js, ui-test-b.js, ui-test-c.js)
 # + sprzątanie z docs/TESTY_UI.md (także po błędzie). Wzór: scripts/ean-photos/run-ui-test.sh.
 #
 # Użycie (Git Bash, z katalogu repo albo worktree):
@@ -60,12 +60,14 @@ echo "dev: /login $(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000
 grep -aq "localhost:3000" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał na porcie 3000"; grep -a "Local\|⨯" "$SCR/dev.out"; exit 1; }
 
 RC=0
-echo "=== scripts/audit/ui-test-a2.js"
-PLAYWRIGHT_CORE="$PW" node scripts/audit/ui-test-a2.js || RC=1
-echo "=== scripts/audit/ui-test-b.js"
-PLAYWRIGHT_CORE="$PW" node scripts/audit/ui-test-b.js || RC=1
+# UI_ONLY=ui-test-c.js uruchamia tylko wskazany plik z scripts/audit (szybkie powtórzenie jednego pakietu, bez Duplikatów).
+for T in ui-test-a2.js ui-test-b.js ui-test-c.js; do
+  if [ -n "${UI_ONLY:-}" ] && [ "$UI_ONLY" != "$T" ]; then continue; fi
+  echo "=== scripts/audit/$T"
+  PLAYWRIGHT_CORE="$PW" node "scripts/audit/$T" || RC=1
+done
 # SKIP_DEDUP=1 pomija test Duplikatów (ok. 3 min) — do szybkiego powtórzenia samego testu 05/04.
-if [ -z "${SKIP_DEDUP:-}" ]; then
+if [ -z "${SKIP_DEDUP:-}" ] && [ -z "${UI_ONLY:-}" ]; then
   echo "=== scripts/dedup/ui-test.js"
   PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" node scripts/dedup/ui-test.js || RC=1
 fi

@@ -152,11 +152,14 @@ function withLocalLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
  *  - Bez Redisa: mutex w pamięci procesu.
  * Po przekroczeniu czasu oczekiwania `fn` wykonuje się mimo wszystko — lepsze
  * to niż zawieszenie żądania; pojedyncza kolizja i tak jest samonaprawialna.
+ * Wyjątek: `strict: true` — wtedy zamiast pracy bez blokady leci błąd
+ * `lock_timeout` (dla zapisów „odczytaj i nadpisz", gdzie kolizja GUBI wpis;
+ * wywołujący sam decyduje o ponowieniu).
  */
 export async function withLock<T>(
   name: string,
   fn: () => Promise<T>,
-  opts: { ttlMs?: number; waitMs?: number } = {},
+  opts: { ttlMs?: number; waitMs?: number; strict?: boolean } = {},
 ): Promise<T> {
   if (!hasRedis) return withLocalLock(name, fn);
   const redis = getRedis();
@@ -178,6 +181,7 @@ export async function withLock<T>(
     await delay(wait + Math.floor(Math.random() * 40));
     wait = Math.min(1000, Math.round(wait * 1.6));
   }
+  if (!acquired && opts.strict) throw new Error("lock_timeout");
 
   try {
     return await fn();

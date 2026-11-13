@@ -154,9 +154,15 @@ export interface CopyOfferResultItem {
   /** ID oferty ŹRÓDŁOWEJ (klucz raportu). */
   offerId: string;
   ok: boolean;
-  /** ACTIVE / ACTIVATING / INACTIVE (szkic) / dry-run / error */
+  /**
+   * ACTIVE / ACTIVATING / INACTIVE (szkic) / dry-run / error / uncertain.
+   * `uncertain` (z `ok: false`) = Allegro nie odpowiedziało jednoznacznie na utworzenie
+   * oferty — MOGŁA powstać; nie wolno jej ponawiać jak zwykłego błędu.
+   */
   status?: string;
   newOfferId?: string;
+  /** Przy `uncertain`: oferty konta docelowego o tej samej nazwie (odczyt kontrolny). */
+  possibleOfferIds?: string[];
   /** Nazwa oferty — przy paczce kilkuset pozycji samo ID nic nie mówi. */
   name?: string;
   copied: string[];

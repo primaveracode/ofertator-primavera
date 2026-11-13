@@ -1534,12 +1534,58 @@ async function copyOneOffer(args: {
   }
 
   // 5) Utwórz ofertę na koncie docelowym
-  const createRes = await allegroFetchByToken(
-    args.targetToken,
-    "/sale/product-offers",
-    { method: "POST", body: JSON.stringify(payload) },
-  );
+  // 🔴 Błąd serwera (5xx), zerwane połączenie albo brak odpowiedzi w limicie czasu
+  // to STAN NIEZNANY, nie „błąd": Allegro mogło ofertę utworzyć, a wystawionej
+  // oferty nie da się usunąć. Taki wynik nie trafia do „Ponów tylko nieudane"
+  // (audyt 10.11, H1) — ponowienie w ciemno tworzyło duplikat.
+  let createRes: Response;
+  try {
+    createRes = await allegroFetchByToken(
+      args.targetToken,
+      "/sale/product-offers",
+      { method: "POST", body: JSON.stringify(payload) },
+      MAX_ALLEGRO_RETRIES,
+      COPY_CREATE_TIMEOUT_MS,
+    );
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    console.error("[copyOffers] POST oferty bez jednoznacznej odpowiedzi", {
+      sourceOfferId: args.offerId,
+      error: why,
+    });
+    return {
+      item: await uncertainCopyItem({
+        offerId: args.offerId,
+        name: offerName,
+        targetToken: args.targetToken,
+        copied,
+        skipped,
+        warnings,
+        why: "brak odpowiedzi Allegro (zerwane połączenie albo limit czasu)",
+      }),
+      resolved,
+    };
+  }
   const created = await createRes.json().catch(() => ({}));
+
+  if (createRes.status >= 500) {
+    console.error("[copyOffers] POST oferty bez jednoznacznej odpowiedzi", {
+      status: createRes.status,
+      sourceOfferId: args.offerId,
+    });
+    return {
+      item: await uncertainCopyItem({
+        offerId: args.offerId,
+        name: offerName,
+        targetToken: args.targetToken,
+        copied,
+        skipped,
+        warnings,
+        why: `błąd serwera Allegro (HTTP ${createRes.status})`,
+      }),
+      resolved,
+    };
+  }
 
   if (!createRes.ok) {
     const details = extractAllegroErrors(created);
@@ -1607,6 +1653,76 @@ async function copyOneOffer(args: {
   };
 }
 
+/** Limit czasu POST-a tworzącego ofertę. Po nim wynik to „stan nieznany", nie zawieszone żądanie. */
+const COPY_CREATE_TIMEOUT_MS = 60_000;
+/** Chwila przed odczytem kontrolnym — lista ofert Allegro pokazuje nową ofertę z opóźnieniem. */
+const COPY_CONTROL_READ_DELAY_MS = 2_000;
+
+/**
+ * Odczyt kontrolny po niejednoznacznym POST-cie: oferty konta docelowego o TEJ SAMEJ
+ * nazwie (`GET /sale/offers?name=`). Trafienie nie dowodzi, że to ta kopia (konto mogło
+ * mieć taką ofertę wcześniej), a brak trafienia nie dowodzi, że oferta nie powstała
+ * (lista bywa opóźniona) — dlatego wynik tylko podpowiada, czego szukać. `null` = odczyt
+ * się nie udał.
+ */
+async function findTargetOffersByName(token: string, name: string): Promise<string[] | null> {
+  const wanted = name.trim().toLowerCase();
+  if (!wanted) return null;
+  try {
+    const params = new URLSearchParams({ name: name.trim(), limit: "50" });
+    const res = await allegroFetchByToken(
+      token,
+      `/sale/offers?${params.toString()}`,
+      { method: "GET" },
+      // Jedna próba, krótki limit: odczyt jest podpowiedzią i nie może wydłużać paczki
+      // pod limit czasu trasy (po niejednoznacznym POST-cie czas już uciekł).
+      0,
+      10_000,
+    );
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { offers?: unknown } | null;
+    const offers: unknown[] = Array.isArray(data?.offers) ? data.offers : [];
+    return offers
+      .map((o) => o as { id?: unknown; name?: unknown })
+      .filter((o) => String(o?.name ?? "").trim().toLowerCase() === wanted)
+      .map((o) => String(o?.id ?? ""))
+      .filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+/** Wynik „nie wiadomo, czy oferta powstała" (`status: "uncertain"`) z podpowiedzią z odczytu kontrolnego. */
+async function uncertainCopyItem(args: {
+  offerId: string;
+  name?: string;
+  targetToken: string;
+  copied: string[];
+  skipped: string[];
+  warnings: string[];
+  why: string;
+}): Promise<CopyOfferResultItem> {
+  await delay(COPY_CONTROL_READ_DELAY_MS);
+  const found = args.name ? await findTargetOffersByName(args.targetToken, args.name) : null;
+  const hint =
+    found === null
+      ? "Odczyt kontrolny konta docelowego się nie udał."
+      : found.length > 0
+        ? `Na koncie docelowym ${found.length === 1 ? "jest oferta" : "są oferty"} o tej samej nazwie: ${found.slice(0, 5).join(", ")}${found.length > 5 ? "…" : ""} — jeśli to ta kopia, NIE ponawiaj.`
+        : "Odczyt kontrolny nie znalazł na koncie docelowym oferty o tej nazwie, ale Allegro pokazuje nowe oferty z opóźnieniem.";
+  return {
+    offerId: args.offerId,
+    name: args.name,
+    ok: false,
+    status: "uncertain",
+    copied: args.copied,
+    skipped: args.skipped,
+    warnings: args.warnings,
+    possibleOfferIds: found && found.length > 0 ? found.slice(0, 5) : undefined,
+    message: `NIE WIADOMO, czy oferta powstała — ${args.why}. ${hint} Sprawdź konto docelowe, zanim skopiujesz ją ponownie.`,
+  };
+}
+
 /** Ile ofert wolno skopiować w JEDNYM żądaniu (klient dzieli na paczki). */
 export const COPY_MAX_OFFERS_PER_REQUEST = 20;
 /**
@@ -1649,6 +1765,11 @@ export async function copyOffers(opts: {
   dryRun: boolean;
   /** Po wyczerpaniu budżetu nie zaczynamy kolejnej oferty (patrz `maxDuration`). */
   timeBudgetMs?: number;
+  /**
+   * Wołane OD RAZU po utworzeniu każdej oferty (nie w trybie próbnym) — trasa zapisuje
+   * wtedy dziennik kopii, zanim paczka się skończy (audyt H2). Nie może rzucać.
+   */
+  onCreated?: (created: { sourceOfferId: string; newOfferId: string }) => void;
 }): Promise<{ results: CopyOfferResultItem[]; resolved: CopyResolvedSettings }> {
   const cfg = getAllegroConfig();
   const source = await getAccountById(opts.sourceAccountId, cfg.env);
@@ -1716,6 +1837,13 @@ export async function copyOffers(opts: {
       for (const key of ["shippingRates", "returnPolicy", "warranty", "impliedWarranty"] as const) {
         if (!resolvedSummary[key] && out.resolved[key]) {
           resolvedSummary[key] = out.resolved[key];
+        }
+      }
+      if (!opts.dryRun && out.item.newOfferId && opts.onCreated) {
+        try {
+          opts.onCreated({ sourceOfferId: offerId, newOfferId: out.item.newOfferId });
+        } catch {
+          // Dziennik jest pomocniczy — jego błąd nie może zgubić numeru nowej oferty.
         }
       }
       if (out.needsActivation) {

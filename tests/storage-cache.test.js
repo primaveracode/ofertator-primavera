@@ -181,6 +181,49 @@ async function main() {
     assert.strictEqual(count("get"), 0);
   });
 
+  // ---------- audyt 10.11, L35: blokada ścisła ----------
+  const journal = require(path.join(OUT_DIR, "lib", "copy-journal.js"));
+
+  await test("withLock: zajęta blokada bez `strict` → praca wykonana mimo wszystko (jak dotąd)", async () => {
+    store.set("ofertator:lock:test-l35", "cudzy-token");
+    let ran = 0;
+    await storage.withLock("test-l35", async () => void ran++, { waitMs: 200 });
+    assert.strictEqual(ran, 1);
+    assert.strictEqual(store.get("ofertator:lock:test-l35"), "cudzy-token", "cudzej blokady nie zwalniamy");
+  });
+
+  await test("withLock `strict`: zajęta blokada → `lock_timeout`, praca NIE wykonana", async () => {
+    let ran = 0;
+    await assert.rejects(
+      storage.withLock("test-l35", async () => void ran++, { waitMs: 200, strict: true }),
+      /lock_timeout/,
+    );
+    assert.strictEqual(ran, 0);
+    store.delete("ofertator:lock:test-l35");
+    await storage.withLock("test-l35", async () => void ran++, { waitMs: 200, strict: true });
+    assert.strictEqual(ran, 1, "wolna blokada — praca wykonana");
+    assert.strictEqual(store.has("ofertator:lock:test-l35"), false, "własna blokada zwolniona");
+  });
+
+  await test("dziennik kopii: zajęta blokada → wpis NIE nadpisuje dziennika (missing), wolna → dopisany", async () => {
+    const entry = (id) => ({ id, from: "1", sourceAccountId: "a", targetAccountId: "b", at: 1 });
+    store.set("ofertator:copy-journal", JSON.stringify({ entries: [entry("stary")] }));
+    store.set("ofertator:lock:copy-journal", "cudzy-token");
+    const keep = console.error;
+    console.error = () => {};
+    let out;
+    try {
+      out = await journal.appendCopyJournal([entry("nowy")], { waitMs: 200 });
+    } finally {
+      console.error = keep;
+    }
+    assert.deepStrictEqual(out, { saved: 0, missing: 1 });
+    assert.deepStrictEqual(JSON.parse(store.get("ofertator:copy-journal")).entries.map((e) => e.id), ["stary"]);
+    store.delete("ofertator:lock:copy-journal");
+    assert.deepStrictEqual(await journal.appendCopyJournal([entry("nowy")], { waitMs: 200 }), { saved: 1, missing: 0 });
+    assert.deepStrictEqual(JSON.parse(store.get("ofertator:copy-journal")).entries.map((e) => e.id), ["stary", "nowy"]);
+  });
+
   server.close();
   if (failures.length) {
     console.error(`\n${passed} OK, ${failures.length} NIE PRZESZŁO`);

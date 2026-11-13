@@ -155,6 +155,8 @@ async function startAllegroMock(options) {
   const commands = new Map();
   const quantityLog = [];
   const createdOffers = [];
+  /** Scenariusz kolejnych POST /sale/product-offers: "503" | "503-applied" | "drop-applied" | "422" (potem zwykłe 201). */
+  const createScript = [...(options.createScript ?? [])];
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -203,6 +205,11 @@ async function startAllegroMock(options) {
         .map((id) => offers.get(String(id)))
         .filter(Boolean)
         .filter(visible);
+      // Filtr `name` jak w Allegro: fragment tytułu, bez rozróżniania wielkości liter.
+      const nameFilter = (url.searchParams.get("name") ?? "").trim().toLowerCase();
+      if (nameFilter) {
+        picked = picked.filter((spec) => String(spec.name ?? `Oferta ${spec.id}`).toLowerCase().includes(nameFilter));
+      }
       // Opcjonalnie (indeks „Zmiany zdjęć po EAN"): filtr statusów i stronicowanie
       // jak w Allegro. Domyślnie wyłączone — starsze testy liczą na pełną listę.
       let listTotal = picked.length;
@@ -326,11 +333,21 @@ async function startAllegroMock(options) {
         } catch {
           /* puste ciało */
         }
+        const cmode = createScript.shift() ?? "ok";
+        // Odmowa (422) i błąd serwera BEZ skutku: oferta nie powstaje.
+        if (cmode === "422") return send(422, { errors: [{ userMessage: "Brak wymaganego parametru." }] });
+        if (cmode === "503") return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
         createdOffers.push({ token: bearer, payload: parsed });
         const id = String(90000000000 + createdOffers.length);
         // Nowa oferta powstaje NIEAKTYWNA (jak w Allegro bez kompletu danych) —
         // kopiowanie dobija ją poleceniem ACTIVATE.
         offers.set(id, { id, name: parsed.name, token: bearer, status: "INACTIVE" });
+        // Oferta POWSTAŁA, ale klient się o tym nie dowiaduje: 503 albo zerwane połączenie.
+        if (cmode === "503-applied") return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+        if (cmode === "drop-applied") {
+          req.socket.destroy();
+          return;
+        }
         const status = options.createdStatus === null ? undefined : options.createdStatus ?? "INACTIVE";
         send(201, { id, name: parsed.name, ...(status ? { publication: { status } } : {}) });
       });

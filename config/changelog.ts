@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-13-kopiowanie-bez-dubli",
+    date: "2026-11-13",
+    area: "02 · Kopiowanie ofert",
+    title: "Kopiowanie: mniej okazji do zdublowania oferty",
+    items: [
+      "Gdy Allegro nie odpowie jednoznacznie na utworzenie oferty (błąd serwera, zerwane połączenie, brak odpowiedzi), oferta dostaje status „Nie wiadomo, czy powstała” zamiast „Błąd”. Taka oferta mogła powstać, więc nie trafia do „Ponów tylko nieudane” i jest pomijana przy kolejnym „Kopiuj”.",
+      "Przy takim wyniku od razu sprawdzamy konto docelowe i podajemy numery ofert o tej samej nazwie — widać, czego szukać w panelu Allegro.",
+      "„Przerwij” przy realnym kopiowaniu kończy bieżącą paczkę i nie zaczyna następnej. Wcześniej przerwana paczka i tak dobiegała do końca po stronie serwera, a numery nowych ofert ginęły z raportu.",
+      "Numery utworzonych ofert zapisują się w dzienniku kopii po każdej ofercie, a nie po całej paczce — „Duplikaty ofert” rozpoznają je jako utworzone w ofertatorze także wtedy, gdy paczka została ucięta.",
+    ],
+    note: "Przeładuj stronę (F5). Ofertę „Nie wiadomo, czy powstała” sprawdź na koncie docelowym; dopiero gdy jej tam nie ma, zaznacz „Kopiuj ponownie mimo to”.",
+  },
+  {
     id: "2026-11-12-opisy-bezpieczniejsze-zapisy",
     date: "2026-11-12",
     area: "05 · Edycja opisów, 07 · Dodatkowe akapity",

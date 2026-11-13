@@ -24,6 +24,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-13-zdjecia-przywracanie-i-podmiana",
+    date: "2026-11-13",
+    area: "04 · Analiza zaśmieconych ofert",
+    title: "Zdjęcia: pewniejsze przywracanie i cofanie podmian",
+    items: [
+      "Przywracanie zdjęć: gdy po kopii zdjęcie zostało podmienione albo dodane, podgląd ostrzega, że oferta miałaby stare i nowe zdjęcie naraz, i pozwala wybrać „Przywróć dokładnie stan z kopii”. Komunikat „galeria jest już taka jak w kopii” pojawia się tylko wtedy, gdy zgadza się także kolejność zdjęć.",
+      "Podmianę zdjęcia w opisie da się cofnąć nowym przyciskiem „Przywróć poprzednie opisy”. Wcześniej okno podmiany odsyłało do przycisku od galerii, który opisu nie zmienia.",
+      "Podmiana, której odczyt z Allegro nie potwierdził, ma status „Niepotwierdzone” zamiast „Błąd” i daje „Przywróć poprzednie zdjęcia” — zmiana mogła wejść, więc musi dać się cofnąć.",
+      "Plik większy niż 4 MB jest zmniejszany przed wysłaniem (jak w zakładkach 08 i 09), zamiast kończyć się niejasnym błędem serwera.",
+      "Analiza: oceny zdjęć zapisują się od razu, więc przerwana analiza długiej oferty nie każe płacić drugi raz za zdjęcia już ocenione. Zdjęcie wspólne dla kilku ofert analizowanych naraz jest oceniane raz. Zdjęcia, na które zabrakło czasu, wracają jako „bez oceny” z podanym powodem.",
+      "Oferta bez tytułu nie jest analizowana — bez tytułu nie da się sprawdzić marek wyłączonych z analizy.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-11-13-pewniejsze-polaczenie-z-allegro",
     date: "2026-11-13",
     area: "Cała aplikacja",

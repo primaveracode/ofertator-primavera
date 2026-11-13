@@ -31,6 +31,11 @@ const MAX_OFFERS_PER_REQUEST = 5;
  * za te same zdjęcia po raz drugi.
  */
 const TIME_BUDGET_MS = 250_000;
+/**
+ * Po tym czasie od startu żądania nie zaczynamy oceny kolejnych zdjęć oferty. Wywołanie modelu
+ * w toku może trwać do ok. 90 s (limit jednej próby), więc 200 s zostawia zapas pod 300 s trasy.
+ */
+const IMAGE_DEADLINE_MS = 200_000;
 
 /**
  * POST /api/cleanup/analyze
@@ -159,6 +164,29 @@ export async function POST(req: NextRequest) {
          * Anthropic — ustawienia z przeglądarki nie mają jak tego ominąć.
          * Oferta nie znika z raportu: wraca z `excluded` i powodem.
          */
+        /*
+         * Oferta BEZ tytułu: zakaz marek sprawdza się po tytule, więc pusty tytuł ominąłby go
+         * i zdjęcia poszłyby do modelu (audyt 10.11, L13). Odmawiamy — nic nie kosztuje.
+         */
+        if (!String(info.name ?? "").trim()) {
+          results.push({
+            offerId: info.offerId,
+            name: "",
+            status: info.status,
+            thumbnail: info.images[0] ?? info.catalogImages[0],
+            imageCount: info.images.length || info.catalogImages.length,
+            violationCount: 0,
+            uncertainCount: 0,
+            failedCount: 0,
+            maxConfidence: 0,
+            images: [],
+            catalogOnly: false,
+            notChecked: true,
+            error:
+              "Nie analizuję oferty bez tytułu — bez niego nie da się sprawdzić marek wyłączonych z analizy. Uzupełnij tytuł w Allegro i ponów.",
+          });
+          continue;
+        }
         const exclusion = analysisExclusionFor(info.name);
         if (exclusion) {
           results.push({
@@ -215,7 +243,9 @@ export async function POST(req: NextRequest) {
         }
 
         const { images, analyzed, fromCache, failed, rateLimited: limited } =
-          await analyzeOfferImages(info.images, settings);
+          // Termin dla POJEDYNCZYCH zdjęć: klient wysyła jedną ofertę na żądanie, więc budżet
+          // sprawdzany tylko między ofertami nie działał (audyt 10.11, M21).
+          await analyzeOfferImages(info.images, settings, { deadline: startedAt + IMAGE_DEADLINE_MS });
         rateLimited += limited ?? 0;
         analyzedImages += analyzed;
         cachedImages += fromCache;

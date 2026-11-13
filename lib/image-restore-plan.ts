@@ -26,6 +26,14 @@ export interface ImageRestorePlan {
   dropped: string[];
   /** Nic do zrobienia — obecna galeria jest już taka jak docelowa. */
   noop: boolean;
+  /**
+   * Zdjęcia obecne w galerii, których NIE MA w kopii — dodane albo PODMIENIONE po niej
+   * (audyt 10.11, M4). W trybie `reinsert` zostają w galerii obok przywróconych, więc po
+   * późniejszej podmianie oferta miałaby stare I nowe zdjęcie; UI musi to pokazać przed zapisem.
+   */
+  extra: string[];
+  /** Obecna galeria jest DOKŁADNIE taka jak w kopii (te same zdjęcia w tej samej kolejności). */
+  matchesBackup: boolean;
 }
 
 /** Równość list zdjęć Z KOLEJNOŚCIĄ. */
@@ -80,15 +88,20 @@ export function planImageRestore(
       restored,
       dropped: [],
       noop: restored.length === 0,
+      extra: current.filter((u) => !before.has(u)),
+      matchesBackup: sameImageOrder(current, backup.images),
     };
   }
 
   const target = [...backup.images];
+  const dropped = current.filter((u) => !before.has(u));
   return {
     mode: "exact",
     target,
     restored: backup.images.filter((u) => !now.has(u)),
-    dropped: current.filter((u) => !before.has(u)),
+    dropped,
     noop: sameImageOrder(current, target),
+    extra: dropped,
+    matchesBackup: sameImageOrder(current, target),
   };
 }

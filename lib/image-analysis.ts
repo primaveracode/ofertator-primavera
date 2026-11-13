@@ -273,6 +273,56 @@ async function mergeIntoCache(freshEntries: CacheShape["entries"]): Promise<void
   );
 }
 
+/**
+ * Zapis JEDNEJ porcji wyników od razu po ocenie (audyt 10.11, M21). Wcześniej cały zapis szedł
+ * po ostatnim zdjęciu oferty — funkcja ucięta na limicie czasu gubiła opłacone oceny i następne
+ * podejście płaciło za nie drugi raz. Cache jest optymalizacją: brak zapisu nie wywraca analizy.
+ */
+async function saveVerdictsNow(entries: CacheShape["entries"]): Promise<void> {
+  if (Object.keys(entries).length === 0) return;
+  try {
+    await mergeIntoCache(entries);
+  } catch {
+    // Cache jest optymalizacją — brak zapisu nie może wywrócić analizy.
+  }
+}
+
+/**
+ * Oceny w toku w TYM procesie, po kluczu cache (audyt 10.11, L36). Oferty analizowane równolegle
+ * często mają to samo zdjęcie (ten sam plik w kilku ofertach) — bez tego każda płaciła za nie
+ * osobno, bo żadna nie widziała jeszcze wpisu w cache. Drugi pytający czeka na wynik pierwszego.
+ * Działa w obrębie jednej instancji funkcji (równoległe żądania zwykle na nią trafiają); między
+ * instancjami podwójna opłata nadal jest możliwa.
+ */
+const inFlightVerdicts = new Map<string, Promise<CacheEntry>>();
+
+/** Do testów: ile ocen jest teraz w toku w tym procesie. */
+export function inFlightVerdictCount(): number {
+  return inFlightVerdicts.size;
+}
+
+export const DEADLINE_SKIP_ERROR =
+  "Nie podjęto oceny — limit czasu żądania. Ponów analizę tej oferty: zdjęcia już ocenione są zapamiętane i nie będą liczone drugi raz.";
+
+/** Zdjęcie, którego nie zaczęto oceniać, bo skończył się czas żądania — „nie wiem", nigdy „czyste". */
+function deadlineSkipped(
+  url: string,
+  position: number,
+  isThumbnail: boolean,
+  analysisMode?: AnalysisMode,
+): AnalyzedImage {
+  return {
+    url,
+    position,
+    isThumbnail,
+    verdict: "ANALYSIS_FAILED",
+    reason: "Nie podjęto oceny (limit czasu żądania).",
+    confidence: 0,
+    error: DEADLINE_SKIP_ERROR,
+    ...(analysisMode ? { analysisMode } : {}),
+  };
+}
+
 // ---- Rozpoznawanie rodzaju awarii ------------------------------------------
 
 /**
@@ -754,11 +804,11 @@ async function assessInfographicChunk(
 async function analyzeInfographicImages(
   urls: string[],
   settings: AnalysisSettings,
+  opts: AnalyzeOptions = {},
 ): Promise<AnalyzeBatchResult> {
   const apiKey = await resolveApiKey();
   const model = resolveVisionModel(settings);
   const cache = await readCache(urls.map((url) => infographicCacheKey(url, model)));
-  const freshEntries: CacheShape["entries"] = {};
   const usage: TokenUsage = {
     requests: 0,
     cacheWriteTokens: 0,
@@ -811,7 +861,16 @@ async function analyzeInfographicImages(
   }
 
   await runWithConcurrency(chunks, 2, async (chunk) => {
+    // Po terminie nie zaczynamy nowego wywołania modelu — porcja wraca „bez oceny” (M21).
+    if (opts.deadline !== undefined && Date.now() > opts.deadline) {
+      for (const item of chunk) {
+        failures++;
+        results[item.index] = deadlineSkipped(item.url, item.index + 1, item.index === 0, "infographic");
+      }
+      return;
+    }
     const outcomes = await assessInfographicChunk(chunk, model, apiKey, usage);
+    const chunkEntries: CacheShape["entries"] = {};
     chunk.forEach((item, i) => {
       const position = item.index + 1;
       const isThumbnail = position === 1;
@@ -827,7 +886,7 @@ async function analyzeInfographicImages(
           },
           t: Date.now(),
         };
-        freshEntries[infographicCacheKey(item.url, model)] = entry;
+        chunkEntries[infographicCacheKey(item.url, model)] = entry;
         results[item.index] = toAnalyzedImage(item.url, position, isThumbnail, entry.c, noFilter, "ai", "infographic");
         return;
       }
@@ -850,15 +909,9 @@ async function analyzeInfographicImages(
         analysisMode: "infographic",
       };
     });
+    // Zapis od razu po porcji, nie po całej ofercie (M21).
+    await saveVerdictsNow(chunkEntries);
   });
-
-  if (Object.keys(freshEntries).length > 0) {
-    try {
-      await mergeIntoCache(freshEntries);
-    } catch {
-      // Cache jest optymalizacją — brak zapisu nie może wywrócić analizy.
-    }
-  }
 
   if (usage.requests > 0) {
     console.log("[image-analysis] zużycie tokenów", {
@@ -886,6 +939,15 @@ async function analyzeInfographicImages(
 
 // ---- Analiza oferty ---------------------------------------------------------
 
+export interface AnalyzeOptions {
+  /**
+   * Chwila (`Date.now()`), po której nie zaczynamy NOWYCH wywołań modelu — reszta zdjęć wraca
+   * jako „bez oceny” z jasnym powodem (audyt 10.11, M21). Wywołania już rozpoczęte kończą się
+   * normalnie, więc termin musi zostawiać zapas pod `maxDuration` trasy.
+   */
+  deadline?: number;
+}
+
 export interface AnalyzeBatchResult {
   images: AnalyzedImage[];
   fromCache: number;
@@ -903,9 +965,10 @@ export interface AnalyzeBatchResult {
 export async function analyzeOfferImages(
   urls: string[],
   settings: AnalysisSettings,
+  opts: AnalyzeOptions = {},
 ): Promise<AnalyzeBatchResult> {
   if (settings.mode === "infographic") {
-    return analyzeInfographicImages(urls, settings);
+    return analyzeInfographicImages(urls, settings, opts);
   }
   const apiKey = await resolveApiKey();
   const cache = await readCache(urls.map((url, index) => cacheKeyFor(url, settings, index === 0)));
@@ -913,7 +976,6 @@ export async function analyzeOfferImages(
   let analyzed = 0;
   let failures = 0;
 
-  const freshEntries: CacheShape["entries"] = {};
   const usage: TokenUsage = {
     requests: 0,
     cacheWriteTokens: 0,
@@ -958,26 +1020,49 @@ export async function analyzeOfferImages(
         return toAnalyzedImage(url, position, isThumbnail, cached, filter, "cache");
       }
 
+      // Po terminie nie zaczynamy nowego wywołania modelu — zdjęcie wraca „bez oceny” (M21).
+      if (opts.deadline !== undefined && Date.now() > opts.deadline) {
+        failures++;
+        return deadlineSkipped(url, position, isThumbnail);
+      }
+
       try {
-        const [assessment] = await classifyBatch(
-          [{ url, isMainPhoto: isThumbnail }],
-          settings,
-          apiKey,
-          usage,
-        );
-        analyzed++;
-        const entry = {
-          c: {
-            verdict: assessment.verdict,
-            categories: assessment.categories,
-            confidence: assessment.confidence,
-            evidence: assessment.evidence,
-          },
-          t: Date.now(),
-        };
+        // To samo zdjęcie oceniane właśnie przez inne żądanie (albo wcześniej w tej ofercie):
+        // czekamy na tamten wynik zamiast płacić drugi raz (L36).
+        let pending = inFlightVerdicts.get(key);
+        const shared = pending !== undefined;
+        if (!pending) {
+          pending = (async (): Promise<CacheEntry> => {
+            const [assessment] = await classifyBatch(
+              [{ url, isMainPhoto: isThumbnail }],
+              settings,
+              apiKey,
+              usage,
+            );
+            const fresh: CacheEntry = {
+              c: {
+                verdict: assessment.verdict,
+                categories: assessment.categories,
+                confidence: assessment.confidence,
+                evidence: assessment.evidence,
+              },
+              t: Date.now(),
+            };
+            // Zapis od razu po ocenie, nie po całej ofercie (M21).
+            await saveVerdictsNow({ [key]: fresh });
+            return fresh;
+          })();
+          inFlightVerdicts.set(key, pending);
+          const forget = () => {
+            if (inFlightVerdicts.get(key) === pending) inFlightVerdicts.delete(key);
+          };
+          pending.then(forget, forget);
+        }
+        const entry = await pending;
+        if (shared) fromCache++;
+        else analyzed++;
         cache.entries[key] = entry; // reużycie w obrębie tego przebiegu
-        freshEntries[key] = entry; // do scalenia pod blokadą po zakończeniu
-        return toAnalyzedImage(url, position, isThumbnail, entry.c, filter, "ai");
+        return toAnalyzedImage(url, position, isThumbnail, entry.c, filter, shared ? "cache" : "ai");
       } catch (err) {
         rethrowAccountProblem(err);
         /*
@@ -1002,14 +1087,6 @@ export async function analyzeOfferImages(
       }
     },
   );
-
-  if (Object.keys(freshEntries).length > 0) {
-    try {
-      await mergeIntoCache(freshEntries);
-    } catch {
-      // Cache jest optymalizacją — brak zapisu nie może wywrócić analizy.
-    }
-  }
 
   // Jedna linia na przebieg. `cacheReadTokens` rosnące wraz z liczbą zdjęć
   // znaczy, że prompt caching trafia; same `cacheWriteTokens` przy wielu

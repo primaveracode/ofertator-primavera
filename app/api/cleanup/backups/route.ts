@@ -148,6 +148,7 @@ export async function POST(req: NextRequest) {
     items.push({
       offerId,
       backupTimestamp: Number.isFinite(ts) && ts > 0 ? ts : undefined,
+      exact: raw?.exact === true ? true : undefined,
     });
   }
 
@@ -196,6 +197,7 @@ export async function POST(req: NextRequest) {
           offerId: item.offerId,
           backupTimestamp: item.backupTimestamp,
           dryRun,
+          exact: item.exact,
         });
         results.push(await withDescription(restored, accountId, dryRun));
       } catch (err) {

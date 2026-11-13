@@ -47,6 +47,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
+import { prepareUploadBlob } from "@/lib/upload-blob";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -93,6 +95,7 @@ import type {
   AnalysisSettings,
   AnalyzedImage,
   AnalyzeImagesResponse,
+  DescriptionApplyResult,
   DetectionCriteria,
   DetectionSensitivity,
   ImageRemovalResult,
@@ -289,6 +292,16 @@ interface SessionChange {
   name: string;
   /** Kopia sprzed PIERWSZEJ zmiany tej oferty w sesji. */
   backupTimestamp: number;
+}
+
+/** Opis oferty zmieniony w tej sesji (podmiana zdjęcia w opisie) — do „Przywróć poprzednie opisy” (audyt M17). */
+interface DescriptionChange {
+  accountId: string;
+  name: string;
+  /** Kopia opisu sprzed PIERWSZEJ podmiany tej oferty w sesji. */
+  backupTimestamp: number;
+  /** Zdjęcia opisu sprzed pierwszej podmiany — siatka wraca do nich po przywróceniu. */
+  images: string[];
 }
 
 function formatBackupDate(ts?: number): string {
@@ -493,6 +506,22 @@ export function OfferCleanup() {
     RestoreImagesResult[] | null
   >(sk("restoreResults"), null);
   const [restoring, setRestoring] = useSessionState(sk("restoring"), false);
+  /** Wiersz podglądu, dla którego właśnie przeliczamy tryb przywracania (audyt M4). */
+  const [restoreToggling, setRestoreToggling] = React.useState<string | null>(null);
+  /**
+   * Oferty, w których W TEJ SESJI podmieniono zdjęcie w OPISIE — z kopią opisu sprzed pierwszej
+   * podmiany. Wcześniej okno podmiany obiecywało cofnięcie przyciskiem od GALERII, który opisu
+   * nie rusza (audyt 10.11, M17).
+   */
+  const [descChanges, setDescChanges] = useSessionState<Map<string, DescriptionChange>>(
+    sk("descChanges"),
+    () => new Map(),
+  );
+  const [descRestorePreview, setDescRestorePreview] = useSessionState<
+    DescriptionApplyResult[] | null
+  >(sk("descRestorePreview"), null);
+  const [descRestoring, setDescRestoring] = useSessionState(sk("descRestoring"), false);
+  const [descRestoreCountText, setDescRestoreCountText] = React.useState("");
 
   // Wczytanie zdjęć BEZ analizy (darmowe) — do podmiany nie trzeba oceny modelu.
   const [loadingImages, setLoadingImages] = useSessionState(sk("loadingImages"), false);
@@ -1185,7 +1214,8 @@ export function OfferCleanup() {
       return;
     }
 
-    const url = URL.createObjectURL(file);
+    const proceed = (picked: File, shrunkFrom?: number) => {
+    const url = URL.createObjectURL(picked);
     const probe = new window.Image();
     probe.onload = () => {
       const longer = Math.max(probe.width, probe.height);
@@ -1209,11 +1239,14 @@ export function OfferCleanup() {
         return;
       }
       setReplaceError(null);
-      setReplaceFile(file);
+      setReplaceFile(picked);
       setReplacePreview(url);
       setReplaceNote(
-        `${probe.width}×${probe.height} px · ${(file.size / 1024).toFixed(0)} kB` +
-          (longer > 2560 ? " · Allegro przeskaluje do 2560 px" : ""),
+        `${probe.width}×${probe.height} px · ${(picked.size / 1024).toFixed(0)} kB` +
+          (longer > 2560 ? " · Allegro przeskaluje do 2560 px" : "") +
+          (shrunkFrom
+            ? ` · zmniejszono z ${(shrunkFrom / 1_000_000).toFixed(1)} MB, żeby zmieścić się w limicie wysyłki`
+            : ""),
       );
     };
     probe.onerror = () => {
@@ -1223,6 +1256,33 @@ export function OfferCleanup() {
       setReplaceError("Nie udało się odczytać tego pliku jako obrazu.");
     };
     probe.src = url;
+    };
+
+    // Plik ponad limit wysyłki (4 MB): zmniejszamy go przed wysłaniem, jak w 08 i 09. Wcześniej
+    // serwer „pozwalał” na 20 MB, a platforma i tak ucinała żądanie powyżej 4,5 MB (audyt L21).
+    if (file.size > UPLOAD_MAX_BYTES) {
+      setReplaceError(null);
+      setReplaceNote("Zmniejszam plik do limitu wysyłki…");
+      void prepareUploadBlob(file, file.name).then(
+        (blob) =>
+          proceed(
+            new File([blob], `${file.name.replace(/\.[^.]+$/, "")}.jpg`, { type: blob.type || "image/jpeg" }),
+            file.size,
+          ),
+        (err) => {
+          setReplaceFile(null);
+          setReplacePreview(null);
+          setReplaceNote(null);
+          setReplaceError(
+            err instanceof Error
+              ? err.message
+              : `Plik waży ${(file.size / 1_000_000).toFixed(1)} MB i nie udało się go zmniejszyć — limit wysyłki to ${UPLOAD_MAX_BYTES / 1_000_000} MB.`,
+          );
+        },
+      );
+      return;
+    }
+    proceed(file);
   };
 
   const closeReplace = () => {
@@ -1239,6 +1299,13 @@ export function OfferCleanup() {
     const target = replaceTarget;
     const fileToSend = whiteChoice.chosenFile;
     if (!target || !replaceFile || !fileToSend || !activeId) return;
+    if (fileToSend.size > UPLOAD_MAX_BYTES) {
+      // Np. wersja z białym tłem wyszła cięższa niż oryginał — platforma ucięłaby takie żądanie.
+      setReplaceError(
+        `Plik do wysłania waży ${(fileToSend.size / 1_000_000).toFixed(1)} MB — limit wysyłki to ${UPLOAD_MAX_BYTES / 1_000_000} MB. Wybierz mniejsze zdjęcie albo drugą wersję pliku.`,
+      );
+      return;
+    }
 
     setReplaceBusy(true);
     setReplaceResult(null);
@@ -1289,6 +1356,9 @@ export function OfferCleanup() {
       setReplaceResult(r);
 
       if (r.status === "ok" && r.newUrl && target.kind === "description") {
+        if (typeof r.backupTimestamp === "number") {
+          rememberDescriptionChange(target.offerId, target.name, r.backupTimestamp);
+        }
         // Zdjęcie w opisie — podmieniamy adres w osobnej liście.
         const newUrl = r.newUrl;
         setResults((prev) =>
@@ -1361,8 +1431,18 @@ export function OfferCleanup() {
       } else if (r.status === "pending") {
         // Zapis przyjęty, ale odczyt po nim go nie potwierdził — siatki NIE
         // zmieniamy (nie wiemy, co jest w ofercie), mówimy to wprost.
+        // Zmiana MOGŁA wejść, więc kopia sprzed podmiany musi dać się przywrócić (audyt M18).
+        const canUndo = typeof r.backupTimestamp === "number";
+        if (canUndo && target.kind === "description") {
+          rememberDescriptionChange(target.offerId, target.name, r.backupTimestamp!);
+        } else if (canUndo) {
+          rememberChange(target.offerId, target.name, r.backupTimestamp!);
+        }
         toast.warning(
-          r.message || "Allegro przyjęło zapis, ale odczyt go nie potwierdził — sprawdź ofertę.",
+          (r.message || "Allegro przyjęło zapis, ale odczyt go nie potwierdził — sprawdź ofertę.") +
+            (canUndo
+              ? ` Kopia sprzed podmiany jest zapisana — w razie potrzeby użyj „${target.kind === "description" ? "Przywróć poprzednie opisy" : "Przywróć poprzednie zdjęcia"}”.`
+              : ""),
           { duration: 12000 },
         );
       } else if (r.status === "dry-run") {
@@ -1489,6 +1569,18 @@ export function OfferCleanup() {
     [sessionChanges, activeId],
   );
 
+  const descRestoreCandidates = React.useMemo(
+    () =>
+      Array.from(descChanges.entries())
+        .filter(([, v]) => v.accountId === activeId)
+        .map(([offerId, v]) => ({ offerId, ...v })),
+    [descChanges, activeId],
+  );
+  const descRestoreReadyCount = (descRestorePreview ?? []).filter((r) => r.status === "dry-run").length;
+  const descRestoreNeedsCount = descRestoreReadyCount >= TYPE_CONFIRM_FROM;
+  const descRestoreCountOk =
+    !descRestoreNeedsCount || descRestoreCountText.trim() === String(descRestoreReadyCount);
+
   const visibleResults = React.useMemo(() => {
     const filtered = results.filter((r) => {
       /*
@@ -1527,6 +1619,19 @@ export function OfferCleanup() {
       if (prev.has(offerId)) return prev;
       const next = new Map(prev);
       next.set(offerId, { accountId, name, backupTimestamp });
+      return next;
+    });
+  };
+
+  /** Zapamiętuje podmianę w OPISIE — tylko PIERWSZA kopia oferty w sesji się liczy (audyt M17). */
+  const rememberDescriptionChange = (offerId: string, name: string, backupTimestamp: number) => {
+    if (!activeId) return;
+    const accountId = activeId;
+    const images = results.find((row) => row.offerId === offerId)?.descriptionImages ?? [];
+    setDescChanges((prev) => {
+      if (prev.has(offerId)) return prev;
+      const next = new Map(prev);
+      next.set(offerId, { accountId, name, backupTimestamp, images: [...images] });
       return next;
     });
   };
@@ -1817,11 +1922,36 @@ export function OfferCleanup() {
     }
   };
 
+  /**
+   * Przelicza podgląd JEDNEJ oferty w drugim trybie: „wróć usunięte” (reszta galerii zostaje)
+   * albo pełne przywrócenie do stanu z kopii. Nic nie zapisuje (audyt 10.11, M4).
+   */
+  const toggleExactRestore = async (row: RestoreImagesResult, exact: boolean) => {
+    if (restoreToggling) return;
+    setRestoreToggling(row.offerId);
+    try {
+      const [fresh] = await callRestore(
+        [{ offerId: row.offerId, backupTimestamp: row.backupTimestamp, exact: exact || undefined }],
+        true,
+      );
+      if (!fresh) return;
+      // Błąd podglądu nie może zgubić informacji, z której kopii i w jakim trybie liczyliśmy.
+      const merged: RestoreImagesResult =
+        fresh.status === "error"
+          ? { ...row, status: "error", message: fresh.message, exact: exact || undefined }
+          : fresh;
+      setRestorePreview((prev) => (prev ?? []).map((r) => (r.offerId === row.offerId ? merged : r)));
+      setRestoreCountText("");
+    } finally {
+      setRestoreToggling(null);
+    }
+  };
+
   /** Krok 2 przywracania: zapis — dopiero po potwierdzeniu w dialogu. */
   const runRestore = async () => {
     const items = (restorePreview ?? [])
       .filter((r) => r.status === "dry-run")
-      .map((r) => ({ offerId: r.offerId, backupTimestamp: r.backupTimestamp }));
+      .map((r) => ({ offerId: r.offerId, backupTimestamp: r.backupTimestamp, exact: r.exact }));
     setRestorePreview(null);
     if (items.length === 0) return;
     setRestoring(true);
@@ -1867,6 +1997,110 @@ export function OfferCleanup() {
       }
     } finally {
       setRestoring(false);
+    }
+  };
+
+  /** Przywracanie OPISÓW po podmianie zdjęcia w opisie; `dry` = tylko podgląd (audyt M17). */
+  const callDescriptionRestore = async (
+    items: { offerId: string; backupTimestamp?: number; baseFingerprint?: string }[],
+    dry: boolean,
+  ): Promise<DescriptionApplyResult[]> => {
+    const out: DescriptionApplyResult[] = [];
+    for (let i = 0; i < items.length; i += REMOVAL_BATCH) {
+      const batch = items.slice(i, i + REMOVAL_BATCH);
+      const fail = (message: string) =>
+        out.push(
+          ...batch.map((it) => ({
+            offerId: it.offerId,
+            status: "error" as const,
+            backupTimestamp: it.backupTimestamp,
+            message,
+          })),
+        );
+      try {
+        const res = await fetch("/api/descriptions/restore", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ accountId: activeId, items: batch, dryRun: dry }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { results?: DescriptionApplyResult[]; error?: string }
+          | null;
+        if (res.ok && data && Array.isArray(data.results)) {
+          out.push(...data.results);
+        } else {
+          const unknown = !dry && (!data || res.status >= 500);
+          fail(
+            (data?.error ?? `Serwer odpowiedział błędem (HTTP ${res.status}).`) +
+              (unknown ? ` ${UNKNOWN_STATE_NOTE}` : ""),
+          );
+        }
+      } catch {
+        fail(dry ? "Błąd połączenia." : `Brak odpowiedzi serwera. ${UNKNOWN_STATE_NOTE}`);
+      }
+    }
+    return out;
+  };
+
+  /** Krok 1: PODGLĄD przywracania opisów (nic nie jest zapisywane) + dialog. */
+  const requestDescriptionRestore = async () => {
+    if (!activeId || descRestoreCandidates.length === 0) return;
+    setDescRestoring(true);
+    try {
+      const preview = await callDescriptionRestore(
+        descRestoreCandidates.map((c) => ({ offerId: c.offerId, backupTimestamp: c.backupTimestamp })),
+        true,
+      );
+      setDescRestoreCountText("");
+      setDescRestorePreview(preview);
+    } finally {
+      setDescRestoring(false);
+    }
+  };
+
+  /** Krok 2: zapis — dopiero po potwierdzeniu w dialogu; odsyłamy odcisk opisu z podglądu. */
+  const runDescriptionRestore = async () => {
+    const items = (descRestorePreview ?? [])
+      .filter((r) => r.status === "dry-run")
+      .map((r) => ({
+        offerId: r.offerId,
+        backupTimestamp: r.backupTimestamp,
+        baseFingerprint: r.baseFingerprint,
+      }));
+    setDescRestorePreview(null);
+    if (items.length === 0) return;
+    setDescRestoring(true);
+    try {
+      const out = await callDescriptionRestore(items, false);
+      const done = new Set(out.filter((r) => r.status === "ok").map((r) => r.offerId));
+      if (done.size > 0) {
+        // Siatka wraca do zdjęć opisu sprzed pierwszej podmiany; oferta przestaje być kandydatem.
+        setResults((prev) =>
+          prev.map((row) => {
+            const change = done.has(row.offerId) ? descChanges.get(row.offerId) : undefined;
+            return change ? { ...row, descriptionImages: [...change.images] } : row;
+          }),
+        );
+        setDescChanges((prev) => {
+          const next = new Map(prev);
+          for (const id of done) next.delete(id);
+          return next;
+        });
+      }
+      const ok = done.size;
+      const rest = out.filter((r) => r.status !== "ok");
+      if (rest.length > 0) {
+        toast.warning(
+          `Opisy przywrócone: ${ok}. Bez potwierdzenia lub z błędem: ${rest.length} — ${rest[0].offerId}: ${rest[0].message ?? "sprawdź ofertę"}`,
+          { duration: 14000 },
+        );
+      } else {
+        toast.success(
+          `Przywrócono opis w ${ok} ${plOffersLoc(ok)} — potwierdzone odczytem z Allegro.`,
+        );
+      }
+    } finally {
+      setDescRestoring(false);
     }
   };
 
@@ -2931,6 +3165,21 @@ export function OfferCleanup() {
                     )}
                     Przywróć poprzednie zdjęcia ({restoreCandidates.length})
                   </Button>
+                  {descRestoreCandidates.length > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void requestDescriptionRestore()}
+                      disabled={descRestoring}
+                    >
+                      {descRestoring ? (
+                        <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                      ) : (
+                        <RotateCcw className="mr-1.5 h-4 w-4" />
+                      )}
+                      Przywróć poprzednie opisy ({descRestoreCandidates.length})
+                    </Button>
+                  )}
                   <Button
                     variant={dryRun ? "default" : "destructive"}
                     size="sm"
@@ -3243,6 +3492,31 @@ export function OfferCleanup() {
                     {plImages(r.droppedUrls!.length)} dodanych po kopii.
                   </p>
                 )}
+                {(r.extraUrls?.length ?? 0) > 0 && (
+                  <p className="text-xs font-medium text-warning-ink">
+                    W galerii {r.extraUrls!.length === 1 ? "jest" : "są"} {r.extraUrls!.length}{" "}
+                    {plImages(r.extraUrls!.length)} spoza kopii (dodane albo podmienione po niej) —
+                    w tym trybie zostaną obok przywróconych, więc oferta może mieć stare i nowe
+                    zdjęcie naraz.
+                  </p>
+                )}
+                {r.backupReason === "remove" &&
+                  r.status !== "error" &&
+                  (r.exact === true ||
+                    (r.extraUrls?.length ?? 0) > 0 ||
+                    (r.status === "skipped" && r.matchesBackup === false)) && (
+                    <label className="flex cursor-pointer items-center gap-2 text-xs">
+                      <Checkbox
+                        checked={r.exact === true}
+                        disabled={restoreToggling !== null || restoring}
+                        onCheckedChange={(v) => void toggleExactRestore(r, v === true)}
+                      />
+                      Przywróć dokładnie stan z kopii (zdejmie zdjęcia spoza kopii)
+                      {restoreToggling === r.offerId && (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                      )}
+                    </label>
+                  )}
               </li>
             ))}
           </ul>
@@ -3276,6 +3550,80 @@ export function OfferCleanup() {
               <RotateCcw className="mr-1.5 h-4 w-4" />
               Przywróć w Allegro (
               {(restorePreview ?? []).filter((r) => r.status === "dry-run").length})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog przywracania OPISÓW po podmianie zdjęcia w opisie — PODGLĄD, zapis po potwierdzeniu */}
+      <Dialog
+        open={descRestorePreview !== null}
+        onOpenChange={(o) => !o && setDescRestorePreview(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Przywrócić opisy sprzed podmiany zdjęć?</DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  Podgląd dla ofert, w których w tej sesji podmieniono zdjęcie w opisie, na koncie{" "}
+                  <strong>{activeLabel}</strong>. Nic jeszcze nie zostało wysłane do Allegro.
+                </p>
+                <p className="text-muted-foreground">
+                  Opis wraca do stanu sprzed pierwszej podmiany w tej sesji. Oferta, której opis
+                  zmienił się od podglądu, zostanie pominięta. Przed zapisem zapisujemy kopię
+                  stanu obecnego.
+                </p>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-72 space-y-2 overflow-y-auto rounded-md border p-2 text-sm">
+            {(descRestorePreview ?? []).map((r) => (
+              <li key={r.offerId} className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-xs">{r.offerId}</span>
+                  {r.status === "dry-run" ? (
+                    <Badge variant="outline">do przywrócenia</Badge>
+                  ) : r.status === "skipped" ? (
+                    <Badge variant="outline">bez zmian</Badge>
+                  ) : (
+                    <Badge variant="destructive">błąd</Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Kopia z {formatBackupDate(r.backupTimestamp)}
+                  {r.message ? ` · ${r.message}` : ""}
+                </p>
+              </li>
+            ))}
+          </ul>
+          {descRestoreNeedsCount && (
+            <div className="space-y-1.5">
+              <Label htmlFor="cleanup-desc-restore-count" className="text-xs">
+                Wpisz liczbę ofert ({descRestoreReadyCount}), żeby potwierdzić
+              </Label>
+              <Input
+                id="cleanup-desc-restore-count"
+                inputMode="numeric"
+                value={descRestoreCountText}
+                onChange={(e) => setDescRestoreCountText(e.target.value)}
+                className="w-32"
+                autoComplete="off"
+              />
+            </div>
+          )}
+          <Separator />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDescRestorePreview(null)}>
+              Anuluj
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={descRestoreReadyCount === 0 || !descRestoreCountOk}
+              onClick={() => void runDescriptionRestore()}
+            >
+              <RotateCcw className="mr-1.5 h-4 w-4" />
+              Przywróć opisy w Allegro ({descRestoreReadyCount})
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3649,8 +3997,9 @@ export function OfferCleanup() {
               )}
               {replaceResult.status === "ok" && (
                 <p className="text-muted-foreground">
-                  Stara lista zdjęć została zapisana — możesz cofnąć zmianę
-                  przyciskiem „Przywróć poprzednie zdjęcia".
+                  {replaceTarget?.kind === "description"
+                    ? "Poprzedni opis został zapisany — możesz cofnąć zmianę przyciskiem „Przywróć poprzednie opisy”."
+                    : "Stara lista zdjęć została zapisana — możesz cofnąć zmianę przyciskiem „Przywróć poprzednie zdjęcia”."}
                 </p>
               )}
             </div>

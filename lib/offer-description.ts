@@ -483,6 +483,8 @@ export interface ReplaceDescriptionImageResult extends DescriptionWriteOutcome {
   oldUrl: string;
   newUrl: string;
   imageCount: number;
+  /** Znacznik kopii opisu zapisanej PRZED podmianą — po nim zakładka 04 cofa zmianę (audyt M17). */
+  backupTimestamp: number;
 }
 
 /**
@@ -574,12 +576,13 @@ export async function replaceDescriptionImage(opts: {
   }
 
   // Kopia PRZED zmianą — „Przywróć poprzednie opisy" cofa także podmianę zdjęcia.
+  const backupTimestamp = Date.now();
   await saveDescriptionBackup({
     offerId: current.offerId,
     accountId: opts.accountId,
     name: current.name,
     description: current.description,
-    timestamp: Date.now(),
+    timestamp: backupTimestamp,
     reason: "image",
   });
 
@@ -590,6 +593,7 @@ export async function replaceDescriptionImage(opts: {
     oldUrl: before[opts.index - 1],
     newUrl: opts.newUrl,
     imageCount: after.length,
+    backupTimestamp,
     ...outcome,
   };
 }

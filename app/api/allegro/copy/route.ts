@@ -5,7 +5,7 @@ import {
   COPY_MAX_OFFERS_PER_REQUEST,
   copyOffers,
 } from "@/lib/allegro";
-import { appendCopyJournal } from "@/lib/copy-journal";
+import { createCopyJournalWriter } from "@/lib/copy-journal";
 import { extractIdsFromPastedText } from "@/lib/parse-offer-ids";
 import type {
   ApiErrorBody,
@@ -104,6 +104,11 @@ export async function POST(req: NextRequest) {
   // Domyślnie tryb próbny: tworzymy oferty tylko na wyraźne `dryRun: false`.
   const dryRun = body?.dryRun !== false;
 
+  // Dziennik utworzonych ofert — źródło „ofertator” w checkerze dubli. Pomocniczy
+  // (nie blokuje kopiowania), ale zapisywany PO KAŻDEJ utworzonej ofercie: żądanie
+  // ucięte na limicie czasu nie zostawia utworzonych ofert bez śladu (audyt H2).
+  const journalWriter = createCopyJournalWriter({ sourceAccountId, targetAccountId });
+
   try {
     const { results, resolved } = await copyOffers({
       offerIds,
@@ -114,15 +119,9 @@ export async function POST(req: NextRequest) {
       overrides: body?.overrides ?? {},
       dryRun,
       timeBudgetMs: TIME_BUDGET_MS,
+      onCreated: ({ sourceOfferId, newOfferId }) => journalWriter.add(newOfferId, sourceOfferId),
     });
-    // Dziennik utworzonych ofert — źródło „ofertator” w checkerze dubli. Pomocniczy:
-    // nie blokuje odpowiedzi, wynik w polu `journal`.
-    const created = dryRun
-      ? []
-      : results
-          .filter((r) => r.newOfferId)
-          .map((r) => ({ id: String(r.newOfferId), from: r.offerId, sourceAccountId, targetAccountId, at: Date.now() }));
-    const journal = await appendCopyJournal(created);
+    const journal = await journalWriter.finish();
     return NextResponse.json<CopyOfferResponse>({ results, dryRun, resolved, journal });
   } catch (err) {
     if (err instanceof AllegroError) {

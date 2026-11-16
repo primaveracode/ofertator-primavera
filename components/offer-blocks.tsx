@@ -1256,8 +1256,10 @@ function ApplicationsPanel({
       }
       const present = list.filter((x) => x.outcome === "present").length;
       const absent = list.filter((x) => x.outcome === "absent").length;
-      const unknown = list.length - present - absent;
-      const summary = `Sprawdzono ${list.length} z ${pendingIds.length}: blok jest w ${present}, nie ma go w ${absent} (wpisy zwolnione)${unknown ? `, bez odczytu: ${unknown}` : ""}.`;
+      // Wariant bloku w opisie → wpis „do weryfikacji”, nie zwolniony (audyt 10.11, M5).
+      const manual = list.filter((x) => x.outcome === "manual").length;
+      const unknown = list.length - present - absent - manual;
+      const summary = `Sprawdzono ${list.length} z ${pendingIds.length}: blok jest w ${present}, nie ma go w ${absent} (wpisy zwolnione)${manual ? `, do weryfikacji (zmieniona wersja bloku): ${manual}` : ""}${unknown ? `, bez odczytu: ${unknown}` : ""}.`;
       if (failure) toast.error(`${failure} ${list.length > 0 ? summary : ""}`.trim());
       else toast.info(summary);
       if (list.length > 0) await load();

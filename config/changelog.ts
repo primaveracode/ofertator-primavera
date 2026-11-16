@@ -24,6 +24,59 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-16-szybsza-praca-przy-duzych-listach",
+    date: "2026-11-16",
+    area: "Cała aplikacja",
+    title: "Szybsza praca przy dużych listach — przeglądarka nie powinna się już zawieszać",
+    items: [
+      "Analiza zaśmieconych ofert: miniatury i zdjęcia po rozwinięciu oferty wczytują się w mniejszej wersji zamiast w pełnym rozmiarze. To była główna przyczyna zawieszania się i zamykania karty przy setkach zdjęć. Ocena modelem i usuwanie działają na oryginałach, tak jak wcześniej.",
+      "Zaznaczanie zdjęć i ofert w Analizie zaśmieconych ofert oraz wpisywanie tytułów w Optymalizacji tytułów działa płynnie także przy setkach wierszy.",
+      "Długie listy (Optymalizacja tytułów — po 100, Kopiowanie, Opisy, Dodatkowe akapity — po 50) pokazują się porcjami; resztę odsłania „Pokaż kolejne” albo „Pokaż wszystkie”. Zaznaczenia, liczniki, zapis i eksport zawsze obejmują całą listę, nie tylko pokazaną część.",
+    ],
+    note: "Przeładuj stronę (F5), żeby zmiana zadziałała. Jeśli przeglądarka nadal się zawiesza — napisz, w której zakładce i przy ilu ofertach.",
+  },
+  {
+    id: "2026-11-13-pewniejsze-polaczenie-z-allegro",
+    date: "2026-11-13",
+    area: "Cała aplikacja",
+    title: "Połączenie z Allegro: mniej fałszywych błędów i zawieszonych operacji",
+    items: [
+      "Tytuły: gdy Allegro odpowie, że zapis jest jeszcze w toku, czekamy i sprawdzamy tytuł w ofercie, zamiast pokazywać „błąd”. O wyniku zawsze decyduje tytuł odczytany z Allegro.",
+      "Wyłączanie ofert i przywracanie stanów: chwilowy brak odpowiedzi Allegro przy sprawdzaniu wyniku nie przerywa już całej operacji. Oferty bez potwierdzenia są oznaczone „bez potwierdzenia”, a oferta po wyzerowaniu stanu jest mimo to kończona.",
+      "Zawieszone połączenie z Allegro jest przerywane po 30 sekundach — wcześniej potrafiło zablokować całą paczkę do limitu czasu i raport ginął.",
+      "Sesja konta Allegro odświeża się wcześniej (6 minut przed wygaśnięciem) i także wtedy, gdy Allegro odrzuci token przed czasem. Dwa równoczesne odświeżenia nie wchodzą sobie w drogę, więc rzadziej trzeba logować konto ponownie.",
+      "Zdjęcia: komunikat „zdjęcia są bez zmian” pojawia się tylko wtedy, gdy potwierdza to porównanie z galerią sprzed zapisu; w innym razie zapis jest „niepotwierdzony”. Podmiana zdjęcia pokazuje też zastrzeżenia zgłoszone przy zapisie.",
+    ],
+    note: "Przeładuj stronę (F5). Komunikat „sesja jest właśnie odświeżana — spróbuj ponownie za chwilę” oznacza, że wystarczy ponowić po kilku sekundach.",
+  },
+  {
+    id: "2026-11-13-kopiowanie-bez-dubli",
+    date: "2026-11-13",
+    area: "02 · Kopiowanie ofert",
+    title: "Kopiowanie: mniej okazji do zdublowania oferty",
+    items: [
+      "Gdy Allegro nie odpowie jednoznacznie na utworzenie oferty (błąd serwera, zerwane połączenie, brak odpowiedzi), oferta dostaje status „Nie wiadomo, czy powstała” zamiast „Błąd”. Taka oferta mogła powstać, więc nie trafia do „Ponów tylko nieudane” i jest pomijana przy kolejnym „Kopiuj”.",
+      "Przy takim wyniku od razu sprawdzamy konto docelowe i podajemy numery ofert o tej samej nazwie — widać, czego szukać w panelu Allegro.",
+      "„Przerwij” przy realnym kopiowaniu kończy bieżącą paczkę i nie zaczyna następnej. Wcześniej przerwana paczka i tak dobiegała do końca po stronie serwera, a numery nowych ofert ginęły z raportu.",
+      "Numery utworzonych ofert zapisują się w dzienniku kopii po każdej ofercie, a nie po całej paczce — „Duplikaty ofert” rozpoznają je jako utworzone w ofertatorze także wtedy, gdy paczka została ucięta.",
+    ],
+    note: "Przeładuj stronę (F5). Ofertę „Nie wiadomo, czy powstała” sprawdź na koncie docelowym; dopiero gdy jej tam nie ma, zaznacz „Kopiuj ponownie mimo to”.",
+  },
+  {
+    id: "2026-11-12-opisy-bezpieczniejsze-zapisy",
+    date: "2026-11-12",
+    area: "05 · Edycja opisów, 07 · Dodatkowe akapity",
+    title: "Opisy i bloki: pewniejsze wyniki zapisu, praca nie ginie po zmianie zakładki",
+    items: [
+      "Gdy Allegro nie odpowie jednoznacznie na zapis opisu (błąd serwera albo zerwane połączenie), sprawdzamy ofertę odczytem: zapisany opis jest „zapisany”, a niepewny — „niepotwierdzony”. Wcześniej taki zapis wyglądał jak odrzucony, choć mógł dojść.",
+      "Dodatkowe akapity: blok dodany przy takim błędzie trafia do ewidencji jako „niepotwierdzony” — da się go sprawdzić i wycofać. „Sprawdź ponownie” rozpoznaje też zmienioną wersję bloku: taki wpis trafia „do weryfikacji” zamiast zwalniać blok do ponownego dodania.",
+      "Edycja opisów: podgląd, raport zapisu i lista do „Przywróć poprzednie opisy” zostają po przejściu do innej zakładki; zapis rozpoczęty przed wyjściem kończy się w tle.",
+      "„Przywróć poprzednie opisy” nie nadpisze opisu, który zmienił się po podglądzie przywracania (np. dodany blok) — taka oferta zostaje pominięta.",
+      "Drobne: zamiana cyfr w regule nie przestawia już chronionych fraz, zmiana samych cudzysłowów jest naprawdę sprawdzana odczytem, a dwa szybkie kliknięcia „Zapisz” dają jeden zapis.",
+    ],
+    note: "Przeładuj stronę (F5) — bez tego „Przywróć poprzednie opisy” w otwartej karcie poprosi o F5.",
+  },
+  {
     id: "2026-11-12-poprawki-po-przegladzie",
     date: "2026-11-12",
     area: "Cała aplikacja",

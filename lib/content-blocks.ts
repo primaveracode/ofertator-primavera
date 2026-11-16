@@ -207,20 +207,25 @@ export function canonicalImageUrl(url: string): string {
  * WIELKOŚCI LITER NIE ZMIENIAMY — „Pakujemy ekologicznie" i „PAKUJEMY
  * EKOLOGICZNIE" to dwie różne treści, nie ta sama z innym formatowaniem.
  */
-export function canonicalText(html: string): string {
+export function canonicalText(html: string, opts: { keepQuotes?: boolean } = {}): string {
   const normalized = normalizeDescriptionHtml(String(html ?? "")).html;
-  return decodeEntities(normalized)
-    .replace(/[“”„‟«»]/g, '"')
-    .replace(/[‘’‚‛′]/g, "'")
-    .replace(/\s+/g, " ")
-    .trim();
+  const decoded = decodeEntities(normalized);
+  // `keepQuotes` — wariant ŚCISŁY do odczytu potwierdzającego zmiany samych cudzysłowów
+  // (audyt 10.11, L16). Domyślna postać (odciski bloków w ewidencji 07) zostaje bez zmian.
+  const quotes = opts.keepQuotes
+    ? decoded
+    : decoded.replace(/[“”„‟«»]/g, '"').replace(/[‘’‚‛′]/g, "'");
+  return quotes.replace(/\s+/g, " ").trim();
 }
 
 /** Kanoniczna, porównywalna postać sekcji (wejście do fingerprintu). */
-export function canonicalizeSection(section: DescriptionSection): string {
+export function canonicalizeSection(
+  section: DescriptionSection,
+  opts: { keepQuotes?: boolean } = {},
+): string {
   const items = (section?.items ?? []).map((item) =>
     item.type === "TEXT"
-      ? { type: "TEXT", value: canonicalText(item.content) }
+      ? { type: "TEXT", value: canonicalText(item.content, opts) }
       : { type: "IMAGE", value: canonicalImageUrl(item.url) },
   );
   return stableStringify({ items });

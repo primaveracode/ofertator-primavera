@@ -112,6 +112,40 @@ async function main() {
       assert.strictEqual((await store.getApplication(block.id, OFFER, env.accountId)).status, "PENDING");
     }));
 
+  // Audyt 10.11, H4: 5xx / zerwane połączenie = stan nieznany. Wcześniej wyjątek PRZED odczytem
+  // i ZERO wpisu w ewidencji — blok mógł wisieć w ofercie bez możliwości wycofania narzędziem.
+  await test("H4: 503, a Allegro zapisało → potwierdzone odczytem, ewidencja APPLIED", () =>
+    scenario({ descriptionPatchScript: ["503-applied"] }, async (mock) => {
+      const r = await apply(false);
+      assert.strictEqual(r.result, "ok", r.message);
+      assert.strictEqual(mock.offerDescription(OFFER).sections.length, 3);
+      assert.strictEqual((await store.getApplication(block.id, OFFER, env.accountId)).status, "APPLIED");
+    }));
+
+  await test("H4: 503 bez zapisu → PENDING w ewidencji (do sprawdzenia), nie wyjątek", () =>
+    scenario({ descriptionPatchScript: ["503"] }, async (mock) => {
+      const r = await apply(false);
+      assert.strictEqual(r.result, "pending", r.message);
+      assert.match(r.message, /nie odpowiedziało jednoznacznie/);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 1, "bez drugiego PATCH-a w ciemno");
+      const app = await store.getApplication(block.id, OFFER, env.accountId);
+      assert.ok(app, "jest wpis w ewidencji");
+      assert.strictEqual(app.status, "PENDING");
+    }));
+
+  await test("H4: zerwane połączenie po zapisie → potwierdzone, ewidencja APPLIED", () =>
+    scenario({ descriptionPatchScript: ["drop-applied"] }, async (mock) => {
+      const r = await apply(false);
+      assert.strictEqual(r.result, "ok", r.message);
+      assert.strictEqual((await store.getApplication(block.id, OFFER, env.accountId)).status, "APPLIED");
+    }));
+
+  await test("H4: odmowa 422 → wyjątek jak dotąd, bez wpisu w ewidencji", () =>
+    scenario({ descriptionPatchScript: ["422"] }, async () => {
+      await assert.rejects(() => apply(false), /odrzuciło/);
+      assert.strictEqual(await store.getApplication(block.id, OFFER, env.accountId), null);
+    }));
+
   await test("idempotencja: drugie dodanie nie dubluje bloku (ewidencja)", () =>
     scenario({}, async (mock) => {
       assert.strictEqual((await apply(false)).result, "ok");
@@ -212,6 +246,67 @@ async function main() {
       assert.match(r.message, /poprawiono tylko ewidencję/);
       assert.strictEqual(mock.descriptionPatchLog(OFFER).length, patches, "bez zapisu do Allegro");
       assert.strictEqual((await store.getApplication(block.id, OFFER, env.accountId)).sectionFingerprint, block2.fingerprint);
+    }));
+
+  // ---- Audyt 10.11, M5: „Sprawdź ponownie” (trasa /api/blocks/verify) — sam odczyt ----
+  const verifyRoute = () => require(path.join(OUT_DIR, "app", "api", "blocks", "verify", "route.js"));
+  const callVerify = async () => {
+    const res = await verifyRoute().POST(
+      new Request("http://localhost/api/blocks/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accountId: env.accountId, blockId: block.id, offerIds: [OFFER] }),
+      }),
+    );
+    return { status: res.status, data: await res.json() };
+  };
+  const markPending = async () => {
+    const app = await store.getApplication(block.id, OFFER, env.accountId);
+    await store.upsertApplications(block.id, [{ ...app, status: "PENDING", lastError: "test" }]);
+  };
+
+  await test("M5: PENDING ze starym odciskiem, w opisie NOWA wersja bloku → APPLIED z nowym odciskiem (nie REMOVED)", () =>
+    scenario({}, async (mock) => {
+      await store.saveBlock(block2);
+      assert.strictEqual((await apply(false)).result, "ok");
+      await markPending();
+      const d = mock.offerDescription(OFFER);
+      mock.setOfferDescription(OFFER, { sections: [...d.sections.slice(0, 2), blocks.buildBlockSection(draft2)] });
+      const patches = mock.descriptionPatchLog(OFFER).length;
+      const { status, data } = await callVerify();
+      assert.strictEqual(status, 200, JSON.stringify(data));
+      assert.strictEqual(data.items[0].outcome, "present", data.items[0].message);
+      const app = await store.getApplication(block.id, OFFER, env.accountId);
+      assert.strictEqual(app.status, "APPLIED");
+      assert.strictEqual(app.sectionFingerprint, block2.fingerprint);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, patches, "verify niczego nie zapisuje");
+    }));
+
+  await test("M5: PENDING, w opisie podredagowany wariant bloku → MANUAL_REVIEW (wpis NIE zwolniony)", () =>
+    scenario({}, async (mock) => {
+      await store.saveBlock(block);
+      assert.strictEqual((await apply(false)).result, "ok");
+      await markPending();
+      const d = mock.offerDescription(OFFER);
+      mock.setOfferDescription(OFFER, {
+        sections: [...d.sections.slice(0, 2), { items: [{ type: "TEXT", content: "<p>Wysyłki wracają 2 stycznia!</p>" }] }],
+      });
+      const { data } = await callVerify();
+      assert.strictEqual(data.items[0].outcome, "manual", data.items[0].message);
+      assert.strictEqual((await store.getApplication(block.id, OFFER, env.accountId)).status, "MANUAL_REVIEW");
+      // Ponowne dodanie jest zablokowane do decyzji człowieka — treść się nie zdubluje.
+      assert.strictEqual((await apply(false)).result, "skipped");
+    }));
+
+  await test("M5: PENDING, bloku ani wariantu nie ma → REMOVED (wpis zwolniony, jak dotąd)", () =>
+    scenario({}, async (mock) => {
+      await store.saveBlock(block);
+      assert.strictEqual((await apply(false)).result, "ok");
+      await markPending();
+      mock.setOfferDescription(OFFER, baseDescription());
+      const { data } = await callVerify();
+      assert.strictEqual(data.items[0].outcome, "absent", data.items[0].message);
+      assert.strictEqual((await store.getApplication(block.id, OFFER, env.accountId)).status, "REMOVED");
     }));
 
   await test("D-12 trasa: bez dryRun = próba (nic nie zapisano), > 10 ofert = too_many_offers", () =>

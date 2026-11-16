@@ -39,6 +39,7 @@ const http = require("node:http");
  *   "delayed"      — 202, zapis widoczny dopiero po `delayReads` odczytach (domyślnie 1),
  *   "503-applied"  — zapis WYKONANY, a odpowiedź 503 (Allegro zapisało i straciło połączenie),
  *   "503"          — 503 bez zapisu,
+ *   "503-partial"  — 503, a zapis wykonany CZĘŚCIOWO (bez ostatniego wysłanego zdjęcia),
  *   "drop-applied" — zapis wykonany, połączenie zerwane bez odpowiedzi,
  *   "drop"         — połączenie zerwane, bez zapisu,
  *   "422"          — odmowa walidacji, bez zapisu,
@@ -123,6 +124,9 @@ function offerPayload(spec) {
  * @param {boolean} [options.command.omitTaskCount]  zwróć `completedAt` BEZ `taskCount` (odtwarza „znikającą paczkę")
  * @param {number}  [options.command.putStatus]      kod odpowiedzi na PUT (domyślnie 202)
  * @param {boolean} [options.command.tasksUnavailable] `/tasks` zwraca 500
+ * @param {number}  [options.command.statusDropFirstN]    pierwsze N odpytań o status polecenia zrywa połączenie
+ * @param {number}  [options.command.statusGarbageFirstN] pierwsze N odpytań o status zwraca 200 z treścią nie-JSON
+ * @param {number}  [options.command.tasksDropFirstN]     pierwsze N odczytów `/tasks` zrywa połączenie
  * @param {number}  [options.rateLimitFirstN]        pierwsze N żądań zwróci 429
  * @param {number}  [options.serverErrorFirstN]      pierwsze N żądań zwróci 503
  * @param {string[]} [options.unauthorizedTokens]    tokeny, którym KAŻDE żądanie zwróci 401 (unieważniony token)
@@ -141,6 +145,9 @@ async function startAllegroMock(options) {
     });
   }
   const command = options.command ?? {};
+  let statusDropLeft = command.statusDropFirstN ?? 0;
+  let statusGarbageLeft = command.statusGarbageFirstN ?? 0;
+  let tasksDropLeft = command.tasksDropFirstN ?? 0;
   /** Zdarzenia ofert (`GET /sale/offer-events`), w kolejności. */
   const offerEvents = [...(options.offerEvents ?? [])];
   const calls = [];
@@ -155,6 +162,8 @@ async function startAllegroMock(options) {
   const commands = new Map();
   const quantityLog = [];
   const createdOffers = [];
+  /** Scenariusz kolejnych POST /sale/product-offers: "503" | "503-applied" | "drop-applied" | "422" (potem zwykłe 201). */
+  const createScript = [...(options.createScript ?? [])];
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -203,6 +212,11 @@ async function startAllegroMock(options) {
         .map((id) => offers.get(String(id)))
         .filter(Boolean)
         .filter(visible);
+      // Filtr `name` jak w Allegro: fragment tytułu, bez rozróżniania wielkości liter.
+      const nameFilter = (url.searchParams.get("name") ?? "").trim().toLowerCase();
+      if (nameFilter) {
+        picked = picked.filter((spec) => String(spec.name ?? `Oferta ${spec.id}`).toLowerCase().includes(nameFilter));
+      }
       // Opcjonalnie (indeks „Zmiany zdjęć po EAN"): filtr statusów i stronicowanie
       // jak w Allegro. Domyślnie wyłączone — starsze testy liczą na pełną listę.
       let listTotal = picked.length;
@@ -326,11 +340,21 @@ async function startAllegroMock(options) {
         } catch {
           /* puste ciało */
         }
+        const cmode = createScript.shift() ?? "ok";
+        // Odmowa (422) i błąd serwera BEZ skutku: oferta nie powstaje.
+        if (cmode === "422") return send(422, { errors: [{ userMessage: "Brak wymaganego parametru." }] });
+        if (cmode === "503") return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
         createdOffers.push({ token: bearer, payload: parsed });
         const id = String(90000000000 + createdOffers.length);
         // Nowa oferta powstaje NIEAKTYWNA (jak w Allegro bez kompletu danych) —
         // kopiowanie dobija ją poleceniem ACTIVATE.
         offers.set(id, { id, name: parsed.name, token: bearer, status: "INACTIVE" });
+        // Oferta POWSTAŁA, ale klient się o tym nie dowiaduje: 503 albo zerwane połączenie.
+        if (cmode === "503-applied") return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+        if (cmode === "drop-applied") {
+          req.socket.destroy();
+          return;
+        }
         const status = options.createdStatus === null ? undefined : options.createdStatus ?? "INACTIVE";
         send(201, { id, name: parsed.name, ...(status ? { publication: { status } } : {}) });
       });
@@ -344,6 +368,14 @@ async function startAllegroMock(options) {
       const spec = offers.get(opMatch[1]);
       if (!spec) return send(404, { errors: [{ userMessage: "Nie ma oferty." }] });
       const step = (spec.operationScript ?? []).shift() ?? "SUCCESS";
+      if (step === "400-applied") {
+        // Status operacji zgłasza błąd, choć tytuł FAKTYCZNIE się zapisał.
+        if (spec.pendingName !== undefined) {
+          spec.name = spec.pendingName;
+          spec.pendingName = undefined;
+        }
+        return send(400, { errors: [{ userMessage: "Atrapa: operacja zgłasza błąd." }] });
+      }
       if (/^\d{3}$/.test(step)) {
         return send(Number(step), { errors: [{ userMessage: `Atrapa: HTTP ${step}.` }] });
       }
@@ -415,6 +447,10 @@ async function startAllegroMock(options) {
           if (mode === "503") {
             return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
           }
+          if (mode === "503-partial") {
+            spec.images = next.slice(0, -1);
+            return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          }
           if (mode === "drop") {
             req.socket.destroy();
             return;
@@ -473,6 +509,19 @@ async function startAllegroMock(options) {
           const dmode = (spec.descriptionPatchScript ?? []).shift() ?? "sync";
           if (dmode === "422") {
             return send(422, { errors: [{ userMessage: "Walidacja odrzuciła opis." }] });
+          }
+          // Stan nieznany (audyt H4): 503 bez zapisu / 503 po zapisie / zerwane połączenie po zapisie.
+          if (dmode === "503") {
+            return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          }
+          if (dmode === "503-applied") {
+            spec.description = parsed.description;
+            return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          }
+          if (dmode === "drop-applied") {
+            spec.description = parsed.description;
+            req.socket.destroy();
+            return;
           }
           if (dmode !== "ignore") spec.description = parsed.description;
         }
@@ -582,6 +631,17 @@ async function startAllegroMock(options) {
 
     // ---- GET /sale/offer-publication-commands/{uuid} ----
     if (cmdMatch && req.method === "GET") {
+      if (statusDropLeft > 0) {
+        statusDropLeft--;
+        req.socket.destroy();
+        return;
+      }
+      if (statusGarbageLeft > 0) {
+        statusGarbageLeft--;
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end("<html>przeciążenie</html>");
+        return;
+      }
       const ids = commands.get(cmdMatch[1]) ?? [];
       if (command.omitTaskCount) {
         // 🔴 Odtwarza „znikającą paczkę": Allegro mówi, że skończyło,
@@ -606,6 +666,11 @@ async function startAllegroMock(options) {
     // ---- GET /sale/offer-publication-commands/{uuid}/tasks ----
     const tasksMatch = pathname.match(/^\/sale\/(?:offer-publication-commands|offer-quantity-change-commands)\/([^/]+)\/tasks$/);
     if (tasksMatch && req.method === "GET") {
+      if (tasksDropLeft > 0) {
+        tasksDropLeft--;
+        req.socket.destroy();
+        return;
+      }
       if (command.tasksUnavailable) {
         return send(500, { errors: [{ userMessage: "Zadania niedostępne." }] });
       }
@@ -671,7 +736,7 @@ async function startAllegroMock(options) {
     /** Polecenia ilościowe (`offer-quantity-change-commands`): { ids, value }. */
     quantityLog: () => [...quantityLog],
     namePatchLog: (id) => [...(offers.get(String(id))?.namePatchLog ?? [])],
-    /** Scenariusz kolejnych PATCH-y OPISU: "sync" | "ignore" (200 bez zapisu) | "422". */
+    /** Scenariusz kolejnych PATCH-y OPISU: "sync" | "ignore" (200 bez zapisu) | "422" | "503" | "503-applied" | "drop-applied". */
     setDescriptionPatchScript: (id, script) => {
       const spec = offers.get(String(id));
       if (spec) spec.descriptionPatchScript = [...script];

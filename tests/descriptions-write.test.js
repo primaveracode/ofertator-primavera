@@ -178,6 +178,76 @@ async function main() {
       assert.deepStrictEqual(mock.offerDescription(OFFER), ORIGINAL);
     }));
 
+  // ---- Audyt 10.11, H4: 5xx / brak odpowiedzi = stan nieznany, rozstrzyga odczyt ----
+  const applyEdited = () =>
+    apply({
+      dryRun: false,
+      items: [{ offerId: OFFER, description: EDITED, baseFingerprint: descriptionFingerprint(ORIGINAL) }],
+    });
+
+  await test("H4: 503, a Allegro zapisało → potwierdzone odczytem (ok), nie „odrzuciło”", () =>
+    scenario(async (mock) => {
+      mock.setDescriptionPatchScript(OFFER, ["503-applied"]);
+      const res = (await applyEdited()).body.results[0];
+      assert.strictEqual(res.status, "ok", JSON.stringify(res));
+      assert.deepStrictEqual(mock.offerDescription(OFFER), EDITED);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 1);
+    }));
+
+  await test("H4: zerwane połączenie po zapisie → potwierdzone odczytem (ok)", () =>
+    scenario(async (mock) => {
+      mock.setDescriptionPatchScript(OFFER, ["drop-applied"]);
+      const res = (await applyEdited()).body.results[0];
+      assert.strictEqual(res.status, "ok", JSON.stringify(res));
+      assert.deepStrictEqual(mock.offerDescription(OFFER), EDITED);
+    }));
+
+  await test("H4: 503 bez zapisu → „niepotwierdzone” (pending) ze stanem nieznanym, bez drugiego PATCH-a", () =>
+    scenario(async (mock) => {
+      mock.setDescriptionPatchScript(OFFER, ["503"]);
+      const res = (await applyEdited()).body.results[0];
+      assert.strictEqual(res.status, "pending", JSON.stringify(res));
+      assert.match(res.message, /nie odpowiedziało jednoznacznie/);
+      assert.doesNotMatch(res.message, /odrzuciło/);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 1);
+      assert.deepStrictEqual(mock.offerDescription(OFFER), ORIGINAL);
+    }));
+
+  // ---- Audyt 10.11, L16: zmiana samych cudzysłowów — zwykły odcisk jej nie widzi ----
+  const QUOTED = { sections: [{ items: [{ type: "TEXT", content: "<p>Krem „Aqua” do twarzy.</p>" }] }] };
+  const STRAIGHT = { sections: [{ items: [{ type: "TEXT", content: '<p>Krem "Aqua" do twarzy.</p>' }] }] };
+  const applyQuotes = () =>
+    apply({
+      dryRun: false,
+      items: [{ offerId: OFFER, description: STRAIGHT, baseFingerprint: descriptionFingerprint(QUOTED) }],
+    });
+
+  await test("L16: zmiana samych cudzysłowów, Allegro NIE zapisało → „niepotwierdzone”, nie ok", () =>
+    scenario(async (mock) => {
+      mock.setOfferDescription(OFFER, QUOTED);
+      mock.setDescriptionPatchScript(OFFER, ["ignore"]);
+      const res = (await applyQuotes()).body.results[0];
+      assert.strictEqual(res.status, "pending", JSON.stringify(res));
+      assert.deepStrictEqual(mock.offerDescription(OFFER), QUOTED);
+    }));
+
+  await test("L16: zmiana samych cudzysłowów zapisana → potwierdzona", () =>
+    scenario(async (mock) => {
+      mock.setOfferDescription(OFFER, QUOTED);
+      const res = (await applyQuotes()).body.results[0];
+      assert.strictEqual(res.status, "ok", JSON.stringify(res));
+      assert.deepStrictEqual(mock.offerDescription(OFFER), STRAIGHT);
+    }));
+
+  await test("H4: odmowa 422 nadal jest błędem (zapisu nie było)", () =>
+    scenario(async (mock) => {
+      mock.setDescriptionPatchScript(OFFER, ["422"]);
+      const res = (await applyEdited()).body.results[0];
+      assert.strictEqual(res.status, "error", JSON.stringify(res));
+      assert.match(res.message, /odrzuciło/);
+      assert.deepStrictEqual(mock.offerDescription(OFFER), ORIGINAL);
+    }));
+
   await test("ponad 10 ofert w żądaniu → 400 too_many_offers (zamiast cichego ucięcia)", () =>
     scenario(async (mock) => {
       const items = Array.from({ length: 11 }, (_, i) => ({
@@ -237,7 +307,11 @@ async function main() {
       await afterEdit(mock);
       const pv = await restore({ items: [{ offerId: OFFER }] });
       const ts = pv.body.results[0].backupTimestamp;
-      const r = await restore({ dryRun: false, items: [{ offerId: OFFER, backupTimestamp: ts }] });
+      assert.strictEqual(pv.body.results[0].baseFingerprint, descriptionFingerprint(EDITED));
+      const r = await restore({
+        dryRun: false,
+        items: [{ offerId: OFFER, backupTimestamp: ts, baseFingerprint: pv.body.results[0].baseFingerprint }],
+      });
       assert.strictEqual(r.body.results[0].status, "ok");
       assert.deepStrictEqual(mock.offerDescription(OFFER), ORIGINAL);
       const backups = await backupStore.listOfferDescriptionBackups(OFFER, env.accountId);
@@ -256,9 +330,46 @@ async function main() {
       const pv = await restore({ items: [{ offerId: OFFER }] });
       const r = await restore({
         dryRun: false,
-        items: [{ offerId: OFFER, backupTimestamp: pv.body.results[0].backupTimestamp }],
+        items: [{
+          offerId: OFFER,
+          backupTimestamp: pv.body.results[0].backupTimestamp,
+          baseFingerprint: pv.body.results[0].baseFingerprint,
+        }],
       });
       assert.strictEqual(r.body.results[0].status, "pending");
+    }));
+
+  await test("L17: opis zmieniony PO podglądzie przywracania → odmowa (pominięte), zero PATCH-y, zmiana nietknięta", () =>
+    scenario(async (mock) => {
+      await afterEdit(mock);
+      const pv = await restore({ items: [{ offerId: OFFER }] });
+      const withBlock = { sections: [...EDITED.sections, { items: [{ type: "TEXT", content: "<p>Blok z 07.</p>" }] }] };
+      mock.setOfferDescription(OFFER, withBlock);
+      const r = await restore({
+        dryRun: false,
+        items: [{
+          offerId: OFFER,
+          backupTimestamp: pv.body.results[0].backupTimestamp,
+          baseFingerprint: pv.body.results[0].baseFingerprint,
+        }],
+      });
+      assert.strictEqual(r.body.results[0].status, "skipped", JSON.stringify(r.body.results[0]));
+      assert.match(r.body.results[0].message, /zmienił się po podglądzie/);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 0);
+      assert.deepStrictEqual(mock.offerDescription(OFFER), withBlock);
+    }));
+
+  await test("L17: zapis przywrócenia bez odcisku z podglądu (stara karta) → odmowa z prośbą o F5", () =>
+    scenario(async (mock) => {
+      await afterEdit(mock);
+      const pv = await restore({ items: [{ offerId: OFFER }] });
+      const r = await restore({
+        dryRun: false,
+        items: [{ offerId: OFFER, backupTimestamp: pv.body.results[0].backupTimestamp }],
+      });
+      assert.strictEqual(r.body.results[0].status, "skipped");
+      assert.match(r.body.results[0].message, /F5/);
+      assert.strictEqual(mock.descriptionPatchLog(OFFER).length, 0);
     }));
 
   await test("przywracanie: kopia z podglądu zniknęła → pominięte, zero PATCH-y", () =>

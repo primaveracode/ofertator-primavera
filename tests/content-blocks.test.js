@@ -521,6 +521,85 @@ const o5 = loc.locateBlockSection({
 check("Ś3: rozrośnięta sekcja NIE jest wycinana", o5.index, -1);
 check("Ś3: …i trafia do ręcznej decyzji", o5.manual, true);
 
+/* --- Audyt 10.11, L32: blok „samo zdjęcie” + dopisany obok tekst sprzedawcy → RĘCZNIE --- */
+{
+  const imageOnly = cb.buildBlockSection({ type: "IMAGE_ONLY", imageUrl: IMG });
+  const withSellerText = section(image(IMG), text("<p>Tekst sprzedawcy obok zdjęcia.</p>"));
+  const l32 = loc.locateBlockSection({
+    description: desc(withSellerText, ...base.sections),
+    expectedFingerprint: cb.sectionFingerprint(imageOnly),
+    recordedIndex: 0,
+    imageUrl: IMG,
+    blockItemCount: imageOnly.items.length,
+  });
+  check("L32: zdjęcie bloku + tekst sprzedawcy NIE jest wycinane", l32.index, -1);
+  check("L32: …trafia do ręcznej decyzji", l32.manual, true);
+  const l32ok = loc.locateBlockSection({
+    description: desc(section(image(IMG + "?v=2")), ...base.sections),
+    expectedFingerprint: "inny",
+    recordedIndex: 0,
+    imageUrl: IMG,
+    blockItemCount: 1,
+  });
+  check("L32: sama sekcja ze zdjęciem bloku nadal rozpoznana", l32ok.strategy, "image-anchor");
+  const legacy = loc.locateBlockSection({
+    description: desc(withSellerText, ...base.sections),
+    expectedFingerprint: "inny",
+    recordedIndex: 0,
+    imageUrl: IMG,
+  });
+  check("L32: bez kształtu bloku — dawne zachowanie (2 elementy)", legacy.strategy, "image-anchor");
+}
+
+/* --- Audyt 10.11, M5: rozstrzygnięcie wpisu „niepotwierdzonego” --- */
+{
+  const fpOld = cb.sectionFingerprint(builtA);
+  const v1 = loc.classifyPendingBlock({
+    description: desc(...base.sections, builtA),
+    recordedFingerprint: fpOld,
+    currentFingerprint: "nowa",
+    imageUrl: IMG,
+  });
+  check("M5: odcisk z ewidencji w opisie → present", [v1.kind, v1.index], ["present", base.sections.length]);
+  const builtNew = cb.buildBlockSection({ ...BLOCK_A, contentHtml: "<h2>Nowa wersja</h2>" });
+  const v2 = loc.classifyPendingBlock({
+    description: desc(builtNew, ...base.sections),
+    recordedFingerprint: fpOld,
+    currentFingerprint: cb.sectionFingerprint(builtNew),
+    imageUrl: IMG,
+  });
+  check("M5: aktualna wersja bloku (po aktualizacji) → present z NOWYM odciskiem", [v2.kind, v2.fingerprint], ["present", cb.sectionFingerprint(builtNew)]);
+  const v3 = loc.classifyPendingBlock({
+    description: desc(...base.sections, modified),
+    recordedFingerprint: fpOld,
+    currentFingerprint: fpOld,
+    imageUrl: IMG,
+  });
+  check("M5: wariant po zdjęciu → variant (nie „bloku nie ma”)", [v3.kind, v3.indexes], ["variant", [base.sections.length]]);
+  const v4 = loc.classifyPendingBlock({
+    description: desc(...base.sections),
+    recordedFingerprint: fpOld,
+    currentFingerprint: fpOld,
+    imageUrl: IMG,
+  });
+  check("M5: ani odcisku, ani zdjęcia → absent", v4.kind, "absent");
+  const builtTxt = cb.buildBlockSection(BLOCK_B);
+  const v5 = loc.classifyPendingBlock({
+    description: desc(section(text("<p><b>Przed świętami doręczamy paczki zamówione do piątku.</b></p>")), ...base.sections),
+    recordedFingerprint: cb.sectionFingerprint(builtTxt),
+    currentFingerprint: cb.sectionFingerprint(builtTxt),
+    contentHtml: BLOCK_B.contentHtml,
+  });
+  check("M5: podredagowany blok tekstowy → variant", v5.kind, "variant");
+  const v6 = loc.classifyPendingBlock({
+    description: desc(...base.sections),
+    recordedFingerprint: cb.sectionFingerprint(builtTxt),
+    currentFingerprint: cb.sectionFingerprint(builtTxt),
+    contentHtml: BLOCK_B.contentHtml,
+  });
+  check("M5: blok tekstowy nieobecny → absent", v6.kind, "absent");
+}
+
 /* --- Ścieżka 3: zdjęcie w kilku sekcjach, żadna na zapisanej pozycji → RĘCZNIE --- */
 const o6 = loc.locateBlockSection({
   description: desc(

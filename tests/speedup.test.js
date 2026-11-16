@@ -185,11 +185,20 @@ async function main() {
             baseFingerprint: fp(DESC(`oryginał ${id}`, IMG(id))),
           })),
         });
-        // Od P1.4 przywracanie domyślnie jest podglądem — zapis na jawne `dryRun: false`.
+        // Od P1.4 przywracanie domyślnie jest podglądem — zapis na jawne `dryRun: false`,
+        // z kopią i odciskiem opisu z podglądu (audyt 10.11, L17).
+        const pv = await post(restoreRoute.POST, "/api/descriptions/restore", {
+          accountId: env.accountId,
+          items: ids.map((offerId) => ({ offerId })),
+        });
         const r = await post(restoreRoute.POST, "/api/descriptions/restore", {
           accountId: env.accountId,
           dryRun: false,
-          items: ids.map((offerId) => ({ offerId })),
+          items: pv.body.results.map((x) => ({
+            offerId: x.offerId,
+            backupTimestamp: x.backupTimestamp,
+            baseFingerprint: x.baseFingerprint,
+          })),
         });
         assert.deepStrictEqual(r.body.results.map((x) => x.offerId), ids);
         assert.ok(r.body.results.every((x) => x.status === "ok"));
@@ -207,10 +216,18 @@ async function main() {
           ],
         }),
       );
+      const pv = await post(restoreRoute.POST, "/api/descriptions/restore", {
+        accountId: env.accountId,
+        items: [{ offerId: "30000000099" }],
+      });
       const r = await post(restoreRoute.POST, "/api/descriptions/restore", {
         accountId: env.accountId,
         dryRun: false,
-        items: [{ offerId: "30000000099" }],
+        items: [{
+          offerId: "30000000099",
+          backupTimestamp: pv.body.results[0].backupTimestamp,
+          baseFingerprint: pv.body.results[0].baseFingerprint,
+        }],
       });
       assert.strictEqual(r.body.results[0].status, "ok", JSON.stringify(r.body));
       assert.match(JSON.stringify(mock.offerDescription("30000000099")), /z dawnej kopii/);

@@ -87,6 +87,7 @@ import {
   uniqueNonEmptyLines,
 } from "@/lib/parse-offer-ids";
 import { runWithConcurrency } from "@/lib/concurrency";
+import { useSessionRef, useSessionState } from "@/lib/session-state";
 import { exportTableCsv, exportTableXlsx, type TableCell } from "@/lib/export-table";
 import { cn } from "@/lib/utils";
 import type {
@@ -280,9 +281,17 @@ export function OfferDescriptionEdit() {
   const activeId = allegro?.activeId ?? null;
   const activeLabel =
     accounts.find((a) => a.id === activeId)?.label ?? allegro?.activeLabel ?? "—";
+  /**
+   * Stan, który PRZEŻYWA zmianę zakładki (`main-tabs` odmontowuje nieaktywne) — osobno
+   * dla każdego konta. Wcześniej wyjście z zakładki gubiło podgląd, raport zapisu i listę
+   * do „Przywróć poprzednie opisy”, a rozpoczęty przebieg (w trybie AI płatny) biegł dalej
+   * do stanu, którego już nie było (audyt 10.11, M14). Teraz przebieg kończy się w tle,
+   * wyniki czekają po powrocie, a „Przerwij” działa (kontrolery w `useSessionRef`).
+   */
+  const sk = (name: string) => `descriptions:${activeId ?? "brak-konta"}:${name}`;
 
   // --- Wejście: ID ofert ---
-  const [text, setText] = React.useState("");
+  const [text, setText] = useSessionState(sk("text"), "");
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   // --- Definicja zmiany ---
@@ -308,12 +317,12 @@ export function OfferDescriptionEdit() {
   const [normalizeUntouched, setNormalizeUntouched] = React.useState(false);
 
   // --- Podgląd ---
-  const [previewing, setPreviewing] = React.useState(false);
-  const [progress, setProgress] = React.useState({ done: 0, total: 0 });
-  const [items, setItems] = React.useState<DescriptionPreviewItem[]>([]);
+  const [previewing, setPreviewing] = useSessionState(sk("previewing"), false);
+  const [progress, setProgress] = useSessionState(sk("progress"), () => ({ done: 0, total: 0 }));
+  const [items, setItems] = useSessionState<DescriptionPreviewItem[]>(sk("items"), () => []);
   const pagedItems = usePaged(items);
-  const [tokens, setTokens] = React.useState({ input: 0, output: 0 });
-  const [selected, setSelected] = React.useState<Set<string>>(new Set());
+  const [tokens, setTokens] = useSessionState(sk("tokens"), () => ({ input: 0, output: 0 }));
+  const [selected, setSelected] = useSessionState<Set<string>>(sk("selected"), () => new Set());
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
   /**
    * Oferty, dla których użytkownik ŚWIADOMIE zaakceptował utratę chronionej
@@ -322,39 +331,47 @@ export function OfferDescriptionEdit() {
    * pozostałych. Bramek twardych — format Allegro i zmiana obrazów w opisie —
    * to nie dotyczy; serwer sprawdza je ponownie przy zapisie.
    */
-  const [acceptPhraseLoss, setAcceptPhraseLoss] = React.useState<Set<string>>(
-    new Set(),
+  const [acceptPhraseLoss, setAcceptPhraseLoss] = useSessionState<Set<string>>(
+    sk("acceptPhraseLoss"),
+    () => new Set(),
   );
   const [showHtml, setShowHtml] = React.useState<Set<string>>(new Set());
   /** Jak pokazać wynik: układ jak na Allegro albo różnice słowo po słowie. */
   const [previewMode, setPreviewMode] = React.useState<"visual" | "diff">("visual");
-  const abortRef = React.useRef<AbortController | null>(null);
+  const abortRef = useSessionRef<AbortController | null>(sk("previewAbort"), null);
+  /**
+   * Trwa zapis albo przywracanie (L18). Ref, nie stan: dwa szybkie kliknięcia przed
+   * kolejnym renderem przechodziły przez `disabled` i odpalały dwa przebiegi naraz.
+   */
+  const writeBusyRef = useSessionRef(sk("writeBusy"), false);
   const [confirmPreview, setConfirmPreview] = React.useState(false);
 
   // --- Zapis ---
   const [dryRun, setDryRun] = React.useState(true);
   const [confirmApply, setConfirmApply] = React.useState(false);
-  const [applying, setApplying] = React.useState(false);
-  const [applyResults, setApplyResults] = React.useState<
-    DescriptionApplyResult[] | null
-  >(null);
-  const [lastApplyWasDryRun, setLastApplyWasDryRun] = React.useState(true);
+  const [applying, setApplying] = useSessionState(sk("applying"), false);
+  const [applyResults, setApplyResults] = useSessionState<DescriptionApplyResult[] | null>(
+    sk("applyResults"),
+    null,
+  );
+  const [lastApplyWasDryRun, setLastApplyWasDryRun] = useSessionState(sk("lastApplyWasDryRun"), true);
   /**
    * Skąd pochodzi raport w `applyResults`. Raport PRZYWRACANIA nie może prowadzić
    * do dialogu zapisu edycji — „Ponów” zapisałoby edycję ponownie i nadpisało
    * przywrócony opis (audyt 10.11, H5).
    */
-  const [resultsKind, setResultsKind] = React.useState<"apply" | "restore">("apply");
+  const [resultsKind, setResultsKind] = useSessionState<"apply" | "restore">(sk("resultsKind"), "apply");
   /** Wpisana liczba ofert — potwierdzenie zapisu od `APPLY_TYPE_COUNT_MIN` ofert (zasada 4). */
   const [applyCountText, setApplyCountText] = React.useState("");
-  const applyAbortRef = React.useRef<AbortController | null>(null);
+  const applyAbortRef = useSessionRef<AbortController | null>(sk("applyAbort"), null);
   /**
    * Oferty, którym W TEJ SESJI zapisaliśmy opis (także „niepotwierdzone").
    * Tylko je obejmuje „Przywróć poprzednie opisy" — wcześniej przycisk po
    * przebiegu próbnym brał WSZYSTKIE zaznaczone oferty i nadpisywał je kopią
    * sprzed nawet 180 dni.
    */
-  const [savedThisSession, setSavedThisSession] = React.useState<Set<string>>(
+  const [savedThisSession, setSavedThisSession] = useSessionState<Set<string>>(
+    sk("savedThisSession"),
     () => new Set(),
   );
   /** Podgląd przywracania (tryb próbny serwera) — null = dialog zamknięty. */
@@ -580,6 +597,8 @@ export function OfferDescriptionEdit() {
   const runPreview = async () => {
     setConfirmPreview(false);
     if (!activeId) return;
+    // Blokada ponownego wejścia (L18): trwa podgląd albo zapis — drugi przebieg nie startuje.
+    if (abortRef.current || writeBusyRef.current) return;
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -759,6 +778,10 @@ export function OfferDescriptionEdit() {
       return;
     }
 
+    // Blokada ponownego wejścia (L18): drugi zapis nie startuje, póki trwa pierwszy (albo przywracanie).
+    if (writeBusyRef.current) return;
+    writeBusyRef.current = true;
+
     const wasDryRun = dryRun;
     const controller = new AbortController();
     applyAbortRef.current = controller;
@@ -865,6 +888,7 @@ export function OfferDescriptionEdit() {
     } finally {
       setApplying(false);
       applyAbortRef.current = null;
+      writeBusyRef.current = false;
     }
   };
 
@@ -937,7 +961,7 @@ export function OfferDescriptionEdit() {
 
   /** Wysyła przywracanie paczkami; `dry` = tylko podgląd (serwer nic nie zapisuje). */
   const callRestore = async (
-    list: { offerId: string; backupTimestamp?: number }[],
+    list: { offerId: string; backupTimestamp?: number; baseFingerprint?: string }[],
     dry: boolean,
   ): Promise<DescriptionApplyResult[]> => {
     const out: DescriptionApplyResult[] = [];
@@ -987,6 +1011,8 @@ export function OfferDescriptionEdit() {
       );
       return;
     }
+    if (writeBusyRef.current) return; // L18: trwa zapis albo przywracanie
+    writeBusyRef.current = true;
     setApplying(true);
     try {
       const preview = await callRestore(
@@ -997,6 +1023,7 @@ export function OfferDescriptionEdit() {
       setRestorePreview(preview);
     } finally {
       setApplying(false);
+      writeBusyRef.current = false;
     }
   };
 
@@ -1012,9 +1039,13 @@ export function OfferDescriptionEdit() {
     const list = restoreReady.map((r) => ({
       offerId: r.offerId,
       backupTimestamp: r.backupTimestamp,
+      // Odcisk opisu z podglądu — serwer odmówi, gdy opis zmienił się od tamtej chwili (audyt 10.11, L17).
+      baseFingerprint: r.baseFingerprint,
     }));
     setRestorePreview(null);
     if (list.length === 0 || !activeId) return;
+    if (writeBusyRef.current) return; // L18: trwa zapis albo przywracanie
+    writeBusyRef.current = true;
     setApplying(true);
     try {
       const out = await callRestore(list, false);
@@ -1041,6 +1072,7 @@ export function OfferDescriptionEdit() {
       }
     } finally {
       setApplying(false);
+      writeBusyRef.current = false;
     }
   };
 

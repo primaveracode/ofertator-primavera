@@ -67,6 +67,7 @@
     "../app/api/blocks/apply/route.ts",
     "../app/api/blocks/remove/route.ts",
     "../app/api/blocks/update/route.ts",
+    "../app/api/blocks/verify/route.ts",
     "../app/api/login/route.ts",
     "../proxy.ts"
   ]

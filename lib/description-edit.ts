@@ -345,6 +345,30 @@ function literalPattern(phrase: string, wholeWord: boolean): string {
 // puste stringi — a od nich zależy cała ochrona wariantów.
 const MASK_OPEN = String.fromCharCode(0xe000);
 const MASK_CLOSE = String.fromCharCode(0xe001);
+/**
+ * Numer fragmentu w znaczniku zapisany „cyframi” z Obszaru Prywatnego Unicode (U+E010–U+E01F, szesnastkowo),
+ * a NIE cyframi 0–9: reguła zamieniająca cyfry (np. „0” → „1”) zmieniała numer w znaczniku i podstawiała
+ * INNĄ frazę chronioną w to miejsce (audyt 10.11, L15).
+ */
+const MASK_DIGIT_BASE = 0xe010;
+const MASK_DIGIT_CLASS = "[\\ue010-\\ue01f]";
+
+function encodeMaskIndex(n: number): string {
+  return n
+    .toString(16)
+    .split("")
+    .map((c) => String.fromCharCode(MASK_DIGIT_BASE + parseInt(c, 16)))
+    .join("");
+}
+
+function decodeMaskIndex(code: string): number {
+  return parseInt(
+    Array.from(code)
+      .map((c) => (c.charCodeAt(0) - MASK_DIGIT_BASE).toString(16))
+      .join(""),
+    16,
+  );
+}
 
 interface MaskResult {
   masked: string;
@@ -399,7 +423,7 @@ function maskProtected(
   let cursor = 0;
   for (const [start, end] of merged) {
     masked += text.slice(cursor, start);
-    masked += `${MASK_OPEN}${values.length}${MASK_CLOSE}`;
+    masked += `${MASK_OPEN}${encodeMaskIndex(values.length)}${MASK_CLOSE}`;
     values.push(text.slice(start, end));
     cursor = end;
   }
@@ -416,15 +440,15 @@ interface UnmaskResult {
 function unmaskProtected(text: string, values: string[]): UnmaskResult {
   let lost = 0;
   const restored = text.replace(
-    new RegExp(`${MASK_OPEN}(\\d+)${MASK_CLOSE}`, "g"),
-    (_all, idx: string) => values[Number(idx)] ?? "",
+    new RegExp(`${MASK_OPEN}(${MASK_DIGIT_CLASS}+)${MASK_CLOSE}`, "g"),
+    (_all, idx: string) => values[decodeMaskIndex(idx)] ?? "",
   );
   for (const value of values) {
     if (!restored.includes(value)) lost++;
   }
   // Resztki po rozerwanym placeholderze — usuwamy, by nie trafiły do Allegro.
   const cleaned = restored.replace(
-    new RegExp(`[${MASK_OPEN}${MASK_CLOSE}]`, "g"),
+    new RegExp(`[${MASK_OPEN}${MASK_CLOSE}]|${MASK_DIGIT_CLASS}`, "g"),
     "",
   );
   return { text: cleaned, lost };

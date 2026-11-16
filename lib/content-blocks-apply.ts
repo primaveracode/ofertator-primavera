@@ -57,7 +57,7 @@ import {
 import {
   collectImageUrls,
   getOfferDescription,
-  patchOfferDescription,
+  patchOfferDescriptionOrUnknown,
   validateDescriptionPayload,
 } from "@/lib/offer-description";
 import type {
@@ -200,7 +200,10 @@ async function patchAndConfirm(
   next: AllegroDescription,
   expects: (description: AllegroDescription | null) => boolean,
 ): Promise<{ confirmed: boolean; note?: string }> {
-  await patchOfferDescription(accountId, offerId, next);
+  // 5xx / brak odpowiedzi = stan nieznany: NIE rzucamy przed odczytem — wywołujący zapisze
+  // wpis PENDING, więc blok, który mógł wejść do oferty, da się potem sprawdzić i wycofać
+  // (audyt 10.11, H4). Odmowa 4xx nadal jest wyjątkiem (zapisu nie było).
+  const sendNote = await patchOfferDescriptionOrUnknown(accountId, offerId, next);
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (attempt > 1) await sleep(CONFIRM_RETRY_MS);
@@ -209,19 +212,16 @@ async function patchAndConfirm(
       if (expects(after.description)) return { confirmed: true };
     } catch (err) {
       if (attempt === 2) {
-        return {
-          confirmed: false,
-          note:
-            err instanceof Error
-              ? `Nie udało się odczytać oferty po zapisie: ${err.message}`
-              : "Nie udało się odczytać oferty po zapisie.",
-        };
+        const msg = err instanceof Error ? `Nie udało się odczytać oferty po zapisie: ${err.message}` : "Nie udało się odczytać oferty po zapisie.";
+        return { confirmed: false, note: sendNote ? `${sendNote} ${msg}` : msg };
       }
     }
   }
   return {
     confirmed: false,
-    note: "Allegro przyjęło zmianę, ale odczyt oferty jej nie potwierdził.",
+    note: sendNote
+      ? `${sendNote} Odczyt oferty nie pokazuje zmiany — mogła nie dojść.`
+      : "Allegro przyjęło zmianę, ale odczyt oferty jej nie potwierdził.",
   };
 }
 
@@ -234,7 +234,7 @@ function countSectionsWithFingerprint(
   ).length;
 }
 
-function anchorsFor(
+export function anchorsFor(
   block: ContentBlock,
   section: DescriptionSection,
 ): Pick<BlockApplication, "anchorImageUrl" | "anchorText"> {
@@ -470,6 +470,7 @@ export async function updateBlockInOffer(opts: UpdateBlockOptions): Promise<Bloc
     recordedIndex: record.sectionIndex,
     imageUrl: record.anchorImageUrl,
     contentHtml: record.anchorText,
+    blockItemCount: section.items.length,
   });
 
   // Ponowienie po niepotwierdzonym zapisie: starej wersji (po odcisku) już nie
@@ -776,6 +777,9 @@ export async function removeBlockFromOffer(
     recordedIndex: record.sectionIndex,
     imageUrl: record.anchorImageUrl,
     contentHtml: record.anchorText,
+    // Kształt AKTUALNEGO bloku: sekcja ze zdjęciem bloku i większą liczbą elementów
+    // = treść dopisana ręcznie → do decyzji człowieka (audyt 10.11, L32).
+    blockItemCount: buildBlockSection(block).items.length,
   });
 
   if (found.manual || found.index < 0) {

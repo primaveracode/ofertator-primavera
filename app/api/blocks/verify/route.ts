@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { AllegroError, getConnectionStatus } from "@/lib/allegro";
-import { fingerprintAll } from "@/lib/content-blocks";
+import { buildBlockSection, sectionFingerprint } from "@/lib/content-blocks";
+import { anchorsFor } from "@/lib/content-blocks-apply";
+import { classifyPendingBlock } from "@/lib/content-blocks-locate";
 import { getBlock, listApplications, upsertApplications } from "@/lib/content-blocks-store";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { getOfferDescription } from "@/lib/offer-description";
@@ -19,7 +21,7 @@ const TIME_BUDGET_MS = 100_000;
 export interface BlockVerifyItem {
   offerId: string;
   /** Wynik sprawdzenia: blok jest w opisie / go nie ma / nie udało się odczytać. */
-  outcome: "present" | "absent" | "unknown";
+  outcome: "present" | "absent" | "manual" | "unknown";
   message: string;
 }
 
@@ -32,8 +34,9 @@ export interface BlockVerifyItem {
  * Wcześniej wpis `PENDING` był ślepą uliczką: blokował ponowne dodanie
  * („pominięte — już zastosowany"), a nie dało się go ani sprawdzić, ani usunąć.
  * Teraz po odczycie opisu:
- *  - sekcja bloku jest (po fingerprincie zapisanym przy zastosowaniu) → `APPLIED`,
- *  - sekcji nie ma → `REMOVED` (wpis zwolniony — blok można dodać ponownie),
+ *  - sekcja bloku jest (odcisk z ewidencji albo aktualnej wersji bloku) → `APPLIED`,
+ *  - jest wariant bloku (zdjęcie bloku / podobny tekst) → `MANUAL_REVIEW` (audyt 10.11, M5),
+ *  - nie ma ani odcisku, ani wariantu → `REMOVED` (wpis zwolniony — blok można dodać ponownie),
  *  - odczyt się nie udał → wpis bez zmian.
  */
 export async function POST(req: NextRequest) {
@@ -84,6 +87,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const currentSection = buildBlockSection(block);
+    const currentFingerprint = sectionFingerprint(currentSection);
+
     const deadline = Date.now() + TIME_BUDGET_MS;
     const updates: BlockApplication[] = [];
     const items: BlockVerifyItem[] = await runWithConcurrency(
@@ -98,10 +104,33 @@ export async function POST(req: NextRequest) {
           if (info.unsupported) {
             return { offerId: app.offerId, outcome: "unknown", message: info.unsupported };
           }
-          const present = fingerprintAll(info.description).includes(app.sectionFingerprint);
-          if (present) {
-            updates.push({ ...app, status: "APPLIED", lastError: undefined, appliedAt: app.appliedAt ?? Date.now() });
+          const verdict = classifyPendingBlock({
+            description: info.description,
+            recordedFingerprint: app.sectionFingerprint,
+            currentFingerprint,
+            imageUrl: app.anchorImageUrl,
+            contentHtml: app.anchorText,
+          });
+          if (verdict.kind === "present") {
+            // Aktualna wersja bloku (np. po niepotwierdzonej aktualizacji D-12) → ewidencja dostaje jej odcisk.
+            const isCurrent = verdict.fingerprint !== app.sectionFingerprint;
+            updates.push({
+              ...app,
+              ...(isCurrent
+                ? { sectionFingerprint: verdict.fingerprint, sectionIndex: verdict.index, ...anchorsFor(block, currentSection) }
+                : {}),
+              status: "APPLIED",
+              lastError: undefined,
+              appliedAt: app.appliedAt ?? Date.now(),
+            });
             return { offerId: app.offerId, outcome: "present", message: "Blok jest w opisie — potwierdzone odczytem." };
+          }
+          if (verdict.kind === "variant") {
+            // Wariant / starsza wersja bloku: NIE zwalniamy wpisu — ponowne dodanie zdublowałoby treść (audyt 10.11, M5).
+            const where = verdict.indexes.map((i) => i + 1).join(", ");
+            const note = `W opisie jest sekcja wyglądająca na zmienioną wersję bloku (nr ${where}) — przejrzyj ofertę ręcznie.`;
+            updates.push({ ...app, status: "MANUAL_REVIEW", lastError: note });
+            return { offerId: app.offerId, outcome: "manual", message: note };
           }
           updates.push({
             ...app,

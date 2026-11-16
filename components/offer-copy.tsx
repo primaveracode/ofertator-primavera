@@ -159,6 +159,7 @@ function statusBadge(status?: string) {
   if (s === "ACTIVATING") return <Badge variant="warning">Aktywuje się</Badge>;
   if (s === "DRY-RUN") return <Badge variant="outline">Tryb próbny</Badge>;
   if (s === "ERROR") return <Badge variant="destructive">Błąd</Badge>;
+  if (s === "UNCERTAIN") return <Badge variant="warning">Nie wiadomo, czy powstała</Badge>;
   if (s === "UNKNOWN") return <Badge variant="warning">Status nieznany</Badge>;
   return <Badge variant="warning">Szkic</Badge>;
 }
@@ -170,8 +171,14 @@ function statusText(status?: string): string {
   if (s === "ACTIVATING") return "aktywuje się";
   if (s === "DRY-RUN") return "tryb próbny";
   if (s === "ERROR") return "błąd";
+  if (s === "UNCERTAIN") return "nie wiadomo, czy powstała — sprawdź konto docelowe";
   if (s === "UNKNOWN") return "status nieznany — sprawdź ofertę";
   return "szkic";
+}
+
+/** Allegro nie odpowiedziało jednoznacznie na utworzenie oferty — mogła powstać. */
+function isUncertain(r: CopyOfferResultItem): boolean {
+  return !r.ok && (r.status ?? "").toLowerCase() === "uncertain";
 }
 
 function describeResolved(r?: ResolvedSetting): string {
@@ -205,8 +212,20 @@ export function OfferCopy() {
     `copy:done:${sourceId}->${targetId}`,
     () => [],
   );
+  /**
+   * Oferty ŹRÓDŁOWE, przy których Allegro (albo nasz serwer) nie odpowiedziało
+   * jednoznacznie na utworzenie kopii — MOGŁY powstać (audyt 10.11, H1). Pomijane
+   * tak samo jak skopiowane, dopóki użytkownik nie zaznaczy „Kopiuj ponownie mimo to".
+   */
+  const [uncertainIds, setUncertainIds] = useSessionState<string[]>(
+    `copy:uncertain:${sourceId}->${targetId}`,
+    () => [],
+  );
   const [allowRecopy, setAllowRecopy] = React.useState(false);
   const [running, setRunning] = React.useState(false);
+  /** „Przerwij" przy realnym kopiowaniu: kończymy bieżącą paczkę i nie zaczynamy następnej (M20). */
+  const [stopping, setStopping] = React.useState(false);
+  const stopRef = React.useRef(false);
   const [progress, setProgress] = React.useState({ done: 0, total: 0 });
   const [results, setResults] = React.useState<CopyOfferResultItem[]>([]);
   const pagedResults = usePaged(results);
@@ -278,14 +297,23 @@ export function OfferCopy() {
   );
   const invalidCount = lines.length - validIds.length;
   const copiedSet = React.useMemo(() => new Set(copiedIds), [copiedIds]);
+  const uncertainSet = React.useMemo(() => new Set(uncertainIds), [uncertainIds]);
   /** Ile ID z pola skopiowano już w tej sesji na to konto docelowe. */
   const alreadyCopied = React.useMemo(
     () => validIds.filter((id) => copiedSet.has(id)).length,
     [validIds, copiedSet],
   );
+  /** Ile ID z pola ma nieznany stan kopii (mogły powstać) i nie jest potwierdzonych jako skopiowane. */
+  const uncertainInField = React.useMemo(
+    () => validIds.filter((id) => uncertainSet.has(id) && !copiedSet.has(id)).length,
+    [validIds, uncertainSet, copiedSet],
+  );
   const pendingIds = React.useMemo(
-    () => (allowRecopy ? validIds : validIds.filter((id) => !copiedSet.has(id))),
-    [validIds, copiedSet, allowRecopy],
+    () =>
+      allowRecopy
+        ? validIds
+        : validIds.filter((id) => !copiedSet.has(id) && !uncertainSet.has(id)),
+    [validIds, copiedSet, uncertainSet, allowRecopy],
   );
   /** Oferty objęte TYM przebiegiem — pierwsze `MAX_OFFERS_PER_RUN` z listy. */
   const idsToRun = React.useMemo(
@@ -435,6 +463,8 @@ export function OfferCopy() {
     setResolved({});
     setLastDryRun(dryRun);
     setProgress({ done: 0, total: ids.length });
+    stopRef.current = false;
+    setStopping(false);
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -442,13 +472,20 @@ export function OfferCopy() {
     /** Zapamiętuje skopiowane źródła — kolejny przebieg ich nie powtórzy. */
     const remember = (items: CopyOfferResultItem[]) => {
       if (dryRun) return;
-      const done = items.filter((r) => r.ok && r.newOfferId).map((r) => r.offerId);
-      if (done.length > 0) setCopiedIds((prev) => Array.from(new Set([...prev, ...done])));
+      // `ok` przy realnym kopiowaniu = Allegro przyjęło utworzenie oferty (także gdy
+      // nie podało numeru) — taka oferta nie może polecieć drugi raz.
+      const done = items.filter((r) => r.ok).map((r) => r.offerId);
+      const unsure = items.filter((r) => isUncertain(r)).map((r) => r.offerId);
+      if (done.length > 0) {
+        setCopiedIds((prev) => Array.from(new Set([...prev, ...done])));
+        setUncertainIds((prev) => prev.filter((id) => !done.includes(id)));
+      }
+      if (unsure.length > 0) setUncertainIds((prev) => Array.from(new Set([...prev, ...unsure])));
     };
 
     try {
       for (let i = 0; i < ids.length; i += BATCH_SIZE) {
-        if (controller.signal.aborted) break;
+        if (controller.signal.aborted || stopRef.current) break;
         const batch = ids.slice(i, i + BATCH_SIZE);
         const res = await fetch("/api/allegro/copy", {
           method: "POST",
@@ -468,20 +505,21 @@ export function OfferCopy() {
         const data = await res.json().catch(() => null);
         if (!data) {
           // Odpowiedź nieczytelna (np. limit czasu bramy): oferty z tej paczki
-          // MOGŁY powstać — mówimy to wprost i nie idziemy dalej w ciemno.
-          collected.push(
-            ...batch.map((offerId) => ({
-              offerId,
-              ok: false,
-              status: "error",
-              copied: [],
-              skipped: [],
-              warnings: [],
-              message: dryRun
-                ? `Serwer nie odpowiedział poprawnie (HTTP ${res.status}).`
-                : `Serwer nie odpowiedział poprawnie (HTTP ${res.status}) — NIE WIADOMO, czy oferta powstała. Sprawdź konto docelowe, zanim ponowisz.`,
-            })),
-          );
+          // MOGŁY powstać — mówimy to wprost i nie idziemy dalej w ciemno. Przy
+          // realnym kopiowaniu to „stan nieznany", nie błąd do ponowienia (H1).
+          const lost: CopyOfferResultItem[] = batch.map((offerId) => ({
+            offerId,
+            ok: false,
+            status: dryRun ? "error" : "uncertain",
+            copied: [],
+            skipped: [],
+            warnings: [],
+            message: dryRun
+              ? `Serwer nie odpowiedział poprawnie (HTTP ${res.status}).`
+              : `Serwer nie odpowiedział poprawnie (HTTP ${res.status}) — NIE WIADOMO, czy oferta powstała. Sprawdź konto docelowe, zanim skopiujesz ją ponownie.`,
+          }));
+          collected.push(...lost);
+          remember(lost);
           setResults([...collected]);
           toast.error("Kopiowanie zatrzymane — serwer nie odpowiedział poprawnie. Sprawdź raport.");
           break;
@@ -506,11 +544,17 @@ export function OfferCopy() {
       }
     } finally {
       setRunning(false);
+      setStopping(false);
       abortRef.current = null;
     }
 
     if (controller.signal.aborted) {
-      toast.warning("Kopiowanie przerwane — oferty utworzone do tej pory zostają.");
+      // Zrywamy tylko tryb próbny — realne kopiowanie kończy bieżącą paczkę (M20).
+      toast.warning(
+        dryRun
+          ? "Sprawdzanie przerwane — nic nie utworzono."
+          : "Kopiowanie przerwane — oferty utworzone do tej pory zostają.",
+      );
       return;
     }
 
@@ -518,7 +562,22 @@ export function OfferCopy() {
     const activeCount = collected.filter(
       (r) => (r.status ?? "").toUpperCase() === "ACTIVE",
     ).length;
-    const errCount = collected.filter((r) => !r.ok).length;
+    const unsureCount = collected.filter(isUncertain).length;
+    const errCount = collected.filter((r) => !r.ok).length - unsureCount;
+
+    if (!dryRun && stopRef.current && collected.length < ids.length) {
+      const left = ids.length - collected.length;
+      toast.warning(
+        `Kopiowanie przerwane po paczce: skopiowano ${okCount}, nie zaczęto ${left} ${plOffers(left)}. Raport poniżej.`,
+      );
+      return;
+    }
+    if (!dryRun && unsureCount > 0) {
+      toast.warning(
+        `Skopiowano ${okCount}, błędów: ${errCount}, o nieznanym stanie: ${unsureCount} — sprawdź konto docelowe, zanim skopiujesz je ponownie.`,
+      );
+      return;
+    }
 
     if (dryRun) {
       toast.success(
@@ -540,10 +599,11 @@ export function OfferCopy() {
    * nadpisanie pola kasowało nadwyżkę ponad 30 ofert, zasada domu nr 6).
    */
   const retryFailed = () => {
+    // Bez ofert o nieznanym stanie — mogły powstać, ponowienie zrobiłoby duplikat (H1).
     const failed = results
-      .filter((r) => !r.ok)
+      .filter((r) => !r.ok && !isUncertain(r))
       .map((r) => r.offerId)
-      .filter((id) => !copiedSet.has(id));
+      .filter((id) => !copiedSet.has(id) && !uncertainSet.has(id));
     if (failed.length === 0) return;
     setRunOverride(failed);
     setConfirmOpen(true);
@@ -576,7 +636,8 @@ export function OfferCopy() {
   const draftCount = results.filter(
     (r) => r.ok && !["ACTIVE", "ACTIVATING", "DRY-RUN"].includes((r.status ?? "").toUpperCase()),
   ).length;
-  const errCount = results.filter((r) => !r.ok).length;
+  const uncertainCount = results.filter(isUncertain).length;
+  const errCount = results.filter((r) => !r.ok).length - uncertainCount;
 
   const deliveryProblem =
     fields.delivery && resolved.shippingRates && !resolved.shippingRates.id;
@@ -717,15 +778,27 @@ export function OfferCopy() {
               )}
             </p>
 
-            {alreadyCopied > 0 && (
+            {(alreadyCopied > 0 || uncertainInField > 0) && (
               <div className="space-y-1.5 rounded-md border border-warning/50 bg-warning/5 px-3 py-2 text-sm">
-                <p className="text-warning">
-                  <strong>{alreadyCopied}</strong> {plOffers(alreadyCopied)} z listy
-                  skopiowano już w tej sesji na konto <strong>{targetLabel}</strong>
-                  {allowRecopy
-                    ? " — zostaną skopiowane PONOWNIE (powstaną duplikaty)."
-                    : " — pomijam je, żeby nie powstały duplikaty."}
-                </p>
+                {alreadyCopied > 0 && (
+                  <p className="text-warning">
+                    <strong>{alreadyCopied}</strong> {plOffers(alreadyCopied)} z listy
+                    skopiowano już w tej sesji na konto <strong>{targetLabel}</strong>
+                    {allowRecopy
+                      ? " — zostaną skopiowane PONOWNIE (powstaną duplikaty)."
+                      : " — pomijam je, żeby nie powstały duplikaty."}
+                  </p>
+                )}
+                {uncertainInField > 0 && (
+                  <p className="text-warning">
+                    <strong>{uncertainInField}</strong> {plOffers(uncertainInField)} z listy
+                    ma nieznany stan — Allegro nie odpowiedziało jednoznacznie, kopia na
+                    koncie <strong>{targetLabel}</strong> MOGŁA powstać
+                    {allowRecopy
+                      ? " — zostaną skopiowane PONOWNIE (mogą powstać duplikaty)."
+                      : " — pomijam je; najpierw sprawdź konto docelowe."}
+                  </p>
+                )}
                 <label className="flex cursor-pointer items-center gap-2 text-xs">
                   <Checkbox
                     checked={allowRecopy}
@@ -890,10 +963,20 @@ export function OfferCopy() {
             {running ? (
               <Button
                 variant="outline"
-                onClick={() => abortRef.current?.abort()}
+                disabled={stopping}
+                onClick={() => {
+                  // Tryb próbny zrywamy od razu (nic nie tworzy). Realne kopiowanie
+                  // kończy bieżącą paczkę: zerwane żądanie i tak dobiegało na serwerze
+                  // do końca, a numery utworzonych ofert ginęły (audyt 10.11, M20).
+                  if (lastDryRun) abortRef.current?.abort();
+                  else {
+                    stopRef.current = true;
+                    setStopping(true);
+                  }
+                }}
               >
                 <X className="mr-1.5 h-4 w-4" />
-                Przerwij
+                {stopping ? "Przerwę po bieżącej paczce…" : "Przerwij"}
               </Button>
             ) : (
               <>
@@ -932,6 +1015,9 @@ export function OfferCopy() {
               )}
               {errCount > 0 && (
                 <Badge variant="destructive">{errCount} z błędem</Badge>
+              )}
+              {uncertainCount > 0 && (
+                <Badge variant="warning">{uncertainCount} o nieznanym stanie</Badge>
               )}
             </CardTitle>
             {lastDryRun && (

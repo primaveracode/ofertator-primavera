@@ -105,6 +105,34 @@ const remove = (images) => ({ images, reason: "remove" });
 }
 
 // --- porównania
+// --- audyt 10.11, M4: zdjęcia spoza kopii i zgodność z kopią
+{
+  // Kopia po usunięciu B, potem A podmienione na X: tryb „wróć usunięte” da stare I nowe zdjęcie.
+  const p = plan.planImageRestore([X, C], remove([A, B, C]));
+  check("M4: po podmianie reinsert zostawia zdjęcie spoza kopii", p.target, [X, A, B, C]);
+  check("M4: zdjęcia spoza kopii są wymienione w `extra`", p.extra, [X]);
+  check("M4: galeria z obcym zdjęciem nie jest „jak w kopii”", p.matchesBackup, false);
+  check("M4: reinsert nic nie zdejmuje", p.dropped, []);
+
+  // Ta sama sytuacja w trybie pełnym (kopia bez `reason`): wraca dokładnie lista z kopii.
+  const exact = plan.planImageRestore([X, C], { images: [A, B, C], reason: undefined });
+  check("M4: tryb pełny wraca dokładnie do kopii", exact.target, [A, B, C]);
+  check("M4: tryb pełny zdejmuje zdjęcie spoza kopii", exact.dropped, [X]);
+  check("M4: tryb pełny — `extra` = zdejmowane", exact.extra, [X]);
+}
+{
+  // Wszystkie zdjęcia z kopii są w galerii, ale w innej kolejności: nie ma czego wstawiać,
+  // a „jak w kopii” byłoby nieprawdą.
+  const p = plan.planImageRestore([C, A, B], remove([A, B, C]));
+  check("M4: inna kolejność — reinsert nie ma czego przywracać", p.noop, true);
+  check("M4: inna kolejność — to NIE jest „jak w kopii”", p.matchesBackup, false);
+  check("M4: inna kolejność — brak zdjęć spoza kopii", p.extra, []);
+  const same = plan.planImageRestore([A, B, C], remove([A, B, C]));
+  check("M4: identyczna galeria — „jak w kopii”", [same.noop, same.matchesBackup], [true, true]);
+  const exact = plan.planImageRestore([C, A, B], { images: [A, B, C], reason: undefined });
+  check("M4: tryb pełny przy innej kolejności ma co robić", [exact.noop, exact.target], [false, [A, B, C]]);
+}
+
 check("sameImageOrder: ta sama kolejność", plan.sameImageOrder([A, B], [A, B]), true);
 check("sameImageOrder: inna kolejność", plan.sameImageOrder([A, B], [B, A]), false);
 check("sameImageMultiset: inna kolejność", plan.sameImageMultiset([A, B], [B, A]), true);

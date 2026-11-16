@@ -61,7 +61,7 @@ grep -aq "localhost:3000" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał 
 
 RC=0
 # UI_ONLY=ui-test-c.js uruchamia tylko wskazany plik z scripts/audit (szybkie powtórzenie jednego pakietu, bez Duplikatów).
-for T in ui-test-a2.js ui-test-b.js ui-test-c.js; do
+for T in ui-test-a2.js ui-test-b.js ui-test-c.js ui-test-e.js; do
   if [ -n "${UI_ONLY:-}" ] && [ "$UI_ONLY" != "$T" ]; then continue; fi
   echo "=== scripts/audit/$T"
   PLAYWRIGHT_CORE="$PW" node "scripts/audit/$T" || RC=1

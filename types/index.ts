@@ -647,7 +647,11 @@ export interface ReplaceImageResponse {
   newUrl?: string;
   images?: string[]; // pełna lista, która poleci (dry-run) lub poleciała
   expiresAt?: string; // do kiedy wgrany plik żyje, jeśli nie zostanie użyty
-  /** Znacznik kopii zapisanej przed podmianą (do „Przywróć poprzednie zdjęcia"). */
+  /**
+   * Znacznik kopii zapisanej przed podmianą: galerii (do „Przywróć poprzednie zdjęcia") albo —
+   * przy podmianie w opisie — opisu (do „Przywróć poprzednie opisy"). Podawany także przy
+   * `pending`: zmiana mogła wejść, więc musi dać się cofnąć (audyt 10.11, M17 i M18).
+   */
   backupTimestamp?: number;
   message?: string;
   /** Zapis przyjęty, ale Allegro ułożyło galerię po swojemu (np. zostawiło stare zdjęcie na końcu). */
@@ -680,6 +684,8 @@ export interface ImageBackupsResponse {
 export interface RestoreImagesItem {
   offerId: string;
   backupTimestamp?: number;
+  /** Pełne przywrócenie: galeria DOKŁADNIE jak w kopii, także przy kopii po usunięciu (audyt M4). */
+  exact?: boolean;
 }
 
 export interface RestoreImagesRequest {
@@ -703,6 +709,15 @@ export interface RestoreImagesResult {
   restoredUrls?: string[];
   /** Zdjęcia, które przywrócenie ZDEJMIE z oferty (dodane po kopii). */
   droppedUrls?: string[];
+  /**
+   * Zdjęcia w galerii, których NIE MA w kopii i które po przywróceniu ZOSTANĄ (tryb „wróć usunięte”).
+   * Po podmianie zrobionej po kopii oferta miałaby stare i nowe zdjęcie — stąd ostrzeżenie (audyt M4).
+   */
+  extraUrls?: string[];
+  /** Obecna galeria jest dokładnie taka jak w kopii (zdjęcia i kolejność). */
+  matchesBackup?: boolean;
+  /** Wynik liczony w trybie pełnego przywrócenia (`exact` z żądania). */
+  exact?: boolean;
   /** Adres z kopii → nowy adres, gdy zdjęcie trzeba było wgrać ponownie. */
   reuploaded?: { from: string; to: string }[];
   message?: string;

@@ -2841,6 +2841,11 @@ export async function restoreOfferImagesFromBackup(opts: {
   offerId: string;
   backupTimestamp?: number;
   dryRun: boolean;
+  /**
+   * Pełne przywrócenie: galeria wraca DOKŁADNIE do listy z kopii, także przy kopii po
+   * usunięciu (audyt 10.11, M4). Wybór użytkownika, gdy w galerii są zdjęcia spoza kopii.
+   */
+  exact?: boolean;
 }): Promise<RestoreImagesResult> {
   const backup = await getImageBackup(
     opts.offerId,
@@ -2858,7 +2863,10 @@ export async function restoreOfferImagesFromBackup(opts: {
   }
 
   const info = await getOfferImages(opts.accountId, opts.offerId);
-  const plan = planImageRestore(info.images, backup);
+  const plan = planImageRestore(
+    info.images,
+    opts.exact ? { images: backup.images, reason: undefined } : backup,
+  );
   const base: RestoreImagesResult = {
     offerId: info.offerId,
     status: "dry-run",
@@ -2869,13 +2877,19 @@ export async function restoreOfferImagesFromBackup(opts: {
     targetImages: plan.target,
     restoredUrls: plan.restored,
     droppedUrls: plan.dropped,
+    extraUrls: plan.mode === "reinsert" && plan.extra.length > 0 ? plan.extra : undefined,
+    matchesBackup: plan.matchesBackup,
+    exact: opts.exact ? true : undefined,
   };
 
   if (plan.noop) {
     return {
       ...base,
       status: "skipped",
-      message: "Galeria jest już taka jak w kopii — nie ma czego przywracać.",
+      // „Jak w kopii" wolno powiedzieć tylko przy zgodności co do kolejności (M4).
+      message: plan.matchesBackup
+        ? "Galeria jest już taka jak w kopii — nie ma czego przywracać."
+        : "W galerii są już wszystkie zdjęcia z kopii, ale galeria różni się od niej (inna kolejność albo zdjęcia spoza kopii) — w tym trybie nie ma czego przywracać.",
     };
   }
   if (opts.dryRun) {
@@ -2884,7 +2898,10 @@ export async function restoreOfferImagesFromBackup(opts: {
       status: "dry-run",
       message:
         plan.mode === "reinsert"
-          ? `${plan.restored.length === 1 ? "Wróci" : "Wrócą"} ${plPhotos(plan.restored.length)} na dawne pozycje; pozostałe zdjęcia zostają.`
+          ? `${plan.restored.length === 1 ? "Wróci" : "Wrócą"} ${plPhotos(plan.restored.length)} na dawne pozycje; pozostałe zdjęcia zostają.` +
+            (plan.extra.length > 0
+              ? ` W galerii zostanie też ${plPhotos(plan.extra.length)} spoza kopii.`
+              : "")
           : `Galeria wróci dokładnie do stanu z kopii (${plPhotos(plan.target.length)}).`,
     };
   }

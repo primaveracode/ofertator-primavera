@@ -11,6 +11,7 @@ import {
   getOfferDescription,
   replaceDescriptionImage,
 } from "@/lib/offer-description";
+import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
 import { allegroImageTypeFromBytes } from "@/lib/image-dimensions";
 import type { ApiErrorBody, ReplaceImageResponse } from "@/types";
 
@@ -18,7 +19,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 /** Ten sam zdrowy limit co przy zdjęciach galerii (Allegro odpowiada 413). */
-const MAX_BYTES = 20 * 1024 * 1024;
+// Limit wysyłki do funkcji (platforma ucina powyżej 4,5 MB) — jak w 04, 08 i 09 (audyt 10.11, L21).
+const MAX_BYTES = UPLOAD_MAX_BYTES;
 
 /**
  * POST /api/descriptions/replace-image  (multipart/form-data)
@@ -70,7 +72,7 @@ export async function POST(req: NextRequest) {
   if (file.size > MAX_BYTES) {
     return NextResponse.json<ApiErrorBody>(
       {
-        error: `Plik waży ${(file.size / 1024 / 1024).toFixed(1)} MB — to za dużo.`,
+        error: `Plik waży ${(file.size / 1_000_000).toFixed(1)} MB — limit wysyłki to ${MAX_BYTES / 1_000_000} MB. Zmniejsz zdjęcie.`,
         code: "image_too_big",
       },
       { status: 400 },
@@ -158,6 +160,8 @@ export async function POST(req: NextRequest) {
       oldUrl: out.oldUrl,
       newUrl: out.newUrl,
       expiresAt: uploaded.expiresAt,
+      // Kopia opisu sprzed podmiany — także przy „niepotwierdzone" (zmiana mogła wejść).
+      backupTimestamp: out.backupTimestamp,
       message: out.confirmed ? undefined : out.note,
       dryRun: false,
     });

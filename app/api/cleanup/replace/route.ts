@@ -8,6 +8,8 @@ import {
   replaceOfferImage,
   uploadOfferImageBinary,
 } from "@/lib/allegro";
+import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
+import { getImageBackup } from "@/lib/image-backup-store";
 import { allegroImageTypeFromBytes } from "@/lib/image-dimensions";
 import type { ApiErrorBody, ReplaceImageResponse } from "@/types";
 
@@ -15,11 +17,11 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 /**
- * Zdrowy limit rozmiaru pliku. Allegro nie podaje limitu w bajtach (odpowiada
- * kodem 413), ale przyjmuje maks. 2560×2560 px / 26 Mpx — zdjęcie mieszczące
- * się w tych granicach nie waży tyle. Odsiewamy absurdy przed wysyłką.
+ * Limit rozmiaru pliku = limit WYSYŁKI do funkcji (platforma ucina żądania powyżej 4,5 MB,
+ * zanim trasa je zobaczy — dawne 20 MB było martwe, audyt 10.11, L21). Ten sam próg co w 08/09;
+ * klient zmniejsza większe pliki przed wysłaniem (`lib/upload-blob.ts`).
  */
-const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_BYTES = UPLOAD_MAX_BYTES;
 
 /**
  * POST /api/cleanup/replace  (multipart/form-data)
@@ -85,7 +87,7 @@ export async function POST(req: NextRequest) {
   if (file.size > MAX_BYTES) {
     return NextResponse.json<ApiErrorBody>(
       {
-        error: `Plik waży ${(file.size / 1024 / 1024).toFixed(1)} MB — to za dużo. Zmniejsz zdjęcie (Allegro i tak przeskaluje je do 2560×2560).`,
+        error: `Plik waży ${(file.size / 1_000_000).toFixed(1)} MB — limit wysyłki to ${MAX_BYTES / 1_000_000} MB. Zmniejsz zdjęcie (Allegro i tak przeskaluje je do 2560×2560).`,
         code: "image_too_big",
       },
       { status: 400 },
@@ -106,6 +108,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const startedAt = Date.now();
+  let usedAccountId: string | undefined;
   try {
     let accountId = String(form.get("accountId") ?? "") || undefined;
     if (!accountId) {
@@ -118,6 +122,7 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+    usedAccountId = accountId;
 
     /*
      * Te same kontrole w trybie próbnym i PRZED wgraniem pliku przy zapisie —
@@ -190,6 +195,30 @@ export async function POST(req: NextRequest) {
       "bad_position",
       "stale_position",
     ];
+    if (err instanceof AllegroError && err.code === "patch_unconfirmed") {
+      /*
+       * 🔴 „Niepotwierdzone" to NIE błąd: zapis mógł wejść, a kopia galerii sprzed podmiany
+       * już leży w magazynie. Oddajemy jej znacznik, żeby „Przywróć poprzednie zdjęcia"
+       * objęło tę ofertę (audyt 10.11, M18 — wcześniej „błąd" bez znacznika, bez „Przywróć").
+       */
+      let backupTimestamp: number | undefined;
+      try {
+        const backup = usedAccountId ? await getImageBackup(offerId, usedAccountId) : null;
+        if (backup && backup.reason === "replace" && backup.timestamp >= startedAt) {
+          backupTimestamp = backup.timestamp;
+        }
+      } catch {
+        // Brak znacznika = brak „Przywróć" dla tej oferty; komunikat i tak każe sprawdzić ofertę.
+      }
+      return NextResponse.json<ReplaceImageResponse>({
+        offerId,
+        status: "pending",
+        position,
+        dryRun: false,
+        backupTimestamp,
+        message: err.message,
+      });
+    }
     if (err instanceof AllegroError) {
       const isGuard = guardCodes.includes(err.code);
       return NextResponse.json<ReplaceImageResponse>(

@@ -24,8 +24,8 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    id: "2026-11-13-zdjecia-przywracanie-i-podmiana",
-    date: "2026-11-13",
+    id: "2026-11-16-zdjecia-przywracanie-i-podmiana",
+    date: "2026-11-16",
     area: "04 · Analiza zaśmieconych ofert",
     title: "Zdjęcia: pewniejsze przywracanie i cofanie podmian",
     items: [

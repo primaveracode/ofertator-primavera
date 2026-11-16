@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-16-duplikaty-jedno-konczenie-naraz",
+    date: "2026-11-16",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: dwie osoby nie zamkną razem wszystkich ofert produktu",
+    items: [
+      "Na jednym koncie może trwać naraz tylko jedno kończenie ofert. Gdy druga karta albo druga osoba kliknie „Zakończ” w tym samym czasie, zobaczy komunikat „trwa inne kończenie ofert” i nic nie zostanie wysłane. Wtedy trzeba poczekać, zeskanować oferty ponownie i dopiero zamknąć pozostałe.",
+      "Przed zakończeniem sprawdzamy w Allegro, czy oferta, która według raportu ma zostać, jest nadal aktywna. Jeśli ktoś ją w międzyczasie zakończył, wskazana oferta nie jest kończona i wraca jako „pominięta” z wyjaśnieniem — produkt nie zniknie ze sprzedaży przez nieaktualny raport. Tryb próbny pokazuje to samo.",
+      "Dziennik zakończeń: jedno zakończenie to jeden wpis, a przy braku miejsca najpierw wypadają wpisy trybu próbnego i pominięcia, nie zakończenia. Dziennik mieści teraz 1000 wpisów zamiast 500.",
+    ],
+    note: "Przeładuj stronę (F5). Zakończenie wszystkich ofert jednego EAN-u nadal jest możliwe po świadomym potwierdzeniu w oknie.",
+  },
+  {
     id: "2026-11-16-zdjecia-przywracanie-i-podmiana",
     date: "2026-11-16",
     area: "04 · Analiza zaśmieconych ofert",

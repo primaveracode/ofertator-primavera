@@ -1045,6 +1045,12 @@ export function OfferDuplicates() {
           keepDialogOpen = true;
           return;
         }
+        // Na tym koncie trwa inne kończenie ofert (inna karta / osoba) — serwer NIC nie wysłał.
+        // Komunikat jest długi i mówi, co zrobić, więc zostaje na ekranie dłużej (audyt 10.11, H7).
+        if (err?.code === "end_in_progress") {
+          toast.warning(String(err.error), { duration: 15000 });
+          return;
+        }
         // Odpowiedź 4xx z komunikatem = serwer odmówił, zanim cokolwiek wysłał.
         if (dryRun || (res && res.status < 500 && err?.error)) {
           toast.error(err?.error || "Nie udało się wykonać operacji.");

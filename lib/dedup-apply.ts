@@ -32,6 +32,7 @@ import {
   readAllegroError,
 } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
+import { tryLock } from "@/lib/storage";
 import { DEFAULT_DEDUP_CONFIG, detectSetSignals, normalizeEan } from "@/lib/dedup-detect";
 import { DEDUP_FETCH_CONCURRENCY, offerToDedupInput } from "@/lib/dedup-fetch";
 import {
@@ -322,6 +323,12 @@ const VERIFY_TIME_BUDGET_MS = 90_000;
 const REVIEW_BUDGET_MS = 90_000;
 /** Twardy sufit całej operacji (od startu), pod `maxDuration = 300`. */
 const REQUEST_DEADLINE_MS = 250_000;
+/**
+ * Czas życia blokady „trwa kończenie ofert na tym koncie" (audyt 10.11, H7). Nieco ponad
+ * `maxDuration = 300` trasy: gdyby funkcja zginęła bez zwolnienia blokady, ta wygaśnie sama.
+ */
+const END_LOCK_TTL_MS = 310_000;
+
 /** Ile kopii ofert zapisujemy naraz (przy 200 ofertach zapis po kolei trwał za długo). */
 const SNAPSHOT_CONCURRENCY = 10;
 
@@ -513,6 +520,38 @@ export async function endDuplicateOffers(
     }
   }
 
+  /*
+   * 🔴 JEDNO kończenie ofert na konto naraz (audyt 10.11, H7). „Czy zostaje aktywna oferta
+   * EAN-u" oceniamy w obrębie jednego żądania — dwie karty albo dwie osoby mogły więc razem
+   * zamknąć WSZYSTKIE oferty produktu, każda zostawiając „tę drugą". Drugie żądanie dostaje
+   * odmowę (nic nie wysłano), a pierwsze kończy pracę; świeży odczyt ofert zostających (niżej)
+   * domyka przypadek „jedno po drugim". Tryb próbny niczego nie zmienia, więc blokady nie bierze.
+   */
+  let release: (() => Promise<void>) | null = null;
+  if (!opts.dryRun) {
+    release = await tryLock(`dedup-end.${opts.accountId}`, END_LOCK_TTL_MS);
+    if (!release) {
+      throw new AllegroError(
+        "Na tym koncie trwa właśnie inne kończenie ofert (inna karta albo inna osoba). Nic nie wysłano. " +
+          "Poczekaj, aż tamto się skończy, zeskanuj oferty ponownie i dopiero wtedy zamknij pozostałe.",
+        409,
+        "end_in_progress",
+      );
+    }
+  }
+  try {
+    return await runEndDuplicates(opts, ids, startedAt);
+  } finally {
+    if (release) await release();
+  }
+}
+
+/** Właściwa praca `endDuplicateOffers` — wołana już POD blokadą konta (przy realnym zapisie). */
+async function runEndDuplicates(
+  opts: EndDuplicatesOptions,
+  ids: string[],
+  startedAt: number,
+): Promise<DedupEndResponse> {
   const allowlist = await getDedupAllowlist();
   const allowlistOfferIds = new Set(allowlist.offerIds);
   // Klucze GTIN — lista wyjątków porównywana tak samo jak grupy w raporcie.
@@ -604,6 +643,71 @@ export async function endDuplicateOffers(
     approved.push(r);
   }
 
+  /*
+   * 🔴 CZY PO END ZOSTAJE AKTYWNA OFERTA EAN-u? (audyt 10.11, H7)
+   * Raport w przeglądarce bywa stary: ofertę, która miała „zostać", mógł w międzyczasie zakończyć
+   * ktoś inny (albo druga karta). Dla każdej grupy, z której coś kończymy i w której WEDŁUG RAPORTU
+   * coś zostaje, czytamy z Allegro stan ofert zostających, aż trafimy na aktywną. Żadna nieaktywna
+   * = zakończenie zdjęłoby produkt ze sprzedaży → oferty tej grupy NIE trafiają do polecenia.
+   * Grupy zaznaczone w całości obsługuje wyżej świadoma zgoda (`acknowledgeWholeGroup`).
+   */
+  if (opts.groupMembers && approved.length > 0) {
+    const leaving = new Set(approved.map((r) => r.offerId));
+    const groups = Object.entries(opts.groupMembers)
+      .map(([ean, members]) => {
+        const all = Array.isArray(members) ? members.map(String) : [];
+        return {
+          ean,
+          ending: all.filter((id) => leaving.has(id)),
+          survivors: all.filter((id) => !leaving.has(id)),
+        };
+      })
+      .filter((g) => g.ending.length > 0 && g.survivors.length > 0);
+    const verdicts = await runWithConcurrency(groups, DEDUP_FETCH_CONCURRENCY, async (g) => {
+      let unreadable = 0;
+      for (const id of g.survivors) {
+        // Po wyczerpaniu budżetu oceny nie pytamy dalej — brak odpowiedzi to „nie wiem", nie „zostaje".
+        if (Date.now() > reviewDeadline) {
+          unreadable++;
+          continue;
+        }
+        const check = await readPublicationStatus(opts.accountId, id);
+        if (check.ended === false) return "active" as const;
+        if (check.ended === null) unreadable++;
+      }
+      return unreadable > 0 ? ("unknown" as const) : ("none" as const);
+    });
+    const held = new Map<string, { state: OfferCloseState; reason: string }>();
+    groups.forEach((g, i) => {
+      if (verdicts[i] === "active") return;
+      const verdict =
+        verdicts[i] === "none"
+          ? {
+              state: "SKIPPED_BLOCKED" as OfferCloseState,
+              reason:
+                `Wstrzymano: żadna z pozostałych ofert EAN-u ${g.ean} nie jest już aktywna — ktoś zakończył je po Twoim skanie. ` +
+                "Zakończenie tej oferty zdjęłoby produkt ze sprzedaży. Nic nie wysłano; zeskanuj oferty ponownie.",
+            }
+          : {
+              state: "SKIPPED_UNCERTAIN" as OfferCloseState,
+              reason:
+                `Nie udało się potwierdzić, że zostaje aktywna oferta EAN-u ${g.ean} (odczyt z Allegro nie powiódł się). ` +
+                "Nic nie wysłano dla tej oferty — ponów za chwilę.",
+            };
+      for (const id of g.ending) if (!held.has(id)) held.set(id, verdict);
+    });
+    if (held.size > 0) {
+      const kept: Reviewed[] = [];
+      for (const r of approved) {
+        const verdict = held.get(r.offerId);
+        if (verdict) record(r, verdict.state, verdict.reason);
+        else kept.push(r);
+      }
+      approved.length = 0;
+      approved.push(...kept);
+    }
+  }
+
   // --- Tryb próbny: pokazujemy, co POLECIAŁOBY, i kończymy ------------------
   if (opts.dryRun) {
     for (const r of approved) {
@@ -678,6 +782,8 @@ export async function endDuplicateOffers(
         result: "CLOSE_REQUESTED" as OfferCloseState,
         statusBefore: r.statusBefore,
         hasSnapshot: Boolean(snapshotOk.get(r.offerId)),
+        // Wpis końcowy tej samej oferty zastąpi ten wstępny (audyt 10.11, M9).
+        preliminary: true,
       })),
     ]);
     audit.length = 0;

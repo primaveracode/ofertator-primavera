@@ -60,7 +60,10 @@ async function setup(page, dataset) {
   await page.route("**/api/dedup/end", async (route) => {
     const body = JSON.parse(route.request().postData() || "{}");
     endCalls.push(body);
-    await route.fulfill({ json: endPlan(body) });
+    const plan = endPlan(body);
+    // `{ __status, body }` = odmowa serwera z kodem HTTP (np. 409); inaczej zwykła odpowiedź 200.
+    if (plan && plan.__status) return route.fulfill({ status: plan.__status, json: plan.body });
+    await route.fulfill({ json: plan });
   });
   await page.route("**/api/dedup/verify", async (route) => {
     const body = JSON.parse(route.request().postData() || "{}");
@@ -238,6 +241,30 @@ async function scan(page, ids) {
     check("lista wyjątków: po udanym odczycie „Zapisz” aktywne, lista wczytana", await p5.getByRole("button", { name: /^Zapisz$/ }).isEnabled());
     check("lista wyjątków: żaden zapis nie poszedł po nieudanym odczycie", allowlistPosts.length === 0, String(allowlistPosts.length));
     await p5.close();
+
+    // ---------- Scenariusz 6 (audyt 10.11, H7): na koncie trwa inne kończenie ofert → odmowa bez skutków ----------
+    endCalls = []; verifyCalls = [];
+    const p6 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p6, SMALL);
+    await openTab(p6);
+    await scan(p6, SMALL.map((o) => o.id));
+    endPlan = () => ({
+      __status: 409,
+      body: {
+        error: "Na tym koncie trwa właśnie inne kończenie ofert (inna karta albo inna osoba). Nic nie wysłano. Poczekaj, aż tamto się skończy, zeskanuj oferty ponownie i dopiero wtedy zamknij pozostałe.",
+        code: "end_in_progress",
+      },
+    });
+    await p6.getByRole("button", { name: /Zakończ zaznaczone/ }).click();
+    await p6.getByRole("button", { name: /Tak, zakończ/ }).click();
+    await p6.waitForFunction(() => /trwa właśnie inne kończenie ofert/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+    const t6 = await p6.evaluate(() => document.body.innerText);
+    check("H7: odmowa „trwa inne kończenie” pokazana na ekranie", /trwa właśnie inne kończenie ofert/.test(t6) && /Nic nie wysłano/.test(t6));
+    check("H7: po odmowie żadna oferta nie trafia do raportu jako „nie wiadomo”", !/NIE WIADOMO, czy oferta została zakończona/.test(t6) && !/sprawdzam stan w Allegro automatycznie/.test(t6));
+    check("H7: po odmowie zaznaczenie zostaje (2 oferty), nic nie jest dosprawdzane", /Zaznaczono 2 ofert/.test(t6) && verifyCalls.length === 0, String(verifyCalls.length));
+    await p6.waitForTimeout(6000);
+    check("H7: komunikat nie znika po kilku sekundach", /trwa właśnie inne kończenie ofert/.test(await p6.evaluate(() => document.body.innerText)));
+    await p6.close();
   } catch (e) {
     log.push("WYJĄTEK: " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : e));
   } finally {

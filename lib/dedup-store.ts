@@ -24,8 +24,12 @@ const SNAPSHOT_PREFIX = "dedup-snapshot";
 /** Czas życia zrzutu oferty przed zamknięciem (pakiet P5): 90 dni. */
 const SNAPSHOT_TTL_S = 90 * 24 * 60 * 60;
 
-/** Trzymamy ostatnie N decyzji — starsze wypadają. */
-const MAX_AUDIT_ENTRIES = 500;
+/**
+ * Ile wpisów dziennika trzymamy. Gdy miejsca brakuje, pierwsze wypadają wpisy, które NICZEGO nie
+ * zmieniły (tryb próbny, pominięcia, ponowne sprawdzenia) — zakończenia i przywrócenia zostają
+ * najdłużej (audyt 10.11, M9: przy limicie 500 jeden przebieg 200 ofert wypychał starsze END).
+ */
+export const MAX_AUDIT_ENTRIES = 1000;
 
 // ---- Lista wyjątków ---------------------------------------------------------
 
@@ -114,6 +118,34 @@ export async function listDedupAudit(
   return accountId ? migrated.filter((e) => e.accountId === accountId) : migrated;
 }
 
+/** Wpisy, które zmieniły stan oferty w Allegro — przy braku miejsca wypadają jako ostatnie. */
+const changesOffer = (e: DedupAuditEntry) => e.decision === "END" || e.decision === "RESTORE";
+
+/**
+ * Łączy nowe wpisy z dotychczasowymi (najnowsze na początku) — czysta funkcja, eksport dla testów.
+ *  1. Wpis WSTĘPNY (`preliminary`) znika, gdy przychodzi wpis końcowy tej samej oferty z tego samego
+ *     przebiegu (to samo konto, oferta i znacznik czasu) — jedno zakończenie = jeden wpis.
+ *  2. Ponad limit: najpierw wypadają najstarsze wpisy, które niczego nie zmieniły; zakończenia
+ *     i przywrócenia dopiero wtedy, gdy same przekraczają limit.
+ */
+export function mergeAuditEntries(
+  newEntries: DedupAuditEntry[],
+  existing: DedupAuditEntry[],
+  max: number = MAX_AUDIT_ENTRIES,
+): DedupAuditEntry[] {
+  const keyOf = (e: DedupAuditEntry) => `${e.accountId}|${e.offerId}|${e.timestamp}`;
+  const finals = new Set(newEntries.filter((e) => !e.preliminary).map(keyOf));
+  const all = [...newEntries, ...existing.filter((e) => !(e.preliminary && finals.has(keyOf(e))))];
+  if (all.length <= max) return all;
+  const important = all.filter(changesOffer).length;
+  let importantLeft = Math.min(important, max);
+  let otherLeft = max - importantLeft;
+  return all.filter((e) => {
+    if (changesOffer(e)) return importantLeft-- > 0;
+    return otherLeft-- > 0;
+  });
+}
+
 /** Dopisuje wpisy do dziennika (najnowsze na początku). */
 export async function appendDedupAudit(
   newEntries: DedupAuditEntry[],
@@ -122,8 +154,7 @@ export async function appendDedupAudit(
   await withLock(AUDIT_KEY, async () => {
     const data = await readJson<AuditStore>(AUDIT_KEY);
     const entries = Array.isArray(data?.entries) ? data!.entries : [];
-    const merged = [...newEntries, ...entries].slice(0, MAX_AUDIT_ENTRIES);
-    await writeJson(AUDIT_KEY, { entries: merged });
+    await writeJson(AUDIT_KEY, { entries: mergeAuditEntries(newEntries, entries) });
   });
 }
 

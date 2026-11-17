@@ -60,6 +60,7 @@ echo "dev: /login $(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000
 grep -aq "localhost:3000" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał na porcie 3000"; grep -a "Local\|⨯" "$SCR/dev.out"; exit 1; }
 
 RC=0
+# UI_ONLY=dedup uruchamia tylko test Duplikatów (scripts/dedup/ui-test.js).
 # UI_ONLY=ui-test-c.js uruchamia tylko wskazany plik z scripts/audit (szybkie powtórzenie jednego pakietu, bez Duplikatów).
 for T in ui-test-a2.js ui-test-b.js ui-test-c.js ui-test-e.js; do
   if [ -n "${UI_ONLY:-}" ] && [ "$UI_ONLY" != "$T" ]; then continue; fi
@@ -67,7 +68,7 @@ for T in ui-test-a2.js ui-test-b.js ui-test-c.js ui-test-e.js; do
   PLAYWRIGHT_CORE="$PW" node "scripts/audit/$T" || RC=1
 done
 # SKIP_DEDUP=1 pomija test Duplikatów (ok. 3 min) — do szybkiego powtórzenia samego testu 05/04.
-if [ -z "${SKIP_DEDUP:-}" ] && [ -z "${UI_ONLY:-}" ]; then
+if { [ -z "${SKIP_DEDUP:-}" ] && [ -z "${UI_ONLY:-}" ]; } || [ "${UI_ONLY:-}" = "dedup" ]; then
   echo "=== scripts/dedup/ui-test.js"
   PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" node scripts/dedup/ui-test.js || RC=1
 fi

@@ -24,20 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    id: "2026-11-16-szybsza-praca-przy-duzych-listach",
-    date: "2026-11-16",
-    area: "Cała aplikacja",
-    title: "Szybsza praca przy dużych listach — przeglądarka nie powinna się już zawieszać",
+    id: "2026-11-17-duplikaty-jedno-konczenie-naraz",
+    date: "2026-11-17",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: dwie osoby nie zamkną razem wszystkich ofert produktu",
     items: [
-      "Analiza zaśmieconych ofert: miniatury i zdjęcia po rozwinięciu oferty wczytują się w mniejszej wersji zamiast w pełnym rozmiarze. To była główna przyczyna zawieszania się i zamykania karty przy setkach zdjęć. Ocena modelem i usuwanie działają na oryginałach, tak jak wcześniej.",
-      "Zaznaczanie zdjęć i ofert w Analizie zaśmieconych ofert oraz wpisywanie tytułów w Optymalizacji tytułów działa płynnie także przy setkach wierszy.",
-      "Długie listy (Optymalizacja tytułów — po 100, Kopiowanie, Opisy, Dodatkowe akapity — po 50) pokazują się porcjami; resztę odsłania „Pokaż kolejne” albo „Pokaż wszystkie”. Zaznaczenia, liczniki, zapis i eksport zawsze obejmują całą listę, nie tylko pokazaną część.",
+      "Na jednym koncie może trwać naraz tylko jedno kończenie ofert. Gdy druga karta albo druga osoba kliknie „Zakończ” w tym samym czasie, zobaczy komunikat „trwa inne kończenie ofert” i nic nie zostanie wysłane. Wtedy trzeba poczekać, zeskanować oferty ponownie i dopiero zamknąć pozostałe.",
+      "Przed zakończeniem sprawdzamy w Allegro, czy oferta, która według raportu ma zostać, jest nadal aktywna. Jeśli ktoś ją w międzyczasie zakończył, wskazana oferta nie jest kończona i wraca jako „pominięta” z wyjaśnieniem — produkt nie zniknie ze sprzedaży przez nieaktualny raport. Tryb próbny pokazuje to samo.",
+      "Dziennik zakończeń: jedno zakończenie to jeden wpis, a przy braku miejsca najpierw wypadają wpisy trybu próbnego i pominięcia, nie zakończenia. Dziennik mieści teraz 1000 wpisów zamiast 500.",
     ],
-    note: "Przeładuj stronę (F5), żeby zmiana zadziałała. Jeśli przeglądarka nadal się zawiesza — napisz, w której zakładce i przy ilu ofertach.",
+    note: "Przeładuj stronę (F5). Zakończenie wszystkich ofert jednego EAN-u nadal jest możliwe po świadomym potwierdzeniu w oknie.",
   },
   {
     id: "2026-11-16-zdjecia-przywracanie-i-podmiana",
-    date: "2026-11-16",
+    date: "2026-11-17",
     area: "04 · Analiza zaśmieconych ofert",
     title: "Zdjęcia: pewniejsze przywracanie i cofanie podmian",
     items: [
@@ -49,6 +49,18 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Oferta bez tytułu nie jest analizowana — bez tytułu nie da się sprawdzić marek wyłączonych z analizy.",
     ],
     note: "Przeładuj stronę (F5).",
+  },
+  {
+    id: "2026-11-16-szybsza-praca-przy-duzych-listach",
+    date: "2026-11-16",
+    area: "Cała aplikacja",
+    title: "Szybsza praca przy dużych listach — przeglądarka nie powinna się już zawieszać",
+    items: [
+      "Analiza zaśmieconych ofert: miniatury i zdjęcia po rozwinięciu oferty wczytują się w mniejszej wersji zamiast w pełnym rozmiarze. To była główna przyczyna zawieszania się i zamykania karty przy setkach zdjęć. Ocena modelem i usuwanie działają na oryginałach, tak jak wcześniej.",
+      "Zaznaczanie zdjęć i ofert w Analizie zaśmieconych ofert oraz wpisywanie tytułów w Optymalizacji tytułów działa płynnie także przy setkach wierszy.",
+      "Długie listy (Optymalizacja tytułów — po 100, Kopiowanie, Opisy, Dodatkowe akapity — po 50) pokazują się porcjami; resztę odsłania „Pokaż kolejne” albo „Pokaż wszystkie”. Zaznaczenia, liczniki, zapis i eksport zawsze obejmują całą listę, nie tylko pokazaną część.",
+    ],
+    note: "Przeładuj stronę (F5), żeby zmiana zadziałała. Jeśli przeglądarka nadal się zawiesza — napisz, w której zakładce i przy ilu ofertach.",
   },
   {
     id: "2026-11-13-pewniejsze-polaczenie-z-allegro",

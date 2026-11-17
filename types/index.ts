@@ -1279,6 +1279,11 @@ export interface DedupAuditEntry {
   /** Czy zapisano pełny zrzut oferty (osobny klucz magazynu). */
   hasSnapshot: boolean;
   /**
+   * Wpis WSTĘPNY („polecenie wysłane, trwa odczyt kontrolny") — ślad na wypadek, gdyby funkcja
+   * zginęła przed końcem. Wpis końcowy tej samej oferty z tego samego przebiegu go zastępuje.
+   */
+  preliminary?: boolean;
+  /**
    * Wpis pochodzi SPRZED wprowadzenia odczytu kontrolnego, więc jego wynik
    * opiera się wyłącznie na tym, że Allegro nie zwróciło błędu. Takiego wpisu
    * NIE WOLNO czytać jako „oferta została zamknięta".

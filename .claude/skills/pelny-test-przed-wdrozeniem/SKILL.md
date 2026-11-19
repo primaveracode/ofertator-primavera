@@ -94,7 +94,9 @@ Dokumenty (od 10.11.2026) są w skarbcu, nie w repo: `CLAUDE.md` i `docs/…` ni
 1. Dokładnie według „Przepis B” w `docs/WDROZENIA.md` (przeczytaj go przed wdrożeniem).
 2. Potwierdzenie WYŁĄCZNIE: logi builda (`vercel inspect <url> --logs`), alias = ten sam `dpl_`,
    `curl` `/` → 307 i `/login` → 200. Dopiero wtedy „wdrożone”.
-3. Dokumentacja (w skarbcu): wiersz w `docs/WDROZENIA.md`, `Stan.md`, `docs/DZIENNIK.md`, dzień w `ClaudeVault\Dziennik\`.
+3. Dokumentacja (w skarbcu): wiersz w `docs/WDROZENIA.md`, `Stan.md`, `docs/DZIENNIK.md`, dzień w `ClaudeVault\Dziennik\` —
+   każdy wpis z polami „Wynika z” i „Skutki” (linki do przyczyny i do `dpl_`; zasady: `ClaudeVault\Łańcuch wiedzy.md`).
+   Na koniec `node "C:\Users\Oskar\Documents\ClaudeVault\_narzedzia\skarbiec.mjs" --napraw` → musi wypisać „OK”.
 4. Po pierwszym realnym przebiegu użytkownika: logi od razu i porównanie z kryteriami z punktu 0.
 
 ## Gdy czegoś nie da się wykonać

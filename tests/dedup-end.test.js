@@ -1247,6 +1247,83 @@ async function main() {
     );
   });
 
+  // ======================================================================
+  // GRUPA 9 — D-33 (23.11.2026): AI „inny produkt” nadpisuje regułowe „ten sam”, kod powodu pominięcia
+  // ======================================================================
+
+  await test("9A: reguly »ten sam«, zapisane AI »inny produkt« -> SKIPPED_BLOCKED (different_product), zero polecen", async () => {
+    const offers = [
+      { id: "960000001", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+      { id: "960000002", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+    ];
+    await scenario({ offers }, async (mock) => {
+      const fetched = await fetchMod.fetchDedupOffers({ accountId: env.accountId, offerIds: ["960000001", "960000002"] });
+      const [a, b] = ["960000001", "960000002"].map((id) => fetched.offers.find((o) => o.id === id));
+      const storage = require(path.join(OUT, "storage.js"));
+      await storage.writeJson(aiServer.pairVerdictKey(a, b), { relation: "DIFFERENT", reason: "inna seria w opisie", model: "claude-haiku-5-5", at: "2026-11-23T10:00:00Z" });
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["960000001"],
+        groupMembers: { [KEY]: ["960000001", "960000002"] },
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(stateOf(r, "960000001"), "SKIPPED_BLOCKED");
+      assert.strictEqual(r.results[0].skipCode, "different_product");
+      assert.match(r.results[0].message, /ocena AI — inna seria w opisie/);
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+      assert.strictEqual(mock.offerStatus("960000001"), "ACTIVE");
+    });
+  });
+
+  await test("9B: bez zapisanego AI te same oferty -> zamknieta (reguly), bez kodu powodu", async () => {
+    const offers = [
+      { id: "960000011", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+      { id: "960000012", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+    ];
+    await scenario({ offers }, async () => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["960000011"],
+        groupMembers: { [KEY]: ["960000011", "960000012"] },
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(stateOf(r, "960000011"), "CLOSE_CONFIRMED");
+      assert.match(r.results[0].message, /\(reguły\)/);
+      assert.strictEqual(r.results[0].skipCode, undefined);
+    });
+  });
+
+  await test("9C: kod powodu przy kazdym rodzaju pominiecia (niepewne, lista wyjatkow, nieaktywna, nieaktualny raport)", async () => {
+    const offers = [
+      { id: "960000021", ean: EAN, name: "Lakier OPI czerwony 15 ml" },
+      { id: "960000022", ean: EAN, name: "Lakier OPI różowy 15 ml" },
+      // Na liście wyjątków — zostaje, więc dla 960000021 jest ofertą zostającą (niepewną: inny kolor).
+      { id: "960000023", ean: EAN, name: "Lakier OPI różowy 15 ml" },
+      { id: "960000024", ean: EAN, name: "Lakier OPI czerwony 15 ml", status: "ENDED" },
+      { id: "960000025", ean: "4006381333931", name: "Lakier OPI czerwony 15 ml" },
+    ];
+    await scenario({ offers }, async (mock) => {
+      const store = require(path.join(OUT, "dedup-store.js"));
+      await store.setDedupAllowlist({ offerIds: ["960000023"], eans: [] });
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["960000021", "960000023", "960000024", "960000025"],
+        groupMembers: { [KEY]: ["960000021", "960000022", "960000023", "960000024", "960000025"] },
+        expectedEans: { "960000021": KEY, "960000023": KEY, "960000024": KEY, "960000025": KEY },
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      const code = (id) => r.results.find((x) => x.offerId === id)?.skipCode;
+      assert.strictEqual(code("960000021"), "unsure");
+      assert.strictEqual(code("960000023"), "allowlist");
+      assert.strictEqual(code("960000024"), "not_active");
+      assert.strictEqual(code("960000025"), "stale");
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
   // ---------------------------------------------------------------------
   console.log(`\nZaliczone: ${passed}`);
   if (failures.length > 0) {

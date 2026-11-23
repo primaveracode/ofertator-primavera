@@ -203,6 +203,73 @@ export function suggestOffersToEnd(groups: DuplicateGroup[]): SuggestionSummary 
 }
 
 /**
+ * Dlaczego podpowiedź NIE zaznacza oferty mimo słabszych wyników (D-33, 23.11.2026):
+ * `allowlist` — oferta albo jej EAN jest na liście wyjątków (serwer i tak by jej nie zamknął);
+ * `skipped` — serwer pominął ją przy ostatnim zamykaniu (do następnego skanu — inaczej
+ * „Zaznacz podpowiedzi” zaznaczałoby ją w kółko, a każde zamknięcie kończyło tą samą odmową).
+ */
+export type SuggestionExclusionReason = "allowlist" | "skipped";
+
+/** Oferty raportu wyłączone z podpowiedzi. Lista wyjątków ma pierwszeństwo przed pominięciem. */
+export function collectExclusions(
+  groups: DuplicateGroup[],
+  opts: {
+    allowOfferIds?: ReadonlySet<string>;
+    /** Klucze GTIN-14 z listy wyjątków (jak `normalizeEan().key`). */
+    allowEanKeys?: ReadonlySet<string>;
+    skippedIds?: Iterable<string>;
+    /** Klucz GTIN-14 EAN-u oferty albo `null` (wstrzykiwane — moduł zostaje bez zależności). */
+    eanKeyOf: (ean: string) => string | null;
+  },
+): Map<string, SuggestionExclusionReason> {
+  const out = new Map<string, SuggestionExclusionReason>();
+  const skipped = new Set(opts.skippedIds ?? []);
+  for (const g of groups) {
+    for (const o of g.offers) {
+      if (out.has(o.offerId)) continue;
+      const key = o.ean ? opts.eanKeyOf(o.ean) : null;
+      if (opts.allowOfferIds?.has(o.offerId) || (key && opts.allowEanKeys?.has(key))) out.set(o.offerId, "allowlist");
+      else if (skipped.has(o.offerId)) out.set(o.offerId, "skipped");
+    }
+  }
+  return out;
+}
+
+/** Podsumowanie podpowiedzi bez ofert wyłączonych (`collectExclusions`). Oferty, które zostają, bez zmian. */
+export function withoutExcluded(
+  summary: SuggestionSummary,
+  excluded: ReadonlyMap<string, SuggestionExclusionReason>,
+): SuggestionSummary {
+  if (excluded.size === 0) return summary;
+  let suggestedGroups = 0;
+  for (const s of summary.byGroup.values()) {
+    if (s.kind === "suggest" && s.end.some((e) => !excluded.has(e.offerId))) suggestedGroups += 1;
+  }
+  return {
+    ...summary,
+    endIds: summary.endIds.filter((id) => !excluded.has(id)),
+    suggestedGroups,
+  };
+}
+
+/**
+ * Zaznaczone oferty, które podpowiedź właśnie WYCOFAŁA (były w `prev`, nie ma ich w `next`) —
+ * np. po ocenie AI („inny produkt”), po zmianie zwycięzcy w produkcie albo po dodaniu do listy
+ * wyjątków. Takie zaznaczenie nie jest już przesłanką dubla, więc ekran je zdejmuje (D-33).
+ * Oferty zaznaczone ręcznie (nigdy niepodpowiedziane) zostają nietknięte.
+ */
+export function withdrawnSelection(
+  selected: ReadonlySet<string>,
+  prev: Iterable<string>,
+  next: Iterable<string>,
+): string[] {
+  const now = new Set(next);
+  const out: string[] = [];
+  for (const id of prev) if (!now.has(id) && selected.has(id)) out.push(id);
+  return out;
+}
+
+/**
  * Dzieli zaznaczone oferty na paczki po najwyżej `max` (limit serwera na jedno
  * żądanie), NIE rozcinając grup. Od D-29 (29.10) UI nie wysyła paczek — pierwsza
  * paczka służy do „zostaw zaznaczone pierwsze 200”, gdy zaznaczenie przekracza limit.

@@ -172,6 +172,26 @@ async function main() {
     });
   });
 
+  await test("D-33: odczyt rozstrzygniec porcjami (1201 par) — wyniki na swoich miejscach", async () => {
+    resetStore(env.dataDir);
+    const aiServer = require(path.join(OUT_DIR, "lib", "dedup-ai-server.js"));
+    const storage = require(path.join(OUT_DIR, "lib", "storage.js"));
+    const pairs = Array.from({ length: 1201 }, (_, i) => [
+      { id: String(970000000 + i), name: `Lakier ${i}`, rawEan: EAN },
+      { id: "979999999", name: "Lakier wzorcowy", rawEan: EAN },
+    ]);
+    const verdict = (relation) => ({ relation, reason: "atrapa", model: "claude-haiku-5-5", at: "2026-11-23T10:00:00Z" });
+    await storage.writeJson(aiServer.pairVerdictKey(...pairs[0]), verdict("SAME"));
+    await storage.writeJson(aiServer.pairVerdictKey(...pairs[600]), verdict("DIFFERENT"));
+    await storage.writeJson(aiServer.pairVerdictKey(...pairs[1200]), verdict("SAME"));
+    const rows = await aiServer.readPairVerdicts(pairs);
+    assert.strictEqual(rows.length, 1201);
+    assert.deepStrictEqual(
+      rows.map((r, i) => (r ? `${i}:${r.relation}` : null)).filter(Boolean),
+      ["0:SAME", "600:DIFFERENT", "1200:SAME"],
+    );
+  });
+
   console.log(`\nOcena AI dubli (atrapa): ${passed} OK, ${failures.length} błędów`);
   if (failures.length > 0) process.exitCode = 1;
 }

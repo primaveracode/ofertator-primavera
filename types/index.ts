@@ -1264,7 +1264,38 @@ export interface DedupEndItemResult {
   setSignals?: SetSignal[];
   /** `publication.status` odczytany PRZED operacją — punkt odniesienia. */
   statusBefore?: string;
+  /** Rodzaj powodu pominięcia (`SKIPPED_*`) — do podsumowania na ekranie (D-33). Starsze wyniki go nie mają. */
+  skipCode?: DedupSkipCode;
 }
+
+/**
+ * Rodzaj powodu, dla którego serwer NIE objął oferty poleceniem END (D-33, 23.11.2026).
+ * Pełne zdanie po polsku jest w `message`; kod służy do zliczenia powodów i do tego,
+ * żeby pominiętej oferty nie podpowiadać ponownie do następnego skanu.
+ */
+export type DedupSkipCode =
+  /** Oferta albo jej EAN na liście wyjątków. */
+  | "allowlist"
+  /** Allegro nie podało statusu publikacji. */
+  | "no_status"
+  /** Oferta już nieaktywna. */
+  | "not_active"
+  /** Format sprzedaży, którego nie kończymy (aukcja). */
+  | "format"
+  /** EAN / karta produktu / sygnatura nie zgadza się z grupą z raportu. */
+  | "stale"
+  /** Żądanie nie wskazuje grupy oferty. */
+  | "no_group"
+  /** Zestaw bez oferty, która zostaje — wymaga zgody na niepewne. */
+  | "set_needs_consent"
+  /** Żadna z ofert, które zostają, nie jest już aktywna. */
+  | "no_active_survivor"
+  /** Nie udało się odczytać ofert, które zostają. */
+  | "survivor_unread"
+  /** Nie wiadomo, czy to ten sam produkt co oferta, która zostaje. */
+  | "unsure"
+  /** Inny produkt niż oferty, które zostają (reguły albo ocena AI). */
+  | "different_product";
 
 /**
  * Liczniki operacji. Rozdzielone celowo: **żaden z nich nie sumuje się

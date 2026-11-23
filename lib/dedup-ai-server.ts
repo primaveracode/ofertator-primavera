@@ -47,6 +47,8 @@ const RETRYABLE_STATUS = new Set([500, 502, 503, 529]);
 const CALL_CONCURRENCY = 2;
 /** Jak długo pamiętamy rozstrzygnięcie pary (s). */
 export const DEDUP_AI_VERDICT_TTL_S = 30 * 24 * 3600;
+/** Ile kluczy rozstrzygnięć czytamy jednym MGET (D-33). */
+const PAIR_READ_CHUNK = 500;
 
 export class DedupAiInputError extends Error {
   status = 400;
@@ -77,7 +79,13 @@ export async function readPairVerdicts(
 ): Promise<Array<StoredPairVerdict | null>> {
   if (pairs.length === 0) return [];
   try {
-    const rows = await readJsonMany<StoredPairVerdict>(pairs.map(([a, b]) => pairVerdictKey(a, b)));
+    const keys = pairs.map(([a, b]) => pairVerdictKey(a, b));
+    // Porcjami: od D-33 zamykanie pyta o KAŻDĄ parę bez twardej różnicy (nie tylko niepewne),
+    // więc przy dużej grupie kluczy jest wiele — jedno MGET na kilka tysięcy kluczy to zbędne ryzyko.
+    const rows: Array<StoredPairVerdict | null> = [];
+    for (let i = 0; i < keys.length; i += PAIR_READ_CHUNK) {
+      rows.push(...(await readJsonMany<StoredPairVerdict>(keys.slice(i, i + PAIR_READ_CHUNK))));
+    }
     return rows.map((r) => (r && (r.relation === "SAME" || r.relation === "DIFFERENT") ? r : null));
   } catch (err) {
     console.warn(`[dedup-ai] odczyt rozstrzygnięć nieudany: ${err instanceof Error ? err.message : String(err)}`);

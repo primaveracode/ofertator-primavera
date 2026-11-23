@@ -34,7 +34,15 @@ import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { exportTableCsv, exportTableXlsx, type TableCell } from "@/lib/export-table";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
-import { planEndBatches, suggestInGroup, suggestOffersToEnd, type GroupSuggestion } from "@/lib/dedup-suggest";
+import {
+  collectExclusions,
+  planEndBatches,
+  suggestInGroup,
+  suggestOffersToEnd,
+  withdrawnSelection,
+  withoutExcluded,
+  type GroupSuggestion,
+} from "@/lib/dedup-suggest";
 import {
   Card,
   CardContent,
@@ -77,6 +85,7 @@ import {
   buildDedupReport,
   DEFAULT_DEDUP_CONFIG,
   DUPLICATE_SORT_ORDERS,
+  normalizeEan,
   pairId,
   sortDuplicateGroups,
   type DedupConfig,
@@ -102,6 +111,7 @@ import type {
   DedupRestoreItemResult,
   DedupRestoreResponse,
   DedupEndItemResult,
+  DedupSkipCode,
   OfferCloseState,
   DedupOfferInput,
   DedupOffersResponse,
@@ -193,6 +203,73 @@ function bestSellersInGroup(offers: DuplicateOffer[]): Set<string> {
   const max = Math.max(...offers.map((o) => o.sold30d ?? 0));
   if (max <= 0) return new Set();
   return new Set(offers.filter((o) => (o.sold30d ?? 0) === max).map((o) => o.offerId));
+}
+
+/**
+ * Rodzaje powodów pominięcia przy zamykaniu (D-33, 23.11.2026) — podsumowanie nad wynikiem,
+ * znacznik przy ofercie i kolumna eksportu. `other` = wynik bez kodu (starszy serwer).
+ */
+type SkipKind = DedupSkipCode | "other";
+const SKIP_VIEW: Record<SkipKind, { label: string; short: string; hint: string }> = {
+  unsure: {
+    label: "niepewne — nie wiadomo, czy to ten sam produkt co oferta, która zostaje",
+    short: "niepewne",
+    hint: "Oceń te grupy przez AI albo świadomie zaznacz zgodę na zamknięcie niepewnych.",
+  },
+  different_product: {
+    label: "inny produkt niż oferty, które zostają",
+    short: "inny produkt",
+    hint: "To nie są duble — zostaw je.",
+  },
+  allowlist: { label: "na liście wyjątków", short: "lista wyjątków", hint: "Usuń z listy wyjątków, jeśli mają być zamykane." },
+  not_active: { label: "już nieaktywne", short: "nieaktywna", hint: "Nie ma czego zamykać." },
+  stale: {
+    label: "raport nieaktualny — zmienił się EAN, karta produktu albo sygnatura",
+    short: "raport nieaktualny",
+    hint: "Przeskanuj ponownie.",
+  },
+  no_active_survivor: {
+    label: "żadna oferta, która miała zostać, nie jest już aktywna",
+    short: "nie zostaje aktywna oferta",
+    hint: "Przeskanuj ponownie.",
+  },
+  survivor_unread: { label: "nie udało się odczytać ofert, które zostają", short: "brak odczytu", hint: "Ponów za chwilę." },
+  set_needs_consent: {
+    label: "zestaw bez oferty tego samego produktu, która zostaje",
+    short: "zestaw — wymaga zgody",
+    hint: "Zamknięcie wymaga zgody na niepewne.",
+  },
+  no_group: { label: "oferty nie ma w grupie z raportu", short: "brak grupy", hint: "Przeskanuj ponownie." },
+  format: { label: "aukcja — nie kończymy jej automatycznie", short: "aukcja", hint: "Zakończ ją ręcznie w Allegro." },
+  no_status: { label: "Allegro nie podało statusu oferty", short: "brak statusu", hint: "Ponów za chwilę." },
+  other: { label: "inne powody", short: "pominięta", hint: "Szczegóły przy każdej ofercie niżej." },
+};
+const skipKindOf = (code: string | undefined): SkipKind =>
+  code && code in SKIP_VIEW ? (code as SkipKind) : "other";
+const isSkippedState = (s: OfferCloseState) => s === "SKIPPED_BLOCKED" || s === "SKIPPED_UNCERTAIN";
+
+/** Pominięte oferty wyniku pogrupowane po rodzaju powodu, najliczniejsze najpierw. */
+function summarizeSkips(results: DedupEndItemResult[]): Array<{ kind: SkipKind; count: number }> {
+  const counts = new Map<SkipKind, number>();
+  for (const r of results) {
+    if (!isSkippedState(r.status)) continue;
+    const k = skipKindOf(r.skipCode);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return Array.from(counts, ([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count);
+}
+
+/** Znacznik przy ofercie w karcie grupy (D-33): pominięta przy zamykaniu albo z listy wyjątków. */
+type OfferMark = { kind: "allowlist" | "skipped"; text: string; title: string };
+
+/** Lista wyjątków jako zbiory do podpowiedzi — EAN-y jako klucze GTIN-14, jak na serwerze. */
+function toAllowSets(list: { offerIds?: string[]; eans?: string[] } | null | undefined) {
+  return {
+    offerIds: new Set((list?.offerIds ?? []).map(String)),
+    eanKeys: new Set(
+      (list?.eans ?? []).map((e) => normalizeEan(String(e)).key).filter((k): k is string => !!k),
+    ),
+  };
 }
 
 const TONE_CLASS: Record<"success" | "warning" | "danger" | "muted", string> = {
@@ -433,6 +510,17 @@ export function OfferDuplicates() {
   // Allegro potwierdziło jako zakończone, a które czekają na weryfikację.
   const [applying, setApplying] = useSessionState(sk("applying"), false);
   const [applyResult, setApplyResult] = useSessionState<DedupEndResponse | null>(sk("applyResult"), null);
+  /**
+   * Oferty, które serwer POMINĄŁ przy ostatnim zamykaniu (D-33): odznaczone, ze znacznikiem przy
+   * ofercie i poza podpowiedzią do następnego skanu. Wcześniej zostawały zaznaczone, a każde
+   * kolejne „Zakończ” kończyło się tą samą odmową (Prymulka, 23.11: 91 z 123).
+   */
+  const [endSkips, setEndSkips] = useSessionState<Record<string, { code?: DedupSkipCode; message?: string }>>(
+    sk("endSkips"),
+    () => ({}),
+  );
+  /** Miejsce wyniku na stronie — „Pokaż powody” w komunikacie po zamknięciu przewija do niego. */
+  const resultRef = React.useRef<HTMLDivElement>(null);
   const [restoring, setRestoring] = useSessionState(sk("restoring"), false);
   const [restorePreview, setRestorePreview] = useSessionState<DedupRestoreItemResult[] | null>(
     sk("restorePreview"),
@@ -457,6 +545,25 @@ export function OfferDuplicates() {
   const [allowlistSaving, setAllowlistSaving] = React.useState(false);
   /** Stan odczytu listy wyjątków — zapis dozwolony wyłącznie po udanym odczycie. */
   const [allowlistState, setAllowlistState] = React.useState<"loading" | "ready" | "failed">("loading");
+  /**
+   * Lista wyjątków dla podpowiedzi (D-33) — oferty z listy nie są podpowiadane do zamknięcia
+   * (serwer i tak by je pominął). `null` = nieodczytana: podpowiedź jej nie uwzględnia, serwer nadal pilnuje.
+   */
+  const [allowSets, setAllowSets] = React.useState<ReturnType<typeof toAllowSets> | null>(null);
+  React.useEffect(() => {
+    let cancelled = false;
+    fetch("/api/dedup/allowlist")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setAllowSets(toAllowSets(data));
+      })
+      .catch(() => {
+        // Best-effort: bez listy podpowiedź jej nie uwzględnia; serwer i tak pomija oferty z listy.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [auditOpen, setAuditOpen] = React.useState(false);
   const [audit, setAudit] = React.useState<DedupAuditEntry[]>([]);
 
@@ -550,7 +657,41 @@ export function OfferDuplicates() {
    * starsza → niższy numer), resztę klastra zaznaczamy. Oferty niepewne i inne produkty nigdy
    * nie są podpowiadane; brak potrzebnych danych = nic nie zaznaczamy (`lib/dedup-suggest.ts`).
    */
-  const suggestions = React.useMemo(() => suggestOffersToEnd(report.groups), [report.groups]);
+  const allSuggestions = React.useMemo(() => suggestOffersToEnd(report.groups), [report.groups]);
+  /** D-33: oferty z listy wyjątków i pominięte przez serwer przy ostatnim zamykaniu — bez podpowiedzi. */
+  const exclusions = React.useMemo(
+    () =>
+      collectExclusions(report.groups, {
+        allowOfferIds: allowSets?.offerIds,
+        allowEanKeys: allowSets?.eanKeys,
+        skippedIds: Object.keys(endSkips),
+        eanKeyOf: (e) => normalizeEan(e).key,
+      }),
+    [report.groups, allowSets, endSkips],
+  );
+  const suggestions = React.useMemo(() => withoutExcluded(allSuggestions, exclusions), [allSuggestions, exclusions]);
+  /** Znacznik przy ofercie w karcie grupy — dlaczego podpowiedź jej nie zaznacza. */
+  const offerMarks = React.useMemo(() => {
+    const marks = new Map<string, OfferMark>();
+    for (const [id, why] of exclusions) {
+      if (why === "allowlist") {
+        marks.set(id, {
+          kind: "allowlist",
+          text: "lista wyjątków",
+          title: "Oferta albo jej EAN jest na liście wyjątków — ofertator jej nie zaznacza, a serwer jej nie zamknie.",
+        });
+        continue;
+      }
+      const skip = endSkips[id];
+      const kind = skipKindOf(skip?.code);
+      marks.set(id, {
+        kind: "skipped",
+        text: `pominięta przy zamykaniu — ${SKIP_VIEW[kind].short}`,
+        title: `${skip?.message ?? SKIP_VIEW[kind].label} Do następnego skanu ofertator jej nie podpowiada.`,
+      });
+    }
+    return marks;
+  }, [exclusions, endSkips]);
 
   const selectSuggestions = React.useCallback(
     (announce: boolean) => {
@@ -561,18 +702,27 @@ export function OfferDuplicates() {
       });
       if (!announce) return;
       const without = suggestions.unsuggestedCertainGroups;
+      // D-33: ile podpowiedzi wstrzymała lista wyjątków albo pominięcie przy ostatnim zamykaniu.
+      const held = allSuggestions.endIds.filter((id) => exclusions.has(id)).length;
+      const heldNote =
+        held > 0
+          ? ` ${held} ${plOffersAcc(held)} nie zaznaczam — lista wyjątków albo pominięte przy ostatnim zamykaniu (znacznik przy ofercie).`
+          : "";
       if (suggestions.endIds.length > 0) {
         toast.info(
           `Zaznaczono ${suggestions.endIds.length} ${plOffersAcc(suggestions.endIds.length)} ze słabszymi wynikami ` +
             `w ${suggestions.suggestedGroups} ${suggestions.suggestedGroups === 1 ? "grupie" : "grupach"}.` +
-            (without > 0 ? ` W ${without} ${without === 1 ? "grupie" : "grupach"} wybierz ręcznie.` : ""),
+            (without > 0 ? ` W ${without} ${without === 1 ? "grupie" : "grupach"} wybierz ręcznie.` : "") +
+            heldNote,
           { duration: 8000 },
         );
+      } else if (held > 0) {
+        toast.info(`Nic do zaznaczenia.${heldNote}`, { duration: 8000 });
       } else if (cleanCount + verifyCount > 0) {
         toast.info("Brak jednoznacznych podpowiedzi — w grupach wybierz oferty ręcznie.");
       }
     },
-    [cleanCount, verifyCount, setSelected, suggestions],
+    [allSuggestions, cleanCount, exclusions, verifyCount, setSelected, suggestions],
   );
 
   // Koniec skanu (także w tle, po powrocie do zakładki) → zaznacz podpowiedzi raz.
@@ -581,6 +731,30 @@ export function OfferDuplicates() {
     setAutoSelectPending(false);
     selectSuggestions(true);
   }, [scanning, autoSelectPending, setAutoSelectPending, selectSuggestions]);
+
+  /*
+   * D-33: podpowiedź WYCOFANA po zmianie raportu (ocena AI „inny produkt”, inny zwycięzca w produkcie,
+   * zmiana ustawień, lista wyjątków) zdejmuje też zaznaczenie — inaczej zostawało i szło do zamknięcia
+   * bez przesłanki. Ręczne zaznaczenia (nigdy niepodpowiedziane) zostają.
+   */
+  const suggestedRef = React.useRef<{ account: string | null | undefined; ids: string[] } | null>(null);
+  React.useEffect(() => {
+    const prev = suggestedRef.current;
+    suggestedRef.current = { account: activeId, ids: suggestions.endIds };
+    if (!prev || prev.account !== activeId || prev.ids === suggestions.endIds) return;
+    const drop = withdrawnSelection(selected, prev.ids, suggestions.endIds);
+    if (drop.length === 0) return;
+    setSelected((cur) => {
+      const next = new Set(cur);
+      for (const id of drop) next.delete(id);
+      return next;
+    });
+    toast.info(
+      `Odznaczono ${drop.length} ${plOffersAcc(drop.length)} — podpowiedź ich już nie obejmuje ` +
+        "(np. po ocenie AI, zmianie ustawień wykrywania albo listy wyjątków).",
+      { duration: 8000 },
+    );
+  }, [activeId, selected, setSelected, suggestions]);
 
   const selectedOffers = React.useMemo(() => {
     const map = new Map<string, DuplicateOffer>();
@@ -803,6 +977,7 @@ export function OfferDuplicates() {
     setAutoSelectPending(true);
     setVisibleGroups(GROUPS_PAGE);
     setApplyResult(null);
+    setEndSkips({});
     setAllowWholeGroup(false);
     setAiGroups({});
     setProgress({ done: 0, total: ids.length });
@@ -1210,7 +1385,33 @@ export function OfferDuplicates() {
       for (const id of ids) next.delete(id);
       return next;
     });
+    setEndSkips((prev) => {
+      if (!Array.from(ids).some((id) => id in prev)) return prev;
+      const next = { ...prev };
+      for (const id of ids) delete next[id];
+      return next;
+    });
     return ids.size;
+  };
+
+  /**
+   * D-33: oferty POMINIĘTE przez serwer (`SKIPPED_*`) schodzą z zaznaczenia, dostają znacznik
+   * z powodem i do następnego skanu nie są podpowiadane. Zostają w raporcie — nic się z nimi nie stało.
+   */
+  const markSkipped = (results: DedupEndItemResult[]): number => {
+    const skipped = results.filter((x) => isSkippedState(x.status));
+    if (skipped.length === 0) return 0;
+    setEndSkips((prev) => {
+      const next = { ...prev };
+      for (const x of skipped) next[x.offerId] = { code: x.skipCode, message: x.message };
+      return next;
+    });
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const x of skipped) next.delete(x.offerId);
+      return next;
+    });
+    return skipped.length;
   };
 
   /**
@@ -1362,6 +1563,7 @@ export function OfferDuplicates() {
       }
 
       dropConfirmed(r.results);
+      const skippedNow = markSkipped(r.results);
       const unresolved = r.closeRequested + r.verificationPending + r.inconsistent;
       if (r.inconsistent > 0) {
         toast.error(
@@ -1376,8 +1578,21 @@ export function OfferDuplicates() {
             "sprawdzam stan automatycznie przez ok. 2 min.",
           { duration: 8000 },
         );
-      } else {
+      } else if (skippedNow === 0 || r.failed > 0) {
         toast.warning(r.message || "Nic nie zostało potwierdzone jako zakończone.");
+      }
+      if (skippedNow > 0) {
+        toast.warning(
+          `Pominięto ${skippedNow} ${plOffersAcc(skippedNow)} — serwer ich nie zamknął. ` +
+            "Odznaczono je; powody w sekcji „Wynik”.",
+          {
+            duration: 15000,
+            action: {
+              label: "Pokaż powody",
+              onClick: () => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+            },
+          },
+        );
       }
       if (unresolved > 0) void followUpUnresolved(r.results);
     } finally {
@@ -1639,11 +1854,12 @@ export function OfferDuplicates() {
   /** Eksport wyniku zamykania (CSV/XLSX). */
   const exportCloseResult = async (kind: "csv" | "xlsx") => {
     if (!applyResult) return;
-    const headers = ["ID oferty", "Nazwa", "Stan", "Status przed operacją", "Zestaw", "Komunikat"];
+    const headers = ["ID oferty", "Nazwa", "Stan", "Powód pominięcia", "Status przed operacją", "Zestaw", "Komunikat"];
     const rows: TableCell[][] = applyResult.results.map((r) => [
       r.offerId,
       r.name ?? "",
       STATE_VIEW[r.status]?.label ?? r.status,
+      isSkippedState(r.status) ? SKIP_VIEW[skipKindOf(r.skipCode)].label : "",
       r.statusBefore ?? "",
       r.kind === "ZESTAW" ? "tak" : "",
       r.message ?? "",
@@ -1670,6 +1886,7 @@ export function OfferDuplicates() {
         setAllowlistOfferIds((data?.offerIds ?? []).join("\n"));
         setAllowlistEans((data?.eans ?? []).join("\n"));
         setAllowlistState("ready");
+        setAllowSets(toAllowSets(data));
       } else {
         setAllowlistState("failed");
         toast.error(data?.error || "Nie udało się odczytać listy wyjątków.");
@@ -1697,6 +1914,7 @@ export function OfferDuplicates() {
         return;
       }
       toast.success("Lista wyjątków zapisana.");
+      setAllowSets(toAllowSets(data));
       setAllowlistOpen(false);
     } catch {
       toast.error("Błąd połączenia. Spróbuj ponownie.");
@@ -1836,6 +2054,7 @@ export function OfferDuplicates() {
                 setFetchErrors([]);
                 setSelected(new Set());
                 setApplyResult(null);
+                setEndSkips({});
                 setScanSource(null);
                 setAiGroups({});
               }}
@@ -2244,6 +2463,7 @@ export function OfferDuplicates() {
           selected={selected}
           onToggle={toggleOffer}
           ai={aiGroups[group.key]}
+          marks={offerMarks}
         />
       ))}
       {sortedGroups.length > visibleGroups && (
@@ -2347,180 +2567,210 @@ export function OfferDuplicates() {
 
       {/* ---------------- Wynik operacji ---------------- */}
       {applyResult && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">
-              {applyResult.dryRun ? "Tryb próbny — co by się stało" : "Wynik"}
-            </CardTitle>
-            <CardDescription>{applyResult.message}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            {!applyResult.dryRun && (applyResult.lock || applyResult.republishOff) && (
-              <div className="flex items-start gap-2 rounded-lg border border-hairline/70 bg-muted/40 p-3 text-xs">
-                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <div className="space-y-0.5">
-                  {applyResult.lock &&
-                    (applyResult.lock.error ? (
-                      <p className="text-destructive">
-                        Nie udało się dodać zamkniętych ofert do blokady: {applyResult.lock.error}. Dodaj je
-                        w panelu „Blokada zamkniętych ofert” niżej (przycisk „Dodaj zamknięte wcześniej w 06”).
-                      </p>
-                    ) : (
-                      <p>
-                        Do blokady zamkniętych ofert trafiło: <strong>{applyResult.lock.locked}</strong>{" "}
-                        {plOffers(applyResult.lock.locked)}. Gdyby któraś wróciła do sprzedaży, strażnik
-                        zamknie ją ponownie; Ofertator nie pozwoli jej też włączyć.
-                      </p>
-                    ))}
-                  {applyResult.republishOff &&
-                    applyResult.republishOff.done + applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 && (
-                      <p className={applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 ? "text-warning" : undefined}>
-                        Automatyczne wznawianie Allegro wyłączone: {applyResult.republishOff.done}
-                        {applyResult.republishOff.failed + applyResult.republishOff.notTried > 0
-                          ? ` (nie udało się: ${applyResult.republishOff.failed + applyResult.republishOff.notTried} — blokada i tak je pilnuje)`
-                          : ""}
-                        .
-                      </p>
-                    )}
-                </div>
-              </div>
-            )}
-            {applyResult.results.map((r) => {
-              const view = STATE_VIEW[r.status];
-              const Icon = view.Icon;
-              return (
-                <div
-                  key={r.offerId}
-                  className="flex items-start gap-2 rounded-lg border p-2.5"
-                >
-                  <Icon
-                    className={`mt-0.5 h-4 w-4 shrink-0 ${TONE_CLASS[view.tone]}`}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-mono text-xs">{r.offerId}</p>
-                      <Badge
-                        variant={
-                          view.tone === "success"
-                            ? "success"
-                            : view.tone === "danger"
-                              ? "destructive"
-                              : view.tone === "warning"
-                                ? "warning"
-                                : "secondary"
-                        }
-                      >
-                        {view.label}
-                      </Badge>
-                      {r.statusBefore && (
-                        <span className="text-[11px] text-muted-foreground">
-                          przed operacją: {r.statusBefore}
-                        </span>
+        <div ref={resultRef} className="scroll-mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                {applyResult.dryRun ? "Tryb próbny — co by się stało" : "Wynik"}
+              </CardTitle>
+              <CardDescription>{applyResult.message}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              {!applyResult.dryRun && (applyResult.lock || applyResult.republishOff) && (
+                <div className="flex items-start gap-2 rounded-lg border border-hairline/70 bg-muted/40 p-3 text-xs">
+                  <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="space-y-0.5">
+                    {applyResult.lock &&
+                      (applyResult.lock.error ? (
+                        <p className="text-destructive">
+                          Nie udało się dodać zamkniętych ofert do blokady: {applyResult.lock.error}. Dodaj je
+                          w panelu „Blokada zamkniętych ofert” niżej (przycisk „Dodaj zamknięte wcześniej w 06”).
+                        </p>
+                      ) : (
+                        <p>
+                          Do blokady zamkniętych ofert trafiło: <strong>{applyResult.lock.locked}</strong>{" "}
+                          {plOffers(applyResult.lock.locked)}. Gdyby któraś wróciła do sprzedaży, strażnik
+                          zamknie ją ponownie; Ofertator nie pozwoli jej też włączyć.
+                        </p>
+                      ))}
+                    {applyResult.republishOff &&
+                      applyResult.republishOff.done + applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 && (
+                        <p className={applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 ? "text-warning" : undefined}>
+                          Automatyczne wznawianie Allegro wyłączone: {applyResult.republishOff.done}
+                          {applyResult.republishOff.failed + applyResult.republishOff.notTried > 0
+                            ? ` (nie udało się: ${applyResult.republishOff.failed + applyResult.republishOff.notTried} — blokada i tak je pilnuje)`
+                            : ""}
+                          .
+                        </p>
                       )}
-                    </div>
-                    {r.name && <p className="truncate text-sm">{r.name}</p>}
-                    <p className="text-xs text-muted-foreground">{r.message}</p>
                   </div>
                 </div>
-              );
-            })}
-
-            {/* Oferty bez rozstrzygnięcia domykamy SAMYM ODCZYTEM — bez
-                ponownego wysyłania polecenia END. */}
-            {!applyResult.dryRun && (recheckable > 0 || retryIds.length > 0) && (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning/10 p-3">
-                {followUp ? (
-                  <p className="flex flex-1 items-center gap-1.5 text-xs">
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                    <span>
-                      <strong>{recheckable}</strong> {plOffers(recheckable)} bez potwierdzenia —
-                      sprawdzam stan w Allegro automatycznie (próba {followUp.attempt} z{" "}
-                      {followUp.total}, łącznie ok. 2 min).
-                    </span>
-                  </p>
-                ) : (
-                  <p className="flex-1 text-xs">
-                    <strong>{retryIds.length}</strong> {plOffers(retryIds.length)} nadal bez
-                    potwierdzenia zakończenia. Polecenia Allegro bywają asynchroniczne —
-                    sprawdź stan, a jeśli oferta dalej jest aktywna, zakończ ją ponownie.
-                  </p>
-                )}
-                {followUp ? (
-                  <Button variant="outline" size="sm" onClick={stopFollowUp}>
-                    Przestań sprawdzać
-                  </Button>
-                ) : (
-                  <>
-                    {recheckable > 0 && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void recheckUnresolved()}
-                        disabled={rechecking || applying}
-                      >
-                        {rechecking ? (
-                          <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                        ) : (
-                          <Search className="mr-1.5 h-4 w-4" />
+              )}
+              {/* D-33: pominięte pogrupowane po powodzie — przy kilkudziesięciu wierszach lista niżej
+                  nie mówi, CO zrobić; podsumowanie tak. */}
+              {(() => {
+                const skips = summarizeSkips(applyResult.results);
+                const total = skips.reduce((n, x) => n + x.count, 0);
+                if (total === 0) return null;
+                return (
+                  <div className="space-y-1.5 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs">
+                    <p className="flex items-start gap-1.5 font-medium">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+                      <span>
+                        Pominięte: {total} {plOffers(total)} — serwer ich nie zamknął
+                        {applyResult.dryRun
+                          ? " (tryb próbny: tak samo stanie się przy zatwierdzeniu)."
+                          : ". Odznaczono je i do następnego skanu nie są podpowiadane."}
+                      </span>
+                    </p>
+                    <ul className="space-y-0.5 pl-5">
+                      {skips.map(({ kind, count }) => (
+                        <li key={kind}>
+                          <strong className="num">{count}</strong> — {SKIP_VIEW[kind].label}.{" "}
+                          <span className="text-muted-foreground">{SKIP_VIEW[kind].hint}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
+              {applyResult.results.map((r) => {
+                const view = STATE_VIEW[r.status];
+                const Icon = view.Icon;
+                return (
+                  <div
+                    key={r.offerId}
+                    className="flex items-start gap-2 rounded-lg border p-2.5"
+                  >
+                    <Icon
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${TONE_CLASS[view.tone]}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-mono text-xs">{r.offerId}</p>
+                        <Badge
+                          variant={
+                            view.tone === "success"
+                              ? "success"
+                              : view.tone === "danger"
+                                ? "destructive"
+                                : view.tone === "warning"
+                                  ? "warning"
+                                  : "secondary"
+                          }
+                        >
+                          {view.label}
+                        </Badge>
+                        {r.statusBefore && (
+                          <span className="text-[11px] text-muted-foreground">
+                            przed operacją: {r.statusBefore}
+                          </span>
                         )}
-                        Sprawdź stan ({recheckable})
-                      </Button>
-                    )}
-                    {retryIds.length > 0 && (
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        onClick={askRetryEnd}
-                        disabled={rechecking || applying}
-                      >
-                        {applying ? (
-                          <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                        ) : (
-                          <PowerOff className="mr-1.5 h-4 w-4" />
-                        )}
-                        Zakończ ponownie ({retryIds.length})
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+                      </div>
+                      {r.name && <p className="truncate text-sm">{r.name}</p>}
+                      <p className="text-xs text-muted-foreground">{r.message}</p>
+                    </div>
+                  </div>
+                );
+              })}
 
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={() => void exportCloseResult("csv")}>
-                <FileSpreadsheet className="mr-1.5 h-4 w-4" />
-                Wynik CSV
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => void exportCloseResult("xlsx")}>
-                <FileSpreadsheet className="mr-1.5 h-4 w-4" />
-                Wynik XLSX
-              </Button>
-            </div>
-
-            {!applyResult.dryRun && restorableIds.length > 0 && (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-hairline/70 p-3">
-                <p className="flex-1 text-xs text-muted-foreground">
-                  Zakończenie jest <strong>odwracalne</strong>, ale zamknięte oferty są w blokadzie —
-                  żeby przywrócić ofertę, najpierw zdejmij jej blokadę w panelu „Blokada zamkniętych
-                  ofert” niżej (wpisując ODBLOKUJ). Zablokowanych przywracanie nie wyśle.
-                </p>
-                <Button
-                  variant="success"
-                  size="sm"
-                  onClick={() => void requestRestoreEnded()}
-                  disabled={restoring}
-                >
-                  {restoring ? (
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              {/* Oferty bez rozstrzygnięcia domykamy SAMYM ODCZYTEM — bez
+                  ponownego wysyłania polecenia END. */}
+              {!applyResult.dryRun && (recheckable > 0 || retryIds.length > 0) && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/50 bg-warning/10 p-3">
+                  {followUp ? (
+                    <p className="flex flex-1 items-center gap-1.5 text-xs">
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      <span>
+                        <strong>{recheckable}</strong> {plOffers(recheckable)} bez potwierdzenia —
+                        sprawdzam stan w Allegro automatycznie (próba {followUp.attempt} z{" "}
+                        {followUp.total}, łącznie ok. 2 min).
+                      </span>
+                    </p>
                   ) : (
-                    <RotateCcw className="mr-1.5 h-4 w-4" />
+                    <p className="flex-1 text-xs">
+                      <strong>{retryIds.length}</strong> {plOffers(retryIds.length)} nadal bez
+                      potwierdzenia zakończenia. Polecenia Allegro bywają asynchroniczne —
+                      sprawdź stan, a jeśli oferta dalej jest aktywna, zakończ ją ponownie.
+                    </p>
                   )}
-                  Przywróć zakończone ({restorableIds.length})
+                  {followUp ? (
+                    <Button variant="outline" size="sm" onClick={stopFollowUp}>
+                      Przestań sprawdzać
+                    </Button>
+                  ) : (
+                    <>
+                      {recheckable > 0 && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void recheckUnresolved()}
+                          disabled={rechecking || applying}
+                        >
+                          {rechecking ? (
+                            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                          ) : (
+                            <Search className="mr-1.5 h-4 w-4" />
+                          )}
+                          Sprawdź stan ({recheckable})
+                        </Button>
+                      )}
+                      {retryIds.length > 0 && (
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={askRetryEnd}
+                          disabled={rechecking || applying}
+                        >
+                          {applying ? (
+                            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                          ) : (
+                            <PowerOff className="mr-1.5 h-4 w-4" />
+                          )}
+                          Zakończ ponownie ({retryIds.length})
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={() => void exportCloseResult("csv")}>
+                  <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+                  Wynik CSV
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => void exportCloseResult("xlsx")}>
+                  <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+                  Wynik XLSX
                 </Button>
               </div>
-            )}
-          </CardContent>
-        </Card>
+
+              {!applyResult.dryRun && restorableIds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-hairline/70 p-3">
+                  <p className="flex-1 text-xs text-muted-foreground">
+                    Zakończenie jest <strong>odwracalne</strong>, ale zamknięte oferty są w blokadzie —
+                    żeby przywrócić ofertę, najpierw zdejmij jej blokadę w panelu „Blokada zamkniętych
+                    ofert” niżej (wpisując ODBLOKUJ). Zablokowanych przywracanie nie wyśle.
+                  </p>
+                  <Button
+                    variant="success"
+                    size="sm"
+                    onClick={() => void requestRestoreEnded()}
+                    disabled={restoring}
+                  >
+                    {restoring ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <RotateCcw className="mr-1.5 h-4 w-4" />
+                    )}
+                    Przywróć zakończone ({restorableIds.length})
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {/* ---------------- Blokada zamkniętych ofert (D-32) ---------------- */}
@@ -3139,7 +3389,9 @@ function sameGroupCardProps(
   prev: React.ComponentProps<typeof GroupCardInner>,
   next: React.ComponentProps<typeof GroupCardInner>,
 ): boolean {
-  if (prev.group !== next.group || prev.onToggle !== next.onToggle || prev.ai !== next.ai) return false;
+  if (prev.group !== next.group || prev.onToggle !== next.onToggle || prev.ai !== next.ai || prev.marks !== next.marks) {
+    return false;
+  }
   if (prev.selected === next.selected) return true;
   return prev.group.offers.every(
     (o) => prev.selected.has(o.offerId) === next.selected.has(o.offerId),
@@ -3156,11 +3408,14 @@ function GroupCardInner({
   selected,
   onToggle,
   ai,
+  marks,
 }: {
   group: DuplicateGroup;
   selected: Set<string>;
   onToggle: (offerId: string) => void;
   ai?: DedupAiGroupResult;
+  /** D-33: dlaczego podpowiedź nie zaznacza oferty (pominięta przy zamykaniu, lista wyjątków). */
+  marks?: ReadonlyMap<string, OfferMark>;
 }) {
   const distinctOnly = group.status === "ROZNE";
   // Ręczne rozwinięcie/zwinięcie dotyczy statusu, przy którym je kliknięto — gdy grupa zmieni
@@ -3238,6 +3493,7 @@ function GroupCardInner({
           {group.offers.map((o) => {
             const isSet = o.kind === "ZESTAW";
             const isBestSeller = bestSellers.has(o.offerId);
+            const mark = marks?.get(o.offerId);
             return (
               <div
                 key={o.offerId}
@@ -3331,12 +3587,17 @@ function GroupCardInner({
                         zostaje — najlepsze wyniki
                       </Badge>
                     )}
-                    {endReason.has(o.offerId) && (
+                    {endReason.has(o.offerId) && !mark && (
                       <Badge
                         variant="warning"
                         title="Podpowiedź ofertatora: słabsze wyniki niż oferta tego samego produktu, która zostaje. Możesz ją odznaczyć."
                       >
                         do zamknięcia — {endReason.get(o.offerId)}
+                      </Badge>
+                    )}
+                    {mark && (
+                      <Badge variant={mark.kind === "skipped" ? "warning" : "secondary"} title={mark.title}>
+                        {mark.text}
                       </Badge>
                     )}
                     {suggestion.kind !== "suggest" && isBestSeller && (

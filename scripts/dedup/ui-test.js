@@ -345,6 +345,83 @@ async function scan(page, ids) {
     await p8.screenshot({ path: `${OUT}/s8-candidates-375.png`, fullPage: true });
     check("375 px (raport D-32): brak poziomego przewijania", !(await p8.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
     await p8.close();
+
+    // ---------- Scenariusz 9 (D-33): lista wyjątków w podpowiedziach, pominięte po zamknięciu ----------
+    endCalls = []; verifyCalls = [];
+    const p9 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p9, SMALL);
+    await p9.route("**/api/dedup/allowlist", (route) => route.fulfill({ json: { offerIds: ["402"], eans: [] } }));
+    await openTab(p9);
+    await scan(p9, SMALL.map((o) => o.id));
+    const hasBadge = (page, text) => page.evaluate((t) => Array.from(document.querySelectorAll("span,div")).some((el) => el.textContent.trim() === t && el.children.length === 0), text);
+    let t9 = await p9.evaluate(() => document.body.innerText);
+    check("D-33: oferta z listy wyjątków (402) nie jest podpowiadana — zaznaczona tylko 102", /Zaznaczono 1 ofert/.test(t9) && /Zaznacz podpowiedzi \(1\)/.test(t9), (t9.match(/Zaznaczono \d+ ofert\w*/) || [""])[0]);
+    check("D-33: znacznik „lista wyjątków” przy 402", await hasBadge(p9, "lista wyjątków"));
+    check("D-33: komunikat mówi, ile podpowiedzi wstrzymano", /1 ofertę nie zaznaczam — lista wyjątków/.test(t9));
+    endPlan = (body) => resp(body.offerIds.map((id) => ({
+      offerId: id, name: "x", status: "SKIPPED_UNCERTAIN", skipCode: "unsure",
+      message: `Nie wiem, czy to ten sam produkt co oferta 101, która zostaje: atrapa. Nic nie wysłano.`,
+    })));
+    await p9.getByRole("button", { name: /Zakończ zaznaczone/ }).click();
+    await p9.getByRole("button", { name: /Tak, zakończ/ }).click();
+    await p9.waitForFunction(() => /Pominięte: 1/.test(document.body.innerText), null, { timeout: 20000 });
+    t9 = await p9.evaluate(() => document.body.innerText);
+    check("D-33: jedno żądanie /end z 102", endCalls.length === 1 && endCalls[0].offerIds.join() === "102", JSON.stringify(endCalls.map((c) => c.offerIds)));
+    check("D-33: pominięta oferta odznaczona (brak paska zaznaczenia)", !/Zaznaczono \d+ ofert\w* do zakończenia/.test(t9) && (await p9.getByRole("button", { name: /Zakończ zaznaczone/ }).count()) === 0);
+    check("D-33: podsumowanie powodów nad wynikiem", /Pominięte: 1 oferta — serwer ich nie zamknął\. Odznaczono je/.test(t9) && /1 — niepewne — nie wiadomo, czy to ten sam produkt/.test(t9) && /Oceń te grupy przez AI/.test(t9));
+    check("D-33: znacznik przy ofercie w grupie", await hasBadge(p9, "pominięta przy zamykaniu — niepewne"));
+    check("D-33: podpowiedź bez pominiętej (Zaznacz podpowiedzi (0), nieaktywne)", /Zaznacz podpowiedzi \(0\)/.test(t9) && (await p9.getByRole("button", { name: /Zaznacz podpowiedzi/ }).isDisabled()));
+    check("D-33: komunikat o pominięciu z przyciskiem „Pokaż powody”", /Pominięto 1 ofertę — serwer ich nie zamknął/.test(t9) && (await p9.getByRole("button", { name: "Pokaż powody" }).count()) === 1);
+    await p9.evaluate(() => window.scrollTo(0, 0));
+    await p9.getByRole("button", { name: "Pokaż powody" }).click();
+    await p9.waitForTimeout(1200);
+    const top = await p9.evaluate(() => {
+      const el = Array.from(document.querySelectorAll("p")).find((p) => /^Pominięte: 1/.test(p.textContent.trim()));
+      return el ? el.getBoundingClientRect().top : null;
+    });
+    check("D-33: „Pokaż powody” przewija do wyniku", top !== null && top >= 0 && top < 700, String(top));
+    await p9.setViewportSize({ width: 375, height: 800 });
+    await p9.waitForTimeout(500);
+    await p9.screenshot({ path: `${OUT}/s9-skipped-375.png`, fullPage: true });
+    check("D-33: 375 px — brak poziomego przewijania", !(await p9.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
+    await p9.close();
+
+    // ---------- Scenariusz 10 (D-33): ocena AI wycofuje podpowiedź → zaznaczenie zdjęte ----------
+    const TRIO = [
+      mk(901, "Lakier hybrydowy Semilac czerwony 7 ml", ean13("590000000090"), 4),
+      mk(902, "Lakier hybrydowy Semilac czerwony 7 ml", ean13("590000000090"), 1),
+      mk(903, "Lakier hybrydowy Semilac różowy 7 ml", ean13("590000000090"), 2),
+    ];
+    const p10 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p10, TRIO);
+    await p10.route("**/api/settings/anthropic-key", (route) => route.fulfill({ json: { configured: true, source: "env", masked: "sk-ant-…TEST" } }));
+    await p10.route("**/api/dedup/ai", async (route) => {
+      const body = JSON.parse(route.request().postData() || "{}");
+      await route.fulfill({
+        json: {
+          groups: body.groups.map((g) => ({
+            key: g.key,
+            verdicts: [
+              { a: "901", b: "902", relation: "DIFFERENT", reason: "inna seria" },
+              { a: "901", b: "903", relation: "DIFFERENT", reason: "inny kolor" },
+              { a: "902", b: "903", relation: "DIFFERENT", reason: "inny kolor" },
+            ],
+            products: ["901", "902", "903"].map((id) => ({ offerIds: [id], confidence: "wysoka", reason: "osobny" })),
+          })),
+          model: body.model, inputTokens: 1000, outputTokens: 100, costUsd: 0.0012, fetchErrors: [], warnings: [],
+        },
+      });
+    });
+    await openTab(p10);
+    await scan(p10, TRIO.map((o) => o.id));
+    let t10 = await p10.evaluate(() => document.body.innerText);
+    check("D-33/AI: przed oceną zaznaczona podpowiedź 902", /Zaznaczono 1 ofert/.test(t10));
+    await p10.getByRole("button", { name: /Oceń niepewne przez AI/ }).click();
+    await p10.getByRole("button", { name: /Oceń za ok\./ }).click();
+    await p10.waitForFunction(() => /Odznaczono 1 ofertę — podpowiedź ich już nie obejmuje/.test(document.body.innerText), null, { timeout: 30000 });
+    t10 = await p10.evaluate(() => document.body.innerText);
+    check("D-33/AI: po ocenie „inny produkt” 902 odznaczona, z komunikatem", !/Zaznaczono \d+ ofert\w* do zakończenia/.test(t10));
+    await p10.close();
   } catch (e) {
     log.push("WYJĄTEK: " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : e));
   } finally {

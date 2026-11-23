@@ -24,6 +24,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-23-duplikaty-pominiete-przy-zamykaniu",
+    date: "2026-11-23",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: pominięte oferty nie zostają zaznaczone, a powody widać od razu",
+    items: [
+      "Po zakończeniu oferty, których serwer nie zamknął, są od razu odznaczane. Wcześniej zostawały zaznaczone i każde kolejne „Zakończ” kończyło się tą samą odmową.",
+      "Nad wynikiem jest podsumowanie: ile ofert pominięto i z jakiego powodu (np. niepewne, inny produkt, lista wyjątków, raport nieaktualny) oraz co z tym zrobić. Komunikat po zakończeniu ma przycisk „Pokaż powody”, a eksport wyniku — kolumnę „Powód pominięcia”.",
+      "Przy pominiętej ofercie w grupie widać znacznik z powodem. Do następnego skanu ofertator nie zaznacza jej ponownie w podpowiedziach.",
+      "Oferty z listy wyjątków nie są już podpowiadane do zamknięcia.",
+      "Gdy podpowiedź się zmieni (np. po ocenie AI albo zmianie ustawień wykrywania), oferty, których już nie obejmuje, są odznaczane — z komunikatem, ile ich było.",
+      "Ocena AI „inny produkt” działa teraz także przy zamykaniu ofert, które reguły uznały za ten sam produkt — taka oferta nie zostanie zamknięta.",
+    ],
+    note: "Przeładuj stronę (F5). Pominięte oferty możesz nadal zaznaczyć ręcznie — powód jest w znaczniku przy ofercie.",
+  },
+  {
     id: "2026-11-23-duplikaty-przebudowa-i-blokada",
     date: "2026-11-23",
     area: "06 · Duplikaty ofert",

@@ -67,6 +67,7 @@ import type {
   DedupEndItemResult,
   DedupEndResponse,
   DedupOfferInput,
+  DedupSkipCode,
   DuplicateOfferKind,
   SetSignal,
 } from "@/types";
@@ -138,8 +139,8 @@ interface Reviewed {
   setSignals: SetSignal[];
   /** Stan publikacji ODCZYTANY PRZED operacją — punkt odniesienia. */
   statusBefore?: string;
-  /** `null` = oferta przechodzi; inaczej stan pominięcia + powód. */
-  blocked: { state: OfferCloseState; reason: string } | null;
+  /** `null` = oferta przechodzi; inaczej stan pominięcia + powód (i jego rodzaj, D-33). */
+  blocked: { state: OfferCloseState; reason: string; code: DedupSkipCode } | null;
   /** Surowa oferta — do zrzutu przed zmianą. */
   raw?: unknown;
   /** Błąd pobrania (oferta w ogóle nie została oceniona). */
@@ -190,6 +191,7 @@ async function reviewOffer(opts: {
       blocked: {
         state: "SKIPPED_BLOCKED",
         reason: "Oferta jest na liście wyjątków — nigdy nie jest wygaszana.",
+        code: "allowlist",
       },
     };
   }
@@ -250,6 +252,7 @@ async function reviewOffer(opts: {
         reason:
           "Allegro nie podało statusu publikacji tej oferty — nie wiem, czy jest aktywna. " +
           "Nie kończę oferty, o której nie mam pewności.",
+        code: "no_status",
       },
     };
   }
@@ -259,6 +262,7 @@ async function reviewOffer(opts: {
       blocked: {
         state: "SKIPPED_BLOCKED",
         reason: `Oferta NIE JEST aktywna (status ${statusBefore}) — nie ma czego kończyć. Pomijam, żeby nie zgłosić cudzej roboty jako swojej.`,
+        code: "not_active",
       },
     };
   }
@@ -270,6 +274,7 @@ async function reviewOffer(opts: {
       blocked: {
         state: "SKIPPED_BLOCKED",
         reason: `Oferta w formacie ${format} — nie da się z tego endpointu sprawdzić, czy trwa licytacja lub transakcja. Zakończ ją ręcznie, świadomie.`,
+        code: "format",
       },
     };
   }
@@ -285,6 +290,7 @@ async function reviewOffer(opts: {
     blocked: {
       state: "SKIPPED_UNCERTAIN",
       reason: `${what} Raport jest nieaktualny albo oferta się zmieniła — przeskanuj ponownie.`,
+      code: "stale",
     },
   });
   if (expected && (expected.startsWith("p:") || expected.startsWith("s:"))) {
@@ -307,6 +313,7 @@ async function reviewOffer(opts: {
       blocked: {
         state: "SKIPPED_UNCERTAIN",
         reason: `Nie potwierdzam, że to duplikat: ${normalized.reason ?? "oferta nie ma poprawnego EAN-u"}, a żądanie nie wskazuje jej grupy.`,
+        code: "no_group",
       },
     };
   }
@@ -317,6 +324,7 @@ async function reviewOffer(opts: {
       blocked: {
         state: "SKIPPED_BLOCKED",
         reason: `EAN ${ean} jest na liście wyjątków — oferta nie jest wygaszana.`,
+        code: "allowlist",
       },
     };
   }
@@ -679,6 +687,8 @@ async function runEndDuplicates(
     snapshot = false,
     /** Nadpisanie decyzji w dzienniku (np. nic nie wysłano mimo stanu „błąd"). */
     decision?: DedupAuditEntry["decision"],
+    /** Rodzaj powodu pominięcia — tylko dla `SKIPPED_*` (D-33). */
+    skipCode?: DedupSkipCode,
   ) => {
     results.push({
       offerId: r.offerId,
@@ -688,6 +698,7 @@ async function runEndDuplicates(
       kind: r.kind,
       setSignals: r.setSignals,
       statusBefore: r.statusBefore,
+      ...(skipCode ? { skipCode } : {}),
     });
     audit.push({
       timestamp: now,
@@ -722,7 +733,7 @@ async function runEndDuplicates(
       continue;
     }
     if (r.blocked) {
-      record(r, r.blocked.state, r.blocked.reason);
+      record(r, r.blocked.state, r.blocked.reason, false, undefined, r.blocked.code);
       continue;
     }
     approved.push(r);
@@ -735,6 +746,9 @@ async function runEndDuplicates(
    * grupy takiej, która (a) jest AKTYWNA — świeży odczyt z Allegro, i (b) jest TYM SAMYM
    * produktem: reguły (`compareOffers` na świeżych danych obu ofert), zapisane rozstrzygnięcie
    * AI dla tych samych danych albo — tylko dla pary niepewnej — świadoma zgoda `allowUnsure`.
+   * D-33: zapisane rozstrzygnięcie AI nadpisuje KAŻDĄ parę bez twardej różnicy — tak samo jak
+   * raport w przeglądarce (`analyzeBucket`). Wcześniej serwer czytał je tylko dla par niepewnych,
+   * więc AI „inny produkt” dla pary, którą reguły uznały za ten sam produkt, nie działało.
    * Inny produkt (zestaw obok pojedynczego, inna pojemność, tester…) nigdy nie jest przesłanką.
    * Bez takiej oferty polecenie tej oferty nie obejmie. Grupy zaznaczone w całości obsługuje
    * wyżej świadoma zgoda (`acknowledgeWholeGroup`).
@@ -760,11 +774,19 @@ async function runEndDuplicates(
     );
     const survivorById = new Map(survivorIds.map((id, i) => [id, survivorReads[i]]));
 
-    // Porównania z aktywnymi ofertami zostającymi + rozstrzygnięcia AI dla par niepewnych.
-    type Cmp = { id: string; relation: "SAME" | "UNSURE" | "DIFFERENT"; hard: boolean; reasons: string[] };
+    // Porównania z aktywnymi ofertami zostającymi + zapisane rozstrzygnięcia AI (D-33: każda para
+    // bez twardej różnicy, jak `analyzeBucket` w raporcie — AI może zmienić „ten sam” i „niepewne”).
+    type Cmp = {
+      id: string;
+      relation: "SAME" | "UNSURE" | "DIFFERENT";
+      hard: boolean;
+      reasons: string[];
+      /** Rozstrzygnięcie AI, które ZMIENIŁO relację z reguł (wtedy `relation` = relacja AI). */
+      ai?: StoredPairVerdict;
+    };
     const cmpOf = new Map<string, { active: Cmp[]; unread: number }>();
-    const unsurePairs: Array<[DedupOfferInput, DedupOfferInput]> = [];
-    const unsurePairIdx: Array<{ offerId: string; cmp: Cmp }> = [];
+    const aiPairs: Array<[DedupOfferInput, DedupOfferInput]> = [];
+    const aiPairIdx: Cmp[] = [];
     for (const r of approved) {
       const g = groupOf.get(r.offerId);
       const out = { active: [] as Cmp[], unread: 0 };
@@ -782,21 +804,24 @@ async function runEndDuplicates(
         const c = compareOffers(r.input, s.input, config);
         const cmp: Cmp = { id: sid, relation: c.relation, hard: c.hard, reasons: c.reasons };
         out.active.push(cmp);
-        if (c.relation === "UNSURE" && c.link) {
-          unsurePairs.push([r.input, s.input]);
-          unsurePairIdx.push({ offerId: r.offerId, cmp });
+        if (!c.hard && c.link) {
+          aiPairs.push([r.input, s.input]);
+          aiPairIdx.push(cmp);
         }
       }
       cmpOf.set(r.offerId, out);
     }
-    const aiRows = await readPairVerdicts(unsurePairs);
-    const aiOf = new Map<Cmp, StoredPairVerdict>();
-    unsurePairIdx.forEach((p, i) => {
+    const aiRows = await readPairVerdicts(aiPairs);
+    aiPairIdx.forEach((cmp, i) => {
       const v = aiRows[i];
-      if (v) aiOf.set(p.cmp, v);
+      // Jak w raporcie: rozstrzygnięcie działa tylko wtedy, gdy mówi co innego niż reguły.
+      if (v && v.relation !== cmp.relation) {
+        cmp.relation = v.relation;
+        cmp.ai = v;
+      }
     });
 
-    const held = new Map<string, { state: OfferCloseState; reason: string }>();
+    const held = new Map<string, { state: OfferCloseState; reason: string; code: DedupSkipCode }>();
     for (const r of approved) {
       const g = groupOf.get(r.offerId);
       if (!g) {
@@ -805,6 +830,7 @@ async function runEndDuplicates(
           held.set(r.offerId, {
             state: "SKIPPED_UNCERTAIN",
             reason: "Oferty nie ma w żadnej grupie przesłanej z raportu — nie wiem, która oferta zostaje. Przeskanuj ponownie.",
+            code: "no_group",
           });
         }
         continue;
@@ -817,6 +843,7 @@ async function runEndDuplicates(
             reason:
               "Oferta rozpoznana jako ZESTAW/komplet i nie zostaje żadna oferta tego samego produktu — zamknięcie wymaga zgody na niepewne. " +
               `Sygnały: ${r.setSignals.map((s) => s.label).join("; ")}.`,
+            code: "set_needs_consent",
           });
         } else {
           r.premise = "zamknięta cała grupa — świadoma zgoda";
@@ -824,17 +851,15 @@ async function runEndDuplicates(
         continue;
       }
       const c = cmpOf.get(r.offerId) ?? { active: [], unread: 0 };
-      const same = c.active.find((x) => x.relation === "SAME");
+      // Najpierw para „ten sam” z reguł (bez sprzeciwu AI), potem „ten sam” z oceny AI.
+      const same = c.active.find((x) => x.relation === "SAME" && !x.ai) ?? c.active.find((x) => x.relation === "SAME");
       if (same) {
-        r.premise = `ten sam produkt co oferta ${same.id}, która zostaje (reguły)`;
+        r.premise = same.ai
+          ? `ten sam produkt co oferta ${same.id}, która zostaje (ocena AI: ${same.ai.reason || "bez uzasadnienia"})`
+          : `ten sam produkt co oferta ${same.id}, która zostaje (reguły)`;
         continue;
       }
-      const aiSame = c.active.find((x) => aiOf.get(x)?.relation === "SAME");
-      if (aiSame) {
-        r.premise = `ten sam produkt co oferta ${aiSame.id}, która zostaje (ocena AI: ${aiOf.get(aiSame)?.reason || "bez uzasadnienia"})`;
-        continue;
-      }
-      const unsure = c.active.find((x) => x.relation === "UNSURE" && aiOf.get(x)?.relation !== "DIFFERENT");
+      const unsure = c.active.find((x) => x.relation === "UNSURE");
       if (unsure && allowUnsure) {
         r.premise = `niepewne — zamknięte za zgodą (oferta ${unsure.id} zostaje; ${unsure.reasons.join("; ")})`;
         continue;
@@ -848,12 +873,14 @@ async function runEndDuplicates(
                 reason:
                   `Nie udało się potwierdzić, że zostaje aktywna oferta tego produktu (${groupKeyLabel(g.key)}, odczyt z Allegro nie powiódł się). ` +
                   "Nic nie wysłano dla tej oferty — ponów za chwilę.",
+                code: "survivor_unread",
               }
             : {
                 state: "SKIPPED_BLOCKED",
                 reason:
                   `Wstrzymano: żadna z pozostałych ofert ${groupKeyLabel(g.key, "dopełniacz")} nie jest już aktywna — ktoś zakończył je po Twoim skanie. ` +
                   "Zakończenie tej oferty zdjęłoby produkt ze sprzedaży. Nic nie wysłano; zeskanuj oferty ponownie.",
+                code: "no_active_survivor",
               },
         );
         continue;
@@ -865,6 +892,7 @@ async function runEndDuplicates(
             ? `Nie wiem, czy to ten sam produkt co oferta ${unsure.id}, która zostaje: ${unsure.reasons.join("; ")}. ` +
               "Oceń grupę przez AI albo zaznacz zgodę na zamknięcie niepewnych. Nic nie wysłano."
             : "Nie udało się odczytać części ofert, które zostają — nie wiem, czy zostaje ten sam produkt. Nic nie wysłano; ponów za chwilę.",
+          code: unsure ? "unsure" : "survivor_unread",
         });
         continue;
       }
@@ -876,6 +904,7 @@ async function runEndDuplicates(
             reason:
               "Oferta rozpoznana jako ZESTAW/komplet i nie zostaje żadna oferta tego samego produktu — zamknięcie wymaga zgody na niepewne. " +
               `Sygnały: ${r.setSignals.map((s) => s.label).join("; ")}.`,
+            code: "set_needs_consent",
           });
         } else {
           r.premise = "wśród ofert, które zostają, nie ma tego produktu — świadoma zgoda na zakończenie całego produktu";
@@ -883,19 +912,19 @@ async function runEndDuplicates(
         continue;
       }
       const first = c.active[0];
-      const ai = aiOf.get(first);
       held.set(r.offerId, {
         state: "SKIPPED_BLOCKED",
         reason:
-          `To INNY produkt niż oferty, które zostają (np. ${first.id}: ${ai?.relation === "DIFFERENT" ? `ocena AI — ${ai.reason}` : first.reasons.join("; ")}) — ` +
+          `To INNY produkt niż oferty, które zostają (np. ${first.id}: ${first.ai ? `ocena AI — ${first.ai.reason}` : first.reasons.join("; ")}) — ` +
           "nie jest dublem, a zakończenie zdjęłoby go ze sprzedaży. Nic nie wysłano.",
+        code: "different_product",
       });
     }
     if (held.size > 0) {
       const kept: Reviewed[] = [];
       for (const r of approved) {
         const verdict = held.get(r.offerId);
-        if (verdict) record(r, verdict.state, verdict.reason);
+        if (verdict) record(r, verdict.state, verdict.reason, false, undefined, verdict.code);
         else kept.push(r);
       }
       approved.length = 0;

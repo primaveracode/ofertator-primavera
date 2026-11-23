@@ -261,6 +261,41 @@ const groupOf = (offers) => {
   check("paczki: 45 pojedynczych → 20/20/5", many.map((x) => x.length), [20, 20, 5]);
 }
 
+/* D-33 (23.11): wykluczenia z podpowiedzi — lista wyjątków i oferty pominięte przez serwer. */
+{
+  const lak = (id, stats, extra = {}) => offer(id, stats, { name: "Lakier hybrydowy Semilac 001 Strong White 7 ml", ...extra });
+  const g = groupOf([lak("100", [0, 0, 0]), lak("200", [0, 1, 0]), lak("300", [0, 2, 0])]);
+  const all = s.suggestOffersToEnd([g]);
+  check("wykluczenia: bez nich podpowiedź 100 i 200", [...all.endIds].sort(), ["100", "200"]);
+  const key = (ean) => d.normalizeEan(ean).key;
+
+  const byId = s.collectExclusions([g], { allowOfferIds: new Set(["100"]), eanKeyOf: key });
+  check("wykluczenia: ID z listy wyjątków", [...byId.entries()], [["100", "allowlist"]]);
+  check("wykluczenia: lista wyjątków zdejmuje 100 z podpowiedzi", s.withoutExcluded(all, byId).endIds, ["200"]);
+  check("wykluczenia: oferta, która zostaje, bez zmian", s.withoutExcluded(all, byId).byGroup.get(g.key).keepIds, ["300"]);
+
+  const byEan = s.collectExclusions([g], { allowEanKeys: new Set([key(EAN)]), eanKeyOf: key });
+  check("wykluczenia: EAN z listy wyjątków (klucz GTIN-14) obejmuje całą grupę", byEan.size, 3);
+  const none = s.withoutExcluded(all, byEan);
+  check("wykluczenia: EAN na liście → nic do zaznaczenia", none.endIds, []);
+  check("wykluczenia: EAN na liście → 0 grup z podpowiedzią", none.suggestedGroups, 0);
+
+  const skipped = s.collectExclusions([g], { skippedIds: ["200", "999"], allowOfferIds: new Set(["200"]), eanKeyOf: key });
+  check("wykluczenia: lista wyjątków przed pominięciem; spoza raportu pomijane", [...skipped.entries()], [["200", "allowlist"]]);
+  const sk = s.collectExclusions([g], { skippedIds: ["200"], eanKeyOf: key });
+  check("wykluczenia: pominięta przez serwer", s.withoutExcluded(all, sk).endIds, ["100"]);
+  check("wykluczenia: puste → to samo podsumowanie", s.withoutExcluded(all, new Map()) === all, true);
+}
+
+/* D-33: odznaczanie ofert, które podpowiedź wycofała. */
+{
+  const sel = new Set(["1", "2", "9"]);
+  check("wycofane: 2 wypadło z podpowiedzi i jest zaznaczone", s.withdrawnSelection(sel, ["1", "2", "3"], ["1", "3", "4"]), ["2"]);
+  check("wycofane: ręczne zaznaczenie (9) zostaje", s.withdrawnSelection(sel, ["1"], []).includes("9"), false);
+  check("wycofane: wycofana, ale niezaznaczona — nic", s.withdrawnSelection(sel, ["3"], []), []);
+  check("wycofane: bez zmian podpowiedzi — nic", s.withdrawnSelection(sel, ["1", "2"], ["2", "1"]), []);
+}
+
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {
   console.log(`NIEZALICZONE: ${failures.length}\n`);

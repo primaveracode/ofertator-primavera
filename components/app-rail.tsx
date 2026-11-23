@@ -39,7 +39,7 @@ export function AppRail({
   onSelect: (id: string) => void;
   open: boolean;
   onClose: () => void;
-  /** Liczniki przy narzędziach (np. „Nowe duble” przy Duplikatach); 0 = brak. */
+  /** Liczniki przy narzędziach (liczba rzeczy do przejrzenia); 0 = brak. */
   badges?: Record<string, number>;
 }) {
   React.useEffect(() => {
@@ -130,7 +130,7 @@ export function AppRail({
                         {(badges[id] ?? 0) > 0 && (
                           <span
                             className="num shrink-0 rounded-full bg-pill-warning-bg px-1.5 text-[12px] font-medium leading-5 text-pill-warning-ink"
-                            title={`Nowe duble do przejrzenia: ${badges[id]}`}
+                            title={`Do przejrzenia: ${badges[id]}`}
                           >
                             {badges[id]}
                           </span>

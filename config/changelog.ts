@@ -24,6 +24,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-23-duplikaty-przebudowa-i-blokada",
+    date: "2026-11-23",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: dokładniejsze wykrywanie, ocena AI i blokada zamkniętych ofert",
+    items: [
+      "Oferty o tym samym kodzie są porównywane parami. Zestaw, tester, inna pojemność albo inny odcień pod tym samym EAN-em nie jest już dublem i nie blokuje podpowiedzi dla prawdziwych dubli obok. Każda oferta ma oznaczenie: „produkt A” (pewny dubel), „niepewna” albo „inny produkt” — z powodem, a pod grupą „Dlaczego?” pokazuje porównane pary.",
+      "W każdym produkcie zostaje oferta z najlepszymi wynikami (sprzedane, obserwujący, promowanie, wizyty, wiek, a przy pełnym remisie niższy numer oferty), resztę ofertator zaznacza sam. Ofert niepewnych i innych produktów nigdy nie zaznacza.",
+      "Oferty bez EAN-u są łączone z innymi po karcie produktu Allegro albo sygnaturze.",
+      "Nowy przycisk „Oceń niepewne przez AI”: model ocenia tylko oferty niepewne, po pokazaniu kosztu i Twojej zgodzie. Twardych różnic (inna pojemność, zestaw) AI nie zmienia.",
+      "Zakończenie jest pewniejsze: serwer zamyka ofertę tylko wtedy, gdy zostaje aktywna oferta TEGO SAMEGO produktu. Ofertę niepewną zamknie za Twoją zgodą w oknie albo po ocenie AI.",
+      "Blokada zamkniętych ofert: każda oferta zakończona w Duplikatach trafia do blokady. Ofertator nie pozwoli jej włączyć (także przy przywracaniu i w zakładce Wyłączanie ofert), wyłącza jej automatyczne wznawianie, a gdyby i tak wróciła do sprzedaży — zamyka ją ponownie. Blokadę zdejmuje się tylko w panelu blokady, wpisując ODBLOKUJ. Do blokady można dodać oferty zamknięte wcześniej.",
+      "Usunięto panele „Nowe duble” i „Duble na wszystkich kontach”. Został skan: z listy ID, całego konta albo szybki „Kandydaci z indeksu” (tylko oferty, które w indeksie ofert dzielą kod z inną ofertą).",
+    ],
+    note: "Przeładuj stronę (F5). Zeskanuj konto ponownie — wynik może się różnić od wcześniejszego: część grup „do weryfikacji” to teraz pewne duble, a część to „różne produkty”. Żeby przywrócić zamkniętą ofertę, najpierw zdejmij jej blokadę.",
+  },
+  {
     id: "2026-11-17-duplikaty-jedno-konczenie-naraz",
     date: "2026-11-17",
     area: "06 · Duplikaty ofert",

@@ -22,6 +22,11 @@ import {
   Lightbulb,
   ShieldAlert,
   HelpCircle,
+  Sparkles,
+  Zap,
+  ChevronDown,
+  ChevronRight,
+  Lock,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
@@ -39,8 +44,7 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { PanelHeader, SectionHeader } from "@/components/ui/section";
-import { DupAuditPanel } from "@/components/dup-audit-panel";
-import { DupWatchPanel } from "@/components/dup-watch";
+import { OfferLockPanel } from "@/components/offer-lock-panel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -73,6 +77,7 @@ import {
   buildDedupReport,
   DEFAULT_DEDUP_CONFIG,
   DUPLICATE_SORT_ORDERS,
+  pairId,
   sortDuplicateGroups,
   type DedupConfig,
   type DuplicateSortOrder,
@@ -81,6 +86,16 @@ import {
   exportDuplicatesToCsv,
   exportDuplicatesToXlsx,
 } from "@/lib/export-duplicates";
+import {
+  DEDUP_AI_LIMITS,
+  estimateDedupAiCost,
+  pairFingerprintSource,
+  type DedupAiGroupResult,
+  type DedupAiResponse,
+} from "@/lib/dedup-ai";
+import type { DedupCandidatesResponse } from "@/lib/dedup-candidates";
+import { DEDUP_AI_MODELS, DEFAULT_DEDUP_AI_MODEL_ID } from "@/config/models";
+import { formatUsd } from "@/lib/title-cost";
 import type {
   DedupAuditEntry,
   DedupEndResponse,
@@ -92,6 +107,7 @@ import type {
   DedupOffersResponse,
   DuplicateGroup,
   DuplicateOffer,
+  DuplicatePairNote,
   ListOffersResponse,
   OfferListItem,
   PublicationErrorItem,
@@ -281,8 +297,69 @@ function statusBadge(status?: string) {
   return <Badge variant="secondary">{status || "—"}</Badge>;
 }
 
+/** Etykieta statusu grupy (D-32). */
+const GROUP_STATUS_VIEW: Record<
+  DuplicateGroup["status"],
+  { label: string; variant: "secondary" | "warning" | "outline" }
+> = {
+  DUPLIKAT: { label: "PEWNE DUBLE", variant: "secondary" },
+  DO_WERYFIKACJI: { label: "DO SPRAWDZENIA", variant: "warning" },
+  ROZNE: { label: "RÓŻNE PRODUKTY", variant: "outline" },
+};
+
+/**
+ * Rozstrzygnięcie AI zapamiętane w sesji (D-32) — z odciskiem danych pary. Zmiana tytułu,
+ * EAN-u albo karty produktu którejś z ofert unieważnia je (raport wraca do reguł).
+ */
+interface StoredAiVerdict {
+  relation: "SAME" | "DIFFERENT";
+  reason: string;
+  fp: string;
+}
+
+/** Czy w grupie są pary niepewne — tylko je może rozstrzygnąć ocena AI. */
+function hasUnsurePairs(g: DuplicateGroup): boolean {
+  return g.offers.some((o) => o.role === "unsure") || g.pairs.some((p) => p.relation === "UNSURE");
+}
+
+/** Dzieli grupy na żądania mieszczące się w limitach `/api/dedup/ai` (grupy, oferty). */
+function chunkAiGroups(groups: DuplicateGroup[]): DuplicateGroup[][] {
+  const out: DuplicateGroup[][] = [];
+  let cur: DuplicateGroup[] = [];
+  let offerCount = 0;
+  for (const g of groups) {
+    const n = g.offers.length;
+    if (cur.length > 0 && (cur.length >= DEDUP_AI_LIMITS.maxGroups || offerCount + n > DEDUP_AI_LIMITS.maxOffersTotal)) {
+      out.push(cur);
+      cur = [];
+      offerCount = 0;
+    }
+    cur.push(g);
+    offerCount += n;
+  }
+  if (cur.length > 0) out.push(cur);
+  return out;
+}
+
+/** Sumuje wynik blokady z dwóch przebiegów (zamknięcie + „Zakończ ponownie”) w jednym raporcie. */
+function sumLock(a?: DedupEndResponse["lock"], b?: DedupEndResponse["lock"]): DedupEndResponse["lock"] {
+  if (!a) return b;
+  if (!b) return a;
+  const error = b.error ?? a.error;
+  return { locked: a.locked + b.locked, ...(error ? { error } : {}) };
+}
+
+function sumRepublish(
+  a?: DedupEndResponse["republishOff"],
+  b?: DedupEndResponse["republishOff"],
+): DedupEndResponse["republishOff"] {
+  if (!a) return b;
+  if (!b) return a;
+  return { done: a.done + b.done, failed: a.failed + b.failed, notTried: a.notTried + b.notTried };
+}
+
 export function OfferDuplicates() {
-  const { allegro, selectAccount } = useSettings();
+  const { allegro, anthropic } = useSettings();
   const activeId = allegro?.activeId ?? null;
 
   /*
@@ -319,10 +396,26 @@ export function OfferDuplicates() {
   );
   const [scanDescription, setScanDescription] = useSessionState(sk("scanDescription"), true);
   const [extraSetWords, setExtraSetWords] = useSessionState(sk("extraSetWords"), "");
+  /** Skąd wzięto oferty do skanu — raport mówi wprost, czy objął całe konto. */
+  const [scanSource, setScanSource] = useSessionState<{ kind: "ids" | "account" | "candidates"; note?: string } | null>(
+    sk("scanSource"),
+    null,
+  );
+
+  // Ocena AI przypadków niepewnych (D-32) — rozstrzygnięcia par w sesji, z odciskiem danych.
+  const [aiVerdicts, setAiVerdicts] = useSessionState<Record<string, StoredAiVerdict>>(sk("aiVerdicts"), () => ({}));
+  /** Podział grup na produkty według AI — do pokazania przy grupie (klucz grupy). */
+  const [aiGroups, setAiGroups] = useSessionState<Record<string, DedupAiGroupResult>>(sk("aiGroups"), () => ({}));
+  const [aiRunning, setAiRunning] = useSessionState(sk("aiRunning"), false);
+  const [aiProgress, setAiProgress] = useSessionState(sk("aiProgress"), () => ({ done: 0, total: 0 }));
+  const [aiSpentUsd, setAiSpentUsd] = useSessionState(sk("aiSpentUsd"), 0);
+  const [aiModel, setAiModel] = useSessionState(sk("aiModel"), DEFAULT_DEDUP_AI_MODEL_ID);
+  const [aiOpen, setAiOpen] = React.useState(false);
 
   // Wygaszanie
   const [confirmOpen, setConfirmOpen] = React.useState(false);
-  const [allowSetRemoval, setAllowSetRemoval] = React.useState(false);
+  /** Zgoda na zamknięcie ofert NIEPEWNYCH (serwer bez niej je pomija — D-32). */
+  const [allowUnsure, setAllowUnsure] = React.useState(false);
   const [allowWholeGroup, setAllowWholeGroup] = React.useState(false);
   /** Wpisana liczba ofert — potwierdzenie przebiegu od `TYPE_CONFIRM_FROM` ofert. */
   const [typedCount, setTypedCount] = React.useState("");
@@ -398,9 +491,22 @@ export function OfferDuplicates() {
     };
   }, [threshold, priceRatio, scanDescription, extraSetWords]);
 
+  const offerById = React.useMemo(() => new Map(offers.map((o) => [o.id, o])), [offers]);
+  /** Rozstrzygnięcia AI, których dane par się nie zmieniły — nakładane na raport reguł. */
+  const pairOverrides = React.useMemo(() => {
+    const map = new Map<string, "SAME" | "DIFFERENT">();
+    for (const [key, v] of Object.entries(aiVerdicts)) {
+      const [a, b] = key.split("|");
+      const oa = offerById.get(a);
+      const ob = offerById.get(b);
+      if (oa && ob && pairFingerprintSource(oa, ob) === v.fp) map.set(key, v.relation);
+    }
+    return map;
+  }, [aiVerdicts, offerById]);
+
   const report = React.useMemo(
-    () => buildDedupReport(offers, config),
-    [offers, config],
+    () => buildDedupReport(offers, config, { pairOverrides }),
+    [offers, config, pairOverrides],
   );
 
   // Sortowanie jest oddzielone od wykrywania: zmiana kolejności nie przelicza
@@ -412,17 +518,37 @@ export function OfferDuplicates() {
     [report.groups, sortOrder],
   );
 
-  const cleanCount = React.useMemo(
-    () => report.groups.filter((g) => g.status === "DUPLIKAT").length,
-    [report.groups],
+  const { cleanCount, verifyCount, distinctCount } = React.useMemo(() => {
+    let clean = 0;
+    let verify = 0;
+    for (const g of report.groups) {
+      if (g.status === "DUPLIKAT") clean += 1;
+      else if (g.status === "DO_WERYFIKACJI") verify += 1;
+    }
+    return { cleanCount: clean, verifyCount: verify, distinctCount: report.groups.length - clean - verify };
+  }, [report.groups]);
+
+  /** Grupy z parami niepewnymi — do oceny AI (za duże grupy tylko ręcznie). */
+  const aiCandidates = React.useMemo(() => {
+    const fit: DuplicateGroup[] = [];
+    let tooBig = 0;
+    for (const g of report.groups) {
+      if (!hasUnsurePairs(g)) continue;
+      if (g.offers.length > DEDUP_AI_LIMITS.maxOffersPerGroup) tooBig += 1;
+      else fit.push(g);
+    }
+    return { fit, tooBig };
+  }, [report.groups]);
+  const aiEstimate = React.useMemo(
+    () => estimateDedupAiCost(aiModel, aiCandidates.fit.map((g) => g.offers.length)),
+    [aiModel, aiCandidates],
   );
-  const verifyCount = report.groups.length - cleanCount;
 
   /**
-   * Podpowiedź „którą ofertę zamknąć” (D-28, prośba użytkownika 21.10): w czystej
-   * grupie zostaje oferta z najlepszymi wynikami (D-30: sprzedane → obserwujący →
-   * promowanie → wizyty → starsza), resztę zaznaczamy. Remis, brak danych albo grupa do
-   * weryfikacji = nic nie zaznaczamy (`lib/dedup-suggest.ts`).
+   * Podpowiedź „którą ofertę zamknąć” (D-28, D-32): w każdym klastrze pewnych dubli zostaje
+   * oferta z najlepszymi wynikami (D-30: sprzedane → obserwujący → promowanie → wizyty →
+   * starsza → niższy numer), resztę klastra zaznaczamy. Oferty niepewne i inne produkty nigdy
+   * nie są podpowiadane; brak potrzebnych danych = nic nie zaznaczamy (`lib/dedup-suggest.ts`).
    */
   const suggestions = React.useMemo(() => suggestOffersToEnd(report.groups), [report.groups]);
 
@@ -434,7 +560,7 @@ export function OfferDuplicates() {
         return next;
       });
       if (!announce) return;
-      const without = report.groups.length - suggestions.suggestedGroups;
+      const without = suggestions.unsuggestedCertainGroups;
       if (suggestions.endIds.length > 0) {
         toast.info(
           `Zaznaczono ${suggestions.endIds.length} ${plOffersAcc(suggestions.endIds.length)} ze słabszymi wynikami ` +
@@ -442,11 +568,11 @@ export function OfferDuplicates() {
             (without > 0 ? ` W ${without} ${without === 1 ? "grupie" : "grupach"} wybierz ręcznie.` : ""),
           { duration: 8000 },
         );
-      } else if (report.groups.length > 0) {
-        toast.info("Brak jednoznacznych podpowiedzi — w każdej grupie wybierz ofertę ręcznie.");
+      } else if (cleanCount + verifyCount > 0) {
+        toast.info("Brak jednoznacznych podpowiedzi — w grupach wybierz oferty ręcznie.");
       }
     },
-    [report.groups.length, setSelected, suggestions],
+    [cleanCount, verifyCount, setSelected, suggestions],
   );
 
   // Koniec skanu (także w tle, po powrocie do zakładki) → zaznacz podpowiedzi raz.
@@ -464,7 +590,8 @@ export function OfferDuplicates() {
     return Array.from(map.values());
   }, [report, selected]);
 
-  const selectedSets = selectedOffers.filter((o) => o.kind === "ZESTAW");
+  /** Zaznaczone oferty niepewne — serwer zamknie je tylko za zgodą `allowUnsure` (D-32). */
+  const selectedUnsure = selectedOffers.filter((o) => o.role === "unsure");
   /**
    * Grupy, w których zaznaczono WSZYSTKIE oferty — po ich zakończeniu produkt
    * znika ze sprzedaży. To nie duplikat, tylko koniec oferty produktu.
@@ -476,6 +603,28 @@ export function OfferDuplicates() {
       ),
     [report, selected],
   );
+  /**
+   * Produkty zaznaczone W CAŁOŚCI, choć w grupie zostają inne oferty (D-32): klaster pewnych
+   * dubli albo oferta „inny produkt”. Zostają tylko INNE produkty, więc ten zniknie ze sprzedaży —
+   * serwer zamknie je wyłącznie ze świadomą zgodą (ta sama co dla całej grupy).
+   */
+  const wholeProducts = React.useMemo(() => {
+    const out: Array<{ key: string; label: string }> = [];
+    for (const g of report.groups) {
+      if (g.offers.every((o) => selected.has(o.offerId))) continue; // cała grupa — liczona wyżej
+      for (const c of g.clusters) {
+        if (c.offerIds.every((id) => selected.has(id))) {
+          out.push({ key: `${g.key}#${c.id}`, label: `${g.keyLabel}: produkt ${c.id}` });
+        }
+      }
+      for (const o of g.offers) {
+        if (o.role === "distinct" && selected.has(o.offerId)) {
+          out.push({ key: `${g.key}#${o.offerId}`, label: `${g.keyLabel}: oferta ${o.offerId}` });
+        }
+      }
+    }
+    return out;
+  }, [report, selected]);
   const overLimit = selectedOffers.length > MAX_PER_RUN;
   const typedOk =
     selectedOffers.length < TYPE_CONFIRM_FROM || typedCount.trim() === String(selectedOffers.length);
@@ -655,6 +804,7 @@ export function OfferDuplicates() {
     setVisibleGroups(GROUPS_PAGE);
     setApplyResult(null);
     setAllowWholeGroup(false);
+    setAiGroups({});
     setProgress({ done: 0, total: ids.length });
 
     const collected: DedupOfferInput[] = [];
@@ -721,7 +871,10 @@ export function OfferDuplicates() {
       // D-30: promowanie rozstrzyga, która oferta zostaje — dociągamy je raz na konto
       // i tylko, gdy są grupy duplikatów. Best-effort: przy błędzie nieznane oferty
       // zostają bez danych, a podpowiedź zatrzyma się na tym kryterium, gdy do niego dojdzie.
-      if (!controller.signal.aborted && buildDedupReport(collected, config).groups.some((g) => g.status === "DUPLIKAT")) {
+      if (
+        !controller.signal.aborted &&
+        buildDedupReport(collected, config, { pairOverrides }).groups.some((g) => g.clusters.length > 0)
+      ) {
         const promo = await fetchPromotions(controller.signal);
         if (!promo) {
           toast.warning("Nie udało się sprawdzić promowania. Grupy, w których rozstrzyga promowanie, zostaną bez podpowiedzi.");
@@ -779,36 +932,6 @@ export function OfferDuplicates() {
     }
   };
 
-  // ---- Sprzątanie z panelu „Duble na wszystkich kontach” (Etap 4 audytu, D-30) ----
-  // Panel podaje konto i oferty z grup twardych; tu przełączamy konto i puszczamy
-  // ZWYKŁY skan 06 — podpowiedzi, tryb próbny, kopie, odczyt kontrolny i dziennik
-  // działają bez zmian. Stan pola i skanu jest per konto, więc pole wypełniamy
-  // dopiero po przełączeniu (efekt niżej).
-  const [pendingScan, setPendingScan] = React.useState<{ accountId: string; ids: string[] } | null>(null);
-  const runScanRef = React.useRef(runScan);
-  runScanRef.current = runScan;
-  const startCleanup = async (accountId: string, accountLabel: string, ids: string[]) => {
-    if (scanning || applying) {
-      toast.error("Poczekaj na koniec bieżącego skanu albo zamykania.");
-      return;
-    }
-    if (accountId !== activeId) {
-      // `selectAccount` nie rzuca — o porażce mówi wynik (komunikat pokazał już sam).
-      // Wcześniej nieudane przełączenie zostawiało skan czekający bez końca (audyt 10.11, L28).
-      if (!(await selectAccount(accountId))) return;
-      toast.info(`Przełączono konto na ${accountLabel}.`);
-    }
-    setPendingScan({ accountId, ids });
-    document.getElementById("dedup-scan")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-  React.useEffect(() => {
-    if (!pendingScan || activeId !== pendingScan.accountId || !allegro?.connected || scanning) return;
-    const ids = pendingScan.ids;
-    setPendingScan(null);
-    setText(ids.join("\n"));
-    void runScanRef.current(ids);
-  }, [pendingScan, activeId, allegro?.connected, scanning, setText]);
-
   const handleScanWholeAccount = async () => {
     if (!allegro?.connected || !activeId) {
       toast.error("Wybierz połączone konto Allegro.");
@@ -831,6 +954,7 @@ export function OfferDuplicates() {
       // Niepełna lista to fałszywie ujemny wynik skanu — duplikat, którego nie
       // pobrano, po prostu się nie pokaże. Użytkownik musi o tym wiedzieć.
       if (!complete && note) toast.warning(note);
+      setScanSource({ kind: "account", note: !complete ? note : undefined });
       setText(ids.join("\n"));
       await runScan(ids);
     } catch (err) {
@@ -840,6 +964,72 @@ export function OfferDuplicates() {
           err instanceof Error ? err.message : "Nie udało się pobrać ofert z konta.",
         );
       }
+    }
+  };
+
+  /**
+   * Szybki skan (D-32): z indeksu ofert 09 bierzemy tylko oferty, które dzielą z inną aktywną
+   * ofertą EAN, kartę produktu albo sygnaturę, i czytamy je z Allegro jak zwykły skan. Indeks bywa
+   * nieświeży — raport mówi wprost, że to nie całe konto, a pełny skan zostaje drugą opcją.
+   */
+  const handleScanCandidates = async () => {
+    if (!allegro?.connected || !activeId) {
+      toast.error("Wybierz połączone konto Allegro.");
+      return;
+    }
+    if (scanning) return;
+    setScanning(true);
+    let started = false;
+    try {
+      const res = await fetch("/api/dedup/candidates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: activeId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        toast.error(data?.error || "Nie udało się odczytać indeksu ofert.");
+        return;
+      }
+      const r = data as DedupCandidatesResponse;
+      const when = r.lastStepAt ? new Date(r.lastStepAt).toLocaleString("pl-PL") : "nieznany";
+      if (r.liveOffers === 0) {
+        toast.warning(
+          "Indeks ofert tego konta jest pusty albo jeszcze się buduje (zakładka 09). Użyj „Skanuj całe konto”.",
+          { duration: 10000 },
+        );
+        return;
+      }
+      if (!r.built) {
+        toast.warning(
+          "Indeks ofert tego konta nie jest jeszcze zbudowany w całości — lista kandydatów może być niepełna. Najdokładniejszy jest pełny skan konta.",
+          { duration: 10000 },
+        );
+      }
+      if (r.offerIds.length === 0) {
+        toast.info(
+          `W indeksie (${r.liveOffers} aktywnych ofert, stan z ${when}) żadne dwie oferty nie dzielą EAN-u, karty produktu ani sygnatury. ` +
+            "Oferty wystawione po ostatniej synchronizacji indeksu obejmie tylko pełny skan konta.",
+          { duration: 10000 },
+        );
+        return;
+      }
+      toast.info(
+        `Z indeksu: ${r.offerIds.length} ${plOffers(r.offerIds.length)} do sprawdzenia (z ${r.liveOffers} aktywnych). Czytam je z Allegro…`,
+      );
+      setScanSource({
+        kind: "candidates",
+        note:
+          `Kandydaci z indeksu ofert: ${r.offerIds.length} z ${r.liveOffers} aktywnych ofert (indeks z ${when}` +
+          `${r.built ? "" : ", NIEPEŁNY"}). Oferty spoza indeksu obejmie tylko pełny skan konta.`,
+      });
+      setText(r.offerIds.join("\n"));
+      started = true;
+      await runScan(r.offerIds);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Nie udało się odczytać indeksu ofert.");
+    } finally {
+      if (!started) setScanning(false);
     }
   };
 
@@ -898,6 +1088,87 @@ export function OfferDuplicates() {
       setScanning(false);
       abortRef.current = null;
     }
+  };
+
+  // --- Ocena AI przypadków niepewnych (D-32) ----------------------------------
+
+  /**
+   * Wysyła grupy z parami niepewnymi do `/api/dedup/ai` (porcjami w limitach trasy). Serwer
+   * sam czyta oferty z Allegro, pyta model i ZAPISUJE rozstrzygnięcia z odciskiem danych —
+   * z nich korzysta potem zamykanie. Tu nakładamy je na raport (`pairOverrides`).
+   * Koszt pokazany i zatwierdzony wcześniej w oknie (zasada domu: bramka kosztu).
+   */
+  const runAi = async () => {
+    setAiOpen(false);
+    if (!activeId || aiRunning || aiCandidates.fit.length === 0) return;
+    const chunks = chunkAiGroups(aiCandidates.fit);
+    setAiRunning(true);
+    setAiProgress({ done: 0, total: aiCandidates.fit.length });
+    let spent = 0;
+    let decided = 0;
+    let fromCache = 0;
+    const skipped: string[] = [];
+    const warnings: string[] = [];
+    try {
+      for (const chunk of chunks) {
+        let res: Response;
+        let data: unknown;
+        try {
+          res = await fetch("/api/dedup/ai", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              accountId: activeId,
+              model: aiModel,
+              groups: chunk.map((g) => ({ key: g.key, offerIds: g.offers.map((o) => o.offerId) })),
+            }),
+          });
+          data = await res.json().catch(() => null);
+        } catch {
+          toast.error("Brak odpowiedzi serwera przy ocenie AI — oceniono tylko część grup. Spróbuj ponownie.");
+          break;
+        }
+        if (!res.ok || !data) {
+          const err = data as { error?: string; code?: string; retryAfter?: number } | null;
+          const wait = err?.retryAfter ? ` Spróbuj za ok. ${Math.ceil(err.retryAfter)} s.` : "";
+          toast.error(`${err?.error || "Ocena AI nie powiodła się."}${wait}`, { duration: 12000 });
+          break;
+        }
+        const r = data as DedupAiResponse;
+        spent += r.costUsd;
+        warnings.push(...r.warnings);
+        const verdictUpdates: Record<string, StoredAiVerdict> = {};
+        const groupUpdates: Record<string, DedupAiGroupResult> = {};
+        for (const g of r.groups) {
+          groupUpdates[g.key] = g;
+          if (g.skipped) skipped.push(`${g.key}: ${g.skipped}`);
+          else decided += 1;
+          if (g.fromCache) fromCache += 1;
+          for (const v of g.verdicts) {
+            const oa = offerById.get(v.a);
+            const ob = offerById.get(v.b);
+            if (!oa || !ob) continue;
+            verdictUpdates[pairId(v.a, v.b)] = { relation: v.relation, reason: v.reason, fp: pairFingerprintSource(oa, ob) };
+          }
+        }
+        setAiVerdicts((prev) => ({ ...prev, ...verdictUpdates }));
+        setAiGroups((prev) => ({ ...prev, ...groupUpdates }));
+        setAiProgress((prev) => ({ done: Math.min(prev.total, prev.done + chunk.length), total: prev.total }));
+      }
+    } finally {
+      setAiRunning(false);
+      setAiSpentUsd((prev) => prev + spent);
+    }
+    if (decided + skipped.length === 0) return;
+    toast.success(
+      `Ocena AI: ${decided} ${plGroups(decided)} ocenionych` +
+        (fromCache > 0 ? ` (${fromCache} z pamięci, bez kosztu)` : "") +
+        `. Koszt: ${formatUsd(spent)}.` +
+        (skipped.length > 0 ? ` Pominięto ${skipped.length} — powód przy grupie.` : "") +
+        " Nowe pewne duble zaznaczysz przyciskiem „Zaznacz podpowiedzi”.",
+      { duration: 10000 },
+    );
+    if (warnings.length > 0) toast.warning(Array.from(new Set(warnings)).join(" "), { duration: 12000 });
   };
 
   // --- Zaznaczanie ----------------------------------------------------------
@@ -997,6 +1268,8 @@ export function OfferDuplicates() {
           results,
           dryRun: false,
           message: `Po ponownym zakończeniu: ${r.message ?? ""}`,
+          lock: sumLock(prev.lock, r.lock),
+          republishOff: sumRepublish(prev.republishOff, r.republishOff),
         };
       });
     };
@@ -1013,8 +1286,8 @@ export function OfferDuplicates() {
             offerIds: ids,
             dryRun,
             // Tryb próbny NIE podnosi tej flagi na siłę. Ma pokazać dokładnie to,
-            // co się stanie przy zatwierdzeniu — a domyślnie zestawy są pomijane.
-            allowSetRemoval,
+            // co się stanie przy zatwierdzeniu — a domyślnie oferty niepewne są pomijane (D-32).
+            allowUnsure,
             expectedEans,
             scannedOfferCount: offers.length,
             runOfferCount: ids.length,
@@ -1513,18 +1786,13 @@ export function OfferDuplicates() {
         title="Duplikaty ofert"
         description={
           <>
-              Znajduje oferty o tym samym numerze EAN. W każdej grupie ofertator sam
-              zaznacza oferty o słabszych wynikach (sprzedane, potem obserwujący, promowanie, wizyty i wiek oferty);
-              nic nie jest kończone bez Twojego potwierdzenia.
+            Porównuje oferty o tym samym kodzie (EAN, karta produktu albo sygnatura) parami i
+            rozdziela je na pewne duble, oferty niepewne i inne produkty (zestaw, inna pojemność,
+            odcień). W każdym produkcie zostaje oferta z najlepszymi wynikami; nic nie jest kończone
+            bez Twojego potwierdzenia, a zamknięte oferty trafiają do blokady, która nie pozwala im wrócić.
           </>
         }
       />
-
-      {/* ---------------- Nowe duble (checker na żywo) ---------------- */}
-      <DupWatchPanel onCleanup={(accountId, label, ids) => void startCleanup(accountId, label, ids)} busy={scanning || applying} />
-
-      {/* ---------------- Duble na wszystkich kontach (z indeksu 09) ---------------- */}
-      <DupAuditPanel onCleanup={(accountId, label, ids) => void startCleanup(accountId, label, ids)} busy={scanning || applying} />
 
       {/* ---------------- Wejście ---------------- */}
       <Card id="dedup-scan">
@@ -1536,11 +1804,13 @@ export function OfferDuplicates() {
           <div className="rounded-lg border border-dashed border-hairline/70 bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
             <Info className="mr-1.5 inline h-3.5 w-3.5" />
             EAN-u nie ma na liście ofert Allegro, więc trzeba pobrać{" "}
-            <strong className="text-foreground">każdą ofertę osobno</strong>. Skan
-            całego konta z ~2000 ofertami to kilka minut — możesz go przerwać, a
-            wynik policzy się z tego, co już pobrano.{" "}
-            <strong className="text-foreground">Nie kosztuje nic</strong> (API
-            Allegro jest darmowe, model AI nie jest tu używany).
+            <strong className="text-foreground">każdą ofertę osobno</strong>.{" "}
+            <strong className="text-foreground">Kandydaci z indeksu</strong> to szybki skan: tylko
+            oferty, które w indeksie ofert (09) dzielą kod z inną ofertą.{" "}
+            <strong className="text-foreground">Całe konto</strong> jest najdokładniejsze, ale przy
+            ~2000 ofert trwa kilka minut — możesz je przerwać, a wynik policzy się z tego, co już
+            pobrano. Skan <strong className="text-foreground">nie kosztuje nic</strong>; model AI
+            działa tylko na Twoje żądanie, po pokazaniu kosztu.
           </div>
 
           <div className="flex flex-wrap justify-end gap-2">
@@ -1566,6 +1836,8 @@ export function OfferDuplicates() {
                 setFetchErrors([]);
                 setSelected(new Set());
                 setApplyResult(null);
+                setScanSource(null);
+                setAiGroups({});
               }}
               disabled={scanning}
             >
@@ -1609,7 +1881,10 @@ export function OfferDuplicates() {
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <Button
               disabled={scanning || validIds.length === 0}
-              onClick={() => void runScan(validIds)}
+              onClick={() => {
+                setScanSource({ kind: "ids" });
+                void runScan(validIds);
+              }}
             >
               {scanning ? (
                 <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
@@ -1617,6 +1892,15 @@ export function OfferDuplicates() {
                 <Copy className="mr-1.5 h-4 w-4" />
               )}
               Szukaj duplikatów w podanych ID
+            </Button>
+            <Button
+              variant="outline"
+              disabled={scanning}
+              onClick={() => void handleScanCandidates()}
+              title="Szybko: tylko oferty, które w indeksie ofert (09) dzielą EAN, kartę produktu albo sygnaturę z inną aktywną ofertą."
+            >
+              <Zap className="mr-1.5 h-4 w-4" />
+              Kandydaci z indeksu (szybko)
             </Button>
             <Button
               variant="outline"
@@ -1683,9 +1967,10 @@ export function OfferDuplicates() {
                     onChange={(e) => setThreshold(Number(e.target.value) / 100)}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Tylko informacja w uzasadnieniu grupy. Inny tytuł przy tym samym
-                    EAN-ie nie kieruje grupy do weryfikacji — robią to tylko zestaw,
-                    gratis albo sprzeczny wariant (np. 50 ml i 100 ml).
+                    Przy tym samym EAN-ie różny tytuł nie przeszkadza — rozstrzygają cechy
+                    produktu (pojemność, odcień, zestaw). Próg działa przy ofertach bez
+                    wspólnego EAN-u, połączonych kartą produktu albo sygnaturą: poniżej progu
+                    para jest niepewna.
                   </p>
                 </div>
                 <div className="space-y-1.5">
@@ -1703,7 +1988,7 @@ export function OfferDuplicates() {
                   />
                   <p className="text-xs text-muted-foreground">
                     Tylko informacja: wyższa cena pojawia się jako sygnał przy ofercie,
-                    ale sama nie kieruje grupy do weryfikacji.
+                    ale sama nie rozdziela ofert.
                   </p>
                 </div>
               </div>
@@ -1716,8 +2001,9 @@ export function OfferDuplicates() {
                 <span>
                   Szukaj sygnałów zestawu także w <strong>opisach</strong> ofert
                   <span className="block text-xs text-muted-foreground">
-                    Wyłapuje komplety, których nie widać w tytule. Zmiana wymaga
-                    ponownego skanowania (opis pobieramy razem z ofertą).
+                    Słowo zestawu tylko w opisie jednej z ofert czyni parę niepewną (nie
+                    rozdziela jej na pewno). Zmiana wymaga ponownego skanowania (opis
+                    pobieramy razem z ofertą).
                   </span>
                 </span>
               </label>
@@ -1760,29 +2046,45 @@ export function OfferDuplicates() {
             <CardTitle className="text-base">Podsumowanie</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            {scanSource?.note && (
+              <p className="flex items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                {scanSource.note}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               <Stat label="Sprawdzone oferty" value={report.totalOffers} />
               <Stat label="Z poprawnym EAN" value={report.withValidEan} />
-              <Stat
-                label="Czyste duplikaty"
-                value={cleanCount}
-                accent={cleanCount > 0}
-              />
-              <Stat label="Do weryfikacji" value={verifyCount} />
-              <Stat label="Ofert w grupach" value={report.duplicateOffers} />
+              <Stat label="Pewne duble (grupy)" value={cleanCount} accent={cleanCount > 0} />
+              <Stat label="Do sprawdzenia" value={verifyCount} />
+              <Stat label="Różne produkty" value={distinctCount} />
+              <Stat label="Nadmiarowe oferty" value={report.surplus} accent={report.surplus > 0} />
             </div>
             <p className="text-xs text-muted-foreground">
-              <strong className="text-foreground">Czyste duplikaty</strong> to grupy
-              bez żadnych zastrzeżeń: zgodne tytuły, żadnej oferty-zestawu, żadnej
-              odstającej ceny. Domyślnie są na górze listy.
+              Każda para ofert w grupie jest porównywana osobno.{" "}
+              <strong className="text-foreground">Pewne duble</strong> to oferty tego samego
+              produktu (literą oznaczony produkt A, B…) — w każdym zostaje jedna, reszta to{" "}
+              <strong className="text-foreground">nadmiarowe oferty</strong>.{" "}
+              <strong className="text-foreground">Do sprawdzenia</strong>: część ofert może być
+              tym samym produktem albo innym (np. kolor tylko w jednym tytule) — rozstrzygnij
+              ręcznie albo oceną AI. <strong className="text-foreground">Różne produkty</strong>:
+              ten sam kod, ale np. zestaw obok pojedynczego produktu albo inna pojemność — nic do
+              zamknięcia.
             </p>
 
             {(report.withoutEan > 0 || report.withInvalidEan > 0) && (
               <p className="text-xs text-muted-foreground">
-                Pominięto: <strong>{report.withoutEan}</strong> bez EAN-u,{" "}
-                <strong>{report.withInvalidEan}</strong> z niepoprawnym EAN-em
-                (zła długość lub cyfra kontrolna). Oferty bez poprawnego kodu
-                nigdy nie są grupowane.
+                Bez poprawnego EAN-u: <strong>{report.withoutEan}</strong> bez kodu,{" "}
+                <strong>{report.withInvalidEan}</strong> z niepoprawnym (zła długość lub cyfra
+                kontrolna).
+                {report.linkedWithoutEan > 0 ? (
+                  <>
+                    {" "}
+                    Z nich <strong>{report.linkedWithoutEan}</strong> połączono w grupy kartą
+                    produktu Allegro albo sygnaturą.
+                  </>
+                ) : null}{" "}
+                Pozostałe nie mają z czym się porównać.
               </p>
             )}
 
@@ -1853,10 +2155,16 @@ export function OfferDuplicates() {
               </div>
             )}
 
-            {report.groups.length === 0 && report.withValidEan > 0 && (
+            {report.groups.length === 0 && report.totalOffers > 0 && (
               <p className="flex items-center gap-2 text-sm text-success">
                 <CheckCircle2 className="h-4 w-4" />
-                Nie znaleziono ofert dzielących EAN — brak duplikatów.
+                Nie znaleziono ofert dzielących EAN, kartę produktu ani sygnaturę — brak duplikatów.
+              </p>
+            )}
+            {report.groups.length > 0 && cleanCount + verifyCount === 0 && (
+              <p className="flex items-center gap-2 text-sm text-success">
+                <CheckCircle2 className="h-4 w-4" />
+                Oferty o wspólnym kodzie to różne produkty — brak duplikatów do zamknięcia.
               </p>
             )}
           </CardContent>
@@ -1869,18 +2177,38 @@ export function OfferDuplicates() {
           <p className="text-sm">
             <strong>{report.groups.length}</strong> {plGroups(report.groups.length)}{" "}
             <span className="text-muted-foreground">
-              · czyste: {cleanCount} · do weryfikacji: {verifyCount}
+              · pewne duble: {cleanCount} · do sprawdzenia: {verifyCount} · różne produkty: {distinctCount}
             </span>
           </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => selectSuggestions(true)}
-            disabled={scanning || applying || suggestions.endIds.length === 0}
-            title="W czystych grupach zostaje oferta z najlepszymi wynikami (sprzedane → obserwujący → promowanie → wizyty → starsza); pozostałe zostaną zaznaczone. Remis, brak potrzebnych danych albo najlepsza oferta nieaktywna — nic nie zaznaczam."
-          >
-            Zaznacz podpowiedzi ({suggestions.endIds.length})
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => selectSuggestions(true)}
+              disabled={scanning || applying || suggestions.endIds.length === 0}
+              title="W każdym produkcie (pewne duble) zostaje oferta z najlepszymi wynikami (sprzedane → obserwujący → promowanie → wizyty → starsza → niższy numer); pozostałe zostaną zaznaczone. Oferty niepewne i inne produkty nigdy nie są zaznaczane."
+            >
+              Zaznacz podpowiedzi ({suggestions.endIds.length})
+            </Button>
+            {(aiCandidates.fit.length > 0 || aiRunning) && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setAiOpen(true)}
+                disabled={scanning || applying || aiRunning}
+                title="Model AI oceni oferty niepewne (np. różne kolory w tytułach) — po pokazaniu kosztu i Twojej zgodzie."
+              >
+                {aiRunning ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="mr-1.5 h-4 w-4" />
+                )}
+                {aiRunning
+                  ? `Ocena AI… ${aiProgress.done}/${aiProgress.total}`
+                  : `Oceń niepewne przez AI (${aiCandidates.fit.length})`}
+              </Button>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <Label htmlFor="dup-sort" className="whitespace-nowrap text-xs text-muted-foreground">
               Sortuj
@@ -1915,6 +2243,7 @@ export function OfferDuplicates() {
           group={group}
           selected={selected}
           onToggle={toggleOffer}
+          ai={aiGroups[group.key]}
         />
       ))}
       {sortedGroups.length > visibleGroups && (
@@ -1940,12 +2269,20 @@ export function OfferDuplicates() {
                 Zaznaczono {selectedOffers.length} {plOffers(selectedOffers.length)}{" "}
                 do zakończenia
               </p>
-              {selectedSets.length > 0 && (
+              {selectedUnsure.length > 0 && (
                 <p className="flex items-center gap-1.5 text-xs text-warning">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  Wśród nich {selectedSets.length}{" "}
-                  {selectedSets.length === 1 ? "oferta-zestaw" : "ofert-zestawów"} —
-                  wymaga osobnego potwierdzenia.
+                  Wśród nich {selectedUnsure.length} {plOffers(selectedUnsure.length)} niepewnych —
+                  wymagają osobnej zgody.
+                </p>
+              )}
+              {wholeProducts.length > 0 && (
+                <p className="flex items-center gap-1.5 text-xs text-destructive">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {wholeProducts.length === 1
+                    ? "Jeden produkt zaznaczony w całości"
+                    : `${wholeProducts.length} produktów zaznaczonych w całości`}{" "}
+                  — zniknie ze sprzedaży.
                 </p>
               )}
               {overLimit && (
@@ -1991,7 +2328,7 @@ export function OfferDuplicates() {
               <Button
                 variant="destructive"
                 onClick={() => {
-                  setAllowSetRemoval(false);
+                  setAllowUnsure(false);
                   setTypedCount("");
                   // Zgoda na duży udział NIE przechodzi na kolejny przebieg —
                   // wygasa razem z zamknięciem dialogu.
@@ -2018,6 +2355,36 @@ export function OfferDuplicates() {
             <CardDescription>{applyResult.message}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
+            {!applyResult.dryRun && (applyResult.lock || applyResult.republishOff) && (
+              <div className="flex items-start gap-2 rounded-lg border border-hairline/70 bg-muted/40 p-3 text-xs">
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <div className="space-y-0.5">
+                  {applyResult.lock &&
+                    (applyResult.lock.error ? (
+                      <p className="text-destructive">
+                        Nie udało się dodać zamkniętych ofert do blokady: {applyResult.lock.error}. Dodaj je
+                        w panelu „Blokada zamkniętych ofert” niżej (przycisk „Dodaj zamknięte wcześniej w 06”).
+                      </p>
+                    ) : (
+                      <p>
+                        Do blokady zamkniętych ofert trafiło: <strong>{applyResult.lock.locked}</strong>{" "}
+                        {plOffers(applyResult.lock.locked)}. Gdyby któraś wróciła do sprzedaży, strażnik
+                        zamknie ją ponownie; Ofertator nie pozwoli jej też włączyć.
+                      </p>
+                    ))}
+                  {applyResult.republishOff &&
+                    applyResult.republishOff.done + applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 && (
+                      <p className={applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 ? "text-warning" : undefined}>
+                        Automatyczne wznawianie Allegro wyłączone: {applyResult.republishOff.done}
+                        {applyResult.republishOff.failed + applyResult.republishOff.notTried > 0
+                          ? ` (nie udało się: ${applyResult.republishOff.failed + applyResult.republishOff.notTried} — blokada i tak je pilnuje)`
+                          : ""}
+                        .
+                      </p>
+                    )}
+                </div>
+              </div>
+            )}
             {applyResult.results.map((r) => {
               const view = STATE_VIEW[r.status];
               const Icon = view.Icon;
@@ -2133,8 +2500,9 @@ export function OfferDuplicates() {
             {!applyResult.dryRun && restorableIds.length > 0 && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-hairline/70 p-3">
                 <p className="flex-1 text-xs text-muted-foreground">
-                  Zakończenie jest <strong>odwracalne</strong>. Jeśli coś poszło
-                  nie tak, przywróć oferty jednym kliknięciem.
+                  Zakończenie jest <strong>odwracalne</strong>, ale zamknięte oferty są w blokadzie —
+                  żeby przywrócić ofertę, najpierw zdejmij jej blokadę w panelu „Blokada zamkniętych
+                  ofert” niżej (wpisując ODBLOKUJ). Zablokowanych przywracanie nie wyśle.
                 </p>
                 <Button
                   variant="success"
@@ -2154,6 +2522,77 @@ export function OfferDuplicates() {
           </CardContent>
         </Card>
       )}
+
+      {/* ---------------- Blokada zamkniętych ofert (D-32) ---------------- */}
+      <OfferLockPanel busy={scanning || applying} />
+
+      {/* ---------------- Ocena AI — bramka kosztu ---------------- */}
+      <Dialog open={aiOpen} onOpenChange={setAiOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Ocenić oferty niepewne przez AI?</DialogTitle>
+            <DialogDescription>
+              Model dostanie tytuły, kody, parametry i początek opisu ofert z{" "}
+              <strong>
+                {aiCandidates.fit.length} {plGroups(aiCandidates.fit.length)}
+              </strong>{" "}
+              i podzieli je na produkty. Bierzemy tylko odpowiedzi z wysoką pewnością; twardych
+              różnic (inna pojemność, zestaw obok pojedynczego produktu) AI nie zmieni. Nic nie jest
+              zamykane — zmieni się tylko raport.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-sm">
+            <div className="space-y-1.5">
+              <Label htmlFor="dup-ai-model">Model</Label>
+              <Select value={aiModel} onValueChange={setAiModel}>
+                <SelectTrigger id="dup-ai-model">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DEDUP_AI_MODELS.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="inset-surface rounded-lg p-3 text-xs">
+              <p>
+                Szacowany koszt: <strong className="text-sm">{formatUsd(aiEstimate.totalUsd)}</strong>{" "}
+                ({aiEstimate.calls} {aiEstimate.calls === 1 ? "wywołanie" : "wywołań"} modelu). Grupy
+                ocenione wcześniej przy tych samych danych wracają z pamięci, bez kosztu.
+              </p>
+              {aiSpentUsd > 0 && (
+                <p className="mt-1 text-muted-foreground">Wydano w tej sesji: {formatUsd(aiSpentUsd)}.</p>
+              )}
+              {aiCandidates.tooBig > 0 && (
+                <p className="mt-1 text-warning">
+                  {aiCandidates.tooBig} {plGroups(aiCandidates.tooBig)} ma ponad{" "}
+                  {DEDUP_AI_LIMITS.maxOffersPerGroup} ofert — te sprawdź ręcznie.
+                </p>
+              )}
+            </div>
+            {anthropic && !anthropic.configured && (
+              <p className="text-xs font-medium text-destructive">
+                Brak klucza API Anthropic — dodaj go w Ustawieniach, żeby użyć oceny AI.
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAiOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              onClick={() => void runAi()}
+              disabled={aiRunning || aiCandidates.fit.length === 0 || (anthropic != null && !anthropic.configured)}
+            >
+              <Sparkles className="mr-1.5 h-4 w-4" />
+              Oceń za ok. {formatUsd(aiEstimate.totalUsd)}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ---------------- Dialog przywracania zakończonych ---------------- */}
       <Dialog open={restorePreview !== null} onOpenChange={(o) => !o && setRestorePreview(null)}>
@@ -2197,45 +2636,68 @@ export function OfferDuplicates() {
               Zakończyć {selectedOffers.length} {plOffersAcc(selectedOffers.length)}?
             </DialogTitle>
             <DialogDescription>
-              Oferty zostaną <strong>zakończone (END)</strong> na koncie Allegro.
-              Operacja jest odwracalna — ofertę można przywrócić. Allegro nie
-              pozwala trwale usunąć wystawionej oferty przez API.
+              Oferty zostaną <strong>zakończone (END)</strong> na koncie Allegro i trafią do{" "}
+              <strong>blokady zamkniętych ofert</strong> — nie włączą się ponownie, dopóki nie zdejmiesz
+              blokady. Serwer zamknie ofertę tylko wtedy, gdy zostaje aktywna oferta tego samego
+              produktu (albo za Twoją zgodą niżej).
             </DialogDescription>
           </DialogHeader>
 
           <div className="max-h-56 space-y-1.5 overflow-y-auto text-sm">
             {selectedOffers.map((o) => (
               <div key={o.offerId} className="rounded border p-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs">{o.offerId}</span>
+                  <RoleBadge offer={o} />
                   {o.kind === "ZESTAW" && (
                     <Badge variant="warning">ZESTAW</Badge>
                   )}
                 </div>
                 <p className="truncate text-xs">{o.name}</p>
                 <p className="text-xs text-muted-foreground">
-                  EAN {o.ean} · {fmtPrice(o)}
+                  {o.ean ? `EAN ${o.ean}` : "bez EAN-u"} · {fmtPrice(o)}
                 </p>
               </div>
             ))}
           </div>
 
-          {selectedSets.length > 0 && (
+          {selectedUnsure.length > 0 && (
             <label className="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm">
               <Checkbox
-                checked={allowSetRemoval}
-                onCheckedChange={(v) => setAllowSetRemoval(v === true)}
+                checked={allowUnsure}
+                onCheckedChange={(v) => setAllowUnsure(v === true)}
                 className="mt-0.5"
               />
               <span>
-                Wśród zaznaczonych {selectedSets.length === 1 ? "jest" : "są"}{" "}
-                {selectedSets.length}{" "}
-                {selectedSets.length === 1 ? "oferta" : "oferty"} rozpoznana jako{" "}
-                <strong>zestaw/komplet</strong>. Potwierdzam świadomie, że mimo to
-                ma zostać zakończona.
+                {selectedUnsure.length} {plOffers(selectedUnsure.length)} to{" "}
+                <strong>oferty niepewne</strong> — reguły nie wiedzą, czy to ten sam produkt co
+                oferta, która zostaje. Sprawdziłem je i potwierdzam, że to duble.
                 <span className="mt-1 block text-xs text-muted-foreground">
-                  Bez tego potwierdzenia serwer pominie te oferty — zestaw dzieli
-                  EAN z pojedynczym produktem, więc łatwo skasować go przez pomyłkę.
+                  Bez tej zgody serwer pominie te oferty (nic im nie wyśle), a zamknie resztę. Inną
+                  drogą jest ocena AI — rozstrzygnięcie „ten sam produkt” wystarczy serwerowi.
+                </span>
+              </span>
+            </label>
+          )}
+
+          {wholeProducts.length > 0 && wholeGroups.length === 0 && (
+            <label className="flex items-start gap-2 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">
+              <Checkbox
+                checked={allowWholeGroup}
+                onCheckedChange={(v) => setAllowWholeGroup(v === true)}
+                className="mt-0.5"
+              />
+              <span>
+                Zaznaczono <strong>wszystkie</strong> oferty{" "}
+                {wholeProducts.length === 1 ? "produktu" : `${wholeProducts.length} produktów`}:{" "}
+                {wholeProducts
+                  .slice(0, 3)
+                  .map((w) => w.label)
+                  .join("; ")}
+                {wholeProducts.length > 3 ? "…" : ""}. Rozumiem, kończę wszystkie ich oferty.
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  W grupie zostają tylko INNE produkty, więc ten zniknie ze sprzedaży — to nie jest
+                  usunięcie duplikatu. Bez tej zgody serwer pominie te oferty.
                 </span>
               </span>
             </label>
@@ -2250,15 +2712,18 @@ export function OfferDuplicates() {
               />
               <span>
                 Zaznaczono <strong>wszystkie</strong> oferty{" "}
-                {wholeGroups.length === 1 ? "EAN-u" : `${wholeGroups.length} EAN-ów`}{" "}
+                {wholeGroups.length === 1 ? "grupy" : `${wholeGroups.length} grup`}{" "}
                 <span className="font-mono">
                   {wholeGroups
                     .slice(0, 3)
-                    .map((g) => g.ean)
+                    .map((g) => g.keyLabel)
                     .join(", ")}
                   {wholeGroups.length > 3 ? "…" : ""}
                 </span>
-                . Rozumiem, kończę wszystkie oferty tych EAN-ów.
+                {wholeProducts.length > 0
+                  ? ` oraz wszystkie oferty ${wholeProducts.length === 1 ? "1 produktu" : `${wholeProducts.length} produktów`} w innych grupach`
+                  : ""}
+                . Rozumiem, kończę je wszystkie.
                 <span className="mt-1 block text-xs text-muted-foreground">
                   Po zakończeniu produkt zniknie ze sprzedaży — to nie jest
                   usunięcie duplikatu. Bez tej zgody serwer wstrzyma przebieg.
@@ -2319,12 +2784,7 @@ export function OfferDuplicates() {
             <Button
               variant="destructive"
               onClick={() => void callEnd(false)}
-              disabled={
-                applying ||
-                !typedOk ||
-                (selectedSets.length > 0 && !allowSetRemoval) ||
-                (wholeGroups.length > 0 && !allowWholeGroup)
-              }
+              disabled={applying || !typedOk || (wholeGroups.length > 0 && !allowWholeGroup)}
             >
               {applying ? (
                 <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
@@ -2621,8 +3081,56 @@ function Stat({
   );
 }
 
+/** Odznaka roli oferty po porównaniu par (D-32). */
+function RoleBadge({ offer }: { offer: DuplicateOffer }) {
+  if (offer.role === "duplicate") {
+    return (
+      <Badge
+        variant="secondary"
+        title="Pewny dubel: ten sam produkt co pozostałe oferty oznaczone tą samą literą."
+      >
+        produkt {offer.cluster ?? "?"}
+      </Badge>
+    );
+  }
+  if (offer.role === "unsure") {
+    return (
+      <Badge variant="warning" title={offer.roleReason}>
+        niepewna
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="outline" title={offer.roleReason}>
+      inny produkt
+    </Badge>
+  );
+}
+
+const PAIR_LABEL: Record<DuplicatePairNote["relation"], string> = {
+  SAME: "ten sam produkt",
+  UNSURE: "niepewne",
+  DIFFERENT: "inny produkt",
+};
+
+/** „para” / „pary” / „par”. */
+function plPairs(n: number): string {
+  if (n === 1) return "para";
+  const d = n % 10;
+  const h = n % 100;
+  return d >= 2 && d <= 4 && !(h >= 12 && h <= 14) ? "pary" : "par";
+}
+
+/** „produkt” / „produkty” / „produktów”. */
+function plProducts(n: number): string {
+  if (n === 1) return "produkt";
+  const d = n % 10;
+  const h = n % 100;
+  return d >= 2 && d <= 4 && !(h >= 12 && h <= 14) ? "produkty" : "produktów";
+}
+
 /**
- * Karta renderuje się ponownie TYLKO wtedy, gdy zmieniła się jej grupa albo
+ * Karta renderuje się ponownie TYLKO wtedy, gdy zmieniła się jej grupa, ocena AI albo
  * zaznaczenie KTÓREJŚ Z JEJ ofert. Wcześniej kliknięcie jednego checkboxa
  * renderowało wszystkie widoczne karty — przy 500 kartach 207 ms
  * (docs/PERFORMANCE_AUDIT.md, W5). Wymaga stabilnego `onToggle`.
@@ -2631,48 +3139,82 @@ function sameGroupCardProps(
   prev: React.ComponentProps<typeof GroupCardInner>,
   next: React.ComponentProps<typeof GroupCardInner>,
 ): boolean {
-  if (prev.group !== next.group || prev.onToggle !== next.onToggle) return false;
+  if (prev.group !== next.group || prev.onToggle !== next.onToggle || prev.ai !== next.ai) return false;
   if (prev.selected === next.selected) return true;
   return prev.group.offers.every(
     (o) => prev.selected.has(o.offerId) === next.selected.has(o.offerId),
   );
 }
 
-/** Jedna grupa ofert o tym samym EAN. */
+/**
+ * Jedna grupa ofert o wspólnym kodzie (D-32): oferty z rolą (produkt A/B…, niepewna,
+ * inny produkt), podpowiedź na produkt, pary z powodami, wynik oceny AI. Grupy „różne
+ * produkty” są domyślnie zwinięte — nie ma w nich nic do zamknięcia.
+ */
 function GroupCardInner({
   group,
   selected,
   onToggle,
+  ai,
 }: {
   group: DuplicateGroup;
   selected: Set<string>;
   onToggle: (offerId: string) => void;
+  ai?: DedupAiGroupResult;
 }) {
+  const distinctOnly = group.status === "ROZNE";
+  // Ręczne rozwinięcie/zwinięcie dotyczy statusu, przy którym je kliknięto — gdy grupa zmieni
+  // status (np. po ocenie AI stała się „różne produkty”), wraca domyślny widok tego statusu.
+  const [toggled, setToggled] = React.useState<{ status: DuplicateGroup["status"]; open: boolean } | null>(null);
+  const open = toggled && toggled.status === group.status ? toggled.open : !distinctOnly;
+  const [showPairs, setShowPairs] = React.useState(false);
   const verify = group.status === "DO_WERYFIKACJI";
+  const view = GROUP_STATUS_VIEW[group.status];
   const wholeGroupSelected =
     group.offers.length > 0 && group.offers.every((o) => selected.has(o.offerId));
+  const wholeClusters = wholeGroupSelected
+    ? []
+    : group.clusters.filter((c) => c.offerIds.every((id) => selected.has(id)));
+  const selectedDistinct = wholeGroupSelected
+    ? []
+    : group.offers.filter((o) => o.role === "distinct" && selected.has(o.offerId));
   // Liczone RAZ na grupę, nie per oferta — porównanie ma sens tylko wewnątrz grupy.
   const bestSellers = React.useMemo(() => bestSellersInGroup(group.offers), [group.offers]);
-  // Podpowiedź D-28 — ta sama funkcja, z której korzysta zaznaczanie po skanie.
+  // Podpowiedź D-28/D-32 — ta sama funkcja, z której korzysta zaznaczanie po skanie.
   const suggestion: GroupSuggestion = React.useMemo(() => suggestInGroup(group), [group]);
   const endReason = React.useMemo(
     () => new Map(suggestion.kind === "suggest" ? suggestion.end.map((e) => [e.offerId, e.reason]) : []),
     [suggestion],
   );
+  const keepIds = suggestion.kind === "suggest" ? suggestion.keepIds : [];
   return (
-    <Card className={verify ? "border-warning/50" : undefined}>
+    <Card className={verify ? "border-warning/50" : distinctOnly ? "border-dashed" : undefined}>
       <CardHeader className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
-          <CardTitle className="font-mono text-base">EAN {group.ean}</CardTitle>
-          {verify ? (
-            <Badge variant="warning">DO WERYFIKACJI</Badge>
-          ) : (
-            <Badge variant="secondary">DUPLIKAT</Badge>
-          )}
+          <CardTitle className="break-all font-mono text-base">{group.keyLabel}</CardTitle>
+          <Badge variant={view.variant}>{view.label}</Badge>
           <Badge variant="outline">
             {group.offers.length} {plOffers(group.offers.length)}
           </Badge>
-          {group.hasSet && <Badge variant="destructive">zestaw w grupie</Badge>}
+          {group.hasSet && <Badge variant="warning">zestaw w grupie</Badge>}
+          {(group.clusters.some((c) => c.viaAi) || group.pairs.some((p) => p.source === "ai")) && (
+            <Badge variant="outline" title="Część rozstrzygnięć w tej grupie pochodzi z oceny AI.">
+              <Sparkles className="mr-1 h-3 w-3" />
+              ocena AI
+            </Badge>
+          )}
+          {distinctOnly && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-auto"
+              onClick={() => setToggled({ status: group.status, open: !open })}
+              aria-expanded={open}
+            >
+              {open ? <ChevronDown className="mr-1 h-4 w-4" /> : <ChevronRight className="mr-1 h-4 w-4" />}
+              {open ? "Zwiń" : "Pokaż oferty"}
+            </Button>
+          )}
         </div>
         <div className="space-y-1">
           {group.reasons.map((r, i) => (
@@ -2680,161 +3222,249 @@ function GroupCardInner({
               {r}
             </CardDescription>
           ))}
-          {suggestion.kind === "none" && group.offers.length > 1 && (
+          {!distinctOnly && suggestion.kind === "none" && group.clusters.length > 0 && (
             <CardDescription className="text-xs">Bez podpowiedzi: {suggestion.why}.</CardDescription>
           )}
+          {suggestion.kind === "suggest" &&
+            (suggestion.skipped ?? []).map((why, i) => (
+              <CardDescription key={`skip-${i}`} className="text-xs">
+                Bez podpowiedzi: {why}.
+              </CardDescription>
+            ))}
         </div>
       </CardHeader>
-      <CardContent className="space-y-2">
-        {group.offers.map((o) => {
-          const isSet = o.kind === "ZESTAW";
-          const isBestSeller = bestSellers.has(o.offerId);
-          return (
-            <div
-              key={o.offerId}
-              className="flex items-start gap-3 rounded-lg border p-3"
-            >
-              <Checkbox
-                checked={selected.has(o.offerId)}
-                onCheckedChange={() => onToggle(o.offerId)}
-                className="mt-1"
-                aria-label={`Zaznacz ofertę ${o.offerId}`}
-              />
-              {o.thumbnail && (
-                // Miniatura z wariantu `s80` serwera Allegro zamiast oryginału
-                // (przy 5000 ofert: 1,48 GB → kilkanaście MB, docs/PERFORMANCE_AUDIT.md W4).
-                // Leniwe ładowanie: pobierają się tylko karty bliskie ekranu.
-                // Gdyby wariant nie zadziałał, jednorazowo wracamy do oryginału.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={allegroThumbnailUrl(o.thumbnail) ?? o.thumbnail}
-                  alt=""
-                  width={64}
-                  height={64}
-                  loading="lazy"
-                  decoding="async"
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    if (o.thumbnail && img.dataset.fallback !== "1") {
-                      img.dataset.fallback = "1";
-                      img.src = o.thumbnail;
-                    }
-                  }}
-                  className="h-16 w-16 shrink-0 rounded object-cover"
+      {open && (
+        <CardContent className="space-y-2">
+          {group.offers.map((o) => {
+            const isSet = o.kind === "ZESTAW";
+            const isBestSeller = bestSellers.has(o.offerId);
+            return (
+              <div
+                key={o.offerId}
+                className="flex items-start gap-3 rounded-lg border p-3"
+              >
+                <Checkbox
+                  checked={selected.has(o.offerId)}
+                  onCheckedChange={() => onToggle(o.offerId)}
+                  className="mt-1"
+                  aria-label={`Zaznacz ofertę ${o.offerId}`}
                 />
-              )}
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={`https://allegro.pl/oferta/${o.offerId}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-mono text-xs text-primary underline-offset-4 hover:underline"
-                  >
-                    {o.offerId}
-                  </a>
-                  {statusBadge(o.status)}
-                  {isSet ? (
-                    <Badge variant="warning">ZESTAW</Badge>
-                  ) : (
-                    <Badge variant="outline">pojedynczy produkt</Badge>
+                {o.thumbnail && (
+                  // Miniatura z wariantu `s80` serwera Allegro zamiast oryginału
+                  // (przy 5000 ofert: 1,48 GB → kilkanaście MB, docs/PERFORMANCE_AUDIT.md W4).
+                  // Leniwe ładowanie: pobierają się tylko karty bliskie ekranu.
+                  // Gdyby wariant nie zadziałał, jednorazowo wracamy do oryginału.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={allegroThumbnailUrl(o.thumbnail) ?? o.thumbnail}
+                    alt=""
+                    width={64}
+                    height={64}
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (o.thumbnail && img.dataset.fallback !== "1") {
+                        img.dataset.fallback = "1";
+                        img.src = o.thumbnail;
+                      }
+                    }}
+                    className="h-16 w-16 shrink-0 rounded object-cover"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={`https://allegro.pl/oferta/${o.offerId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono text-xs text-primary underline-offset-4 hover:underline"
+                    >
+                      {o.offerId}
+                    </a>
+                    {statusBadge(o.status)}
+                    <RoleBadge offer={o} />
+                    {isSet && <Badge variant="warning">ZESTAW</Badge>}
+                    <Badge variant="outline">
+                      tytuł {Math.round(o.titleSimilarity * 100)}%
+                    </Badge>
+                  </div>
+                  <p className="text-sm leading-snug">{o.name}</p>
+                  {o.role !== "duplicate" && o.roleReason && (
+                    <p className={o.role === "unsure" ? "text-xs text-warning" : "text-xs text-muted-foreground"}>
+                      {o.roleReason}
+                    </p>
                   )}
-                  <Badge variant="outline">
-                    tytuł {Math.round(o.titleSimilarity * 100)}%
-                  </Badge>
-                </div>
-                <p className="text-sm leading-snug">{o.name}</p>
 
-                {/* 🔴 DANE HANDLOWE — w formie i kolejności jak w panelu Allegro
-                    (wizyty · sprzedane · obserwujący). To jedyna informacja,
-                    po którą użytkownik sięga, żeby NIE zamknąć oferty
-                    rozkręconej zamiast jej martwego bliźniaka, więc stoi
-                    osobno i większym drukiem niż reszta metryk. */}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-surface-2/60 px-2.5 py-1.5 text-xs">
-                  <span className="num">
-                    <span className="text-muted-foreground">wizyty: </span>
-                    <strong className="font-semibold">{fmtCount(o.visitsCount)}</strong>
-                  </span>
-                  {/* ⚠️ Pole `stock.sold` z Allegro. Dokumentacja („Jak zarządzać
-                      ofertami") opisuje je jako sprzedaż z OSTATNICH 30 DNI, ale
-                      panel sprzedawcy pokazuje tę samą liczbę pod etykietą
-                      „sprzedane", bez zastrzeżenia. Etykieta jest więc taka jak
-                      w Allegro, a zastrzeżenie siedzi w podpowiedzi — zamiast
-                      zgadywać, które źródło ma rację. */}
-                  <span
-                    className="num"
-                    title="Pole stock.sold z API Allegro. Dokumentacja opisuje je jako sprzedaż z ostatnich 30 dni — porównaj raz z panelem Allegro, żeby mieć pewność, co liczy."
-                  >
-                    <span className="text-muted-foreground">sprzedane: </span>
-                    <strong className="font-semibold">{fmtCount(o.sold30d)}</strong>
-                  </span>
-                  <span className="num">
-                    <span className="text-muted-foreground">obserwujący: </span>
-                    <strong className="font-semibold">{fmtCount(o.watchersCount)}</strong>
-                  </span>
-                  {suggestion.kind === "suggest" && suggestion.keepId === o.offerId && (
-                    <Badge
-                      variant="success"
-                      title="Najlepsze wyniki w grupie (sprzedane → obserwujący → promowanie → wizyty → starsza) — ofertator jej nie zaznacza."
+                  {/* 🔴 DANE HANDLOWE — w formie i kolejności jak w panelu Allegro
+                      (wizyty · sprzedane · obserwujący). To jedyna informacja,
+                      po którą użytkownik sięga, żeby NIE zamknąć oferty
+                      rozkręconej zamiast jej martwego bliźniaka, więc stoi
+                      osobno i większym drukiem niż reszta metryk. */}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-surface-2/60 px-2.5 py-1.5 text-xs">
+                    <span className="num">
+                      <span className="text-muted-foreground">wizyty: </span>
+                      <strong className="font-semibold">{fmtCount(o.visitsCount)}</strong>
+                    </span>
+                    {/* ⚠️ Pole `stock.sold` z Allegro. Dokumentacja („Jak zarządzać
+                        ofertami") opisuje je jako sprzedaż z OSTATNICH 30 DNI, ale
+                        panel sprzedawcy pokazuje tę samą liczbę pod etykietą
+                        „sprzedane", bez zastrzeżenia. Etykieta jest więc taka jak
+                        w Allegro, a zastrzeżenie siedzi w podpowiedzi — zamiast
+                        zgadywać, które źródło ma rację. */}
+                    <span
+                      className="num"
+                      title="Pole stock.sold z API Allegro. Dokumentacja opisuje je jako sprzedaż z ostatnich 30 dni — porównaj raz z panelem Allegro, żeby mieć pewność, co liczy."
                     >
-                      zostaje — najlepsze wyniki
-                    </Badge>
-                  )}
-                  {endReason.has(o.offerId) && (
-                    <Badge
-                      variant="warning"
-                      title="Podpowiedź ofertatora: słabsze wyniki niż oferta, która zostaje. Możesz ją odznaczyć."
-                    >
-                      do zamknięcia — {endReason.get(o.offerId)}
-                    </Badge>
-                  )}
-                  {suggestion.kind !== "suggest" && isBestSeller && (
-                    <Badge
-                      variant="success"
-                      title="Ta oferta ma w grupie najwięcej sprzedanych sztuk. To informacja do Twojej decyzji."
-                    >
-                      najwięcej sprzedanych w grupie
-                    </Badge>
-                  )}
-                </div>
+                      <span className="text-muted-foreground">sprzedane: </span>
+                      <strong className="font-semibold">{fmtCount(o.sold30d)}</strong>
+                    </span>
+                    <span className="num">
+                      <span className="text-muted-foreground">obserwujący: </span>
+                      <strong className="font-semibold">{fmtCount(o.watchersCount)}</strong>
+                    </span>
+                    {keepIds.includes(o.offerId) && (
+                      <Badge
+                        variant="success"
+                        title="Najlepsze wyniki w swoim produkcie (sprzedane → obserwujący → promowanie → wizyty → starsza → niższy numer) — ofertator jej nie zaznacza."
+                      >
+                        zostaje — najlepsze wyniki
+                      </Badge>
+                    )}
+                    {endReason.has(o.offerId) && (
+                      <Badge
+                        variant="warning"
+                        title="Podpowiedź ofertatora: słabsze wyniki niż oferta tego samego produktu, która zostaje. Możesz ją odznaczyć."
+                      >
+                        do zamknięcia — {endReason.get(o.offerId)}
+                      </Badge>
+                    )}
+                    {suggestion.kind !== "suggest" && isBestSeller && (
+                      <Badge
+                        variant="success"
+                        title="Ta oferta ma w grupie najwięcej sprzedanych sztuk. To informacja do Twojej decyzji."
+                      >
+                        najwięcej sprzedanych w grupie
+                      </Badge>
+                    )}
+                  </div>
 
-                <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
-                  <span>{fmtPrice(o)}</span>
-                  <span>stan: {o.stockAvailable ?? "—"}</span>
-                  <span>od: {fmtDate(o.startedAt)}</span>
-                  <span>utworzona: {fmtDate(o.createdAt)}</span>
-                  <span>promowanie: {o.promoted === undefined ? "—" : o.promoted ? "tak" : "nie"}</span>
-                  {o.externalId && <span>sygn.: {o.externalId}</span>}
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
+                    <span>{fmtPrice(o)}</span>
+                    <span>stan: {o.stockAvailable ?? "—"}</span>
+                    <span>od: {fmtDate(o.startedAt)}</span>
+                    <span>utworzona: {fmtDate(o.createdAt)}</span>
+                    <span>promowanie: {o.promoted === undefined ? "—" : o.promoted ? "tak" : "nie"}</span>
+                    {o.ean && group.basis !== "ean" && <span>EAN: {o.ean}</span>}
+                    {o.externalId && <span>sygn.: {o.externalId}</span>}
+                  </div>
+                  {o.setSignals.length > 0 && (
+                    <ul className="space-y-0.5 text-xs text-warning">
+                      {o.setSignals.map((sig, i) => (
+                        <li key={i} className="flex items-start gap-1.5">
+                          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                          {sig.label}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                {o.setSignals.length > 0 && (
-                  <ul className="space-y-0.5 text-xs text-warning">
-                    {o.setSignals.map((s, i) => (
-                      <li key={i} className="flex items-start gap-1.5">
-                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                        {s.label}
+              </div>
+            );
+          })}
+
+          {ai && (ai.skipped || ai.products.length > 0) && (
+            <div className="space-y-1 rounded-md border border-hairline/70 bg-muted/40 p-2.5 text-xs">
+              <p className="flex items-center gap-1.5 font-medium">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                {ai.skipped
+                  ? `Ocena AI pominęła tę grupę: ${ai.skipped}`
+                  : `Ocena AI${ai.fromCache ? " (z pamięci)" : ""}: ${ai.products.length} ${plProducts(ai.products.length)}`}
+              </p>
+              {!ai.skipped && (
+                <>
+                  <ul className="space-y-0.5">
+                    {ai.products.map((prod, i) => (
+                      <li key={i}>
+                        <span className="font-mono">{prod.offerIds.join(", ")}</span> — pewność {prod.confidence}
+                        {prod.reason ? `: ${prod.reason}` : ""}
                       </li>
                     ))}
                   </ul>
-                )}
-              </div>
+                  <p className="text-muted-foreground">
+                    Raport bierze tylko odpowiedzi z wysoką pewnością; twardych różnic z reguł AI nie zmienia.
+                  </p>
+                </>
+              )}
             </div>
-          );
-        })}
-        {wholeGroupSelected && (
-          <p className="flex items-start gap-1.5 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
-            Zaznaczono wszystkie oferty tego EAN-u — po zakończeniu produkt zniknie
-            ze sprzedaży. Zostaw co najmniej jedną, jeśli to tylko duplikaty.
+          )}
+
+          {group.pairs.length > 0 && (
+            <div className="text-xs">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:underline"
+                onClick={() => setShowPairs((v) => !v)}
+                aria-expanded={showPairs}
+              >
+                {showPairs ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                Dlaczego? {group.pairs.length} {plPairs(group.pairs.length)} ofert, które nie są pewnym dublem
+              </button>
+              {showPairs && (
+                <ul className="mt-1.5 space-y-1">
+                  {group.pairs.map((pr) => (
+                    <li key={`${pr.a}|${pr.b}`} className="rounded border border-hairline/60 px-2 py-1">
+                      <span className="font-mono">
+                        {pr.a} ↔ {pr.b}
+                      </span>
+                      : <strong>{PAIR_LABEL[pr.relation]}</strong>
+                      {pr.source === "ai" ? " (ocena AI)" : ""}
+                      {pr.reasons.length > 0 ? ` — ${pr.reasons.join("; ")}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {wholeGroupSelected && (
+            <p className="flex items-start gap-1.5 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+              Zaznaczono wszystkie oferty tej grupy — po zakończeniu produkt zniknie
+              ze sprzedaży. Zostaw co najmniej jedną, jeśli to tylko duplikaty.
+            </p>
+          )}
+          {wholeClusters.map((c) => (
+            <p
+              key={c.id}
+              className="flex items-start gap-1.5 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+              Zaznaczono wszystkie oferty produktu {c.id} — w grupie zostają tylko inne produkty, więc
+              ten zniknie ze sprzedaży. Zostaw jedną, jeśli to tylko duble.
+            </p>
+          ))}
+          {selectedDistinct.map((o) => (
+            <p
+              key={o.offerId}
+              className="flex items-start gap-1.5 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+              Oferta {o.offerId} to inny produkt niż pozostałe — nie jest dublem; jej zakończenie zdejmie
+              ten produkt ze sprzedaży.
+            </p>
+          ))}
+          <Separator />
+          <p className="text-xs text-muted-foreground">
+            {distinctOnly
+              ? "To różne produkty pod wspólnym kodem — ofertator niczego tu nie zaznacza."
+              : suggestion.kind === "suggest"
+                ? "Ofertator zaznaczył słabsze oferty w każdym produkcie — każdą możesz odznaczyć. Ofert niepewnych i innych produktów nie zaznacza."
+                : "Tu ofertator niczego nie zaznaczył — zdecyduj sam albo użyj oceny AI."}{" "}
+            Zakończona oferta trafia do blokady zamkniętych ofert.
           </p>
-        )}
-        <Separator />
-        <p className="text-xs text-muted-foreground">
-          {suggestion.kind === "suggest"
-            ? "Ofertator zaznaczył oferty ze słabszymi wynikami — każdą możesz odznaczyć przed zakończeniem."
-            : "Tu ofertator niczego nie zaznaczył — zdecyduj, które oferty zakończyć."}{" "}
-          Zakończenie (END) jest odwracalne.
-        </p>
-      </CardContent>
+        </CardContent>
+      )}
     </Card>
   );
 }

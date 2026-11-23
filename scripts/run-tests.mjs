@@ -19,6 +19,8 @@ export const PURE_TESTS = [
   "description-logic",
   "dedup-logic",
   "dedup-suggest",
+  "dedup-ai",
+  "dedup-candidates",
   "content-blocks",
   "image-cost",
   "image-dimensions",
@@ -40,10 +42,9 @@ export const PURE_TESTS = [
   "write-reports",
   "publication-outcome",
   "republish-offers",
-  "dup-audit",
-  "dup-watch",
   "anthropic-key-check",
   "audit-a1",
+  "offer-lock",
 ];
 
 export const SERVER_TESTS = [
@@ -68,13 +69,13 @@ export const SERVER_TESTS = [
   "copy-offers",
   "auth-login",
   "republish-search",
-  "dup-audit-routes",
   "dedup-fetch",
-  "dup-watch-routes",
   "audit-d",
   "audit-e",
   "audit-f",
   "token-refresh-lock",
+  "offer-lock-routes",
+  "dedup-ai-routes",
 ];
 
 function run(cmd, args) {

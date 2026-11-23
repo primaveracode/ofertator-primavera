@@ -42,11 +42,26 @@ async function main() {
   const env = loadServerModules({ apiOrigin: boot.origin });
   await boot.close();
 
-  const { endDuplicateOffers } = env.dedupApply;
+  /*
+   * D-32 (23.11.2026): każda zamykana oferta musi mieć w żądaniu grupę z AKTYWNĄ ofertą
+   * zostającą tego samego produktu (serwer porównuje je na świeżych danych). Scenariusze
+   * mechaniki END (`groupMembers: {}`) dostają taką ofertę automatycznie — atrapa ma ją
+   * zawsze (`SURVIVOR_ID`, ten sam EAN), a mapa grup dołącza ją do zamykanych.
+   */
+  const SURVIVOR_ID = "999999901";
+  const endRaw = env.dedupApply.endDuplicateOffers;
+  const endDuplicateOffers = (opts) =>
+    opts.groupMembers && Object.keys(opts.groupMembers).length === 0
+      ? endRaw({ ...opts, groupMembers: { auto: [...opts.offerIds.map(String), SURVIVOR_ID] } })
+      : endRaw(opts);
 
   /** Uruchamia scenariusz na świeżej atrapie i świeżym magazynie. */
   async function scenario(mockOptions, run) {
-    const mock = await startAllegroMock(mockOptions);
+    const offers = mockOptions.offers ?? [];
+    const withSurvivor = offers.some((o) => o.id === SURVIVOR_ID)
+      ? mockOptions
+      : { ...mockOptions, offers: [...offers, { id: SURVIVOR_ID, ean: "5901234123457" }] };
+    const mock = await startAllegroMock(withSurvivor);
     useMock(mock.origin);
     resetStore(env.dataDir);
     try {
@@ -988,6 +1003,248 @@ async function main() {
         (e) => e.code === "too_many_offers",
       );
     });
+  });
+
+  // ======================================================================
+  // GRUPA 8 — D-32 (23.11.2026): przesłanka dubla = AKTYWNA oferta zostająca TEGO SAMEGO
+  // produktu; po zamknięciu blokada zamkniętych ofert i wyłączone wznawianie
+  // ======================================================================
+  const path = require("node:path");
+  const OUT = path.join(__dirname, "out-server", "lib");
+  const aiServer = require(path.join(OUT, "dedup-ai-server.js"));
+  const lockServer = require(path.join(OUT, "offer-lock-server.js"));
+  const fetchMod = env.dedupFetch;
+  const EAN = "5901234123457";
+  const KEY = "05901234123457";
+
+  await test("8A: zostaje INNY produkt (zestaw obok pojedynczego) -> SKIPPED_BLOCKED, zero polecen", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "950000001", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+          { id: "950000002", ean: EAN, name: "Zestaw Nivea Soft krem 50 ml + balsam 200 ml" },
+        ],
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["950000001"],
+          groupMembers: { [KEY]: ["950000001", "950000002"] },
+          dryRun: false,
+          allowSetRemoval: false,
+          allowUnsure: true,
+        });
+        assert.strictEqual(stateOf(r, "950000001"), "SKIPPED_BLOCKED");
+        assert.match(r.results[0].message, /INNY produkt/);
+        assert.strictEqual(mock.countCalls("PUT "), 0);
+        assert.strictEqual(mock.offerStatus("950000001"), "ACTIVE");
+      },
+    );
+  });
+
+  await test("8B: zostaje oferta NIEPEWNA (inny kolor) -> bez zgody SKIPPED_UNCERTAIN, ze zgoda zamknieta", async () => {
+    const offers = [
+      { id: "950000011", ean: EAN, name: "Lakier OPI czerwony 15 ml" },
+      { id: "950000012", ean: EAN, name: "Lakier OPI różowy 15 ml" },
+    ];
+    await scenario({ offers }, async (mock) => {
+      const base = {
+        accountId: env.accountId,
+        offerIds: ["950000011"],
+        groupMembers: { [KEY]: ["950000011", "950000012"] },
+        dryRun: false,
+        allowSetRemoval: false,
+      };
+      const r1 = await endDuplicateOffers(base);
+      assert.strictEqual(stateOf(r1, "950000011"), "SKIPPED_UNCERTAIN");
+      assert.match(r1.results[0].message, /Nie wiem, czy to ten sam produkt/);
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+      const r2 = await endDuplicateOffers({ ...base, allowUnsure: true });
+      assert.strictEqual(stateOf(r2, "950000011"), "CLOSE_CONFIRMED");
+      assert.match(r2.results[0].message, /niepewne — zamknięte za zgodą/);
+    });
+  });
+
+  await test("8C: zapisane rozstrzygniecie AI »ten sam« dla tych samych danych -> zamknieta bez zgody", async () => {
+    const offers = [
+      { id: "950000021", ean: EAN, name: "Lakier OPI czerwony 15 ml" },
+      { id: "950000022", ean: EAN, name: "Lakier OPI różowy 15 ml" },
+    ];
+    await scenario({ offers }, async () => {
+      const fetched = await fetchMod.fetchDedupOffers({ accountId: env.accountId, offerIds: ["950000021", "950000022"] });
+      const [a, b] = ["950000021", "950000022"].map((id) => fetched.offers.find((o) => o.id === id));
+      const storage = require(path.join(OUT, "storage.js"));
+      await storage.writeJson(aiServer.pairVerdictKey(a, b), { relation: "SAME", reason: "ten sam lakier", model: "claude-haiku-5-5", at: "2026-11-23T10:00:00Z" });
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["950000021"],
+        groupMembers: { [KEY]: ["950000021", "950000022"] },
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(stateOf(r, "950000021"), "CLOSE_CONFIRMED");
+      assert.match(r.results[0].message, /ocena AI/);
+    });
+  });
+
+  await test("8D: rozstrzygniecie AI dla INNYCH danych (zmieniony tytul) nie dziala", async () => {
+    const offers = [
+      { id: "950000031", ean: EAN, name: "Lakier OPI czerwony 15 ml" },
+      { id: "950000032", ean: EAN, name: "Lakier OPI różowy 15 ml" },
+    ];
+    await scenario({ offers }, async (mock) => {
+      const storage = require(path.join(OUT, "storage.js"));
+      const stale = { id: "950000031", name: "Lakier OPI czerwony 15 ml STARY", rawEan: EAN };
+      const other = { id: "950000032", name: "Lakier OPI różowy 15 ml", rawEan: EAN };
+      await storage.writeJson(aiServer.pairVerdictKey(stale, other), { relation: "SAME", reason: "x", model: "m", at: "t" });
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["950000031"],
+        groupMembers: { [KEY]: ["950000031", "950000032"] },
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(stateOf(r, "950000031"), "SKIPPED_UNCERTAIN");
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
+  await test("8E: dwa TAKIE SAME zestawy -> dubel, zamkniety bez dodatkowej zgody", async () => {
+    const name = "Zestaw Nivea Soft krem 50 ml + balsam 200 ml";
+    await scenario(
+      { offers: [{ id: "950000041", ean: EAN, name }, { id: "950000042", ean: EAN, name }] },
+      async () => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["950000041"],
+          groupMembers: { [KEY]: ["950000041", "950000042"] },
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "950000041"), "CLOSE_CONFIRMED");
+      },
+    );
+  });
+
+  await test("8F: oferty BEZ EAN-u z ta sama karta produktu (klucz p:) -> zamknieta", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "950000051", name: "Serum B 30 ml", productId: "prod-77" },
+          { id: "950000052", name: "Serum B 30 ml", productId: "prod-77" },
+        ],
+      },
+      async () => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["950000051"],
+          expectedEans: { "950000051": "p:prod-77" },
+          groupMembers: { "p:prod-77": ["950000051", "950000052"] },
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "950000051"), "CLOSE_CONFIRMED");
+      },
+    );
+  });
+
+  await test("8G: klucz p: a oferta ma inna karte produktu -> SKIPPED_UNCERTAIN (raport nieaktualny)", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "950000061", name: "Serum B 30 ml", productId: "prod-88" },
+          { id: "950000062", name: "Serum B 30 ml", productId: "prod-77" },
+        ],
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["950000061"],
+          expectedEans: { "950000061": "p:prod-77" },
+          groupMembers: { "p:prod-77": ["950000061", "950000062"] },
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "950000061"), "SKIPPED_UNCERTAIN");
+        assert.match(r.results[0].message, /Karta produktu/);
+        assert.strictEqual(mock.countCalls("PUT "), 0);
+      },
+    );
+  });
+
+  await test("8H: zamknieta oferta trafia do BLOKADY, a wlaczone wznawianie jest wylaczane", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "950000071", ean: EAN, name: "Krem Nivea Soft 50 ml", republish: true },
+          { id: "950000072", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+        ],
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["950000071"],
+          groupMembers: { [KEY]: ["950000071", "950000072"] },
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "950000071"), "CLOSE_CONFIRMED");
+        assert.deepStrictEqual(r.lock, { locked: 1 });
+        assert.deepStrictEqual(r.republishOff, { done: 1, failed: 0, notTried: 0 });
+        assert.strictEqual(mock.offerRepublish("950000071"), false);
+        const locked = await lockServer.getLockedIds(env.accountId);
+        assert.ok(locked.has("950000071"), "oferta w rejestrze blokady");
+        assert.ok(!locked.has("950000072"), "oferta zostająca NIE jest blokowana");
+      },
+    );
+  });
+
+  await test("8I: Allegro odmawia zamkniecia -> oferta NIE trafia do blokady", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "950000081", ean: EAN, name: "Krem Nivea Soft 50 ml", taskStatus: "FAIL", taskMessage: "Trwa transakcja." },
+          { id: "950000082", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+        ],
+      },
+      async () => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["950000081"],
+          groupMembers: { [KEY]: ["950000081", "950000082"] },
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "950000081"), "CLOSE_FAILED");
+        assert.strictEqual(r.lock, undefined);
+        const locked = await lockServer.getLockedIds(env.accountId);
+        assert.ok(!locked.has("950000081"));
+      },
+    );
+  });
+
+  await test("8J: tryb probny pokazuje przeslanke i niczego nie blokuje", async () => {
+    await scenario(
+      {
+        offers: [
+          { id: "950000091", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+          { id: "950000092", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+        ],
+      },
+      async (mock) => {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["950000091"],
+          groupMembers: { [KEY]: ["950000091", "950000092"] },
+          dryRun: true,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "950000091"), "DETECTED");
+        assert.match(r.results[0].message, /ten sam produkt co oferta 950000092/);
+        assert.strictEqual(mock.countCalls("PUT "), 0);
+        assert.strictEqual((await lockServer.getLockedIds(env.accountId)).size, 0);
+      },
+    );
   });
 
   // ---------------------------------------------------------------------

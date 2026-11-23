@@ -3898,3 +3898,115 @@ export async function readAllegroError(res: Response): Promise<string> {
   }
   return safeError(res);
 }
+
+/** Ile zapisów wznawiania leci naraz (`setOffersRepublish`). */
+const REPUBLISH_PATCH_CONCURRENCY = 6;
+/** Limit czasu jednej próby zapisu / odczytu wznawiania. */
+const REPUBLISH_REQUEST_TIMEOUT_MS = 15_000;
+
+/**
+ * WŁĄCZA / WYŁĄCZA WZNAWIANIE ALLEGRO (`publication.republish`) ofert — blokada zamkniętych
+ * ofert (06) wyłącza je na ofercie, która wróciła do sprzedaży.
+ *
+ * `PATCH /sale/product-offers/{id}` z samym `{ publication: { republish } }`. „Zrobione” tylko
+ * wtedy, gdy wartość widać w ofercie: w ciele odpowiedzi 200 albo w odczycie kontrolnym (202,
+ * 5xx, zerwane połączenie — stan nieznany rozstrzyga odczyt). Best-effort: NIGDY nie rzuca;
+ * czego nie zdąży w `budgetMs` → `notTried`.
+ */
+export async function setOffersRepublish(
+  accountId: string,
+  offerIds: string[],
+  value: boolean,
+  budgetMs: number,
+): Promise<{ done: string[]; failed: Array<{ offerId: string; message: string }>; notTried: string[] }> {
+  const ids = Array.from(new Set(offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s))));
+  const done: string[] = [];
+  const failed: Array<{ offerId: string; message: string }> = [];
+  const notTried: string[] = [];
+  if (ids.length === 0) return { done, failed, notTried };
+
+  let token: string;
+  try {
+    const account = await getAccountById(accountId, getAllegroConfig().env);
+    if (!account) throw new Error("Nie znaleziono konta.");
+    token = await getValidTokenForAccount(account);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { done, failed: ids.map((offerId) => ({ offerId, message })), notTried };
+  }
+
+  const deadline = Date.now() + Math.max(0, budgetMs);
+  const readRepublish = (data: unknown): boolean | undefined => {
+    const v = (data as { publication?: { republish?: unknown } } | null)?.publication?.republish;
+    return typeof v === "boolean" ? v : undefined;
+  };
+  const confirmByRead = async (offerId: string): Promise<boolean> => {
+    try {
+      const res = await allegroFetchByToken(
+        token,
+        `/sale/product-offers/${encodeURIComponent(offerId)}`,
+        { method: "GET", cache: "no-store" },
+        undefined,
+        REPUBLISH_REQUEST_TIMEOUT_MS,
+      );
+      if (!res.ok) return false;
+      return readRepublish(await res.json()) === value;
+    } catch {
+      return false;
+    }
+  };
+
+  await runWithConcurrency(ids, REPUBLISH_PATCH_CONCURRENCY, async (offerId) => {
+    if (Date.now() > deadline) {
+      notTried.push(offerId);
+      return;
+    }
+    try {
+      let res: Response;
+      try {
+        res = await allegroFetchByToken(
+          token,
+          `/sale/product-offers/${encodeURIComponent(offerId)}`,
+          { method: "PATCH", body: JSON.stringify({ publication: { republish: value } }) },
+          undefined,
+          REPUBLISH_REQUEST_TIMEOUT_MS,
+        );
+      } catch {
+        // Brak odpowiedzi: zapis MÓGŁ dojść — rozstrzyga odczyt.
+        if (await confirmByRead(offerId)) done.push(offerId);
+        else failed.push({ offerId, message: "Brak odpowiedzi Allegro, a odczyt nie potwierdził zmiany wznawiania." });
+        return;
+      }
+      if (res.status === 200) {
+        let fromBody: boolean | undefined;
+        try {
+          fromBody = readRepublish(await res.json());
+        } catch {
+          fromBody = undefined;
+        }
+        if (fromBody === value || (await confirmByRead(offerId))) done.push(offerId);
+        else failed.push({ offerId, message: "Allegro przyjęło zapis, ale odczyt nie potwierdził zmiany wznawiania." });
+        return;
+      }
+      if (res.status === 202 || res.status >= 500) {
+        if (res.status === 202) await delay(1000);
+        if (await confirmByRead(offerId)) done.push(offerId);
+        else {
+          failed.push({
+            offerId,
+            message:
+              res.status === 202
+                ? "Zapis przyjęty do realizacji, odczyt jeszcze nie pokazuje zmiany wznawiania — niepotwierdzone."
+                : `Stan nieznany (HTTP ${res.status}), a odczyt nie potwierdził zmiany wznawiania.`,
+          });
+        }
+        return;
+      }
+      failed.push({ offerId, message: await readAllegroError(res) });
+    } catch (err) {
+      failed.push({ offerId, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  return { done, failed, notTried };
+}

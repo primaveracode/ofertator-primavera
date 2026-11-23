@@ -6,7 +6,11 @@
  * co aplikacja — surowa odpowiedź Allegro → `offerToDedupInput` → `buildDedupReport`
  * → `sortDuplicateGroups` — i porównujemy z migawką zapisaną PRZED zmianami
  * (tests/fixtures/dedup-regression.json, stan kodu `bedda76`; odświeżona 29.10 po
- * świadomej zmianie reguły D-29 — inny tytuł/cena nie kierują grupy do weryfikacji).
+ * świadomej zmianie reguły D-29 — inny tytuł/cena nie kierują grupy do weryfikacji;
+ * odświeżona 23.11.2026 po przebudowie D-32 — porównanie par i klastry: zestaw, tester,
+ * inna pojemność/odcień to INNY produkt (grupa „różne” albo oferta poza klastrem), nie
+ * „do weryfikacji”; na koncie 1000 ofert 5 grup DO_WERYFIKACJI → DUPLIKAT z wyłączonym
+ * zestawem, 16 grup DO_WERYFIKACJI → ROZNE, czyste duplikaty bez zmian).
  *
  * Porównujemy skrót SHA-256 CAŁEGO raportu (grupy, oferty, statusy, rodzaje,
  * podobieństwa, sygnały, uzasadnienia, liczniki, pominięte) dla kilku konfiguracji

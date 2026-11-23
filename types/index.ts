@@ -1007,10 +1007,41 @@ export type EanSource =
   | "productId" // productSet[].product.id przy idType === "GTIN"
   | "none";
 
-/** Status grupy duplikatów — podpowiedź informacyjna, NIE automatyczna akcja. */
-export type DuplicateGroupStatus =
-  | "DUPLIKAT" // ten sam EAN, brak sygnałów zestawu i sprzecznego wariantu (D-29: tytuł może się różnić)
-  | "DO_WERYFIKACJI"; // zestaw/gratis w grupie / sprzeczny wariant / kilka EAN-ów w ofercie
+/**
+ * Status grupy (D-32, 23.11 — silnik porównujący PARY ofert):
+ *  - `DUPLIKAT` — są pewne duble (klaster ≥ 2 ofert, każda para „ten sam produkt”), nic niepewnego,
+ *  - `DO_WERYFIKACJI` — część ofert jest niepewna (może być tym samym produktem albo innym),
+ *  - `ROZNE` — ten sam kod, ale każda oferta to inny produkt (wariant, zestaw, tester) — nic do zamknięcia.
+ */
+export type DuplicateGroupStatus = "DUPLIKAT" | "DO_WERYFIKACJI" | "ROZNE";
+
+/** Czym powiązano oferty w grupę: EAN-em, kartą produktu Allegro albo sygnaturą (gdy brak EAN-u). */
+export type DedupBasis = "ean" | "product" | "signature";
+
+/** Wynik porównania dwóch ofert: ten sam produkt / nie wiadomo / na pewno inny. */
+export type PairRelation = "SAME" | "UNSURE" | "DIFFERENT";
+
+/** Rola oferty w grupie po porównaniu par. */
+export type DuplicateOfferRole = "duplicate" | "unsure" | "distinct";
+
+/** Klaster ofert, z których KAŻDA para to ten sam produkt (pewny dubel). */
+export interface DuplicateCluster {
+  /** Litera klastra w grupie („A”, „B”…). */
+  id: string;
+  offerIds: string[];
+  /** Czy o połączeniu przesądziła ocena AI (a nie same reguły). */
+  viaAi?: boolean;
+}
+
+/** Porównanie pary ofert do pokazania (tylko pary inne niż „ten sam produkt” z reguł). */
+export interface DuplicatePairNote {
+  a: string;
+  b: string;
+  relation: PairRelation;
+  reasons: string[];
+  /** `rules` — silnik; `ai` — rozstrzygnięcie modelu nadpisało niepewność. */
+  source: "rules" | "ai";
+}
 
 /** Pojedynczy sygnał świadczący o zestawie — z podaniem, skąd pochodzi. */
 export interface SetSignal {
@@ -1050,16 +1081,35 @@ export interface DuplicateOffer {
   createdAt?: string;
   /** Aktywny pakiet promowania (wyróżnienie itp.); brak = nie wiadomo (D-30). */
   promoted?: boolean;
+  /** Karta produktu Allegro (`productSet[0].product.id`, gdy oferta ma dokładnie jeden produkt). */
+  productId?: string;
+  /** Rola po porównaniu par (D-32): pewny dubel, niepewna, inny produkt. */
+  role: DuplicateOfferRole;
+  /** Litera klastra pewnych dubli, do którego należy oferta. */
+  cluster?: string;
+  /** Dlaczego oferta jest niepewna / inna — po polsku, do pokazania przy ofercie. */
+  roleReason?: string;
 }
 
-/** Grupa ofert o tym samym, poprawnym EAN (zawsze ≥ 2 oferty). */
+/** Grupa ofert powiązanych kodem (EAN / karta produktu / sygnatura) — zawsze ≥ 2 oferty. */
 export interface DuplicateGroup {
-  /** Kanoniczny klucz GTIN (14 cyfr z dopełnieniem) — do porównań. */
+  /**
+   * Klucz grupy: przy EAN-ie kanoniczny GTIN-14 (jak dawniej), przy karcie produktu `p:{id}`,
+   * przy sygnaturze `s:{sygnatura}`.
+   */
   key: string;
-  /** EAN w postaci czytelnej dla człowieka. */
+  /** EAN w postaci czytelnej dla człowieka (pusty, gdy grupę połączyła karta albo sygnatura). */
   ean: string;
+  /** Czym połączono grupę. */
+  basis: DedupBasis;
+  /** Opis klucza do pokazania („EAN 590…”, „karta produktu …”, „sygnatura …”). */
+  keyLabel: string;
   offers: DuplicateOffer[];
   status: DuplicateGroupStatus;
+  /** Klastry pewnych dubli (≥ 2 oferty każdy). */
+  clusters: DuplicateCluster[];
+  /** Pary, które NIE są „tym samym produktem” według reguł albo AI — z powodami. */
+  pairs: DuplicatePairNote[];
   hasSet: boolean;
   titlesDiverge: boolean;
   /**
@@ -1113,6 +1163,10 @@ export interface DedupReport {
   notActive: number;
   /** Ile ofert siedzi w grupach ≥ 2. */
   duplicateOffers: number;
+  /** Nadmiarowe oferty w pewnych dublach (w każdym klastrze zostaje jedna) — tyle można zamknąć. */
+  surplus: number;
+  /** Oferty bez poprawnego EAN-u połączone w grupy kartą produktu albo sygnaturą. */
+  linkedWithoutEan: number;
   /** Rozkład źródeł EAN-u — rozstrzyga, czy sklep jest już po migracji na parametr. */
   eanSources: Record<EanSource, number>;
   skipped: DedupSkippedOffer[];
@@ -1180,9 +1234,12 @@ export interface DedupEndRequest {
   /** Własne słowa zestawu z ustawień wykrywania (serwer sprawdza nimi ofertę jeszcze raz). */
   extraSetWords?: string[];
   /**
-   * Świadoma zgoda na wygaszenie oferty rozpoznanej jako ZESTAW. Bez tej flagi
-   * serwer takie oferty POMIJA — nawet jeśli użytkownik je zaznaczył.
+   * Świadoma zgoda na wygaszenie oferty, której serwer NIE potwierdzi jako pewnego dubla
+   * (zestaw, oferta niepewna, różnica w tytułach). Bez tej flagi serwer kończy wyłącznie oferty,
+   * które mają aktywną ofertę „tego samego produktu” (reguły albo zapisana ocena AI) — D-32.
+   * Stara nazwa `allowSetRemoval` działa tak samo.
    */
+  allowUnsure?: boolean;
   allowSetRemoval?: boolean;
 }
 
@@ -1232,6 +1289,13 @@ export interface DedupEndResponse {
   skippedBlocked: number;
   skippedUncertain: number;
   message?: string;
+  /**
+   * Blokada zamkniętych ofert (D-32): ile ofert, którym wysłano END, trafiło do blokady
+   * (strażnik zamknie je ponownie, gdyby wróciły). Best-effort — błąd nie cofa zamknięcia.
+   */
+  lock?: { locked: number; error?: string };
+  /** Wyłączenie wznawiania Allegro (`publication.republish`) na zamkniętych ofertach — best-effort. */
+  republishOff?: { done: number; failed: number; notTried: number };
 }
 
 /** Żądanie PONOWNEGO SPRAWDZENIA stanu ofert — wyłącznie odczyt. */
@@ -1332,6 +1396,8 @@ export interface DedupOfferInput {
   descriptionText?: string | null;
   /** Poprawne EAN-y znalezione w treści opisu — wiele z nich sugeruje zestaw. */
   eansInDescription?: string[];
+  /** Karta produktu Allegro, gdy oferta ma DOKŁADNIE jeden produkt w `productSet`. */
+  productId?: string | null;
 }
 
 // ---- Model wiersza w UI -----------------------------------------------------

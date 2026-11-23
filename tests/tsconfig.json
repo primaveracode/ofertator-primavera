@@ -25,6 +25,8 @@
     "../lib/parse-offer-titles.ts",
     "../lib/dedup-detect.ts",
     "../lib/dedup-suggest.ts",
+    "../lib/dedup-ai.ts",
+    "../lib/dedup-candidates.ts",
     "../config/dedup-keeper.ts",
     "../lib/content-blocks.ts",
     "../lib/content-blocks-locate.ts",
@@ -63,11 +65,9 @@
     "../lib/title-cost.ts",
     "../lib/publication-outcome.ts",
     "../lib/republish-offers.ts",
-    "../lib/dup-audit.ts",
-    "../lib/dup-watch.ts",
-    "../config/dup-watch.ts",
     "../lib/parse.ts",
     "../lib/csv.ts",
-    "../lib/export-table.ts"
+    "../lib/export-table.ts",
+    "../lib/offer-lock.ts"
   ]
 }

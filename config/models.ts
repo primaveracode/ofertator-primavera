@@ -269,3 +269,22 @@ export const DEFAULT_DESCRIPTION_MODEL_ID = "claude-haiku-5-5";
 export function isAllowedDescriptionModel(id: string): boolean {
   return DESCRIPTION_MODELS.some((m) => m.id === id);
 }
+
+/**
+ * ⭐ MODELE DO OCENY DUBLI (zakładka 06, D-32 z 23.11.2026) ⭐
+ *
+ * AI rozstrzyga tylko pary, których reguły nie umiały ocenić (kolory, słabe oznaczenia,
+ * oferty bez EAN-u) — tekst, bez zdjęć, kilka grup w jednym wywołaniu. Haiku 5.5 wystarcza
+ * do porównania tytułów i opisów; Sonnet 5.5 dla trudnych przypadków. Bez Opus/Fable
+ * (myślą zawsze — drożej, a zadanie tego nie wymaga). Walidacja po stronie serwera.
+ */
+export const DEDUP_AI_MODELS: ModelOption[] = [
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (zalecany, najtańszy)" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (dokładniejszy, ok. 20× droższy)" },
+];
+
+export const DEFAULT_DEDUP_AI_MODEL_ID = "claude-haiku-5-5";
+
+export function isAllowedDedupAiModel(id: string): boolean {
+  return DEDUP_AI_MODELS.some((m) => m.id === id);
+}

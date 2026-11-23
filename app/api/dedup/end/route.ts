@@ -55,7 +55,8 @@ export async function POST(req: NextRequest) {
 
   // Tryb próbny domyślnie — patrz komentarz nad funkcją.
   const dryRun = body.dryRun !== false;
-  const allowSetRemoval = body.allowSetRemoval === true;
+  // D-32: zgoda na zamknięcie niepewnych (dawniej „zestawów”) — stara nazwa pola nadal działa.
+  const allowUnsure = body.allowUnsure === true || body.allowSetRemoval === true;
 
   try {
     let accountId = body.accountId;
@@ -74,7 +75,8 @@ export async function POST(req: NextRequest) {
       accountId,
       offerIds,
       dryRun,
-      allowSetRemoval,
+      allowSetRemoval: allowUnsure,
+      allowUnsure,
       // Przesłanka duplikatu sprawdzana PONOWNIE na serwerze: przeglądarka mówi,
       // do której grupy przypisała ofertę, a serwer czyta EAN z Allegro i
       // porównuje. Niezgodność = raport nieaktualny = nie kończymy oferty.

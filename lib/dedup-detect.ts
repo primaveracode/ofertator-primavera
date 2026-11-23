@@ -6,22 +6,30 @@
  * Ten podział jest twardy — dzięki niemu moduł kompiluje się przez
  * `tests/tsconfig.json` i uruchamia czystym Nodem, bez atrap i bez kosztów.
  *
- * Duplikat = dwie lub więcej ofert na TEN SAM poprawny EAN, będące tym samym
- * POJEDYNCZYM produktem. Zestawy i komplety są chronione — patrz `detectSetSignals`.
+ * Duplikat = dwie lub więcej żywych ofert jednego konta, które są TYM SAMYM produktem:
+ * ten sam poprawny EAN (albo, gdy go brak, ta sama karta produktu / sygnatura) i żadnej
+ * sprzeczności między nimi — porównanie każdej PARY ofert (`compareOffers`, D-32 z 23.11).
+ * Zestaw, tester, inna pojemność czy odcień pod tym samym kodem nie jest dublem pozostałych.
  *
  * Moduł NIE wybiera oferty „do zachowania" i NIE proponuje, którą wygasić —
- * to robi osobno `lib/dedup-suggest.ts` (D-28, 21.10: podpowiedź na podstawie
- * sprzedaży, wizyt i obserwujących; zastąpiła D-7/D-12).
+ * to robi osobno `lib/dedup-suggest.ts` (D-28/D-30: sprzedaż, obserwujący, promowanie…).
+ * Niepewne pary może rozstrzygnąć AI (`lib/dedup-ai.ts`) — tu wchodzi tylko gotowy wynik
+ * (`DedupBuildOptions.pairOverrides`), sam moduł nie woła żadnego modelu.
  */
 import type {
+  DedupBasis,
   DedupOfferInput,
   DedupReport,
   DedupSkippedOffer,
+  DuplicateCluster,
   DuplicateGroup,
   DuplicateGroupStatus,
   DuplicateOffer,
   DuplicateOfferKind,
+  DuplicateOfferRole,
+  DuplicatePairNote,
   EanSource,
+  PairRelation,
   SetSignal,
   VariantDifference,
 } from "@/types";
@@ -646,7 +654,20 @@ export function detectSetSignals(
   offer: DedupOfferInput,
   config: SetDetectionConfig = DEFAULT_DEDUP_CONFIG.set,
 ): SetSignal[] {
+  return scanSetSignals(offer, config).signals;
+}
+
+interface SetScan {
+  signals: SetSignal[];
+  /** Znaczniki zestawu z OPISU jako wpisy słownika (bez słabych) — do porównania par (D-32). */
+  descriptionKeys: string[];
+}
+
+/** Jeden przebieg po tytule i opisie: sygnały zestawu + znaczniki opisu do porównania par. */
+function scanSetSignals(offer: DedupOfferInput, config: SetDetectionConfig): SetScan {
   const signals: SetSignal[] = [];
+  const descriptionKeys: string[] = [];
+  const entryKey = (entry: string | undefined) => foldText(String(entry ?? "").replace(/\*$/, ""));
   const dictionary = compileSetDictionary(config);
   const haystacks: Array<{
     source: "title" | "description";
@@ -661,7 +682,7 @@ export function detectSetSignals(
     if (!text) continue;
     const padded = ` ${text} `;
 
-    for (const re of dictionary.setWords) {
+    dictionary.setWords.forEach((re, i) => {
       // Pokazujemy słowo ZNALEZIONE w ofercie, nie wpis ze słownika: „komplecie"
       // niesie więcej informacji niż „komplec*" i nie zmusza użytkownika do
       // domyślania się, dlaczego wpis pasował.
@@ -672,8 +693,12 @@ export function detectSetSignals(
           source,
           label: `słowo »${match[0].trim()}« w ${SOURCE_LABEL[source]}`,
         });
+        if (source === "description") {
+          const key = entryKey(config.setWords[i]);
+          if (key && !WEAK_SET_WORDS.has(key)) descriptionKeys.push(key);
+        }
       }
-    }
+    });
 
     for (const re of dictionary.quantityPatterns) {
       const match = re?.exec(text);
@@ -686,7 +711,7 @@ export function detectSetSignals(
       }
     }
 
-    for (const re of dictionary.bonusWords) {
+    dictionary.bonusWords.forEach((re, i) => {
       const match = re?.exec(padded);
       if (match) {
         signals.push({
@@ -694,8 +719,12 @@ export function detectSetSignals(
           source,
           label: `dodatek »${match[0].trim()}« w ${SOURCE_LABEL[source]}`,
         });
+        if (source === "description") {
+          const key = entryKey(config.bonusWords[i]);
+          if (key) descriptionKeys.push(key);
+        }
       }
-    }
+    });
 
     const plus = PLUS_TWO_PRODUCTS_RE.exec(plusText);
     if (plus) {
@@ -724,9 +753,10 @@ export function detectSetSignals(
       source: "description",
       label: `${descriptionEans.length} różnych EAN-ów w opisie`,
     });
+    descriptionKeys.push("kilka EAN-ów w opisie");
   }
 
-  return signals;
+  return { signals, descriptionKeys };
 }
 
 /**
@@ -750,11 +780,11 @@ interface CachedSignals {
   dictionary: CompiledSetDictionary;
   scanDescription: boolean;
   descriptionEanSignalCount: number;
-  signals: SetSignal[];
+  scan: SetScan;
 }
 const signalsByOffer = new WeakMap<DedupOfferInput, CachedSignals>();
 
-function setSignalsFor(offer: DedupOfferInput, config: SetDetectionConfig): SetSignal[] {
+function setScanFor(offer: DedupOfferInput, config: SetDetectionConfig): SetScan {
   const dictionary = compileSetDictionary(config);
   const hit = signalsByOffer.get(offer);
   if (
@@ -763,16 +793,20 @@ function setSignalsFor(offer: DedupOfferInput, config: SetDetectionConfig): SetS
     hit.scanDescription === config.scanDescription &&
     hit.descriptionEanSignalCount === config.descriptionEanSignalCount
   ) {
-    return [...hit.signals];
+    return hit.scan;
   }
-  const signals = detectSetSignals(offer, config);
+  const scan = scanSetSignals(offer, config);
   signalsByOffer.set(offer, {
     dictionary,
     scanDescription: config.scanDescription,
     descriptionEanSignalCount: config.descriptionEanSignalCount,
-    signals,
+    scan,
   });
-  return [...signals];
+  return scan;
+}
+
+function setSignalsFor(offer: DedupOfferInput, config: SetDetectionConfig): SetSignal[] {
+  return [...setScanFor(offer, config).signals];
 }
 
 /**
@@ -820,10 +854,8 @@ function cachedVariantDifferences(a: string, b: string): readonly VariantDiffere
 /**
  * Kolejność wyświetlania grup duplikatów.
  *
- * `cleanFirst` jest domyślna: na górze grupy o statusie `DUPLIKAT`, czyli takie,
- * przy których nie ma NIC do rozważania — żadnego zestawu ani gratisu, żadnego
- * sprzecznego wariantu (D-29). To od nich praca idzie najszybciej. Grupy `DO_WERYFIKACJI`
- * (wymagające obejrzenia) czekają niżej.
+ * `cleanFirst` jest domyślna: na górze grupy `DUPLIKAT` (same pewne duble, nic do rozważania),
+ * potem `DO_WERYFIKACJI`, na końcu `ROZNE` (ten sam kod, różne produkty — nic do zamknięcia).
  */
 export type DuplicateSortOrder =
   | "cleanFirst"
@@ -838,8 +870,8 @@ export const DUPLICATE_SORT_ORDERS: {
   value: DuplicateSortOrder;
   label: string;
 }[] = [
-  { value: "cleanFirst", label: "Czyste duplikaty najpierw" },
-  { value: "verifyFirst", label: "Do weryfikacji najpierw" },
+  { value: "cleanFirst", label: "Pewne duble najpierw" },
+  { value: "verifyFirst", label: "Do sprawdzenia najpierw" },
   { value: "mostOffers", label: "Najwięcej ofert w grupie" },
   { value: "priceSpread", label: "Największy rozrzut cen" },
   { value: "name", label: "Nazwa produktu (A→Z)" },
@@ -855,43 +887,506 @@ function priceSpread(group: DuplicateGroup): number {
   return Math.max(...prices) / Math.min(...prices);
 }
 
-/** 0 = czysty duplikat, 1 = do weryfikacji. */
-function cleanRank(group: DuplicateGroup): number {
-  return group.status === "DUPLIKAT" ? 0 : 1;
-}
+const CLEAN_RANK: Record<DuplicateGroupStatus, number> = { DUPLIKAT: 0, DO_WERYFIKACJI: 1, ROZNE: 2 };
+const VERIFY_RANK: Record<DuplicateGroupStatus, number> = { DO_WERYFIKACJI: 0, DUPLIKAT: 1, ROZNE: 2 };
 
 /**
  * Sortuje grupy do wyświetlenia. Zwraca NOWĄ tablicę — raport zostaje nietknięty.
  *
  * Każdy porządek kończy się tym samym rozstrzygnięciem remisów (liczba ofert
- * malejąco, potem EAN), żeby kolejność była w pełni deterministyczna. Bez tego
- * lista przeskakiwałaby przy każdym przeliczeniu progów, a użytkownik czytający
- * ją z góry na dół gubiłby miejsce.
+ * malejąco, potem klucz), żeby kolejność była w pełni deterministyczna.
+ * Grupy `ROZNE` zawsze na końcu (poza sortowaniem po nazwie i kodzie).
  */
 export function sortDuplicateGroups(
   groups: DuplicateGroup[],
   order: DuplicateSortOrder = "cleanFirst",
 ): DuplicateGroup[] {
   const tieBreak = (a: DuplicateGroup, b: DuplicateGroup): number =>
-    b.offers.length - a.offers.length || a.ean.localeCompare(b.ean);
+    b.offers.length - a.offers.length || a.key.localeCompare(b.key);
+  const distinctLast = (a: DuplicateGroup, b: DuplicateGroup): number =>
+    (a.status === "ROZNE" ? 1 : 0) - (b.status === "ROZNE" ? 1 : 0);
 
   const comparators: Record<
     DuplicateSortOrder,
     (a: DuplicateGroup, b: DuplicateGroup) => number
   > = {
-    cleanFirst: (a, b) => cleanRank(a) - cleanRank(b) || tieBreak(a, b),
-    verifyFirst: (a, b) => cleanRank(b) - cleanRank(a) || tieBreak(a, b),
-    mostOffers: tieBreak,
-    priceSpread: (a, b) => priceSpread(b) - priceSpread(a) || tieBreak(a, b),
+    cleanFirst: (a, b) => CLEAN_RANK[a.status] - CLEAN_RANK[b.status] || tieBreak(a, b),
+    verifyFirst: (a, b) => VERIFY_RANK[a.status] - VERIFY_RANK[b.status] || tieBreak(a, b),
+    mostOffers: (a, b) => distinctLast(a, b) || tieBreak(a, b),
+    priceSpread: (a, b) => distinctLast(a, b) || priceSpread(b) - priceSpread(a) || tieBreak(a, b),
     name: (a, b) =>
       (a.offers[0]?.name ?? "").localeCompare(b.offers[0]?.name ?? "", "pl") ||
       tieBreak(a, b),
-    ean: (a, b) => a.ean.localeCompare(b.ean),
+    ean: (a, b) => (a.ean || a.key).localeCompare(b.ean || b.key) || a.key.localeCompare(b.key),
   };
 
   // Nieznana wartość (np. stara wartość z pamięci przeglądarki) → domyślny porządek.
   const cmp = comparators[order] ?? comparators.cleanFirst;
   return [...groups].sort(cmp);
+}
+
+// ===================== CECHY OFERTY DO PORÓWNANIA PAR (D-32) =====================
+
+/**
+ * 🔴 D-32 (23.11, przebudowa na prośbę użytkownika: „nie wyszukuje dokładnie, co jest duplikatem”).
+ *
+ * Dawniej grupa = wszystkie oferty jednego EAN-u, a JEDEN sygnał (zestaw w opisie, sprzeczny
+ * wariant) kierował CAŁĄ grupę do weryfikacji bez podpowiedzi — prawdziwe duble obok zestawu
+ * zostawały na koncie. Teraz porównujemy KAŻDĄ PARĘ ofert grupy i składamy klastry „ten sam
+ * produkt”. Zestaw, tester albo inna pojemność pod tym samym kodem wypada z klastra (nie jest
+ * dublem), a duble obok niego dostają podpowiedź. Różnica tylko w jednej z ofert (zestaw vs
+ * pojedynczy) jest sprzecznością; TA SAMA cecha w obu ofertach (dwa identyczne zestawy, ten sam
+ * szablon opisu) — nie.
+ *
+ * Trzy wyniki porównania pary:
+ *  - SAME — ten sam produkt (inna kolejność słów, literówki, „50ml” = „50 ml” nie przeszkadzają),
+ *  - UNSURE — nie wiadomo (kolor, gołe liczby, sygnał tylko w opisie, różne karty produktu…);
+ *    może to rozstrzygnąć człowiek albo AI,
+ *  - DIFFERENT (twarde) — na pewno inny produkt (inna pojemność z jednostką, inny odcień/SPF,
+ *    zestaw/gratis/wielopak/tester tylko po jednej stronie, EDT vs EDP, różne EAN-y) —
+ *    tego AI nie nadpisuje.
+ */
+
+/** Jednostki miary w tytule → wspólna postać (litry na ml, kilogramy na gramy). */
+const MEASURE_UNITS: Record<string, { unit: string; factor: number }> = {
+  ml: { unit: "ml", factor: 1 },
+  l: { unit: "ml", factor: 1000 },
+  g: { unit: "g", factor: 1 },
+  gr: { unit: "g", factor: 1 },
+  kg: { unit: "g", factor: 1000 },
+  mg: { unit: "mg", factor: 1 },
+  oz: { unit: "oz", factor: 1 },
+  szt: { unit: "szt", factor: 1 },
+  sztuk: { unit: "szt", factor: 1 },
+  sztuki: { unit: "szt", factor: 1 },
+  caps: { unit: "kaps", factor: 1 },
+  kaps: { unit: "kaps", factor: 1 },
+  kapsulek: { unit: "kaps", factor: 1 },
+  kapsulki: { unit: "kaps", factor: 1 },
+  tabl: { unit: "tabl", factor: 1 },
+  tabletek: { unit: "tabl", factor: 1 },
+  tabletki: { unit: "tabl", factor: 1 },
+  cm: { unit: "cm", factor: 1 },
+  mm: { unit: "mm", factor: 1 },
+};
+
+const MEASURE_UNIT_PATTERN = Object.keys(MEASURE_UNITS)
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+
+/** „50 ml”, „1,5 l”, „100ml” — liczba z jednostką (bez wyrażeń wstecznych: projekt celuje w ES2017). */
+const MEASURE_RE = new RegExp(`(^|[^a-z0-9.])(\\d+(?:\\.\\d+)?)\\s*(${MEASURE_UNIT_PATTERN})(?![a-z])`, "g");
+
+/** „SPF 50”, „odcień 132”, „nr 5” — numer z przedrostkiem, który oznacza wariant. */
+const CODE_PREFIXES: Record<string, string> = {
+  spf: "SPF",
+  odcien: "odcień",
+  odc: "odcień",
+  kolor: "odcień",
+  shade: "odcień",
+  nr: "numer",
+  no: "numer",
+};
+const CODE_RE = new RegExp(
+  `(^|[^a-z0-9])(${Object.keys(CODE_PREFIXES).sort((a, b) => b.length - a.length).join("|")})\\s*\\.?\\s*(\\d{1,4})([a-z]?)(?![0-9])`,
+  "g",
+);
+
+/** Stężenie perfum — EDT i EDP tego samego zapachu to różne produkty. */
+const CONCENTRATIONS: Array<[RegExp, string]> = [
+  [/ (edt|eau de toilette|woda toaletowa) /, "EDT"],
+  [/ (edp|eau de parfum|woda perfumowana) /, "EDP"],
+  [/ (edc|eau de cologne|woda kolonska) /, "EDC"],
+  [/ (extrait|ekstrakt perfum[a-z]*) /, "ekstrakt"],
+];
+
+/**
+ * Rodzaj egzemplarza — tester, miniatura, odlewka, wkład: inny towar niż pełne opakowanie,
+ * nawet z tym samym EAN-em. Obecny tylko po jednej stronie = twarda różnica.
+ */
+export const TYPE_MARKER_WORDS = [
+  "tester*",
+  "miniatur*",
+  "odlewk*",
+  "dekant*",
+  "probk*",
+  "refill",
+  "wklad*",
+  "uzupelnien*",
+];
+
+/**
+ * Słowa zestawu, które bywają częścią nazwy pojedynczego produktu („klej DUO”, „szampon 2w1”).
+ * Gdy różnią oferty, wynik to „niepewne”, nie twarda różnica.
+ */
+const WEAK_SET_WORDS = new Set(["duo", "2w1", "3w1", "4w1", "2 w 1", "3 w 1", "kpl", "combo"]);
+
+/** Tekst do szukania miar: małe litery, bez ogonków, przecinek dziesiętny → kropka. */
+function measureText(value: string | null | undefined): string {
+  return ` ${stripCombiningMarks(String(value ?? "").toLowerCase().replace(/ł/g, "l").normalize("NFD"))
+    .replace(/(\d),(\d)/g, "$1.$2")} `;
+}
+
+function formatNumber(n: number): string {
+  return String(Math.round(n * 1000) / 1000);
+}
+
+interface OfferFeatures {
+  /** Miary z jednostką: jednostka wspólna → wartości („ml” → {„50”}). */
+  measures: Map<string, Set<string>>;
+  /** Numery z przedrostkiem: rodzina → wartości („SPF” → {„50”}). */
+  codes: Map<string, Set<string>>;
+  /** Gołe liczby (bez jednostki i przedrostka), z licznościami. */
+  bareNumbers: Map<string, number>;
+  /** Nazwy kolorów z licznościami. */
+  colors: Map<string, number>;
+  concentrations: Set<string>;
+  typeMarkers: Set<string>;
+  /** Znaczniki zestawu/dodatku/wielopaku w TYTULE (mocne). */
+  setMarkers: Set<string>;
+  /** Słabe znaczniki zestawu w tytule („duo”, „2w1”). */
+  weakSetMarkers: Set<string>;
+  /** Znaczniki zestawu w OPISIE (słowa zestawu, gratis, kilka EAN-ów). */
+  descriptionMarkers: Set<string>;
+  /** Klucz GTIN-14 poprawnego EAN-u albo null. */
+  eanKey: string | null;
+  productId: string | null;
+  signature: string | null;
+  multiCode: boolean;
+  tokens: string[];
+}
+
+const typeMarkerRegexes = TYPE_MARKER_WORDS.map((w) => ({ word: w.replace(/\*$/, ""), re: wholeWordRegex(w) }));
+
+/** Sygnatura do porównań: bez wielkości liter i odstępów, min. 3 znaki (jak indeks 09). */
+export function signatureKey(ext: string | null | undefined): string | null {
+  const s = String(ext ?? "").replace(/\s+/g, "").toLowerCase();
+  return s.length >= 3 ? s : null;
+}
+
+function countMap(values: string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const v of values) out.set(v, (out.get(v) ?? 0) + 1);
+  return out;
+}
+
+function addTo(map: Map<string, Set<string>>, key: string, value: string): void {
+  const set = map.get(key);
+  if (set) set.add(value);
+  else map.set(key, new Set([value]));
+}
+
+function computeFeatures(offer: DedupOfferInput, config: DedupConfig, dictionary: CompiledSetDictionary): OfferFeatures {
+  const title = offer.name ?? "";
+  let rest = measureText(title);
+
+  const measures = new Map<string, Set<string>>();
+  rest = rest.replace(MEASURE_RE, (_m, pre: string, num: string, unitRaw: string) => {
+    const unit = MEASURE_UNITS[unitRaw];
+    if (unit) addTo(measures, unit.unit, formatNumber(Number(num) * unit.factor));
+    return `${pre} `;
+  });
+
+  const codes = new Map<string, Set<string>>();
+  rest = rest.replace(CODE_RE, (_m, pre: string, prefix: string, num: string, suffix: string) => {
+    const family = CODE_PREFIXES[prefix];
+    if (family) addTo(codes, family, `${Number(num)}${suffix ?? ""}`);
+    return `${pre} `;
+  });
+
+  const restTokens = foldText(rest).split(" ").filter(Boolean);
+  const bareNumbers = countMap(restTokens.filter((t) => VARIANT_NUMBER_RE.test(t)));
+
+  const titleFolded = foldBoth(title);
+  const padded = ` ${titleFolded.text} `;
+  const allTokens = titleFolded.text.split(" ").filter(Boolean);
+  const colors = countMap(allTokens.filter((t) => classifyVariantToken(t) === "color"));
+
+  const concentrations = new Set<string>();
+  for (const [re, label] of CONCENTRATIONS) if (re.test(padded)) concentrations.add(label);
+
+  const typeMarkers = new Set<string>();
+  for (const { word, re } of typeMarkerRegexes) if (re?.test(padded)) typeMarkers.add(word);
+
+  const setMarkers = new Set<string>();
+  const weakSetMarkers = new Set<string>();
+  config.set.setWords.forEach((entry, i) => {
+    const re = dictionary.setWords[i];
+    if (!re || !re.test(padded)) return;
+    const key = foldText(entry.replace(/\*$/, ""));
+    if (WEAK_SET_WORDS.has(key)) weakSetMarkers.add(key);
+    else setMarkers.add(key);
+  });
+  config.set.bonusWords.forEach((entry, i) => {
+    const re = dictionary.bonusWords[i];
+    if (re && re.test(padded)) setMarkers.add(foldText(entry.replace(/\*$/, "")));
+  });
+  for (const re of dictionary.quantityPatterns) {
+    const m = re?.exec(titleFolded.text);
+    if (!m) continue;
+    const text = m[0].trim();
+    // „100 szt” to wielkość opakowania (płatki, waciki), nie wielopak — różnicę liczby sztuk
+    // łapią miary (`szt`). Wielopak to małe liczby: „3 szt”, „2x”, „x2”.
+    const pieces = /^(\d+)\s*szt/.exec(text);
+    if (pieces && Number(pieces[1]) > 12) continue;
+    // Słowo bez liczby („sztuki”, „karton”, „zgrzewka”) bywa opisem opakowania — znacznik słaby.
+    if (/^[a-z]/.test(text)) weakSetMarkers.add(text);
+    else setMarkers.add(text);
+  }
+  const plus = PLUS_TWO_PRODUCTS_RE.exec(titleFolded.plusText);
+  if (plus) setMarkers.add("produkt + produkt");
+  else {
+    const extra = PLUS_EXTRA_WORD_RE.exec(titleFolded.plusText);
+    if (extra) setMarkers.add(`+ ${extra[1]}`);
+  }
+
+  // Opis przeglądany raz — razem z sygnałami zestawu (ta sama pamięć podręczna).
+  const descriptionMarkers = new Set<string>(config.set.scanDescription ? setScanFor(offer, config.set).descriptionKeys : []);
+
+  const normalized = normalizeEan(offer.rawEan);
+  return {
+    measures,
+    codes,
+    bareNumbers,
+    colors,
+    concentrations,
+    typeMarkers,
+    setMarkers,
+    weakSetMarkers,
+    descriptionMarkers,
+    eanKey: normalized.valid ? normalized.key : null,
+    productId: toStringOrUndefined(offer.productId) ?? null,
+    signature: signatureKey(offer.externalId),
+    multiCode: (offer.eanValueCount ?? 0) > 1,
+    tokens: allTokens,
+  };
+}
+
+interface CachedFeatures {
+  dictionary: CompiledSetDictionary;
+  scanDescription: boolean;
+  descriptionEanSignalCount: number;
+  features: OfferFeatures;
+}
+const featuresByOffer = new WeakMap<DedupOfferInput, CachedFeatures>();
+
+function featuresFor(offer: DedupOfferInput, config: DedupConfig): OfferFeatures {
+  const dictionary = compileSetDictionary(config.set);
+  const hit = featuresByOffer.get(offer);
+  if (
+    hit &&
+    hit.dictionary === dictionary &&
+    hit.scanDescription === config.set.scanDescription &&
+    hit.descriptionEanSignalCount === config.set.descriptionEanSignalCount
+  ) {
+    return hit.features;
+  }
+  const features = computeFeatures(offer, config, dictionary);
+  featuresByOffer.set(offer, {
+    dictionary,
+    scanDescription: config.set.scanDescription,
+    descriptionEanSignalCount: config.set.descriptionEanSignalCount,
+    features,
+  });
+  return features;
+}
+
+// ===================== PORÓWNANIE PARY =====================
+
+export interface PairComparison {
+  relation: PairRelation;
+  /** Twarda różnica (DIFFERENT, którego AI nie nadpisuje). */
+  hard: boolean;
+  /** Czym oferty są powiązane; `null` = niczym (wtedy zawsze DIFFERENT). */
+  link: DedupBasis | null;
+  /** Powody po polsku (puste przy SAME). */
+  reasons: string[];
+  /** Czy różnica dotyczy wariantu (pojemność, odcień, kolor, liczby). */
+  variant: boolean;
+}
+
+const fmtSet = (s: Set<string> | undefined) => (s && s.size ? Array.from(s).join(", ") : "—");
+
+/** Sprzeczność wartości: każda strona ma własną wartość, której druga nie ma. */
+function conflicting(a: Set<string> | undefined, b: Set<string> | undefined): boolean {
+  if (!a || !b || a.size === 0 || b.size === 0) return false;
+  let aOwn = false;
+  let bOwn = false;
+  for (const v of a) if (!b.has(v)) aOwn = true;
+  for (const v of b) if (!a.has(v)) bOwn = true;
+  return aOwn && bOwn;
+}
+
+function countConflict(a: Map<string, number>, b: Map<string, number>): { a: string[]; b: string[] } | null {
+  const own = (x: Map<string, number>, y: Map<string, number>) => {
+    const out: string[] = [];
+    for (const [k, n] of x) if (n > (y.get(k) ?? 0)) out.push(k);
+    return out;
+  };
+  const oa = own(a, b);
+  const ob = own(b, a);
+  return oa.length > 0 && ob.length > 0 ? { a: oa, b: ob } : null;
+}
+
+function setDiff(a: Set<string>, b: Set<string>): { onlyA: string[]; onlyB: string[] } {
+  return {
+    onlyA: Array.from(a).filter((x) => !b.has(x)),
+    onlyB: Array.from(b).filter((x) => !a.has(x)),
+  };
+}
+
+const MEASURE_LABEL: Record<string, string> = {
+  ml: "pojemność",
+  g: "gramatura",
+  mg: "gramatura",
+  oz: "pojemność",
+  szt: "liczba sztuk",
+  kaps: "liczba kapsułek",
+  tabl: "liczba tabletek",
+  cm: "rozmiar",
+  mm: "rozmiar",
+};
+
+/**
+ * Porównuje dwie oferty: czy to TEN SAM produkt. CZYSTA funkcja (bez sieci).
+ * Ta sama funkcja ocenia raport w przeglądarce i przesłankę na serwerze przed END.
+ */
+export function compareOffers(
+  a: DedupOfferInput,
+  b: DedupOfferInput,
+  config: DedupConfig = DEFAULT_DEDUP_CONFIG,
+): PairComparison {
+  const fa = featuresFor(a, config);
+  const fb = featuresFor(b, config);
+  const hardReasons: string[] = [];
+  const unsureReasons: string[] = [];
+  let variant = false;
+
+  // --- Powiązanie --------------------------------------------------------------
+  let link: DedupBasis | null = null;
+  if (fa.eanKey && fb.eanKey) {
+    if (fa.eanKey !== fb.eanKey) {
+      return { relation: "DIFFERENT", hard: true, link: null, reasons: ["różne kody EAN"], variant: false };
+    }
+    link = "ean";
+  } else if (fa.productId && fa.productId === fb.productId) {
+    link = "product";
+  } else if (fa.signature && fa.signature === fb.signature) {
+    link = "signature";
+  } else {
+    return {
+      relation: "DIFFERENT",
+      hard: true,
+      link: null,
+      reasons: ["brak wspólnego EAN-u, karty produktu i sygnatury"],
+      variant: false,
+    };
+  }
+
+  // --- Twarde różnice -----------------------------------------------------------
+  for (const [unit, va] of fa.measures) {
+    const vb = fb.measures.get(unit);
+    if (conflicting(va, vb)) {
+      variant = true;
+      hardReasons.push(`różna ${MEASURE_LABEL[unit] ?? "miara"}: ${fmtSet(va)} ${unit} / ${fmtSet(vb)} ${unit}`);
+    }
+  }
+  for (const [family, va] of fa.codes) {
+    const vb = fb.codes.get(family);
+    if (conflicting(va, vb)) {
+      variant = true;
+      hardReasons.push(`różny ${family}: ${fmtSet(va)} / ${fmtSet(vb)}`);
+    }
+  }
+  if (conflicting(fa.concentrations, fb.concentrations)) {
+    variant = true;
+    hardReasons.push(`różne stężenie: ${fmtSet(fa.concentrations)} / ${fmtSet(fb.concentrations)}`);
+  }
+  {
+    const d = setDiff(fa.typeMarkers, fb.typeMarkers);
+    if (d.onlyA.length || d.onlyB.length) {
+      const text = `rodzaj egzemplarza: ${d.onlyA.join(", ") || "—"} / ${d.onlyB.join(", ") || "—"}`;
+      if (fa.typeMarkers.size === 0 || fb.typeMarkers.size === 0) hardReasons.push(`${text} (tester/miniatura tylko w jednej ofercie)`);
+      else unsureReasons.push(text);
+    }
+  }
+  {
+    const d = setDiff(fa.setMarkers, fb.setMarkers);
+    if (d.onlyA.length || d.onlyB.length) {
+      const quote = (xs: string[]) => (xs.length ? `»${xs.join("«, »")}«` : "—");
+      if (fa.setMarkers.size === 0 || fb.setMarkers.size === 0) {
+        hardReasons.push(`zestaw / dodatek / wielopak obok pojedynczego produktu: ${quote([...d.onlyA, ...d.onlyB])}`);
+      } else {
+        unsureReasons.push(`różne oznaczenia zestawu / dodatku: ${quote(d.onlyA)} / ${quote(d.onlyB)}`);
+      }
+    }
+  }
+
+  // --- Niepewne ---------------------------------------------------------------
+  {
+    const d = setDiff(fa.weakSetMarkers, fb.weakSetMarkers);
+    if (d.onlyA.length || d.onlyB.length) {
+      unsureReasons.push(`oznaczenie »${[...d.onlyA, ...d.onlyB].join("«, »")}« tylko w jednym tytule`);
+    }
+  }
+  {
+    const c = countConflict(fa.bareNumbers, fb.bareNumbers);
+    if (c) {
+      variant = true;
+      unsureReasons.push(`różne liczby w tytułach: ${c.a.join(", ")} / ${c.b.join(", ")}`);
+    }
+  }
+  {
+    const c = countConflict(fa.colors, fb.colors);
+    if (c) {
+      variant = true;
+      unsureReasons.push(`różne nazwy kolorów: ${c.a.join(", ")} / ${c.b.join(", ")}`);
+    }
+  }
+  {
+    const d = setDiff(fa.descriptionMarkers, fb.descriptionMarkers);
+    if (d.onlyA.length || d.onlyB.length) {
+      unsureReasons.push(`w opisie tylko jednej oferty: »${[...d.onlyA, ...d.onlyB].join("«, »")}«`);
+    }
+  }
+  if (fa.multiCode || fb.multiCode) unsureReasons.push("oferta ma kilka kodów EAN / produktów");
+  if (link === "ean" && fa.productId && fb.productId && fa.productId !== fb.productId) {
+    unsureReasons.push("różne karty produktu Allegro przy tym samym EAN-ie");
+  }
+  if (link !== "ean") {
+    const sim = cachedTitleSimilarity(a.name, b.name);
+    if (sim < config.titleSimilarityThreshold) {
+      unsureReasons.push(
+        `brak wspólnego EAN-u — powiązane ${link === "product" ? "kartą produktu" : "sygnaturą"}, a tytuły różne (${Math.round(sim * 100)}%)`,
+      );
+    }
+  }
+
+  if (hardReasons.length > 0) {
+    return { relation: "DIFFERENT", hard: true, link, reasons: [...hardReasons, ...unsureReasons], variant };
+  }
+  if (unsureReasons.length > 0) {
+    return { relation: "UNSURE", hard: false, link, reasons: unsureReasons, variant };
+  }
+  return { relation: "SAME", hard: false, link, reasons: [], variant: false };
+}
+
+/** Klucz pary ofert niezależny od kolejności — do rozstrzygnięć AI. */
+export function pairId(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/** Wyniki porównań par zapamiętane per obiekt oferty (raport przelicza się po każdej porcji). */
+const comparisonByPair = new WeakMap<DedupOfferInput, Map<DedupOfferInput, { config: DedupConfig; result: PairComparison }>>();
+
+function cachedCompare(a: DedupOfferInput, b: DedupOfferInput, config: DedupConfig): PairComparison {
+  let inner = comparisonByPair.get(a);
+  const hit = inner?.get(b);
+  if (hit && hit.config === config) return hit.result;
+  const result = compareOffers(a, b, config);
+  if (!inner) comparisonByPair.set(a, (inner = new Map()));
+  inner.set(b, { config, result });
+  return result;
 }
 
 // ===================== GRUPOWANIE I RAPORT =====================
@@ -905,20 +1400,6 @@ function toStringOrUndefined(value: string | null | undefined): string | undefin
   return text ? text : undefined;
 }
 
-/**
- * Buduje raport duplikatów.
- *
- * Kolejność działań:
- *  1. normalizacja EAN — oferty bez poprawnego kodu POMIJAMY (z uzasadnieniem),
- *  2. grupowanie po kanonicznym kluczu GTIN, tylko grupy ≥ 2 oferty,
- *  3. klasyfikacja każdej oferty (POJEDYNCZY_PRODUKT / ZESTAW),
- *  4. podobieństwo tytułów wewnątrz grupy (najniższa para),
- *  5. cena odstająca względem najtańszej oferty w grupie,
- *  6. status grupy + uzasadnienia,
- *  7. sortowanie — domyślnie CZYSTE DUPLIKATY NA GÓRZE (`sortDuplicateGroups`).
- *
- * Funkcja NIE typuje oferty do wygaszenia — to decyzja człowieka (D-7).
- */
 /**
  * Statusy publikacji, w których oferta LICZY SIĘ jako żywy duplikat.
  * `ACTIVATING` wchodzi tu celowo: oferta właśnie się publikuje, więc za chwilę
@@ -938,9 +1419,57 @@ export function isLiveOffer(status: string | undefined | null): boolean {
   return LIVE_PUBLICATION_STATUSES.has(s);
 }
 
+export interface DedupBuildOptions {
+  /**
+   * Rozstrzygnięcia AI dla par (klucz `pairId(a, b)`). Nadpisują wynik reguł SAME/UNSURE,
+   * nigdy twardego DIFFERENT (inna pojemność, zestaw obok pojedynczego, różne EAN-y).
+   */
+  pairOverrides?: ReadonlyMap<string, "SAME" | "DIFFERENT">;
+}
+
+/** „oferta” / „oferty” / „ofert” — polska odmiana po liczbie. */
+function offersWord(n: number): string {
+  if (n === 1) return "oferta";
+  const tens = n % 100;
+  const ones = n % 10;
+  return ones >= 2 && ones <= 4 && (tens < 12 || tens > 14) ? "oferty" : "ofert";
+}
+
+const CLUSTER_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+function clusterLetter(i: number): string {
+  return i < CLUSTER_LETTERS.length ? CLUSTER_LETTERS[i] : `K${i + 1}`;
+}
+
+/** Najwięcej par pokazywanych przy jednej grupie (raport w przeglądarce, nie przy ogromnych kubełkach). */
+const MAX_PAIR_NOTES = 40;
+
+interface Bucket {
+  key: string;
+  basis: DedupBasis;
+  label: string;
+  ean: string;
+  offers: DedupOfferInput[];
+}
+
+/**
+ * Buduje raport duplikatów (D-32).
+ *
+ *  1. Tylko oferty żywe (ACTIVE/ACTIVATING, brak statusu nie wyklucza), każde ID raz.
+ *  2. Kubełki: ten sam poprawny EAN (GTIN-14). Oferta BEZ poprawnego EAN-u dołącza do kubełka
+ *     EAN-u, z którym łączy ją karta produktu albo sygnatura (tylko gdy wskazują jeden EAN);
+ *     reszta takich ofert tworzy kubełki po karcie produktu, potem po sygnaturze.
+ *     Dwie oferty z RÓŻNYMI poprawnymi EAN-ami nigdy nie trafiają do jednej grupy.
+ *  3. W kubełku porównanie każdej pary (`compareOffers`, + rozstrzygnięcia AI).
+ *  4. Klastry: oferta dołącza do klastra, gdy z KAŻDYM jego członkiem jest „ten sam produkt”;
+ *     pasująca do dwóch różnych klastrów jest niepewna (nie wiadomo, którym produktem jest).
+ *  5. Status: `DUPLIKAT` (są pewne duble, nic niepewnego), `DO_WERYFIKACJI`, `ROZNE`.
+ *
+ * Funkcja NIE wybiera oferty do zamknięcia — to `lib/dedup-suggest.ts`.
+ */
 export function buildDedupReport(
   offers: DedupOfferInput[],
   config: DedupConfig = DEFAULT_DEDUP_CONFIG,
+  options: DedupBuildOptions = {},
 ): DedupReport {
   const skipped: DedupSkippedOffer[] = [];
   const eanSources: Record<EanSource, number> = {
@@ -951,23 +1480,21 @@ export function buildDedupReport(
     none: 0,
   };
 
-  interface Candidate {
-    input: DedupOfferInput;
-    key: string;
-    ean: string;
-  }
-  const buckets = new Map<string, Candidate[]>();
   let withValidEan = 0;
   let withoutEan = 0;
   let withInvalidEan = 0;
   let notActive = 0;
+  const seen = new Set<string>();
+
+  const eanBuckets = new Map<string, Bucket>();
+  const noEan: Array<{ offer: DedupOfferInput; reason: string }> = [];
 
   for (const offer of offers) {
-    // 🔴 Oferta NIEAKTYWNA nie jest duplikatem do wygaszenia — nie ma czego
-    // wygaszać. Wcześniej takie oferty nadal tworzyły grupy: skan z listy ID
-    // pobiera ofertę po numerze, a to zwraca ją w DOWOLNYM statusie, więc raz
-    // wygaszone duplikaty wracały do raportu i wyglądały jak „te same duplikaty
-    // znowu do usunięcia". Pomijamy je z uzasadnieniem — nigdy po cichu.
+    // To samo ID drugi raz (np. dwie strony listy) — inaczej „oferta dubluje samą siebie”.
+    if (offer.id && seen.has(offer.id)) continue;
+    if (offer.id) seen.add(offer.id);
+
+    // 🔴 Oferta NIEAKTYWNA nie jest duplikatem do wygaszenia — nie ma czego wygaszać.
     if (!isLiveOffer(offer.status)) {
       notActive++;
       skipped.push({
@@ -981,206 +1508,127 @@ export function buildDedupReport(
 
     const source: EanSource = offer.eanSource ?? "none";
     const normalized = normalizeEan(offer.rawEan);
-
     if (!normalized.valid || !normalized.key) {
       const hadSomething = Boolean(String(offer.rawEan ?? "").trim());
       if (hadSomething) withInvalidEan++;
       else withoutEan++;
       eanSources.none++;
-      skipped.push({
-        offerId: offer.id,
-        name: offer.name,
-        raw: toStringOrUndefined(offer.rawEan),
-        reason: normalized.reason ?? "brak poprawnego EAN-u",
-      });
+      noEan.push({ offer, reason: normalized.reason ?? "brak poprawnego EAN-u" });
       continue;
     }
 
     withValidEan++;
     eanSources[source] = (eanSources[source] ?? 0) + 1;
-    const list = buckets.get(normalized.key);
-    const candidate: Candidate = {
-      input: offer,
-      key: normalized.key,
-      ean: normalized.ean ?? "",
-    };
-    if (list) list.push(candidate);
-    else buckets.set(normalized.key, [candidate]);
+    const key = normalized.key;
+    const bucket = eanBuckets.get(key);
+    if (bucket) bucket.offers.push(offer);
+    else {
+      eanBuckets.set(key, {
+        key,
+        basis: "ean",
+        label: `EAN ${normalized.ean ?? key}`,
+        ean: normalized.ean ?? "",
+        offers: [offer],
+      });
+    }
+  }
+
+  // --- Oferty bez EAN-u: dołączenie do kubełka EAN-u po karcie produktu / sygnaturze -------
+  // Tylko klucze powiązań (bez pełnych cech) — liczone dla wszystkich ofert z EAN-em,
+  // więc muszą być tanie; i tylko wtedy, gdy jest co dołączać.
+  const eanByProduct = new Map<string, Set<string>>();
+  const eanBySignature = new Map<string, Set<string>>();
+  if (noEan.length > 0) {
+    for (const bucket of eanBuckets.values()) {
+      for (const o of bucket.offers) {
+        const pid = toStringOrUndefined(o.productId);
+        const sig = signatureKey(o.externalId);
+        if (pid) addTo(eanByProduct, pid, bucket.key);
+        if (sig) addTo(eanBySignature, sig, bucket.key);
+      }
+    }
+  }
+  const leftovers: Array<{ offer: DedupOfferInput; reason: string }> = [];
+  let linkedWithoutEan = 0;
+  for (const item of noEan) {
+    const pid = toStringOrUndefined(item.offer.productId);
+    const sig = signatureKey(item.offer.externalId);
+    const targets = new Set<string>([
+      ...(pid ? Array.from(eanByProduct.get(pid) ?? []) : []),
+      ...(sig ? Array.from(eanBySignature.get(sig) ?? []) : []),
+    ]);
+    if (targets.size === 1) {
+      const target = eanBuckets.get(Array.from(targets)[0]);
+      if (target) {
+        target.offers.push(item.offer);
+        linkedWithoutEan++;
+        continue;
+      }
+    }
+    leftovers.push(item);
+  }
+
+  // --- Pozostałe bez EAN-u: kubełki po karcie produktu, potem po sygnaturze -----------------
+  const extraBuckets: Bucket[] = [];
+  const byProduct = new Map<string, Array<{ offer: DedupOfferInput; reason: string }>>();
+  for (const item of leftovers) {
+    const pid = toStringOrUndefined(item.offer.productId);
+    if (!pid) continue;
+    const list = byProduct.get(pid);
+    if (list) list.push(item);
+    else byProduct.set(pid, [item]);
+  }
+  const placed = new Set<DedupOfferInput>();
+  for (const [pid, items] of byProduct) {
+    if (items.length < 2) continue;
+    items.forEach((i) => placed.add(i.offer));
+    linkedWithoutEan += items.length;
+    extraBuckets.push({ key: `p:${pid}`, basis: "product", label: `karta produktu ${pid}`, ean: "", offers: items.map((i) => i.offer) });
+  }
+  const bySignature = new Map<string, Array<{ offer: DedupOfferInput; reason: string }>>();
+  for (const item of leftovers) {
+    if (placed.has(item.offer)) continue;
+    const sig = signatureKey(item.offer.externalId);
+    if (!sig) continue;
+    const list = bySignature.get(sig);
+    if (list) list.push(item);
+    else bySignature.set(sig, [item]);
+  }
+  for (const [sig, items] of bySignature) {
+    if (items.length < 2) continue;
+    items.forEach((i) => placed.add(i.offer));
+    linkedWithoutEan += items.length;
+    extraBuckets.push({
+      key: `s:${sig}`,
+      basis: "signature",
+      label: `sygnatura ${toStringOrUndefined(items[0].offer.externalId) ?? sig}`,
+      ean: "",
+      offers: items.map((i) => i.offer),
+    });
+  }
+  for (const item of leftovers) {
+    if (placed.has(item.offer)) continue;
+    skipped.push({
+      offerId: item.offer.id,
+      name: item.offer.name,
+      raw: toStringOrUndefined(item.offer.rawEan),
+      reason: `${item.reason} — i brak innej oferty z tą samą kartą produktu albo sygnaturą`,
+    });
   }
 
   const groups: DuplicateGroup[] = [];
   let duplicateOffers = 0;
+  let surplus = 0;
 
-  for (const [key, candidates] of buckets) {
-    if (candidates.length < 2) continue;
-    duplicateOffers += candidates.length;
-
-    const prices = candidates
-      .map((c) => toNumberOrUndefined(c.input.price))
-      .filter((p): p is number => p !== undefined && p > 0);
-    const minPrice = prices.length ? Math.min(...prices) : undefined;
-
-    // Podobieństwo tytułu do NAJLEPIEJ pasującej innej oferty w grupie
-    // („czy ta oferta ma w grupie bliźniaka?").
-    //
-    // Świadomie NIE bierzemy tu minimum. W grupie {A, A, B} minimum dałoby
-    // wszystkim trzem ofertom tę samą niską wartość i nie dałoby się wskazać,
-    // KTÓRA oferta odstaje — a to jest jedyna informacja, po którą użytkownik
-    // sięga w tej kolumnie.
-    const similarities = candidates.map((c, i) => {
-      let best = 0;
-      candidates.forEach((other, j) => {
-        if (i === j) return;
-        best = Math.max(best, cachedTitleSimilarity(c.input.name, other.input.name));
-      });
-      return best;
-    });
-
-    const offersOut: DuplicateOffer[] = candidates.map((c, i) => {
-      const signals = setSignalsFor(c.input, config.set);
-      const price = toNumberOrUndefined(c.input.price);
-
-      // Cena odstająca to sygnał POMOCNICZY: podnosi status grupy do
-      // „DO_WERYFIKACJI", ale sama NIE czyni z oferty zestawu. Powód: wysoka
-      // cena ma wiele niewinnych wytłumaczeń (marża, inne opakowanie), a flaga
-      // ZESTAW pociąga za sobą twardą konsekwencję po stronie serwera.
-      if (
-        price !== undefined &&
-        minPrice !== undefined &&
-        price > minPrice * config.priceOutlierRatio
-      ) {
-        signals.push({
-          kind: "priceOutlier",
-          source: "data",
-          label: `cena ${(price / minPrice).toFixed(1)}× wyższa od najtańszej oferty w grupie`,
-        });
-      }
-
-      const kind: DuplicateOfferKind = signals.some((s) => s.kind !== "priceOutlier")
-        ? "ZESTAW"
-        : "POJEDYNCZY_PRODUKT";
-
-      return {
-        offerId: c.input.id,
-        name: c.input.name,
-        status: toStringOrUndefined(c.input.status),
-        kind,
-        setSignals: signals,
-        titleSimilarity: Number(similarities[i].toFixed(4)),
-        ean: c.ean,
-        eanSource: c.input.eanSource ?? "none",
-        price,
-        currency: toStringOrUndefined(c.input.currency),
-        stockAvailable: toNumberOrUndefined(c.input.stockAvailable),
-        sold30d: toNumberOrUndefined(c.input.sold30d),
-        startedAt: toStringOrUndefined(c.input.startedAt),
-        watchersCount: toNumberOrUndefined(c.input.watchersCount),
-        visitsCount: toNumberOrUndefined(c.input.visitsCount),
-        externalId: toStringOrUndefined(c.input.externalId),
-        thumbnail: toStringOrUndefined(c.input.thumbnail),
-        createdAt: toStringOrUndefined(c.input.createdAt),
-        promoted: typeof c.input.promoted === "boolean" ? c.input.promoted : undefined,
-      };
-    });
-
-    // 🔴 TOKENY RÓŻNICUJĄCE WARIANT — bariera niezależna od progu podobieństwa.
-    // Wystarczy JEDNA para ofert różniąca się znacznikiem wariantu, żeby cała
-    // grupa poszła do weryfikacji: jeśli w grupie siedzą dwa różne warianty,
-    // to żadnej z tych ofert nie wolno zamknąć „w ciemno".
-    const variantDiffs: VariantDifference[] = [];
-    const seenVariantTokens = new Set<string>();
-    for (let i = 0; i < candidates.length; i++) {
-      for (let j = i + 1; j < candidates.length; j++) {
-        for (const diff of cachedVariantDifferences(
-          candidates[i].input.name,
-          candidates[j].input.name,
-        )) {
-          if (seenVariantTokens.has(diff.token)) continue;
-          seenVariantTokens.add(diff.token);
-          variantDiffs.push(diff);
-        }
-      }
-    }
-    const variantMismatch = variantDiffs.length > 0;
-
-    // Oferta z KILKOMA kodami EAN: grupowanie po pierwszym z nich jest domysłem,
-    // więc grupa nie może wyjść jako czysty duplikat.
-    const ambiguousEan = candidates.some((c) => (c.input.eanValueCount ?? 0) > 1);
-
-    const hasSet = offersOut.some((o) => o.kind === "ZESTAW");
-    // Najsłabiej dopasowana oferta w grupie — od D-29 tylko informacja w uzasadnieniu.
-    const minTitleSimilarity = Math.min(...offersOut.map((o) => o.titleSimilarity));
-    const titlesDiverge = minTitleSimilarity < config.titleSimilarityThreshold;
-    const hasPriceOutlier = offersOut.some((o) =>
-      o.setSignals.some((s) => s.kind === "priceOutlier"),
-    );
-
-    // 🔴 D-29 (29.10): do weryfikacji kierują WYŁĄCZNIE dodatkowe informacje —
-    // zestaw/gratis/„+ produkt" (hasSet), sprzeczny wariant i niejednoznaczny EAN.
-    // Inaczej napisany tytuł i różnica ceny są tylko INFORMACJĄ: przy tym samym
-    // EAN-ie to ten sam produkt (prośba użytkownika: „jeżeli nie ma dodatkowych
-    // informacji typu »+ krem«, »gratis«, tylko tytuł trochę inny — flaguj jako
-    // czysty duplikat").
-    const status: DuplicateGroupStatus =
-      hasSet || variantMismatch || ambiguousEan ? "DO_WERYFIKACJI" : "DUPLIKAT";
-
-    const reasons: string[] = [];
-    if (hasSet) {
-      const setOffers = offersOut.filter((o) => o.kind === "ZESTAW");
-      reasons.push(
-        `W grupie jest ${setOffers.length === 1 ? "oferta" : `${setOffers.length} ofert`} rozpoznana jako ZESTAW/komplet — cała grupa wymaga ręcznej weryfikacji, żadna z tych ofert nie jest kandydatem do wygaszenia.`,
-      );
-    }
-    if (ambiguousEan) {
-      reasons.push(
-        "Któraś oferta w grupie ma WIĘCEJ NIŻ JEDEN kod EAN — zgrupowano po pierwszym z nich, " +
-          "co jest tylko domysłem. Sprawdź, czy to na pewno ten sam produkt.",
-      );
-    }
-    if (variantMismatch) {
-      reasons.push(
-        "🔴 Oferty w grupie różnią się znacznikiem WARIANTU: " +
-          `${variantDiffs.map((v) => v.label).join("; ")}. ` +
-          "Ten sam EAN przy różnych wariantach to zwykle pomyłka sprzedawcy w kodzie, " +
-          "a nie duplikat — zamknięcie jednej z tych ofert usunęłoby osobny produkt ze sprzedaży.",
-      );
-    }
-    if (status === "DUPLIKAT") {
-      reasons.push(
-        `${offersOut.length} oferty na ten sam EAN, brak sygnałów zestawu/gratisu i sprzecznego wariantu — duplikat tego samego produktu.`,
-      );
-    }
-    // Informacje bez wpływu na status (D-29).
-    if (titlesDiverge) {
-      reasons.push(
-        `Tytuły różnią się (najniższe podobieństwo ${(minTitleSimilarity * 100).toFixed(0)}%) — sama różnica tytułów nie blokuje.`,
-      );
-    }
-    if (hasPriceOutlier) {
-      reasons.push(
-        `Ceny w grupie znacznie się różnią (powyżej ${config.priceOutlierRatio.toFixed(1)}× najtańszej) — sama różnica ceny nie blokuje.`,
-      );
-    }
-
-    groups.push({
-      key,
-      ean: offersOut[0].ean,
-      offers: offersOut,
-      status,
-      hasSet,
-      titlesDiverge,
-      variantMismatch,
-      variantDifferences: variantDiffs,
-      ambiguousEan,
-      minTitleSimilarity: Number(minTitleSimilarity.toFixed(4)),
-      reasons,
-    });
+  for (const bucket of [...eanBuckets.values(), ...extraBuckets]) {
+    if (bucket.offers.length < 2) continue;
+    const group = analyzeBucket(bucket, config, options);
+    duplicateOffers += group.offers.length;
+    for (const c of group.clusters) surplus += c.offerIds.length - 1;
+    groups.push(group);
   }
 
   return {
-    // Domyślnie CZYSTE DUPLIKATY NA GÓRZE — to grupy, przy których nie ma nic
-    // do rozważania (brak zestawu, gratisu i sprzecznego wariantu), więc
-    // od nich najszybciej się pracuje. Grupy „do weryfikacji" czekają niżej.
     groups: sortDuplicateGroups(groups, "cleanFirst"),
     totalOffers: offers.length,
     withValidEan,
@@ -1188,7 +1636,253 @@ export function buildDedupReport(
     withInvalidEan,
     notActive,
     duplicateOffers,
+    surplus,
+    linkedWithoutEan,
     eanSources,
     skipped,
+  };
+}
+
+function analyzeBucket(bucket: Bucket, config: DedupConfig, options: DedupBuildOptions): DuplicateGroup {
+  const list = bucket.offers;
+  const n = list.length;
+
+  // --- Porównania par (+ AI) ----------------------------------------------------------
+  const rel: PairComparison[][] = Array.from({ length: n }, () => new Array<PairComparison>(n));
+  const viaAi: boolean[][] = Array.from({ length: n }, () => new Array<boolean>(n).fill(false));
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      let r = cachedCompare(list[i], list[j], config);
+      const override = options.pairOverrides?.get(pairId(list[i].id, list[j].id));
+      if (override && !r.hard && r.link && override !== r.relation) {
+        r = {
+          ...r,
+          relation: override,
+          reasons:
+            override === "SAME"
+              ? [`AI: ten sam produkt (reguły: ${r.reasons.join("; ") || "brak uwag"})`]
+              : [`AI: inny produkt${r.reasons.length ? ` (reguły: ${r.reasons.join("; ")})` : ""}`],
+        };
+        viaAi[i][j] = viaAi[j][i] = true;
+      }
+      rel[i][j] = r;
+      rel[j][i] = r;
+    }
+  }
+
+  // --- Klastry „ten sam produkt” --------------------------------------------------------
+  // Najpierw oferty z najwiekszą liczbą twardych różnic — one wyznaczają odrębne produkty,
+  // zanim „neutralne” oferty (bez znaczników) wybiorą, do którego pasują.
+  const hardCount = list.map((_, i) => rel[i].filter((r, j) => j !== i && r?.relation === "DIFFERENT").length);
+  const order = list.map((_, i) => i).sort((x, y) => hardCount[y] - hardCount[x] || x - y);
+  const clusters: number[][] = [];
+  const ambiguous = new Map<number, number[]>();
+  for (const i of order) {
+    const compatible = clusters
+      .map((c, ci) => ({ c, ci }))
+      .filter(({ c }) => c.every((j) => rel[i][j].relation === "SAME"));
+    if (compatible.length === 0) clusters.push([i]);
+    else if (compatible.length === 1) compatible[0].c.push(i);
+    else ambiguous.set(i, compatible.map(({ ci }) => ci));
+  }
+
+  const realClusters = clusters.filter((c) => c.length >= 2);
+  const clusterOf = new Map<number, number>();
+  realClusters.forEach((c, ci) => c.forEach((i) => clusterOf.set(i, ci)));
+
+  // --- Role ofert ---------------------------------------------------------------------
+  const roles: DuplicateOfferRole[] = [];
+  const roleReasons: Array<string | undefined> = [];
+  for (let i = 0; i < n; i++) {
+    if (clusterOf.has(i)) {
+      roles.push("duplicate");
+      roleReasons.push(undefined);
+      continue;
+    }
+    if (ambiguous.has(i)) {
+      const others = (ambiguous.get(i) ?? []).map((ci) => list[clusters[ci][0]].id);
+      roles.push("unsure");
+      roleReasons.push(
+        `pasuje i do ${others.join(", i do ")}, a to różne produkty — nie wiadomo, którym jest (tytuł bez pojemności/odcienia?)`,
+      );
+      continue;
+    }
+    const unsureWith = list.map((_, j) => j).find((j) => j !== i && rel[i][j].relation === "UNSURE");
+    if (unsureWith !== undefined) {
+      roles.push("unsure");
+      roleReasons.push(`czy to ten sam produkt co ${list[unsureWith].id}? ${rel[i][unsureWith].reasons.join("; ")}`);
+      continue;
+    }
+    roles.push("distinct");
+    const diffWith = list.map((_, j) => j).find((j) => j !== i && rel[i][j].relation === "DIFFERENT");
+    roleReasons.push(
+      diffWith !== undefined ? `inny produkt niż ${list[diffWith].id}: ${rel[i][diffWith].reasons.join("; ")}` : undefined,
+    );
+  }
+
+  // --- Dane ofert (jak dawniej) ------------------------------------------------------------
+  const prices = list
+    .map((o) => toNumberOrUndefined(o.price))
+    .filter((p): p is number => p !== undefined && p > 0);
+  const minPrice = prices.length ? Math.min(...prices) : undefined;
+  const similarities = list.map((o, i) => {
+    let best = 0;
+    list.forEach((other, j) => {
+      if (i === j) return;
+      best = Math.max(best, cachedTitleSimilarity(o.name, other.name));
+    });
+    return best;
+  });
+
+  const offersOut: DuplicateOffer[] = list.map((o, i) => {
+    const signals = setSignalsFor(o, config.set);
+    const price = toNumberOrUndefined(o.price);
+    if (price !== undefined && minPrice !== undefined && price > minPrice * config.priceOutlierRatio) {
+      signals.push({
+        kind: "priceOutlier",
+        source: "data",
+        label: `cena ${(price / minPrice).toFixed(1)}× wyższa od najtańszej oferty w grupie`,
+      });
+    }
+    const kind: DuplicateOfferKind = signals.some((s) => s.kind !== "priceOutlier") ? "ZESTAW" : "POJEDYNCZY_PRODUKT";
+    const ean = normalizeEan(o.rawEan);
+    const ci = clusterOf.get(i);
+    return {
+      offerId: o.id,
+      name: o.name,
+      status: toStringOrUndefined(o.status),
+      kind,
+      setSignals: signals,
+      titleSimilarity: Number(similarities[i].toFixed(4)),
+      ean: ean.valid ? (ean.ean ?? "") : "",
+      eanSource: o.eanSource ?? "none",
+      price,
+      currency: toStringOrUndefined(o.currency),
+      stockAvailable: toNumberOrUndefined(o.stockAvailable),
+      sold30d: toNumberOrUndefined(o.sold30d),
+      startedAt: toStringOrUndefined(o.startedAt),
+      watchersCount: toNumberOrUndefined(o.watchersCount),
+      visitsCount: toNumberOrUndefined(o.visitsCount),
+      externalId: toStringOrUndefined(o.externalId),
+      thumbnail: toStringOrUndefined(o.thumbnail),
+      createdAt: toStringOrUndefined(o.createdAt),
+      promoted: typeof o.promoted === "boolean" ? o.promoted : undefined,
+      productId: toStringOrUndefined(o.productId),
+      role: roles[i],
+      cluster: ci !== undefined ? clusterLetter(ci) : undefined,
+      roleReason: roleReasons[i],
+    };
+  });
+
+  const clustersOut: DuplicateCluster[] = realClusters.map((c, ci) => ({
+    id: clusterLetter(ci),
+    offerIds: [...c].sort((x, y) => x - y).map((i) => list[i].id),
+    viaAi: c.some((i) => c.some((j) => j !== i && viaAi[i][j])) || undefined,
+  }));
+
+  const pairs: DuplicatePairNote[] = [];
+  for (let i = 0; i < n && pairs.length < MAX_PAIR_NOTES; i++) {
+    for (let j = i + 1; j < n && pairs.length < MAX_PAIR_NOTES; j++) {
+      const r = rel[i][j];
+      if (r.relation === "SAME" && !viaAi[i][j]) continue;
+      pairs.push({ a: list[i].id, b: list[j].id, relation: r.relation, reasons: r.reasons, source: viaAi[i][j] ? "ai" : "rules" });
+    }
+  }
+
+  // --- Pola zgodności (CSV, nagłówki karty) -----------------------------------------------
+  const variantDiffs: VariantDifference[] = [];
+  const seenVariantTokens = new Set<string>();
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (rel[i][j].relation === "SAME") continue;
+      for (const diff of cachedVariantDifferences(list[i].name, list[j].name)) {
+        if (seenVariantTokens.has(diff.token)) continue;
+        seenVariantTokens.add(diff.token);
+        variantDiffs.push(diff);
+      }
+    }
+  }
+  const unsureCount = roles.filter((r) => r === "unsure").length;
+  const distinctCount = roles.filter((r) => r === "distinct").length;
+  const status: DuplicateGroupStatus =
+    unsureCount > 0 ? "DO_WERYFIKACJI" : realClusters.length > 0 ? "DUPLIKAT" : "ROZNE";
+  const minTitleSimilarity = Math.min(...offersOut.map((o) => o.titleSimilarity));
+  const titlesDiverge = minTitleSimilarity < config.titleSimilarityThreshold;
+  const hasPriceOutlier = offersOut.some((o) => o.setSignals.some((s) => s.kind === "priceOutlier"));
+
+  const reasons: string[] = [];
+  for (const c of clustersOut) {
+    reasons.push(
+      `${c.id}: ${c.offerIds.length} ${offersWord(c.offerIds.length)} to ten sam produkt — pewny dubel` +
+        `${c.viaAi ? " (rozstrzygnięte przez AI)" : ""}; zostaje jedna, resztę można zamknąć.`,
+    );
+  }
+  // Klastry, między którymi reguły nie widzą twardej różnicy, mogą być jednym produktem —
+  // podpowiedź zostawi po jednej ofercie z każdego (bezpiecznie), ale warto to sprawdzić.
+  for (let x = 0; x < realClusters.length; x++) {
+    for (let y = x + 1; y < realClusters.length; y++) {
+      const allHard = realClusters[x].every((i) => realClusters[y].every((j) => rel[i][j].relation === "DIFFERENT"));
+      if (!allHard) {
+        reasons.push(
+          `${clusterLetter(x)} i ${clusterLetter(y)} mogą być tym samym produktem (reguły nie widzą twardej różnicy) — ` +
+            "zostanie po jednej ofercie z każdego; sprawdź ręcznie albo oceną AI.",
+        );
+      }
+    }
+  }
+  if (distinctCount > 0) {
+    reasons.push(
+      `${distinctCount === 1 ? "Jedna oferta to" : `${distinctCount} ${offersWord(distinctCount)} to`} INNY produkt pod tym samym kodem ` +
+        "(zestaw, tester, inna pojemność lub odcień) — nie jest dublem i nie jest podpowiadana do zamknięcia.",
+    );
+  }
+  if (unsureCount > 0) {
+    reasons.push(
+      `${unsureCount === 1 ? "Jedna oferta jest NIEPEWNA" : `${unsureCount} ${offersWord(unsureCount)} — NIEPEWNE`}: ` +
+        "nie wiadomo, czy to ten sam produkt. Sprawdź ręcznie albo oceną AI.",
+    );
+  }
+  const multiCodeIds = list.filter((o) => (o.eanValueCount ?? 0) > 1).map((o) => o.id);
+  if (multiCodeIds.length > 0) {
+    reasons.push(
+      `${multiCodeIds.length === 1 ? `Oferta ${multiCodeIds[0]} ma` : `Oferty ${multiCodeIds.join(", ")} mają`} ` +
+        "WIĘCEJ NIŻ JEDEN kod EAN (zestaw lub wielopak?) — nie jest pewnym dublem.",
+    );
+  }
+  if (status === "ROZNE") {
+    reasons.push("Ten sam kod, ale każda oferta to inny produkt — nic do zamknięcia.");
+  }
+  if (bucket.basis !== "ean") {
+    reasons.push(`Oferty bez poprawnego EAN-u — połączone ${bucket.basis === "product" ? "kartą produktu Allegro" : "sygnaturą"}.`);
+  } else if (list.some((o) => !normalizeEan(o.rawEan).valid)) {
+    reasons.push("Część ofert nie ma poprawnego EAN-u — dołączona po karcie produktu albo sygnaturze.");
+  }
+  if (titlesDiverge) {
+    reasons.push(
+      `Tytuły różnią się (najniższe podobieństwo ${(minTitleSimilarity * 100).toFixed(0)}%) — sama różnica tytułów nie blokuje.`,
+    );
+  }
+  if (hasPriceOutlier) {
+    reasons.push(
+      `Ceny w grupie znacznie się różnią (powyżej ${config.priceOutlierRatio.toFixed(1)}× najtańszej) — sama różnica ceny nie blokuje.`,
+    );
+  }
+
+  return {
+    key: bucket.key,
+    ean: bucket.ean,
+    basis: bucket.basis,
+    keyLabel: bucket.label,
+    offers: offersOut,
+    status,
+    clusters: clustersOut,
+    pairs,
+    hasSet: offersOut.some((o) => o.kind === "ZESTAW"),
+    titlesDiverge,
+    variantMismatch: list.some((_, i) => list.some((__, j) => j !== i && rel[i][j].variant)),
+    variantDifferences: variantDiffs,
+    ambiguousEan: list.some((o) => (o.eanValueCount ?? 0) > 1),
+    minTitleSimilarity: Number(minTitleSimilarity.toFixed(4)),
+    reasons,
   };
 }

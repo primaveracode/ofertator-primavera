@@ -303,7 +303,10 @@ const B = d.buildDedupReport([
   }),
 ]);
 check("B: jedna grupa", B.groups.length, 1);
-check("B: grupa oznaczona DO_WERYFIKACJI", B.groups[0].status, "DO_WERYFIKACJI");
+// D-32 (23.11): zestaw obok pojedynczego produktu to INNY produkt — grupa „różne”, nic do zamknięcia.
+check("B: grupa oznaczona ROZNE (zestaw to inny produkt)", B.groups[0].status, "ROZNE");
+check("B: zestaw ma rolę »inny produkt«", B.groups[0].offers.find((o) => o.offerId === "4").role, "distinct");
+check("B: brak klastra pewnych dubli", B.groups[0].clusters.length, 0);
 check("B: grupa wie, że zawiera zestaw", B.groups[0].hasSet, true);
 check(
   "B: oferta z zestawem sklasyfikowana jako ZESTAW",
@@ -316,8 +319,8 @@ check(
   "POJEDYNCZY_PRODUKT",
 );
 checkTrue(
-  "B: uzasadnienie mówi o zestawie i ręcznej weryfikacji",
-  B.groups[0].reasons.some((r) => r.includes("ZESTAW") && r.includes("ręcznej")),
+  "B: uzasadnienie mówi o innym produkcie (zestaw)",
+  B.groups[0].reasons.some((r) => r.includes("INNY produkt") && r.includes("zestaw")),
   JSON.stringify(B.groups[0].reasons),
 );
 
@@ -326,7 +329,8 @@ const C = d.buildDedupReport([
   offer({ id: "5", name: "Szampon Loreal Elseve 400 ml", rawEan: "5900000000015" }),
   offer({ id: "6", name: "Odżywka Loreal Elseve 200 ml", rawEan: "5900000000015" }),
 ]);
-check("C: grupa DO_WERYFIKACJI", C.groups[0].status, "DO_WERYFIKACJI");
+// D-32: 400 ml i 200 ml to różne produkty — grupa „różne”, nie „do weryfikacji”.
+check("C: grupa ROZNE (różna pojemność)", C.groups[0].status, "ROZNE");
 check("C: tytuły rozjeżdżają się", C.groups[0].titlesDiverge, true);
 check("C: brak zestawu (to nie zestaw, tylko inny produkt)", C.groups[0].hasSet, false);
 checkTrue(
@@ -372,7 +376,8 @@ check(
   grupaMydlo.offers.find((o) => o.offerId === "11").kind,
   "ZESTAW",
 );
-check("E: grupa z wielopakiem DO_WERYFIKACJI", grupaMydlo.status, "DO_WERYFIKACJI");
+check("E: grupa z wielopakiem ROZNE (D-32: wielopak to inny produkt)", grupaMydlo.status, "ROZNE");
+check("E: grupa z gratisem ROZNE (D-32)", grupaKrem.status, "ROZNE");
 check(
   "E: »+ gratis« rozpoznane jako ZESTAW",
   grupaKrem.offers.find((o) => o.offerId === "13").kind,
@@ -461,10 +466,10 @@ check("J: pięć ofert w grupach", J.duplicateOffers, 5);
  * ==========================================================================*/
 
 const S = d.buildDedupReport([
-  // Grupa DO_WERYFIKACJI — 3 oferty, jedna to zestaw.
+  // Grupa DO_WERYFIKACJI — 3 oferty, jedna niepewna (»duo« to słabe oznaczenie, D-32).
   offer({ id: "50", name: "Perfumy Dior Sauvage 100 ml", rawEan: "5900000000008" }),
   offer({ id: "51", name: "Perfumy Dior Sauvage 100 ml", rawEan: "5900000000008" }),
-  offer({ id: "52", name: "Zestaw Dior Sauvage 100 ml", rawEan: "5900000000008" }),
+  offer({ id: "52", name: "Perfumy Dior Sauvage 100 ml duo", rawEan: "5900000000008" }),
   // Grupa czysta — tylko 2 oferty.
   offer({ id: "53", name: "Krem Nivea Soft 50 ml", rawEan: "5901234123457" }),
   offer({ id: "54", name: "Krem Nivea Soft 50 ml", rawEan: "5901234123457" }),
@@ -835,20 +840,21 @@ check(
   "DO_WERYFIKACJI",
 );
 check(
-  "U: pojemnosc (50 ml / 100 ml) -> DO_WERYFIKACJI mimo podobienstwa 0,97",
+  // D-32: sprzeczna pojemność to twarda różnica — inny produkt, nie „do weryfikacji”.
+  "U: pojemnosc (50 ml / 100 ml) -> ROZNE mimo podobienstwa 0,97",
   groupStatusFor(
     "Perfumy damskie Lancome La Vie Est Belle woda perfumowana 50 ml oryginal",
     "Perfumy damskie Lancome La Vie Est Belle woda perfumowana 100 ml oryginal",
   ),
-  "DO_WERYFIKACJI",
+  "ROZNE",
 );
 check(
-  "U: numer odcienia (132 / 148) -> DO_WERYFIKACJI mimo podobienstwa 0,97",
+  "U: numer odcienia (132 / 148) -> ROZNE mimo podobienstwa 0,97 (D-32)",
   groupStatusFor(
     "Szminka Maybelline Color Sensational odcien 132 Sweet Pink",
     "Szminka Maybelline Color Sensational odcien 148 Sweet Pink",
   ),
-  "DO_WERYFIKACJI",
+  "ROZNE",
 );
 check(
   "U: kolor po polsku (czarny / bialy) -> DO_WERYFIKACJI",
@@ -939,16 +945,22 @@ check(
 );
 
 // --- Grupa 3 ofert: jedna odstaje wariantem --------------------------------
-checkTrue(
-  "U: w grupie 3 ofert wystarczy JEDNA para z roznica wariantu",
-  d
-    .buildDedupReport([
-      variantOffer("1", "Krem Nivea Soft 100 ml", "5901234123457"),
-      variantOffer("2", "Krem Nivea Soft 100 ml", "5901234123457"),
-      variantOffer("3", "Krem Nivea Soft 250 ml", "5901234123457"),
-    ])
-    .groups[0].reasons.some((r) => r.toLowerCase().includes("wariant")),
-);
+// D-32: oferta z inną pojemnością odpada z klastra jako »inny produkt«, para 100 ml zostaje dublem.
+{
+  const g = d.buildDedupReport([
+    variantOffer("1", "Krem Nivea Soft 100 ml", "5901234123457"),
+    variantOffer("2", "Krem Nivea Soft 100 ml", "5901234123457"),
+    variantOffer("3", "Krem Nivea Soft 250 ml", "5901234123457"),
+  ]).groups[0];
+  check("U: 3 oferty, jedna z inną pojemnością — klaster dwóch 100 ml", g.clusters.map((c) => c.offerIds), [["1", "2"]]);
+  check("U: oferta 250 ml to »inny produkt«", g.offers.find((o) => o.offerId === "3").role, "distinct");
+  checkTrue(
+    "U: powód wskazuje pojemność",
+    (g.offers.find((o) => o.offerId === "3").roleReason || "").includes("250"),
+    g.offers.find((o) => o.offerId === "3").roleReason,
+  );
+  check("U: grupa nadal DUPLIKAT (para 100 ml)", g.status, "DUPLIKAT");
+}
 
 // --- Raport niesie informację o rozpoznanych różnicach ----------------------
 checkTrue(
@@ -1050,14 +1062,14 @@ check(
   0,
 );
 check(
-  "X: sprzeczna pojemność (50 vs 100) nadal -> DO_WERYFIKACJI",
+  "X: sprzeczna pojemność (50 vs 100) -> ROZNE (D-32)",
   groupStatusFor("Krem Nivea Soft 50 ml", "Nivea Soft krem nawilżający 100 ml"),
-  "DO_WERYFIKACJI",
+  "ROZNE",
 );
 check(
-  "X: »+ krem« bez gramatury -> ZESTAW, grupa DO_WERYFIKACJI",
+  "X: »+ krem« bez gramatury -> ZESTAW, grupa ROZNE (D-32)",
   groupStatusFor("Perfumy Dior Sauvage 100 ml + krem", "Perfumy Dior Sauvage 100 ml"),
-  "DO_WERYFIKACJI",
+  "ROZNE",
 );
 checkTrue(
   "X: sygnał »+ słowo« wskazuje dodatek i źródło",
@@ -1085,17 +1097,17 @@ check(
   0,
 );
 check(
-  "X: gratis nadal -> DO_WERYFIKACJI",
+  "X: gratis -> ROZNE (D-32: oferta z gratisem to inny produkt)",
   groupStatusFor("Krem Ziaja 50 ml + gratis", "Krem Ziaja nawilżający 50 ml"),
-  "DO_WERYFIKACJI",
+  "ROZNE",
 );
 
 /* ---------- Poprawki 04.11 (audyt duplikatów, Etap 4) ---------- */
 // 1. Wariant liczony z licznościami, nie jako zbiór słów.
 check(
-  "P1: »SPF 30 50 ml« vs »SPF 50 50 ml« -> DO_WERYFIKACJI (drugie »50« to własny znacznik)",
+  "P1: »SPF 30 50 ml« vs »SPF 50 50 ml« -> ROZNE (różny SPF to inny produkt, D-32)",
   groupStatusFor("Krem do twarzy SPF 30 50 ml", "Krem do twarzy SPF 50 50 ml"),
-  "DO_WERYFIKACJI",
+  "ROZNE",
 );
 check(
   "P1: wskazane tokeny różnicy",
@@ -1134,6 +1146,94 @@ check("P3: »X 50« w nazwie to NIE zestaw", isSetTitle("Lakier Kolor X 50 ml"),
 check("P3: »x2« to zestaw", isSetTitle("Szampon 400 ml x2"), true);
 check("P3: »SPF 50+ krem« to NIE dodatek po plusie", isSetTitle("Krem do opalania SPF 50+ krem dla dzieci"), false);
 check("P3: »Anti-Age+ krem« nadal NIE dodatek", isSetTitle("Serum Anti-Age+ krem 30 ml"), false);
+
+/* ---------- D-32 (23.11.2026): porównanie par, klastry, oferty bez EAN-u, AI ---------- */
+{
+  const o = (id, name, extra) => ({ id, name, status: "ACTIVE", rawEan: "5901234123457", eanSource: "parameter", ...(extra || {}) });
+
+  // compareOffers — trzy wyniki i twardość.
+  const same = d.compareOffers(o("1", "Krem Nivea Soft 100 ml"), o("2", "NIVEA SOFT krem nawilżający 100ml"));
+  check("D32: ten sam produkt innym tytułem → SAME", [same.relation, same.link], ["SAME", "ean"]);
+  const cap = d.compareOffers(o("1", "Krem Nivea Soft 50 ml"), o("2", "Krem Nivea Soft 0,1 l"));
+  check("D32: 50 ml vs 0,1 l → twarde DIFFERENT (litry na ml)", [cap.relation, cap.hard], ["DIFFERENT", true]);
+  const capSame = d.compareOffers(o("1", "Szampon 1 l"), o("2", "Szampon 1000 ml"));
+  check("D32: 1 l = 1000 ml → nie jest różnicą", capSame.relation, "SAME");
+  const tester = d.compareOffers(o("1", "Dior Sauvage EDT 100 ml"), o("2", "Dior Sauvage EDT 100 ml TESTER"));
+  check("D32: tester tylko w jednej ofercie → twarde DIFFERENT", [tester.relation, tester.hard], ["DIFFERENT", true]);
+  const conc = d.compareOffers(o("1", "Dior Sauvage EDT 100 ml"), o("2", "Dior Sauvage EDP 100 ml"));
+  check("D32: EDT vs EDP → twarde DIFFERENT", [conc.relation, conc.hard], ["DIFFERENT", true]);
+  const shade = d.compareOffers(o("1", "Podkład Estee Lauder Double Wear odcień 1W2"), o("2", "Podkład Estee Lauder Double Wear odcień 2C0"));
+  check("D32: różny odcień (kod) → twarde DIFFERENT", [shade.relation, shade.hard], ["DIFFERENT", true]);
+  const color = d.compareOffers(o("1", "Lakier OPI czerwony 15 ml"), o("2", "Lakier OPI różowy 15 ml"));
+  check("D32: różne nazwy kolorów → UNSURE (nie twarde)", [color.relation, color.hard], ["UNSURE", false]);
+  const diffEan = d.compareOffers(o("1", "Krem A 50 ml"), o("2", "Krem A 50 ml", { rawEan: "4006381333931" }));
+  check("D32: różne poprawne EAN-y → zawsze DIFFERENT", [diffEan.relation, diffEan.hard], ["DIFFERENT", true]);
+  const many = d.compareOffers(o("1", "Mydło 100 g 24 szt"), o("2", "Mydło 100 g"));
+  check("D32: »24 szt« (karton) to nie wielopak-zestaw", many.relation, "SAME");
+
+  // Oferty bez EAN-u.
+  const noEan = (id, name, extra) => o(id, name, { rawEan: null, eanSource: "none", ...(extra || {}) });
+  const R1 = d.buildDedupReport([
+    o("1", "Krem A 50 ml", { productId: "p-1" }),
+    o("2", "Krem A 50 ml", { productId: "p-1" }),
+    noEan("3", "Krem A 50 ml", { productId: "p-1" }),
+  ]);
+  check("D32: oferta bez EAN-u dołącza do grupy EAN-u po karcie produktu", R1.groups[0].offers.map((x) => x.offerId).sort(), ["1", "2", "3"]);
+  check("D32: …i jest w klastrze pewnych dubli", R1.groups[0].clusters[0].offerIds.sort(), ["1", "2", "3"]);
+  check("D32: licznik ofert dołączonych bez EAN-u", R1.linkedWithoutEan, 1);
+  check("D32: nadwyżka = oferty do zamknięcia (3 − 1)", R1.surplus, 2);
+
+  const R2 = d.buildDedupReport([
+    o("1", "Krem A 50 ml", { externalId: "KR-A-50" }),
+    o("2", "Krem A 50 ml", { rawEan: "4006381333931", externalId: "KR-A-50" }),
+    noEan("3", "Krem A 50 ml", { externalId: "KR-A-50" }),
+  ]);
+  checkTrue(
+    "D32: sygnatura wskazująca DWA różne EAN-y nie dołącza oferty (niejednoznaczne)",
+    R2.skipped.some((x) => x.offerId === "3" && x.reason.includes("sygnatur")),
+    JSON.stringify(R2.skipped),
+  );
+  check("D32: dwie oferty z różnymi EAN-ami nie tworzą grupy", R2.groups.length, 0);
+
+  const R3 = d.buildDedupReport([noEan("1", "Serum B 30 ml", { externalId: "SER B 30" }), noEan("2", "Serum B 30 ml", { externalId: "ser-b-30".toUpperCase().replace(/-/g, " ") })]);
+  check("D32: dwie oferty bez EAN-u z tą samą sygnaturą → grupa po sygnaturze", R3.groups.map((g) => [g.basis, g.status]), [["signature", "DUPLIKAT"]]);
+  check("D32: klucz grupy po sygnaturze", R3.groups[0].key, "s:serb30");
+
+  const R4 = d.buildDedupReport([noEan("1", "Serum B 30 ml", { externalId: "SB30" }), noEan("2", "Zupełnie inny tytuł oferty", { externalId: "SB30" })]);
+  check("D32: sygnatura + różne tytuły → do weryfikacji, nie pewny dubel", R4.groups[0].status, "DO_WERYFIKACJI");
+
+  check("D32: krótka sygnatura (< 3 znaki) nie łączy", d.signatureKey("A1"), null);
+
+  // Rozstrzygnięcia AI.
+  const lak = [o("1", "Lakier OPI czerwony 15 ml"), o("2", "Lakier OPI różowy 15 ml")];
+  const aiSame = d.buildDedupReport(lak, d.DEFAULT_DEDUP_CONFIG, { pairOverrides: new Map([[d.pairId("1", "2"), "SAME"]]) });
+  check("D32: AI »ten sam« zamienia niepewną parę w pewny dubel", [aiSame.groups[0].status, aiSame.groups[0].clusters[0].viaAi], ["DUPLIKAT", true]);
+  const aiDiff = d.buildDedupReport(lak, d.DEFAULT_DEDUP_CONFIG, { pairOverrides: new Map([[d.pairId("2", "1"), "DIFFERENT"]]) });
+  check("D32: AI »inny« zamienia niepewną parę w różne produkty", aiDiff.groups[0].status, "ROZNE");
+  const aiHard = d.buildDedupReport(
+    [o("1", "Krem Nivea Soft 50 ml"), o("2", "Krem Nivea Soft 100 ml")],
+    d.DEFAULT_DEDUP_CONFIG,
+    { pairOverrides: new Map([[d.pairId("1", "2"), "SAME"]]) },
+  );
+  check("D32: AI NIE nadpisuje twardej różnicy (50 ml / 100 ml)", aiHard.groups[0].status, "ROZNE");
+
+  // Raport: powtórzone ID liczone raz.
+  const dup = d.buildDedupReport([o("1", "Krem A 50 ml"), o("1", "Krem A 50 ml"), o("2", "Krem A 50 ml")]);
+  check("D32: powtórzone ID oferty liczone raz", dup.groups[0].offers.map((x) => x.offerId), ["1", "2"]);
+
+  // Klastry, które mogą być jednym produktem — informacja w uzasadnieniu.
+  const split = d.buildDedupReport([
+    o("1", "Krem A 50 ml", { productId: "p-9" }),
+    o("2", "Krem A 50 ml", { productId: "p-9" }),
+    noEan("3", "Krem A", { productId: "p-9" }),
+    noEan("4", "Krem A", { productId: "p-9" }),
+  ]);
+  checkTrue(
+    "D32: klastry bez twardej różnicy — uzasadnienie »mogą być tym samym produktem«",
+    split.groups[0].clusters.length < 2 || split.groups[0].reasons.some((r) => r.includes("mogą być tym samym produktem")),
+    JSON.stringify(split.groups[0].reasons),
+  );
+}
 
 /* ---------- Podsumowanie ---------- */
 console.log(`\nZaliczone: ${pass}`);

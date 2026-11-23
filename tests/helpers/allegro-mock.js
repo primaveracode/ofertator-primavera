@@ -427,6 +427,15 @@ async function startAllegroMock(options) {
         } catch {
           /* puste ciało */
         }
+        // Wznawianie Allegro (`publication.republish`) — blokada zamkniętych ofert (06) je wyłącza.
+        // Scenariusz `republishPatchScript`: "sync" (domyślnie), "ignore" (200 bez zapisu), "422", "503".
+        if (parsed.publication && typeof parsed.publication.republish === "boolean") {
+          spec.republishPatchLog = [...(spec.republishPatchLog ?? []), parsed.publication.republish];
+          const rmode = (spec.republishPatchScript ?? []).shift() ?? "sync";
+          if (rmode === "422") return send(422, { errors: [{ userMessage: "Walidacja odrzuciła zmianę wznawiania." }] });
+          if (rmode === "503") return send(503, { errors: [{ userMessage: "Chwilowy problem serwera." }] });
+          if (rmode !== "ignore") spec.republish = parsed.publication.republish;
+        }
         // Odmowa walidacji OPISU odrzuca CAŁY zapis — także `images` wysłane w tym samym PATCH-u.
         if (parsed.description && (spec.descriptionPatchScript ?? [])[0] === "422") {
           spec.descriptionPatchLog = [...(spec.descriptionPatchLog ?? []), parsed.description];
@@ -775,6 +784,20 @@ async function startAllegroMock(options) {
     setOfferRepublish: (id, republish) => {
       const spec = offers.get(String(id));
       if (spec) spec.republish = republish;
+    },
+    /** Aktualne wznawianie oferty (`publication.republish`; brak pola = false). */
+    offerRepublish: (id) => offers.get(String(id))?.republish ?? false,
+    /** Wartości `publication.republish` wysłane PATCH-em (w kolejności). */
+    republishPatchLog: (id) => [...(offers.get(String(id))?.republishPatchLog ?? [])],
+    /** Scenariusz kolejnych PATCH-y wznawiania: "sync" | "ignore" | "422" | "503". */
+    setRepublishPatchScript: (id, script) => {
+      const spec = offers.get(String(id));
+      if (spec) spec.republishPatchScript = [...script];
+    },
+    /** Ustawia dowolne pola scenariusza oferty (np. `applyEnd`, `taskStatus`, `taskMessage`). */
+    patchOfferSpec: (id, fields) => {
+      const spec = offers.get(String(id));
+      if (spec) Object.assign(spec, fields);
     },
     /** Pliki wgrane binarnie (`POST /sale/images` z Content-Type image/*). */
     binaryUploads: () => [...binaryUploads],

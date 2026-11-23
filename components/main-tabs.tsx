@@ -16,7 +16,7 @@ import {
 
 import { AppRail, type RailGroup } from "@/components/app-rail";
 import { AppHeader } from "@/components/app-header";
-import { useDupWatchStatus, useDupWatchTicker } from "@/components/dup-watch";
+import { useOfferLockTicker } from "@/components/offer-lock-panel";
 import { useSettings } from "@/components/settings-provider";
 import dynamic from "next/dynamic";
 
@@ -91,11 +91,10 @@ export function MainTabs() {
   const [tab, setTab] = React.useState<Tab>("optimize");
   const [railOpen, setRailOpen] = React.useState(false);
   const sheetRef = React.useRef<HTMLElement>(null);
-  // Checker dubli na żywo (Etap 3 audytu): krok co kilka minut z otwartej karty, licznik w menu.
+  // Strażnik blokady zamkniętych ofert (06, D-32): przebieg co ~10 min z otwartej karty
+  // (obok crona). Dawny checker „Nowe duble” usunięto 23.11 na prośbę użytkownika.
   const { allegro } = useSettings();
-  useDupWatchTicker(Boolean(allegro?.connected));
-  const [dupWatch] = useDupWatchStatus();
-  const badges = React.useMemo(() => ({ duplicates: dupWatch?.pending ?? 0 }), [dupWatch?.pending]);
+  useOfferLockTicker(Boolean(allegro?.connected));
 
   const active = ALL_TABS.find((t) => t.id === tab) ?? ALL_TABS[0];
 
@@ -127,7 +126,6 @@ export function MainTabs() {
         onSelect={handleSelect}
         open={railOpen}
         onClose={closeRail}
-        badges={badges}
       />
 
       <div className="flex min-h-screen flex-col lg:h-screen lg:pl-[248px]">

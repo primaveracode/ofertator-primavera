@@ -17,6 +17,9 @@
   },
   "files": [
     "../lib/dedup-apply.ts",
+    "../lib/dedup-ai-server.ts",
+    "../app/api/dedup/ai/route.ts",
+    "../app/api/dedup/candidates/route.ts",
     "../lib/dedup-fetch.ts",
     "../lib/allegro.ts",
     "../lib/content-blocks-apply.ts",
@@ -39,13 +42,6 @@
     "../app/api/ean-index/status/route.ts",
     "../app/api/cron/ean-index/route.ts",
     "../app/api/ean-index/lookup/route.ts",
-    "../lib/dup-audit-server.ts",
-    "../app/api/dup-audit/report/route.ts",
-    "../app/api/dup-audit/details/route.ts",
-    "../lib/dup-watch-server.ts",
-    "../app/api/dup-watch/tick/route.ts",
-    "../app/api/dup-watch/status/route.ts",
-    "../app/api/dup-watch/ack/route.ts",
     "../app/api/ean-index/search/route.ts",
     "../app/api/ean-index/refresh/route.ts",
     "../lib/republish-search.ts",
@@ -69,6 +65,14 @@
     "../app/api/blocks/update/route.ts",
     "../app/api/blocks/verify/route.ts",
     "../app/api/login/route.ts",
-    "../proxy.ts"
+    "../proxy.ts",
+    "../lib/offer-lock-server.ts",
+    "../app/api/offer-lock/status/route.ts",
+    "../app/api/offer-lock/tick/route.ts",
+    "../app/api/offer-lock/lock/route.ts",
+    "../app/api/offer-lock/unlock/route.ts",
+    "../app/api/offer-lock/journal-candidates/route.ts",
+    "../app/api/allegro/publication/route.ts",
+    "../app/api/dedup/restore/route.ts"
   ]
 }

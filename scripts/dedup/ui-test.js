@@ -1,8 +1,10 @@
 /**
- * Test UI zakładki Duplikaty (D-29) w izolacji — trasy /api/allegro/status i /api/dedup/* podstawione
- * atrapą Playwrighta, zero kontaktu z Allegro. Sprawdza: regułę „inny tytuł = czysty duplikat”,
- * zamykanie jednym żądaniem, dosprawdzanie, „Zakończ ponownie”, limit 200, widok 375 px,
- * limit zapytań Allegro (ponowienie po 60 s) i „Pobierz ponownie nieudane”. Trwa ok. 3 min.
+ * Test UI zakładki Duplikaty (D-29, D-32) w izolacji — trasy /api/allegro/status, /api/dedup/* i krok
+ * strażnika blokady podstawione atrapą Playwrighta, zero kontaktu z Allegro i z API Anthropic. Sprawdza:
+ * porównanie par (pewne duble / różne produkty), zamykanie jednym żądaniem, blokadę po zamknięciu,
+ * dosprawdzanie, „Zakończ ponownie”, limit 200, widok 375 px, limit zapytań Allegro (ponowienie po 60 s),
+ * „Pobierz ponownie nieudane”, ocenę AI z bramką kosztu, skan „Kandydaci z indeksu” i brak usuniętych
+ * paneli „Nowe duble” / „Duble na wszystkich kontach”. Trwa ok. 3 min.
  *
  * Przygotowanie: izolacja z docs/TESTY_UI.md (`.env.development.local` + atrapa konta),
  * `npx next dev -p 3000`, `playwright-core` zainstalowany POZA repo.
@@ -70,6 +72,8 @@ async function setup(page, dataset) {
     verifyCalls.push(body);
     await route.fulfill({ json: verifyPlan(body) });
   });
+  // Strażnik blokady (co ~10 min z karty) — atrapa: przebieg pominięty, nic nie idzie do Allegro.
+  await page.route("**/api/offer-lock/tick", (route) => route.fulfill({ json: { skipped: true, busy: false, offers: [], accounts: {} } }));
   page.on("console", (m) => { if (m.type() === "error") log.push("console.error: " + m.text().slice(0, 200)); });
   page.on("pageerror", (e) => log.push("pageerror: " + e.message));
 }
@@ -81,6 +85,7 @@ const resp = (results, dryRun = false) => {
     closeRequested: c("CLOSE_REQUESTED"), verificationPending: c("VERIFICATION_PENDING"), inconsistent: c("INCONSISTENT"),
     failed: c("CLOSE_FAILED"), skippedBlocked: c("SKIPPED_BLOCKED"), skippedUncertain: c("SKIPPED_UNCERTAIN"),
     message: `atrapa: potwierdzone ${c("CLOSE_CONFIRMED")}`,
+    ...(dryRun ? {} : { lock: { locked: c("CLOSE_CONFIRMED") + c("CLOSE_REQUESTED") }, republishOff: { done: 0, failed: 0, notTried: 0 } }),
   };
 };
 
@@ -109,8 +114,13 @@ async function scan(page, ids) {
     const text1 = await page.evaluate(() => document.body.innerText);
     const sel = text1.match(/Zaznaczono (\d+) ofert\w* do zakończenia/);
     check("po skanie zaznaczone 2 podpowiedzi (102, 402)", sel && sel[1] === "2", sel ? sel[0] : "brak paska");
-    check("licznik czystych duplikatów = 2", /Czyste duplikaty\s*2/i.test(text1), (text1.match(/Czyste duplikaty[^\n]*\n?[^\n]*/i) || [""])[0]);
+    check("licznik pewnych dubli = 2", /Pewne duble \(grupy\)\s*2/i.test(text1), (text1.match(/Pewne duble[^\n]*\n?[^\n]*/i) || [""])[0]);
+    check("licznik różnych produktów = 2 (zestaw, inna pojemność)", /Różne produkty\s*2/.test(text1));
     check("informacja o różnicy tytułów widoczna", text1.includes("sama różnica tytułów nie blokuje"));
+    check("oferty oznaczone „produkt A”", (text1.match(/produkt A/g) || []).length >= 4);
+    check("grupy „różne produkty” zwinięte", (await page.getByRole("button", { name: /Pokaż oferty/ }).count()) === 2 && !text1.includes("Perfumy Chanel Bleu 100 ml + krem"));
+    check("brak paneli „Nowe duble” i „Duble na wszystkich kontach”", !/Nowe duble|Duble na wszystkich kontach|Policz duble/.test(text1));
+    check("panel blokady zamkniętych ofert widoczny", /Blokada zamkniętych ofert/.test(text1));
     check("brak wzmianki o paczkach", !/paczk/i.test(text1));
     await page.screenshot({ path: `${OUT}/s1-report.png`, fullPage: true });
 
@@ -122,9 +132,12 @@ async function scan(page, ids) {
     await page.getByRole("button", { name: /Zakończ zaznaczone/ }).click();
     const dlgText = await page.locator('[role="dialog"][data-state="open"]').innerText();
     check("dialog: jedno polecenie, bez paczek", dlgText.includes("jednym poleceniem") && !/paczk/i.test(dlgText));
+    check("dialog: zapowiedź blokady zamkniętych ofert", /blokady zamkniętych ofert/.test(dlgText));
     await page.getByRole("button", { name: /Tak, zakończ/ }).click();
     await page.waitForFunction(() => /sprawdzam stan w Allegro automatycznie/.test(document.body.innerText), null, { timeout: 30000 });
     check("jedno żądanie /end ze wszystkimi ofertami", endCalls.length === 1 && endCalls[0].offerIds.length === 2 && endCalls[0].dryRun === false, JSON.stringify(endCalls.map((c) => c.offerIds)));
+    check("żądanie: bez zgody na niepewne, z grupami i kluczami", endCalls[0].allowUnsure === false && Object.keys(endCalls[0].groupMembers || {}).length === 2 && Object.keys(endCalls[0].expectedEans || {}).length === 2, JSON.stringify({ u: endCalls[0].allowUnsure, g: endCalls[0].groupMembers }));
+    check("wynik: oferty trafiły do blokady", /Do blokady zamkniętych ofert trafiło: 2/.test(await page.evaluate(() => document.body.innerText)));
     await page.screenshot({ path: `${OUT}/s1-followup.png`, fullPage: true });
     await page.waitForFunction(() => /próba 2 z 4/.test(document.body.innerText), null, { timeout: 30000 });
     check("automatyczne dosprawdzenie po ~10 s (SAM ODCZYT)", verifyCalls.length >= 1 && verifyCalls[0].items.map((i) => i.offerId).join() === "402", JSON.stringify(verifyCalls.map((v) => v.items.map((i) => i.offerId))));
@@ -212,7 +225,7 @@ async function scan(page, ids) {
     await p4.getByRole("button", { name: /Pobierz ponownie nieudane/ }).click();
     await p4.waitForFunction(() => !/Pobierz ponownie nieudane/.test(document.body.innerText), null, { timeout: 30000 });
     t4 = await p4.evaluate(() => document.body.innerText);
-    check("ponowienie pobrało 401 i dołożyło do raportu", offersCalls.length === 2 && offersCalls[1].join() === "401" && /Czyste duplikaty\s*2/.test(t4), JSON.stringify(offersCalls));
+    check("ponowienie pobrało 401 i dołożyło do raportu", offersCalls.length === 2 && offersCalls[1].join() === "401" && /Pewne duble \(grupy\)\s*2/.test(t4), JSON.stringify(offersCalls));
     await p4.close();
     offersPlan = null;
 
@@ -265,6 +278,73 @@ async function scan(page, ids) {
     await p6.waitForTimeout(6000);
     check("H7: komunikat nie znika po kilku sekundach", /trwa właśnie inne kończenie ofert/.test(await p6.evaluate(() => document.body.innerText)));
     await p6.close();
+
+    // ---------- Scenariusz 7 (D-32): oferty niepewne → ocena AI z bramką kosztu ----------
+    endCalls = []; verifyCalls = [];
+    const COLORS = [
+      mk(701, "Lakier hybrydowy Semilac czerwony 7 ml", ean13("590000000070"), 4),
+      mk(702, "Lakier hybrydowy Semilac różowy 7 ml", ean13("590000000070"), 1),
+    ];
+    const aiCalls = [];
+    const p7 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p7, COLORS);
+    await p7.route("**/api/settings/anthropic-key", (route) => route.fulfill({ json: { configured: true, source: "env", masked: "sk-ant-…TEST" } }));
+    await p7.route("**/api/dedup/ai", async (route) => {
+      const body = JSON.parse(route.request().postData() || "{}");
+      aiCalls.push(body);
+      await route.fulfill({
+        json: {
+          groups: body.groups.map((g) => ({
+            key: g.key,
+            verdicts: [{ a: "701", b: "702", relation: "DIFFERENT", reason: "różne kolory" }],
+            products: [
+              { offerIds: ["701"], confidence: "wysoka", reason: "czerwony" },
+              { offerIds: ["702"], confidence: "wysoka", reason: "różowy" },
+            ],
+          })),
+          model: body.model, inputTokens: 1000, outputTokens: 100, costUsd: 0.0012, fetchErrors: [], warnings: [],
+        },
+      });
+    });
+    await openTab(p7);
+    await p7.fill('textarea[placeholder^="Wklej kolumnę"]', COLORS.map((o) => o.id).join("\n"));
+    await p7.getByRole("button", { name: /Szukaj duplikatów w podanych ID/ }).click();
+    await p7.waitForFunction(() => /Oceń niepewne przez AI \(1\)/.test(document.body.innerText), null, { timeout: 60000 });
+    let t7 = await p7.evaluate(() => document.body.innerText);
+    check("AI: grupa z kolorami jest „do sprawdzenia”, oferty niepewne, nic nie zaznaczone", /DO SPRAWDZENIA/.test(t7) && (t7.match(/niepewna/g) || []).length >= 2 && !/Zaznaczono \d+ ofert/.test(t7));
+    await p7.getByRole("button", { name: /Oceń niepewne przez AI/ }).click();
+    const aiDlg = await p7.locator('[role="dialog"][data-state="open"]').innerText();
+    check("AI: okno pokazuje koszt przed wywołaniem", /Szacowany koszt: \$/.test(aiDlg) && aiCalls.length === 0);
+    await p7.getByRole("button", { name: /Oceń za ok\./ }).click();
+    await p7.waitForFunction(() => /RÓŻNE PRODUKTY/.test(document.body.innerText), null, { timeout: 30000 });
+    t7 = await p7.evaluate(() => document.body.innerText);
+    check("AI: jedno żądanie z grupą i modelem Haiku", aiCalls.length === 1 && aiCalls[0].groups.length === 1 && aiCalls[0].model === "claude-haiku-5-5", JSON.stringify(aiCalls.map((c) => c.model)));
+    check("AI: po ocenie grupa to „różne produkty”, przycisk AI znika", !/Oceń niepewne przez AI/.test(t7));
+    await p7.getByRole("button", { name: /Pokaż oferty/ }).click();
+    t7 = await p7.evaluate(() => document.body.innerText);
+    check("AI: przy grupie wynik oceny (2 produkty)", /Ocena AI: 2 produkty/.test(t7) && /czerwony/.test(t7));
+    await p7.close();
+
+    // ---------- Scenariusz 8 (D-32): „Kandydaci z indeksu” → zwykły skan wskazanych ofert ----------
+    offersCalls = [];
+    const p8 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p8, SMALL);
+    const candCalls = [];
+    await p8.route("**/api/dedup/candidates", async (route) => {
+      candCalls.push(JSON.parse(route.request().postData() || "{}"));
+      await route.fulfill({ json: { accountId: "atrapa", offerIds: SMALL.map((o) => o.id), liveOffers: 50, buckets: 4, built: true, lastStepAt: Date.now() } });
+    });
+    await openTab(p8);
+    await p8.getByRole("button", { name: /Kandydaci z indeksu/ }).click();
+    await p8.waitForFunction(() => /Zaznaczono 2 ofert/.test(document.body.innerText), null, { timeout: 60000 });
+    const t8 = await p8.evaluate(() => document.body.innerText);
+    check("kandydaci: zapytanie o konto atrapy, skan tylko kandydatów", candCalls.length === 1 && candCalls[0].accountId === "atrapa" && offersCalls.flat().length === SMALL.length, JSON.stringify(candCalls));
+    check("kandydaci: raport mówi wprost, że to nie całe konto", /Kandydaci z indeksu ofert: 8 z 50 aktywnych ofert/.test(t8) && /Oferty spoza indeksu obejmie tylko pełny skan konta/.test(t8));
+    await p8.setViewportSize({ width: 375, height: 800 });
+    await p8.waitForTimeout(500);
+    await p8.screenshot({ path: `${OUT}/s8-candidates-375.png`, fullPage: true });
+    check("375 px (raport D-32): brak poziomego przewijania", !(await p8.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
+    await p8.close();
   } catch (e) {
     log.push("WYJĄTEK: " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : e));
   } finally {

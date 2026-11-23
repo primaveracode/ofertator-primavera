@@ -1,6 +1,6 @@
 /*
  * Testy podpowiedzi „którą ofertę-duplikat zamknąć” i paczek zamykania
- * (`lib/dedup-suggest.ts`, decyzja D-28 z 21.10). Czysta logika, bez sieci.
+ * (`lib/dedup-suggest.ts`, decyzje D-28 z 21.10, D-30 z 04.11, D-32 z 23.11). Czysta logika, bez sieci.
  *
  * Uruchomienie: npm test (albo npx tsc -p tests/tsconfig.json && node tests/dedup-suggest.test.js)
  */
@@ -49,14 +49,15 @@ const groupOf = (offers) => {
   return r.groups[0];
 };
 
-/* Kolejność D-30 (04.11): sprzedane → obserwujący → promowanie → wizyty → starsza. */
+/* Kolejność D-30 (04.11): sprzedane → obserwujący → promowanie → wizyty → starsza;
+ * D-32 (23.11): na końcu niższy numer oferty (= starsza oferta). */
 
 /* 1. Przykład użytkownika z 21.10: 1 wizyta vs 0 (reszta równa) → zamknąć ofertę z 0. */
 {
   const g = groupOf([offer("100", [0, 0, 0]), offer("200", [0, 1, 0])]);
   const r = s.suggestInGroup(g);
   check("1 wizyta vs 0: rodzaj", r.kind, "suggest");
-  check("1 wizyta vs 0: zostaje 200", r.keepId, "200");
+  check("1 wizyta vs 0: zostaje 200", r.keepIds, ["200"]);
   check("1 wizyta vs 0: zamknąć 100", r.end.map((e) => e.offerId), ["100"]);
   check("1 wizyta vs 0: powód", r.end[0].reason, "wizyty: 0 (zostaje oferta z 1)");
 }
@@ -65,39 +66,56 @@ const groupOf = (offers) => {
 {
   const g = groupOf([offer("100", [5, 10, 0]), offer("200", [1, 900, 50], { promoted: true })]);
   const r = s.suggestInGroup(g);
-  check("sprzedaż pierwsza: zostaje 100", r.keepId, "100");
+  check("sprzedaż pierwsza: zostaje 100", r.keepIds, ["100"]);
   check("sprzedaż pierwsza: powód", r.end[0].reason, "sprzedane: 1 (zostaje oferta z 5)");
 }
 
 /* 3. Obserwujący przed wizytami (zmiana względem D-28). */
 {
   const r = s.suggestInGroup(groupOf([offer("100", [2, 900, 3]), offer("200", [2, 7, 4])]));
-  check("obserwujący przed wizytami", [r.keepId, r.end[0].offerId], ["200", "100"]);
+  check("obserwujący przed wizytami", [r.keepIds[0], r.end[0].offerId], ["200", "100"]);
   check("obserwujący: powód", r.end[0].reason, "obserwujący: 3 (zostaje oferta z 4)");
 }
 
 /* 4. Promowanie przed wizytami. */
 {
   const r = s.suggestInGroup(groupOf([offer("100", [0, 900, 0]), offer("200", [0, 1, 0], { promoted: true })]));
-  check("promowanie przed wizytami", r.keepId, "200");
+  check("promowanie przed wizytami", r.keepIds, ["200"]);
   check("promowanie: powód", r.end[0].reason, "promowanie: nie (zostaje oferta z tak)");
 }
 
-/* 5. Na końcu starsza oferta — remis 0/0/0 nie blokuje już podpowiedzi. */
+/* 5. Starsza oferta — remis 0/0/0 nie blokuje podpowiedzi. */
 {
   const r = s.suggestInGroup(
     groupOf([offer("100", [0, 0, 0], { createdAt: "2026-03-01T10:00:00Z" }), offer("200", [0, 0, 0], { createdAt: "2025-01-10T10:00:00Z" })]),
   );
-  check("starsza zostaje", r.keepId, "200");
+  check("starsza zostaje", r.keepIds, ["200"]);
   check("starsza: powód", r.end[0].reason, "utworzona 2026-03-01 (zostaje starsza z 2025-01-10)");
 }
 
-/* 6. Pełny remis (także ta sama data) → nic nie zaznaczamy. */
+/* 6. D-32: pełny remis (ta sama data) → rozstrzyga numer oferty — niższy = starsza zostaje. */
 {
-  const r = s.suggestInGroup(groupOf([offer("100", [0, 0, 0]), offer("200", [0, 0, 0])]));
-  check("remis wszędzie: brak podpowiedzi", r.kind, "none");
+  const r = s.suggestInGroup(groupOf([offer("200", [0, 0, 0]), offer("100", [0, 0, 0])]));
+  check("remis wszędzie: podpowiedź po numerze", r.kind, "suggest");
+  check("remis wszędzie: zostaje niższy numer", r.keepIds, ["100"]);
+  check("remis wszędzie: powód", r.end[0].reason, "te same wyniki — zostaje starsza oferta 100 (niższy numer)");
   const r2 = s.suggestInGroup(groupOf([offer("100", [3, 5, 1]), offer("200", [3, 5, 1]), offer("300", [0, 0, 0])]));
-  check("remis na górze przy 3 ofertach: brak podpowiedzi", r2.kind, "none");
+  check("remis na górze przy 3 ofertach: zostaje 100", r2.keepIds, ["100"]);
+  check("remis na górze przy 3 ofertach: zamknąć 200 i 300", r2.end.map((e) => e.offerId).sort(), ["200", "300"]);
+  // Numer, który nie jest liczbą, nie może rozstrzygać.
+  const r3 = s.suggestInGroup(groupOf([offer("A1", [0, 0, 0]), offer("A2", [0, 0, 0])]));
+  check("remis przy nieliczbowych numerach: brak podpowiedzi", r3.kind, "none");
+}
+
+/* 6b. Data utworzenia nieznana u WSZYSTKICH ofert — rozstrzyga numer oferty. */
+{
+  const r = s.suggestInGroup(
+    groupOf([offer("300", [0, 0, 0], { createdAt: undefined }), offer("250", [0, 0, 0], { createdAt: undefined })]),
+  );
+  check("brak dat u wszystkich: zostaje niższy numer", r.keepIds, ["250"]);
+  // …ale gdy datę ma tylko część ofert — nie zgadujemy.
+  const r2 = s.suggestInGroup(groupOf([offer("300", [0, 0, 0], { createdAt: undefined }), offer("250", [0, 0, 0])]));
+  check("data tylko u części: brak podpowiedzi", r2.kind, "none");
 }
 
 /* 7. Brak danych — tylko gdy porównanie do nich dochodzi. */
@@ -108,7 +126,7 @@ const groupOf = (offers) => {
   const r2 = s.suggestInGroup(groupOf([offer("100", [0, 0, 0], { promoted: undefined }), offer("200", [0, 5, 0])]));
   check("brak promowania przy remisie wyżej: brak podpowiedzi", r2.kind, "none");
   const r3 = s.suggestInGroup(groupOf([offer("100", [0, 0, 0], { promoted: undefined, createdAt: undefined }), offer("200", [3, 5, 0])]));
-  check("brak promowania i daty, ale sprzedane rozstrzygają: podpowiedź", r3.keepId, "200");
+  check("brak promowania i daty, ale sprzedane rozstrzygają: podpowiedź", r3.keepIds, ["200"]);
 }
 
 /* 8. Zwycięzca nie jest na pewno aktywny → brak podpowiedzi. */
@@ -116,17 +134,17 @@ const groupOf = (offers) => {
   const r = s.suggestInGroup(groupOf([offer("100", [0, 0, 0]), offer("200", [5, 0, 0], { status: "ACTIVATING" })]));
   check("najlepsza ACTIVATING: brak podpowiedzi", r.kind, "none");
   const r2 = s.suggestInGroup(groupOf([offer("100", [9, 0, 0]), offer("200", [0, 0, 0], { status: "ACTIVATING" })]));
-  check("słabsza ACTIVATING może być podpowiedziana", [r2.keepId, r2.end[0].offerId], ["100", "200"]);
+  check("słabsza ACTIVATING może być podpowiedziana", [r2.keepIds[0], r2.end[0].offerId], ["100", "200"]);
 }
 
 /* 9. Grupa 3 ofert: zostaje najlepsza, dwie pozostałe do zamknięcia (nigdy cała grupa). */
 {
   const r = s.suggestInGroup(groupOf([offer("100", [0, 3, 0]), offer("200", [4, 1, 0]), offer("300", [0, 3, 0])]));
-  check("3 oferty: zostaje 200", r.keepId, "200");
+  check("3 oferty: zostaje 200", r.keepIds, ["200"]);
   check("3 oferty: zamknąć 100 i 300", r.end.map((e) => e.offerId).sort(), ["100", "300"]);
 }
 
-/* 7. Grupa DO_WERYFIKACJI (warianty o wspólnym EAN-ie) → brak podpowiedzi. */
+/* 10. Grupa DO_WERYFIKACJI (kolory pod wspólnym EAN-em) → brak podpowiedzi. */
 {
   const g = groupOf([
     offer("100", [0, 0, 0], { name: "OPI Nail Lacquer lakier do paznokci BIG APPLE RED 15 ml" }),
@@ -136,30 +154,89 @@ const groupOf = (offers) => {
   check("warianty: brak podpowiedzi", s.suggestInGroup(g).kind, "none");
 }
 
-/* 8. Zestaw w grupie → brak podpowiedzi. */
+/* 11. Zestaw obok JEDNEGO pojedynczego produktu → nic do zamknięcia (inny produkt). */
 {
   const g = groupOf([
     offer("100", [0, 0, 0]),
     offer("200", [9, 9, 9], { name: "Zestaw 3x Krem Nivea Soft nawilżający 100 ml" }),
   ]);
-  check("zestaw: brak podpowiedzi", s.suggestInGroup(g).kind, "none");
+  check("zestaw + 1 pojedynczy: grupa ROZNE", g.status, "ROZNE");
+  check("zestaw + 1 pojedynczy: brak podpowiedzi", s.suggestInGroup(g).kind, "none");
 }
 
-/* 9. suggestOffersToEnd — zbiór po wszystkich grupach. */
+/* 12. D-32: zestaw + DWA takie same pojedyncze produkty → zamknąć słabszy pojedynczy, zestaw nietknięty.
+ * (Dawniej jeden zestaw blokował podpowiedź dla całej grupy EAN-u.) */
+{
+  const g = groupOf([
+    offer("100", [0, 0, 0]),
+    offer("200", [0, 4, 0]),
+    offer("300", [9, 9, 9], { name: "Zestaw 3x Krem Nivea Soft nawilżający 100 ml" }),
+  ]);
+  const r = s.suggestInGroup(g);
+  check("zestaw + 2 pojedyncze: grupa DUPLIKAT", g.status, "DUPLIKAT");
+  check("zestaw + 2 pojedyncze: zostaje 200", r.keepIds, ["200"]);
+  check("zestaw + 2 pojedyncze: zamknąć tylko 100", r.end.map((e) => e.offerId), ["100"]);
+}
+
+/* 13. D-32: dwa klastry pod jednym EAN-em (50 ml i 100 ml) → po jednej ofercie z każdego zostaje. */
+{
+  const g = groupOf([
+    offer("100", [0, 0, 0], { name: "Krem Nivea Soft 50 ml" }),
+    offer("101", [0, 2, 0], { name: "Krem Nivea Soft 50 ml" }),
+    offer("200", [0, 5, 0], { name: "Krem Nivea Soft 100 ml" }),
+    offer("201", [0, 1, 0], { name: "Krem Nivea Soft 100 ml" }),
+  ]);
+  const r = s.suggestInGroup(g);
+  check("dwa klastry: dwa klastry w grupie", g.clusters.length, 2);
+  check("dwa klastry: zostają 101 i 200", [...r.keepIds].sort(), ["101", "200"]);
+  check("dwa klastry: zamknąć 100 i 201", r.end.map((e) => e.offerId).sort(), ["100", "201"]);
+}
+
+/* 14. D-32: oferta niepewna (pasuje do dwóch różnych produktów) nigdy nie jest podpowiadana. */
+{
+  const g = groupOf([
+    offer("100", [0, 0, 0], { name: "Krem Nivea Soft 50 ml" }),
+    offer("101", [0, 2, 0], { name: "Krem Nivea Soft 50 ml" }),
+    offer("200", [0, 5, 0], { name: "Krem Nivea Soft 100 ml" }),
+    offer("201", [0, 1, 0], { name: "Krem Nivea Soft 100 ml" }),
+    offer("300", [0, 0, 0], { name: "Krem Nivea Soft" }),
+  ]);
+  const r = s.suggestInGroup(g);
+  check("niepewna: grupa DO_WERYFIKACJI", g.status, "DO_WERYFIKACJI");
+  check("niepewna: oferta 300 ma rolę niepewnej", g.offers.find((o) => o.offerId === "300").role, "unsure");
+  check("niepewna: 300 nie jest podpowiadana", r.end.some((e) => e.offerId === "300"), false);
+  check("niepewna: klastry nadal dostają podpowiedź", r.end.map((e) => e.offerId).sort(), ["100", "201"]);
+}
+
+/* 15. D-32: jeden klaster z remisem danych, drugi rozstrzygnięty → podpowiedź częściowa z powodem. */
+{
+  const g = groupOf([
+    offer("100", [0, 0, 0], { name: "Krem Nivea Soft 50 ml" }),
+    offer("101", [null, 2, 0], { name: "Krem Nivea Soft 50 ml" }),
+    offer("200", [0, 5, 0], { name: "Krem Nivea Soft 100 ml" }),
+    offer("201", [0, 1, 0], { name: "Krem Nivea Soft 100 ml" }),
+  ]);
+  const r = s.suggestInGroup(g);
+  check("częściowa: zamknąć tylko 201", r.end.map((e) => e.offerId), ["201"]);
+  check("częściowa: powód pominięcia klastra", (r.skipped || []).length, 1);
+}
+
+/* 16. suggestOffersToEnd — zbiór po wszystkich grupach. */
 {
   const r = d.buildDedupReport([
     offer("100", [0, 0, 0]),
     offer("200", [0, 1, 0]),
     offer("300", [0, 0, 0], { rawEan: EAN2 }),
-    offer("400", [0, 0, 0], { rawEan: EAN2 }),
+    offer("400", [null, 0, 0], { rawEan: EAN2 }),
   ]);
   const sum = s.suggestOffersToEnd(r.groups);
   check("zbiorczo: do zamknięcia tylko 100", sum.endIds, ["100"]);
   check("zbiorczo: 1 grupa z podpowiedzią", sum.suggestedGroups, 1);
   check("zbiorczo: druga grupa bez podpowiedzi", sum.byGroup.size, 2);
+  check("zbiorczo: pewne duble bez podpowiedzi policzone", sum.unsuggestedCertainGroups, 1);
 }
 
-/* 10. planEndBatches — paczki ≤ max, grupy nierozcinane, nic nie ginie. */
+/* 17. planEndBatches — paczki ≤ max, grupy nierozcinane, nic nie ginie. */
 {
   const mk = (key, ids) => ({ key, offers: ids.map((offerId) => ({ offerId })) });
   const groups = [mk("a", ["1", "2", "3"]), mk("b", ["4", "5"]), mk("c", ["6", "7", "8"]), mk("d", ["9"])];

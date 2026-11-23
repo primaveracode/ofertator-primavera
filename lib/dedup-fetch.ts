@@ -147,10 +147,14 @@ export function offerToDedupInput(
   // w `productSet`) = oferta niejednoznaczna, tak samo jak parametr z kilkoma
   // wartościami (audyt 30.10, pkt 4: liczyliśmy tylko wybranego kandydata).
   const distinctCodes = new Set(candidates.map((c) => gtinKey(c.raw)).filter((k) => k.length >= 8));
-  const products = Array.isArray((raw as { productSet?: unknown })?.productSet)
-    ? ((raw as { productSet: unknown[] }).productSet.length)
-    : 0;
+  const productSet = Array.isArray((raw as { productSet?: unknown })?.productSet)
+    ? (raw as { productSet: Array<{ product?: { id?: unknown } }> }).productSet
+    : [];
+  const products = productSet.length;
   const eanValueCount = Math.max(chosen?.valueCount ?? 0, distinctCodes.size, products > 1 ? products : 0);
+  // Karta produktu Allegro — klucz zapasowy, gdy oferta nie ma poprawnego EAN-u (D-32).
+  // Tylko przy JEDNYM produkcie: oferta-zestaw kilku produktów nie ma jednej karty.
+  const productId = products === 1 ? stringOrNull(productSet[0]?.product?.id) : null;
 
   const firstImage = Array.isArray(o?.images)
     ? o.images
@@ -181,6 +185,7 @@ export function offerToDedupInput(
     createdAt: stringOrNull(o?.createdAt),
     descriptionText,
     eansInDescription,
+    productId,
   };
 }
 

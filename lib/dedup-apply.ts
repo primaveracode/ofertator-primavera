@@ -30,11 +30,21 @@ import {
   allegroFetchForAccount,
   changeOffersPublicationDetailed,
   readAllegroError,
+  setOffersRepublish,
 } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { tryLock } from "@/lib/storage";
-import { DEFAULT_DEDUP_CONFIG, detectSetSignals, normalizeEan } from "@/lib/dedup-detect";
+import {
+  compareOffers,
+  DEFAULT_DEDUP_CONFIG,
+  detectSetSignals,
+  normalizeEan,
+  signatureKey,
+  type DedupConfig,
+} from "@/lib/dedup-detect";
+import { readPairVerdicts, type StoredPairVerdict } from "@/lib/dedup-ai-server";
 import { DEDUP_FETCH_CONCURRENCY, offerToDedupInput } from "@/lib/dedup-fetch";
+import { lockOffers } from "@/lib/offer-lock-server";
 import {
   appendDedupAudit,
   getDedupAllowlist,
@@ -56,6 +66,7 @@ import type {
   DedupAuditEntry,
   DedupEndItemResult,
   DedupEndResponse,
+  DedupOfferInput,
   DuplicateOfferKind,
   SetSignal,
 } from "@/types";
@@ -133,6 +144,12 @@ interface Reviewed {
   raw?: unknown;
   /** Błąd pobrania (oferta w ogóle nie została oceniona). */
   fetchError?: string;
+  /** Dane oferty do porównania z ofertą, która zostaje (D-32). */
+  input?: DedupOfferInput;
+  /** Czy Allegro ma włączone wznawianie tej oferty (`publication.republish`). */
+  republish?: boolean;
+  /** Przesłanka dubla — dopisywana do wyniku (np. „ten sam produkt co 123 — reguły”). */
+  premise?: string;
 }
 
 /**
@@ -145,15 +162,14 @@ interface Reviewed {
  *     Bez tej bramki powtórny przebieg meldował „Zakończono 1" dla oferty, której
  *     nie tknął (sprawdzone na atrapie: `ended:1`, status `ok`, PUT wysłany);
  *  4. format sprzedaży — aukcji nie ruszamy;
- *  5. **przesłanka duplikatu** — oferta bez poprawnego EAN-u albo z EAN-em innym
- *     niż grupa wskazana przez przeglądarkę NIE JEST potwierdzonym duplikatem.
- *     Wcześniej trasa zamykała takie oferty bez mrugnięcia;
- *  6. zestaw — wymaga jawnej zgody.
+ *  5. **zgodność z grupą raportu** — EAN (albo, dla ofert bez EAN-u, karta produktu /
+ *     sygnatura, D-32) musi się zgadzać z kluczem grupy z przeglądarki;
+ *  6. przesłanka dubla i zestaw — od D-32 (23.11.2026) w `runEndDuplicates`: porównanie
+ *     ze świeżo odczytaną, aktywną ofertą, która zostaje.
  */
 async function reviewOffer(opts: {
   accountId: string;
   offerId: string;
-  allowSetRemoval: boolean;
   allowlistOfferIds: Set<string>;
   allowlistEans: Set<string>;
   /** Klucz GTIN grupy, do której przeglądarka przypisała tę ofertę. */
@@ -258,22 +274,39 @@ async function reviewOffer(opts: {
     };
   }
 
-  // --- 5. Przesłanka duplikatu ----------------------------------------------
-  if (!normalized.valid || !normalized.key) {
+  // --- 5. Zgodność z grupą raportu -------------------------------------------
+  // D-32: klucz grupy to EAN (GTIN-14) albo — dla ofert bez EAN-u — `p:{karta produktu}` /
+  // `s:{sygnatura}`. Oferta musi nadal pasować do klucza, pod którym widział ją raport.
+  // Sama zgodność klucza NIE jest przesłanką dubla — tę sprawdza porównanie z ofertą,
+  // która zostaje (`runEndDuplicates`, D-32).
+  const expected = opts.expectedEan;
+  const stale = (what: string): Reviewed => ({
+    ...withData,
+    blocked: {
+      state: "SKIPPED_UNCERTAIN",
+      reason: `${what} Raport jest nieaktualny albo oferta się zmieniła — przeskanuj ponownie.`,
+    },
+  });
+  if (expected && (expected.startsWith("p:") || expected.startsWith("s:"))) {
+    if (normalized.valid) return stale(`Oferta ma teraz EAN ${normalized.ean}, a raport widział ją bez EAN-u.`);
+    const now = expected.startsWith("p:") ? `p:${input.productId ?? ""}` : `s:${signatureKey(input.externalId) ?? ""}`;
+    if (now !== expected) {
+      return stale(
+        expected.startsWith("p:")
+          ? "Karta produktu oferty NIE ZGADZA SIĘ z grupą wskazaną w raporcie."
+          : "Sygnatura oferty NIE ZGADZA SIĘ z grupą wskazaną w raporcie.",
+      );
+    }
+  } else if (normalized.valid && normalized.key) {
+    if (expected && expected !== normalized.key) {
+      return stale(`EAN oferty (${normalized.ean}) NIE ZGADZA SIĘ z grupą wskazaną w raporcie.`);
+    }
+  } else if (!expected) {
     return {
       ...withData,
       blocked: {
         state: "SKIPPED_UNCERTAIN",
-        reason: `Nie potwierdzam, że to duplikat: ${normalized.reason ?? "oferta nie ma poprawnego EAN-u"}. Grupowanie duplikatów opiera się WYŁĄCZNIE na EAN-ie.`,
-      },
-    };
-  }
-  if (opts.expectedEan && opts.expectedEan !== normalized.key) {
-    return {
-      ...withData,
-      blocked: {
-        state: "SKIPPED_UNCERTAIN",
-        reason: `EAN oferty (${normalized.ean}) NIE ZGADZA SIĘ z grupą wskazaną w raporcie. Raport jest nieaktualny albo oferta zmieniła kod — przeskanuj ponownie.`,
+        reason: `Nie potwierdzam, że to duplikat: ${normalized.reason ?? "oferta nie ma poprawnego EAN-u"}, a żądanie nie wskazuje jej grupy.`,
       },
     };
   }
@@ -288,20 +321,12 @@ async function reviewOffer(opts: {
     };
   }
 
-  // --- 6. Zestaw -------------------------------------------------------------
-  if (kind === "ZESTAW" && !opts.allowSetRemoval) {
-    return {
-      ...withData,
-      blocked: {
-        state: "SKIPPED_BLOCKED",
-        reason:
-          "Oferta rozpoznana jako ZESTAW/komplet — wygaszenie wymaga osobnego potwierdzenia. " +
-          `Sygnały: ${setSignals.map((s) => s.label).join("; ")}.`,
-      },
-    };
-  }
-
-  return { ...withData, blocked: null };
+  // --- 6. Zestaw: od D-32 rozstrzyga porównanie z ofertą, która zostaje ---------------------
+  // Zestaw obok pojedynczego produktu to INNY produkt (twarda różnica) — nie przejdzie.
+  // Dwa takie same zestawy to dubel — przejdzie bez dodatkowej zgody. Zestaw bez oferty
+  // zostającej (cała grupa) wymaga zgody `allowUnsure` (dawniej `allowSetRemoval`).
+  const republish = (raw as { publication?: { republish?: unknown } })?.publication?.republish;
+  return { ...withData, input, republish: republish === true, blocked: null };
 }
 
 // ===================== ODCZYT KONTROLNY =====================
@@ -334,6 +359,11 @@ const SNAPSHOT_CONCURRENCY = 10;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Stany po END, przy których oferta trafia do blokady zamkniętych ofert (Allegro nie odmówiło). */
+const LOCKABLE_STATES = new Set<OfferCloseState>(["CLOSE_CONFIRMED", "CLOSE_REQUESTED", "VERIFICATION_PENDING", "INCONSISTENT"]);
+/** Budżet wyłączania wznawiania po zamknięciu (mieści się w zapasie `maxDuration`). */
+const REPUBLISH_BUDGET_MS = 25_000;
+
 /** Czyta PRAWDZIWY `publication.status` jednej oferty. Nigdy nie rzuca. */
 async function readPublicationStatus(
   accountId: string,
@@ -356,6 +386,42 @@ async function readPublicationStatus(
       error: err instanceof Error ? err.message : "błąd odczytu oferty",
     };
   }
+}
+
+interface SurvivorRead {
+  verification: CloseVerification;
+  /** Dane oferty do porównania (tylko przy udanym odczycie). */
+  input?: DedupOfferInput;
+}
+
+/** Odczyt oferty, która ZOSTAJE: status publikacji + dane do porównania (D-32). Nigdy nie rzuca. */
+async function readSurvivor(accountId: string, offerId: string): Promise<SurvivorRead> {
+  try {
+    const res = await allegroFetchForAccount(
+      accountId,
+      `/sale/product-offers/${encodeURIComponent(offerId)}`,
+      { method: "GET", cache: "no-store" },
+    );
+    if (!res.ok) return { verification: { ended: null, error: await readAllegroError(res) } };
+    const raw = await res.json();
+    const status = String((raw as { publication?: { status?: unknown } })?.publication?.status ?? "").toUpperCase();
+    if (!status) return { verification: { ended: null, error: "oferta bez statusu publikacji" } };
+    return {
+      verification: { ended: !isPublishedStatus(status), status },
+      input: offerToDedupInput(raw, { includeDescription: true, fallbackId: offerId }),
+    };
+  } catch (err) {
+    return { verification: { ended: null, error: err instanceof Error ? err.message : "błąd odczytu oferty" } };
+  }
+}
+
+/** Konfiguracja porównania — te same słowa zestawu, które widział raport w przeglądarce. */
+function dedupConfigFor(extraSetWords?: string[]): DedupConfig {
+  if (!extraSetWords || extraSetWords.length === 0) return DEFAULT_DEDUP_CONFIG;
+  return {
+    ...DEFAULT_DEDUP_CONFIG,
+    set: { ...DEFAULT_DEDUP_CONFIG.set, setWords: [...DEFAULT_DEDUP_CONFIG.set.setWords, ...extraSetWords] },
+  };
 }
 
 /**
@@ -409,8 +475,18 @@ export interface EndDuplicatesOptions {
   accountId: string;
   offerIds: string[];
   dryRun: boolean;
+  /** Dawna nazwa `allowUnsure` — działa tak samo. */
   allowSetRemoval: boolean;
-  /** Mapa `offerId → kanoniczny klucz GTIN grupy` z raportu w przeglądarce. */
+  /**
+   * D-32: świadoma zgoda na zamknięcie oferty, której reguły nie umiały porównać z ofertą
+   * zostającą (para „niepewna”) albo zestawu bez oferty zostającej. Nigdy nie dotyczy
+   * twardej różnicy (inny produkt) ani rozstrzygnięcia AI „inny produkt”.
+   */
+  allowUnsure?: boolean;
+  /**
+   * Mapa `offerId → klucz grupy` z raportu: GTIN-14, a dla ofert bez EAN-u `p:{karta}` /
+   * `s:{sygnatura}` (D-32).
+   */
   expectedEans?: Record<string, string>;
   /** Ile ofert objął skan — do progu udziału w koncie. */
   scannedOfferCount?: number;
@@ -428,6 +504,16 @@ export interface EndDuplicatesOptions {
   acknowledgeWholeGroup?: boolean;
   /** Własne słowa zestawu z ustawień wykrywania w przeglądarce. */
   extraSetWords?: string[];
+}
+
+/**
+ * Klucz grupy z raportu po polsku: EAN (GTIN-14 albo jak przyszedł), karta produktu `p:…`,
+ * sygnatura `s:…` (D-32). `dopełniacz` — „ofert EAN-u 590…”, „ofert karty produktu …”.
+ */
+function groupKeyLabel(key: string, form: "mianownik" | "dopełniacz" = "mianownik"): string {
+  if (key.startsWith("p:")) return `${form === "dopełniacz" ? "karty produktu" : "karta produktu"} ${key.slice(2)}`;
+  if (key.startsWith("s:")) return `${form === "dopełniacz" ? "sygnatury" : "sygnatura"} ${key.slice(2)}`;
+  return `${form === "dopełniacz" ? "EAN-u" : "EAN"} ${key}`;
 }
 
 /**
@@ -574,7 +660,6 @@ async function runEndDuplicates(
       : reviewOffer({
           accountId: opts.accountId,
           offerId,
-          allowSetRemoval: opts.allowSetRemoval,
           allowlistOfferIds,
           allowlistEans,
           expectedEan: opts.expectedEans?.[offerId],
@@ -644,58 +729,168 @@ async function runEndDuplicates(
   }
 
   /*
-   * 🔴 CZY PO END ZOSTAJE AKTYWNA OFERTA EAN-u? (audyt 10.11, H7)
-   * Raport w przeglądarce bywa stary: ofertę, która miała „zostać", mógł w międzyczasie zakończyć
-   * ktoś inny (albo druga karta). Dla każdej grupy, z której coś kończymy i w której WEDŁUG RAPORTU
-   * coś zostaje, czytamy z Allegro stan ofert zostających, aż trafimy na aktywną. Żadna nieaktywna
-   * = zakończenie zdjęłoby produkt ze sprzedaży → oferty tej grupy NIE trafiają do polecenia.
-   * Grupy zaznaczone w całości obsługuje wyżej świadoma zgoda (`acknowledgeWholeGroup`).
+   * 🔴 PRZESŁANKA DUBLA (D-32, 23.11.2026) i CZY ZOSTAJE AKTYWNA OFERTA (audyt 10.11, H7).
+   * Raport w przeglądarce bywa stary, a sama wspólna grupa (EAN, karta produktu) nie dowodzi,
+   * że to ten sam produkt. Dla każdej kończonej oferty szukamy wśród ofert ZOSTAJĄCYCH jej
+   * grupy takiej, która (a) jest AKTYWNA — świeży odczyt z Allegro, i (b) jest TYM SAMYM
+   * produktem: reguły (`compareOffers` na świeżych danych obu ofert), zapisane rozstrzygnięcie
+   * AI dla tych samych danych albo — tylko dla pary niepewnej — świadoma zgoda `allowUnsure`.
+   * Inny produkt (zestaw obok pojedynczego, inna pojemność, tester…) nigdy nie jest przesłanką.
+   * Bez takiej oferty polecenie tej oferty nie obejmie. Grupy zaznaczone w całości obsługuje
+   * wyżej świadoma zgoda (`acknowledgeWholeGroup`).
    */
-  if (opts.groupMembers && approved.length > 0) {
+  if (approved.length > 0 && (opts.groupMembers || !opts.dryRun)) {
+    const config = dedupConfigFor(opts.extraSetWords);
+    const allowUnsure = opts.allowUnsure === true || opts.allowSetRemoval === true;
     const leaving = new Set(approved.map((r) => r.offerId));
-    const groups = Object.entries(opts.groupMembers)
-      .map(([ean, members]) => {
-        const all = Array.isArray(members) ? members.map(String) : [];
-        return {
-          ean,
-          ending: all.filter((id) => leaving.has(id)),
-          survivors: all.filter((id) => !leaving.has(id)),
-        };
-      })
-      .filter((g) => g.ending.length > 0 && g.survivors.length > 0);
-    const verdicts = await runWithConcurrency(groups, DEDUP_FETCH_CONCURRENCY, async (g) => {
-      let unreadable = 0;
-      for (const id of g.survivors) {
-        // Po wyczerpaniu budżetu oceny nie pytamy dalej — brak odpowiedzi to „nie wiem", nie „zostaje".
-        if (Date.now() > reviewDeadline) {
-          unreadable++;
+    const groupOf = new Map<string, { key: string; survivors: string[] }>();
+    for (const [key, members] of Object.entries(opts.groupMembers ?? {})) {
+      const all = Array.isArray(members) ? members.map(String) : [];
+      const survivors = all.filter((id) => !leaving.has(id));
+      for (const id of all) if (leaving.has(id) && !groupOf.has(id)) groupOf.set(id, { key, survivors });
+    }
+
+    // Oferty zostające — pełny odczyt (status + dane do porównania), każda raz.
+    const survivorIds = Array.from(new Set(approved.flatMap((r) => groupOf.get(r.offerId)?.survivors ?? [])));
+    const survivorReads = await runWithConcurrency(survivorIds, DEDUP_FETCH_CONCURRENCY, (id) =>
+      // Po wyczerpaniu budżetu oceny nie pytamy dalej — brak odpowiedzi to „nie wiem", nie „zostaje".
+      Date.now() > reviewDeadline
+        ? Promise.resolve<SurvivorRead>({ verification: { ended: null, error: "limit czasu żądania" } })
+        : readSurvivor(opts.accountId, id),
+    );
+    const survivorById = new Map(survivorIds.map((id, i) => [id, survivorReads[i]]));
+
+    // Porównania z aktywnymi ofertami zostającymi + rozstrzygnięcia AI dla par niepewnych.
+    type Cmp = { id: string; relation: "SAME" | "UNSURE" | "DIFFERENT"; hard: boolean; reasons: string[] };
+    const cmpOf = new Map<string, { active: Cmp[]; unread: number }>();
+    const unsurePairs: Array<[DedupOfferInput, DedupOfferInput]> = [];
+    const unsurePairIdx: Array<{ offerId: string; cmp: Cmp }> = [];
+    for (const r of approved) {
+      const g = groupOf.get(r.offerId);
+      const out = { active: [] as Cmp[], unread: 0 };
+      for (const sid of g?.survivors ?? []) {
+        const s = survivorById.get(sid);
+        if (!s || s.verification.ended === null || (s.verification.ended === false && !s.input)) {
+          out.unread++;
           continue;
         }
-        const check = await readPublicationStatus(opts.accountId, id);
-        if (check.ended === false) return "active" as const;
-        if (check.ended === null) unreadable++;
+        if (s.verification.ended) continue;
+        if (!r.input || !s.input) {
+          out.unread++;
+          continue;
+        }
+        const c = compareOffers(r.input, s.input, config);
+        const cmp: Cmp = { id: sid, relation: c.relation, hard: c.hard, reasons: c.reasons };
+        out.active.push(cmp);
+        if (c.relation === "UNSURE" && c.link) {
+          unsurePairs.push([r.input, s.input]);
+          unsurePairIdx.push({ offerId: r.offerId, cmp });
+        }
       }
-      return unreadable > 0 ? ("unknown" as const) : ("none" as const);
+      cmpOf.set(r.offerId, out);
+    }
+    const aiRows = await readPairVerdicts(unsurePairs);
+    const aiOf = new Map<Cmp, StoredPairVerdict>();
+    unsurePairIdx.forEach((p, i) => {
+      const v = aiRows[i];
+      if (v) aiOf.set(p.cmp, v);
     });
+
     const held = new Map<string, { state: OfferCloseState; reason: string }>();
-    groups.forEach((g, i) => {
-      if (verdicts[i] === "active") return;
-      const verdict =
-        verdicts[i] === "none"
-          ? {
-              state: "SKIPPED_BLOCKED" as OfferCloseState,
-              reason:
-                `Wstrzymano: żadna z pozostałych ofert EAN-u ${g.ean} nie jest już aktywna — ktoś zakończył je po Twoim skanie. ` +
-                "Zakończenie tej oferty zdjęłoby produkt ze sprzedaży. Nic nie wysłano; zeskanuj oferty ponownie.",
-            }
-          : {
-              state: "SKIPPED_UNCERTAIN" as OfferCloseState,
-              reason:
-                `Nie udało się potwierdzić, że zostaje aktywna oferta EAN-u ${g.ean} (odczyt z Allegro nie powiódł się). ` +
-                "Nic nie wysłano dla tej oferty — ponów za chwilę.",
-            };
-      for (const id of g.ending) if (!held.has(id)) held.set(id, verdict);
-    });
+    for (const r of approved) {
+      const g = groupOf.get(r.offerId);
+      if (!g) {
+        // Realny zapis bez grupy w żądaniu — nie wiemy, z czym porównać.
+        if (!opts.dryRun) {
+          held.set(r.offerId, {
+            state: "SKIPPED_UNCERTAIN",
+            reason: "Oferty nie ma w żadnej grupie przesłanej z raportu — nie wiem, która oferta zostaje. Przeskanuj ponownie.",
+          });
+        }
+        continue;
+      }
+      if (g.survivors.length === 0) {
+        // Cała grupa zaznaczona (zgoda wyżej). Zestaw — tylko ze zgodą na niepewne.
+        if (r.kind === "ZESTAW" && !allowUnsure) {
+          held.set(r.offerId, {
+            state: "SKIPPED_BLOCKED",
+            reason:
+              "Oferta rozpoznana jako ZESTAW/komplet i nie zostaje żadna oferta tego samego produktu — zamknięcie wymaga zgody na niepewne. " +
+              `Sygnały: ${r.setSignals.map((s) => s.label).join("; ")}.`,
+          });
+        } else {
+          r.premise = "zamknięta cała grupa — świadoma zgoda";
+        }
+        continue;
+      }
+      const c = cmpOf.get(r.offerId) ?? { active: [], unread: 0 };
+      const same = c.active.find((x) => x.relation === "SAME");
+      if (same) {
+        r.premise = `ten sam produkt co oferta ${same.id}, która zostaje (reguły)`;
+        continue;
+      }
+      const aiSame = c.active.find((x) => aiOf.get(x)?.relation === "SAME");
+      if (aiSame) {
+        r.premise = `ten sam produkt co oferta ${aiSame.id}, która zostaje (ocena AI: ${aiOf.get(aiSame)?.reason || "bez uzasadnienia"})`;
+        continue;
+      }
+      const unsure = c.active.find((x) => x.relation === "UNSURE" && aiOf.get(x)?.relation !== "DIFFERENT");
+      if (unsure && allowUnsure) {
+        r.premise = `niepewne — zamknięte za zgodą (oferta ${unsure.id} zostaje; ${unsure.reasons.join("; ")})`;
+        continue;
+      }
+      if (c.active.length === 0) {
+        held.set(
+          r.offerId,
+          c.unread > 0
+            ? {
+                state: "SKIPPED_UNCERTAIN",
+                reason:
+                  `Nie udało się potwierdzić, że zostaje aktywna oferta tego produktu (${groupKeyLabel(g.key)}, odczyt z Allegro nie powiódł się). ` +
+                  "Nic nie wysłano dla tej oferty — ponów za chwilę.",
+              }
+            : {
+                state: "SKIPPED_BLOCKED",
+                reason:
+                  `Wstrzymano: żadna z pozostałych ofert ${groupKeyLabel(g.key, "dopełniacz")} nie jest już aktywna — ktoś zakończył je po Twoim skanie. ` +
+                  "Zakończenie tej oferty zdjęłoby produkt ze sprzedaży. Nic nie wysłano; zeskanuj oferty ponownie.",
+              },
+        );
+        continue;
+      }
+      if (c.unread > 0 || unsure) {
+        held.set(r.offerId, {
+          state: "SKIPPED_UNCERTAIN",
+          reason: unsure
+            ? `Nie wiem, czy to ten sam produkt co oferta ${unsure.id}, która zostaje: ${unsure.reasons.join("; ")}. ` +
+              "Oceń grupę przez AI albo zaznacz zgodę na zamknięcie niepewnych. Nic nie wysłano."
+            : "Nie udało się odczytać części ofert, które zostają — nie wiem, czy zostaje ten sam produkt. Nic nie wysłano; ponów za chwilę.",
+        });
+        continue;
+      }
+      if (opts.acknowledgeWholeGroup) {
+        // Zaznaczono wszystkie oferty TEGO produktu (zostają tylko inne produkty) — świadoma zgoda.
+        if (r.kind === "ZESTAW" && !allowUnsure) {
+          held.set(r.offerId, {
+            state: "SKIPPED_BLOCKED",
+            reason:
+              "Oferta rozpoznana jako ZESTAW/komplet i nie zostaje żadna oferta tego samego produktu — zamknięcie wymaga zgody na niepewne. " +
+              `Sygnały: ${r.setSignals.map((s) => s.label).join("; ")}.`,
+          });
+        } else {
+          r.premise = "wśród ofert, które zostają, nie ma tego produktu — świadoma zgoda na zakończenie całego produktu";
+        }
+        continue;
+      }
+      const first = c.active[0];
+      const ai = aiOf.get(first);
+      held.set(r.offerId, {
+        state: "SKIPPED_BLOCKED",
+        reason:
+          `To INNY produkt niż oferty, które zostają (np. ${first.id}: ${ai?.relation === "DIFFERENT" ? `ocena AI — ${ai.reason}` : first.reasons.join("; ")}) — ` +
+          "nie jest dublem, a zakończenie zdjęłoby go ze sprzedaży. Nic nie wysłano.",
+      });
+    }
     if (held.size > 0) {
       const kept: Reviewed[] = [];
       for (const r of approved) {
@@ -714,8 +909,8 @@ async function runEndDuplicates(
       record(
         r,
         "DETECTED",
-        "TRYB PRÓBNY — nic nie zostało wysłane. Po zatwierdzeniu oferta zostanie ZAKOŃCZONA (END). " +
-          "Zakończenie jest odwracalne: ofertę można przywrócić (ACTIVATE).",
+        "TRYB PRÓBNY — nic nie zostało wysłane. Po zatwierdzeniu oferta zostanie ZAKOŃCZONA (END) i trafi do blokady zamkniętych ofert." +
+          (r.premise ? ` Przesłanka: ${r.premise}.` : ""),
       );
     }
     await appendDedupAudit(audit);
@@ -825,11 +1020,48 @@ async function runEndDuplicates(
       );
     }
 
-    record(r, state, `${message}${snapshotNote}`, Boolean(snapshotOk.get(r.offerId)));
+    record(
+      r,
+      state,
+      `${message}${r.premise ? ` Przesłanka: ${r.premise}.` : ""}${snapshotNote}`,
+      Boolean(snapshotOk.get(r.offerId)),
+    );
+  }
+
+  /*
+   * BLOKADA ZAMKNIĘTYCH OFERT (prośba 23.11: „żeby NIGDY się już nie włączały”). Do rejestru
+   * trafia każda oferta, którą polecenie END objęło i której Allegro nie odrzuciło — także
+   * „w toku” i „rozbieżna”: strażnik blokady dokończy zamknięcie, gdy oferta okaże się aktywna.
+   * Wznawianie Allegro (`publication.republish`) wyłączamy od razu tam, gdzie było włączone.
+   * Oba kroki best-effort: nie zmieniają stanu zamknięcia, raportują wynik osobno.
+   */
+  const lockIds = new Set(
+    results.filter((x) => LOCKABLE_STATES.has(x.status) && approved.some((r) => r.offerId === x.offerId)).map((x) => x.offerId),
+  );
+  let lock: DedupEndResponse["lock"];
+  let republishOff: DedupEndResponse["republishOff"];
+  if (lockIds.size > 0) {
+    const items = approved.filter((r) => lockIds.has(r.offerId)).map((r) => ({ offerId: r.offerId, ean: r.ean, name: r.name }));
+    try {
+      const l = await lockOffers(opts.accountId, items, "dedup");
+      lock = { locked: l.added.length + l.already.length };
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      console.error(`[dedup] blokada zamkniętych ofert nie zapisała się: ${why}`);
+      lock = { locked: 0, error: `Nie udało się zapisać blokady (${why}) — dodaj oferty do blokady ręcznie w panelu blokady.` };
+    }
+    const withRepublish = approved.filter((r) => lockIds.has(r.offerId) && r.republish === true).map((r) => r.offerId);
+    if (withRepublish.length > 0) {
+      const budget = Math.min(REPUBLISH_BUDGET_MS, startedAt + REQUEST_DEADLINE_MS + 30_000 - Date.now());
+      const rep = await setOffersRepublish(opts.accountId, withRepublish, false, Math.max(0, budget));
+      republishOff = { done: rep.done.length, failed: rep.failed.length, notTried: rep.notTried.length };
+    }
   }
 
   await appendDedupAudit(audit);
   const summary = summarize(results, false);
+  if (lock) summary.lock = lock;
+  if (republishOff) summary.republishOff = republishOff;
   // Jedna linia na żądanie — potwierdzenie przebiegu w `vercel logs` bez dziennika z Redisa.
   console.log(
     `[dedup] END konto ${opts.accountId}: wskazano ${ids.length}, wysłano ${approved.length}; ` +

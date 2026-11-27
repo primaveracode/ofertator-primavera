@@ -1099,8 +1099,6 @@ export function OfferDescriptionEdit() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="05"
-        overline="Opisy ofert"
         title="Masowa edycja opisów"
         description={
           <>
@@ -1113,7 +1111,7 @@ export function OfferDescriptionEdit() {
 
       <Card>
         <CardHeader>
-          <PanelHeader step="1" title="Zakres i zmiana" />
+          <PanelHeader title="Zakres i zmiana" />
         </CardHeader>
 
         <CardContent className="space-y-4">

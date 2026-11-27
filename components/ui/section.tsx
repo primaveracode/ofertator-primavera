@@ -12,40 +12,10 @@ import { cn } from "@/lib/utils";
  * folii i kafli z ikonami — kolejność niosą położenie i słowa.
  */
 
-/** Mała etykieta w zdaniu, szara (dawna nadlinia z wersalików). */
-export function Overline({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLParagraphElement>) {
-  return (
-    <p
-      className={cn("text-[12px] font-medium leading-4 text-muted-foreground", className)}
-      {...props}
-    />
-  );
-}
-
-/**
- * Dawna cyfra porządkowa sekcji. Numeracja 01–09 nie jest już elementem
- * graficznym (o kolejności mówią położenie i nazwy) — komponent zostaje,
- * żeby stare wywołania się kompilowały, i nic nie rysuje.
- */
-export function Ordinal(_props: { children: React.ReactNode; className?: string }) {
-  return null;
-}
-
-/** Linia podziału 1 px w kolorze krawędzi. */
-export function Rule({ className }: { className?: string }) {
-  return <div aria-hidden className={cn("h-px w-full bg-border", className)} />;
-}
-
 /**
  * Wiersz tytułu ekranu — JEDYNY `h1` na ekranie. Rzeczownik (nazwa narzędzia),
  * pod nim jedno zdanie o tym, co narzędzie robi z ofertami; akcje po prawej
  * tylko wtedy, gdy są prawdziwe.
- *
- * `ordinal` i `overline` są przyjmowane ze względu na zgodność wywołań, ale nie
- * są rysowane (numeracja i nadlinia to ozdobniki, nie informacja).
  */
 export function SectionHeader({
   title,
@@ -53,8 +23,6 @@ export function SectionHeader({
   actions,
   className,
 }: {
-  ordinal?: string;
-  overline?: string;
   title: React.ReactNode;
   description?: React.ReactNode;
   actions?: React.ReactNode;
@@ -189,36 +157,8 @@ export function StatGrid({
 }
 
 /**
- * Przyklejony pasek akcji na dole karty — dla operacji masowych na
- * zaznaczonych pozycjach. Zostaje w kadrze przy długich listach.
- */
-export function StickyActionBar({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      className={cn(
-        "sticky bottom-0 z-20 -mx-6 mt-4 flex flex-wrap items-center gap-3 rounded-b-lg border-t border-border bg-card px-6 py-3",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-/**
- * Dawny znacznik kroku (cyfra w płytce). Kroki nie są już numerowane — tytuł
- * karty mówi, co się w niej robi. Zostaje dla zgodności wywołań; nic nie rysuje.
- */
-export function StepMark(_props: { children: React.ReactNode }) {
-  return null;
-}
-
-/**
  * Nagłówek karty — tytuł (h2) + opis, z miejscem na akcje po prawej.
- * Do użycia wewnątrz `CardHeader`. `step` jest przyjmowany dla zgodności
- * wywołań, ale nie jest rysowany.
+ * Do użycia wewnątrz `CardHeader`.
  */
 export function PanelHeader({
   title,
@@ -226,7 +166,6 @@ export function PanelHeader({
   actions,
   className,
 }: {
-  step?: React.ReactNode;
   title: React.ReactNode;
   description?: React.ReactNode;
   actions?: React.ReactNode;

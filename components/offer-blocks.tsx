@@ -311,8 +311,6 @@ export function OfferBlocks() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="07"
-        overline="Narzędzie"
         title="Dodatkowe akapity"
         description={
           <>
@@ -428,7 +426,6 @@ function LibraryPanel({
     <Card>
       <CardHeader>
         <PanelHeader
-          step="1"
           title="Biblioteka bloków"
           description="Bloki wielokrotnego użytku dla tego konta. Blok z innego konta nigdy się tu nie pojawi."
           actions={
@@ -784,7 +781,6 @@ function ApplyPanel({
       <Card>
         <CardHeader>
           <PanelHeader
-            step="1"
             title={`Zastosuj blok: ${block.name}`}
             description="Wybierz oferty. Wklej kolumnę z Excela, zaimportuj plik albo wczytaj wszystkie aktywne oferty konta."
             actions={
@@ -1290,7 +1286,6 @@ function ApplicationsPanel({
       <Card>
         <CardHeader>
           <PanelHeader
-            step="1"
             title={`Zastosowania bloku: ${block.name}`}
             description="Gdzie ten blok wisi, od kiedy i w jakim stanie. Wycofanie wycina WYŁĄCZNIE sekcję bloku — reszta opisu zostaje nietknięta, także w ofertach, które edytowałeś po dodaniu."
             actions={
@@ -1683,7 +1678,6 @@ function ReportPanel({
     <Card>
       <CardHeader>
         <PanelHeader
-          step="2"
           title={dryRun ? "Raport trybu próbnego" : "Raport operacji"}
           description={
             dryRun

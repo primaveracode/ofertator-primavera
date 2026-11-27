@@ -445,8 +445,6 @@ export function OfferDisable() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="03"
-        overline="Publikacja"
         title="Wyłączanie ofert"
         description={
           <>
@@ -458,7 +456,7 @@ export function OfferDisable() {
 
       <Card>
         <CardHeader>
-          <PanelHeader step="1" title="Zakres i akcje" />
+          <PanelHeader title="Zakres i akcje" />
         </CardHeader>
 
         <CardContent className="space-y-4">

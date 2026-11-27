@@ -645,8 +645,6 @@ export function OfferCopy() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="02"
-        overline="Migracja"
         title="Kopiowanie ofert"
         description={
           <>
@@ -660,7 +658,7 @@ export function OfferCopy() {
 
       <Card>
         <CardHeader>
-          <PanelHeader step="1" title="Oferty i konto docelowe" />
+          <PanelHeader title="Oferty i konto docelowe" />
         </CardHeader>
         <CardContent className="space-y-5">
           {accounts.length < 2 && (

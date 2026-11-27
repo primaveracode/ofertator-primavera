@@ -648,8 +648,6 @@ export function TitleOptimizer() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="01"
-        overline="Tytuły SEO"
         title="Optymalizacja tytułów"
         description={
           <>
@@ -666,7 +664,6 @@ export function TitleOptimizer() {
       <Card>
         <CardHeader>
           <PanelHeader
-            step="1"
             title="Wklej oferty"
             description={
               <>
@@ -784,7 +781,6 @@ export function TitleOptimizer() {
         <Card>
           <CardHeader>
             <PanelHeader
-              step="2"
               title="Wyniki"
               description="Tytuł nowy jest edytowalny w każdym wierszu — licznik znaków przelicza się na żywo."
               actions={

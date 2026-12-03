@@ -1500,8 +1500,6 @@ export function ThumbnailFix() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="08"
-        overline="Zdjęcie główne"
         title="Poprawa miniatur"
         description={
           <>
@@ -1518,7 +1516,6 @@ export function ThumbnailFix() {
       <Card>
         <CardHeader>
           <PanelHeader
-            step="1"
             title="Skan"
             description={
               <>
@@ -1719,7 +1716,6 @@ export function ThumbnailFix() {
         <Card>
           <CardHeader>
             <PanelHeader
-              step="2"
               title="Podsumowanie"
               description={`${total} ${plOffers(total)} w skanie.${spentUsd > 0 ? ` Koszt modelu w tej sesji: ${fmtUsd(spentUsd)}.` : ""}`}
               actions={
@@ -1824,7 +1820,6 @@ export function ThumbnailFix() {
         <Card>
           <CardHeader>
             <PanelHeader
-              step="3"
               title="Poprawki"
               description={
                 <>
@@ -1964,7 +1959,6 @@ export function ThumbnailFix() {
         <Card>
           <CardHeader>
             <PanelHeader
-              step={hasFixWork ? "4" : "3"}
               title="Raport"
               description="Obecna miniatura → zdjęcie-kandydat na pierwsze miejsce. Przy ofertach z przygotowaną poprawką: podgląd nowej miniatury, proponowana kolejność i wynik kontroli jakości."
             />
@@ -2034,7 +2028,6 @@ export function ThumbnailFix() {
         <Card>
           <CardHeader>
             <PanelHeader
-              step="5"
               title="Historia publikacji"
               description="Każda publikacja z wynikiem dla oferty i galerią przed → po. „Cofnij” przywraca galerię sprzed zmiany (z kopii) — dla jednej oferty albo całej operacji. Historia jest wspólna z zakładką 09 „Zmiana zdjęć po EAN”."
             />

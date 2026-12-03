@@ -230,7 +230,6 @@ export function RepublishOffers() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        overline="Wszystkie konta"
         title="Oferty z wznawianiem"
         description={
           <>

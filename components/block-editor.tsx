@@ -240,7 +240,6 @@ export function BlockEditor({
     <Card>
       <CardHeader>
         <PanelHeader
-          step="2"
           title={block ? "Edycja bloku" : "Nowy blok"}
           description="Blok to JEDNA sekcja opisu. Doklei się na początku albo na końcu opisu każdej wybranej oferty — reszta treści zostaje nietknięta."
           actions={

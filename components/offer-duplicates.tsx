@@ -1999,8 +1999,6 @@ export function OfferDuplicates() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="06"
-        overline="Kontrola EAN"
         title="Duplikaty ofert"
         description={
           <>
@@ -2015,7 +2013,7 @@ export function OfferDuplicates() {
       {/* ---------------- Wejście ---------------- */}
       <Card id="dedup-scan">
         <CardHeader>
-          <PanelHeader step="1" title="Skan konta" />
+          <PanelHeader title="Skan konta" />
         </CardHeader>
 
         <CardContent className="space-y-4">

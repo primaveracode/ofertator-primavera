@@ -248,8 +248,6 @@ export function EanPhotos() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="09"
-        overline="Wszystkie konta"
         title="Zmiana zdjęć po EAN"
         description={
           <>
@@ -264,7 +262,6 @@ export function EanPhotos() {
       <Card>
         <CardHeader>
           <PanelHeader
-            step="1"
             title="Indeks ofert"
             description={
               <>
@@ -394,7 +391,6 @@ export function EanPhotos() {
       <Card>
         <CardHeader>
           <PanelHeader
-            step="2"
             title="Wyszukiwanie"
             description={
               <>
@@ -414,7 +410,6 @@ export function EanPhotos() {
       <Card id={EDITOR_ANCHOR_ID} className="scroll-mt-4">
         <CardHeader>
           <PanelHeader
-            step="3"
             title="Zmiana zdjęć"
             description={
               <>
@@ -433,7 +428,6 @@ export function EanPhotos() {
       <Card>
         <CardHeader>
           <PanelHeader
-            step="4"
             title="Historia zmian"
             description={
               <>

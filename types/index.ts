@@ -352,10 +352,6 @@ export interface StockBackupEntry {
   timestamp: number;
 }
 
-export interface StockBackupsResponse {
-  backups: StockBackupEntry[];
-}
-
 // ---- Analiza zaśmieconych ofert ---------------------------------------------
 
 /**

@@ -2571,8 +2571,6 @@ export function OfferCleanup() {
   return (
     <div className="space-y-7">
       <SectionHeader
-        ordinal="04"
-        overline="Zdjęcia ofert"
         title="Analiza zaśmieconych ofert"
         description={
           <>
@@ -2592,7 +2590,7 @@ export function OfferCleanup() {
 
       <Card>
         <CardHeader>
-          <PanelHeader step="1" title="Zakres analizy" />
+          <PanelHeader title="Zakres analizy" />
         </CardHeader>
 
         <CardContent className="space-y-4">

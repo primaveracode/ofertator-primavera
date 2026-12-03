@@ -66,12 +66,6 @@
     "../app/api/blocks/verify/route.ts",
     "../app/api/login/route.ts",
     "../proxy.ts",
-    "../lib/offer-lock-server.ts",
-    "../app/api/offer-lock/status/route.ts",
-    "../app/api/offer-lock/tick/route.ts",
-    "../app/api/offer-lock/lock/route.ts",
-    "../app/api/offer-lock/unlock/route.ts",
-    "../app/api/offer-lock/journal-candidates/route.ts",
     "../app/api/allegro/publication/route.ts",
     "../app/api/dedup/restore/route.ts"
   ]

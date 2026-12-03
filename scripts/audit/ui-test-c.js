@@ -62,7 +62,7 @@ async function setup(page, calls, reply, opts = {}) {
 }
 
 async function openCopy(page, count) {
-  await page.goto("http://localhost:3000/", { waitUntil: "networkidle", timeout: 120000 });
+  await page.goto(`http://localhost:${process.env.UI_PORT || 3000}/`, { waitUntil: "networkidle", timeout: 120000 });
   await page.getByRole("button", { name: /Kopiowanie ofert/ }).first().click({ timeout: 60000 });
   await page.waitForSelector("#copy-offer-ids", { timeout: 60000 });
   await page.locator("div.space-y-1\\.5", { hasText: "Konto docelowe (dokąd)" }).getByRole("combobox").click();

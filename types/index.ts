@@ -1230,6 +1230,13 @@ export interface DedupEndRequest {
   /** Własne słowa zestawu z ustawień wykrywania (serwer sprawdza nimi ofertę jeszcze raz). */
   extraSetWords?: string[];
   /**
+   * Ustawienia wykrywania, przy których powstał raport (03.12.2026) — serwer porównuje pary
+   * na TYCH SAMYCH ustawieniach. Wcześniej zawsze na domyślnych: po zmianie suwaka albo
+   * wyłączeniu „opisów” serwer pomijał oferty, które raport pokazał jako pewne duble.
+   */
+  titleSimilarityThreshold?: number;
+  scanDescription?: boolean;
+  /**
    * Świadoma zgoda na wygaszenie oferty, której serwer NIE potwierdzi jako pewnego dubla
    * (zestaw, oferta niepewna, różnica w tytułach). Bez tej flagi serwer kończy wyłącznie oferty,
    * które mają aktywną ofertę „tego samego produktu” (reguły albo zapisana ocena AI) — D-32.
@@ -1317,11 +1324,10 @@ export interface DedupEndResponse {
   skippedUncertain: number;
   message?: string;
   /**
-   * Blokada zamkniętych ofert (D-32): ile ofert, którym wysłano END, trafiło do blokady
-   * (strażnik zamknie je ponownie, gdyby wróciły). Best-effort — błąd nie cofa zamknięcia.
+   * Wyłączenie wznawiania Allegro (`publication.republish`) ofert, którym wysłano END — PRZED
+   * poleceniem END (03.12.2026), żeby Allegro nie wznowiło oferty po zakończeniu. Best-effort:
+   * błąd nie wstrzymuje zamknięcia, liczony osobno. Tylko oferty, które miały wznawianie włączone.
    */
-  lock?: { locked: number; error?: string };
-  /** Wyłączenie wznawiania Allegro (`publication.republish`) na zamkniętych ofertach — best-effort. */
   republishOff?: { done: number; failed: number; notTried: number };
 }
 

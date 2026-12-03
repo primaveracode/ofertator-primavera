@@ -38,6 +38,20 @@ export const CHANGELOG: ChangelogEntry[] = [
     note: "Przeładuj stronę (F5).",
   },
   {
+    id: "2026-12-03-duplikaty-bez-blokady",
+    date: "2026-12-03",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: tylko skan i zamykanie — bez blokady i strażnika",
+    items: [
+      "Usunięto panel „Blokada zamkniętych ofert” razem ze strażnikiem. Ofertator nie sprawdza już w tle zamkniętych dubli i nie pokazuje komunikatów „wróciło do sprzedaży — zamknięto ponownie”. Zostało: skan, zaznaczenie i zamknięcie.",
+      "Tuż PRZED zakończeniem dubla ofertator wyłącza mu automatyczne wznawianie Allegro (wcześniej robił to dopiero po zakończeniu, a wtedy Allegro mogło ofertę już wznowić). W wyniku widać, ilu ofertom wyłączono wznawianie i czy któraś się nie udała.",
+      "„Skanuj całe konto” pobiera teraz naprawdę wszystkie aktywne oferty: gdy lista Allegro przesunie się w trakcie pobierania (część ofert nie przychodzi), ofertator dobiera brakujące drugim przejściem. Jeśli i tak czegoś brakuje — mówi wprost, ilu ofert.",
+      "Przy zamykaniu serwer ocenia oferty na tych samych ustawieniach wykrywania co raport (próg podobieństwa tytułów, szukanie w opisach). Wcześniej po zmianie ustawień część pewnych dubli z raportu była pomijana jako „niepewna”.",
+      "Zamknięte oferty można znów przywrócić przyciskiem „Przywróć zakończone” albo w Wyłączaniu ofert — bez zdejmowania blokady.",
+    ],
+    note: "Przeładuj stronę (F5). Oferty, które ktoś lub coś włącza z powrotem po zamknięciu (np. program do stanów), znajdzie kolejny skan.",
+  },
+  {
     id: "2026-12-03-miniatury-przygotuj-bez-skoku",
     date: "2026-12-03",
     area: "08 · Poprawa miniatur",

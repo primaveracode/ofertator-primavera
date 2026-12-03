@@ -89,7 +89,7 @@ async function setup(page, calls, opts = {}) {
 const tab = (page, name) => page.getByRole("button", { name }).first().click({ timeout: 60000 });
 
 async function previewDescriptions(page, count) {
-  await page.goto("http://localhost:3000/", { waitUntil: "networkidle", timeout: 120000 });
+  await page.goto(`http://localhost:${process.env.UI_PORT || 3000}/`, { waitUntil: "networkidle", timeout: 120000 });
   await tab(page, /Edycja opisów/);
   await page.locator("#desc-ids").fill(ids(count).join("\n"));
   await page.getByRole("button", { name: /Znajdź i zamień w istniejącym tekście/ }).click();

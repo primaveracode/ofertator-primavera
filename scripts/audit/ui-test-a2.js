@@ -93,7 +93,7 @@ async function setup(page, calls) {
 }
 
 async function openTab(page, name) {
-  await page.goto("http://localhost:3000/", { waitUntil: "networkidle", timeout: 120000 });
+  await page.goto(`http://localhost:${process.env.UI_PORT || 3000}/`, { waitUntil: "networkidle", timeout: 120000 });
   await page.getByRole("button", { name }).first().click({ timeout: 120000 });
 }
 

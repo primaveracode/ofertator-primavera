@@ -16,8 +16,6 @@ import {
 
 import { AppRail, type RailGroup } from "@/components/app-rail";
 import { AppHeader } from "@/components/app-header";
-import { useOfferLockTicker } from "@/components/offer-lock-panel";
-import { useSettings } from "@/components/settings-provider";
 import dynamic from "next/dynamic";
 
 import { TitleOptimizer } from "@/components/title-optimizer";
@@ -91,10 +89,8 @@ export function MainTabs() {
   const [tab, setTab] = React.useState<Tab>("optimize");
   const [railOpen, setRailOpen] = React.useState(false);
   const sheetRef = React.useRef<HTMLElement>(null);
-  // Strażnik blokady zamkniętych ofert (06, D-32): przebieg co ~10 min z otwartej karty
-  // (obok crona). Dawny checker „Nowe duble” usunięto 23.11 na prośbę użytkownika.
-  const { allegro } = useSettings();
-  useOfferLockTicker(Boolean(allegro?.connected));
+  // Bez kroków w tle: checker „Nowe duble” usunięto 23.11, a strażnika blokady zamkniętych
+  // ofert 03.12.2026 — oba na prośbę użytkownika (06 = sam skan i zamknięcie).
 
   const active = ALL_TABS.find((t) => t.id === tab) ?? ALL_TABS[0];
 

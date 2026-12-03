@@ -68,6 +68,6 @@
     "../lib/parse.ts",
     "../lib/csv.ts",
     "../lib/export-table.ts",
-    "../lib/offer-lock.ts"
+    "../lib/collect-offer-ids.ts"
   ]
 }

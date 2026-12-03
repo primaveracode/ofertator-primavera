@@ -7,8 +7,6 @@ import {
   hardEndOffers,
   restoreOfferQuantities,
 } from "@/lib/allegro";
-import { OFFER_LOCKED_MESSAGE } from "@/lib/offer-lock";
-import { guardActivation } from "@/lib/offer-lock-server";
 import type {
   ApiErrorBody,
   PublicationRequest,
@@ -43,36 +41,11 @@ const VALID_ACTIONS: PublicationRequestAction[] = [
 ];
 
 /**
- * Dokleja do wyniku oferty odrzucone przez blokadę zamkniętych ofert (06): każda to błąd per
- * oferta z komunikatem blokady, wynik przestaje być „ok”. Nic z nich nie poszło do Allegro.
- */
-function withBlocked(result: PublicationResult, blocked: string[]): PublicationResult {
-  if (blocked.length === 0) return result;
-  const note = `Pominięto zablokowane (06 — blokada zamkniętych ofert): ${blocked.length} — nie wysłano ich do Allegro.`;
-  return {
-    ...result,
-    ok: false,
-    requested: result.requested + blocked.length,
-    failed: result.failed + blocked.length,
-    errors: [
-      ...blocked.map((offerId) => ({ offerId, message: OFFER_LOCKED_MESSAGE, code: "offer_locked" })),
-      ...result.errors,
-    ],
-    offers: [
-      ...(result.offers ?? []),
-      ...blocked.map((offerId) => ({ offerId, status: "error" as const, message: OFFER_LOCKED_MESSAGE })),
-    ],
-    message: result.message ? `${result.message} ${note}` : note,
-  };
-}
-
-/**
  * POST /api/allegro/publication
  * Body: { accountId?, offerIds: string[], action }. Konto domyślnie aktywne.
  *
  *  - `END`           — kończy publikację (odwracalne przez ACTIVATE),
- *  - `ACTIVATE`      — przywraca publikację (NIE dla ofert z blokady zamkniętych ofert 06 —
- *                      te są odrzucane per oferta, a gdy są nimi wszystkie: 409 `offer_locked`),
+ *  - `ACTIVATE`      — przywraca publikację,
  *  - `HARD_END`      — kopia stanów + wyzerowanie stanu + END,
  *  - `RESTORE_STOCK` — przywraca stany magazynowe z kopii sprzed HARD_END.
  */
@@ -144,45 +117,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    /*
-     * BLOKADA ZAMKNIĘTYCH OFERT (06): zablokowanej oferty nie wolno wznowić. Odmowa per oferta
-     * (nie wysyłamy jej do Allegro); gdy zablokowane są wszystkie — odmowa całego żądania (409).
-     * Awaria odczytu blokady = odmowa (bezpieczniej niż wznowić ofertę, która miała zostać zamknięta).
-     */
-    let sendIds = offerIds;
-    let blocked: string[] = [];
-    if (action === "ACTIVATE") {
-      try {
-        const g = await guardActivation(accountId, offerIds, {
-          record: !dryRun,
-          where: "03 Wyłączanie ofert — przywrócenie publikacji",
-        });
-        sendIds = g.allowed;
-        blocked = g.blocked;
-      } catch {
-        return NextResponse.json<ApiErrorBody>(
-          {
-            error:
-              "Nie udało się sprawdzić blokady zamkniętych ofert (06) — przywracanie wstrzymane, nic nie wysłano do Allegro. Spróbuj ponownie.",
-            code: "offer_lock_unavailable",
-          },
-          { status: 503 },
-        );
-      }
-      if (sendIds.length === 0) {
-        return NextResponse.json<ApiErrorBody>(
-          {
-            error:
-              blocked.length === 1
-                ? OFFER_LOCKED_MESSAGE
-                : `Wszystkie wskazane oferty (${blocked.length}) są zablokowane (06 — blokada zamkniętych ofert). Zdejmij blokadę w zakładce Duplikaty, jeśli naprawdę mają wrócić do sprzedaży. Nic nie wysłano do Allegro.`,
-            code: "offer_locked",
-          },
-          { status: 409 },
-        );
-      }
-    }
-
     if (dryRun) {
       // Nic nie wysyłamy do Allegro. Raport ma ten sam kształt co realny wynik,
       // żeby UI nie musiał obsługiwać drugiego formatu odpowiedzi.
@@ -192,31 +126,26 @@ export async function POST(req: NextRequest) {
         HARD_END: "kopia stanów + wyzerowanie stanu + zakończenie publikacji",
         RESTORE_STOCK: "przywrócenie stanów magazynowych z kopii",
       };
-      return NextResponse.json<PublicationResult>(
-        withBlocked(
-          {
-            ok: true,
-            action,
-            requested: sendIds.length,
-            success: 0,
-            failed: 0,
-            pending: 0,
-            errors: [],
-            dryRun: true,
-            message: `Tryb próbny: ${sendIds.length} ofert do przetworzenia (${labels[action]}). Nic nie zostało zmienione w Allegro.`,
-          },
-          blocked,
-        ),
-      );
+      return NextResponse.json<PublicationResult>({
+        ok: true,
+        action,
+        requested: offerIds.length,
+        success: 0,
+        failed: 0,
+        pending: 0,
+        errors: [],
+        dryRun: true,
+        message: `Tryb próbny: ${offerIds.length} ofert do przetworzenia (${labels[action]}). Nic nie zostało zmienione w Allegro.`,
+      });
     }
 
     const result =
       action === "HARD_END"
-        ? await hardEndOffers(accountId, sendIds)
+        ? await hardEndOffers(accountId, offerIds)
         : action === "RESTORE_STOCK"
-          ? await restoreOfferQuantities(accountId, sendIds)
-          : await changeOffersPublication(accountId, sendIds, action);
-    return NextResponse.json(withBlocked(result, blocked));
+          ? await restoreOfferQuantities(accountId, offerIds)
+          : await changeOffersPublication(accountId, offerIds, action);
+    return NextResponse.json(result);
   } catch (err) {
     if (err instanceof AllegroError) {
       return NextResponse.json<ApiErrorBody>(

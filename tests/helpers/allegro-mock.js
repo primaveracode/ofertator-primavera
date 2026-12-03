@@ -427,7 +427,7 @@ async function startAllegroMock(options) {
         } catch {
           /* puste ciało */
         }
-        // Wznawianie Allegro (`publication.republish`) — blokada zamkniętych ofert (06) je wyłącza.
+        // Wznawianie Allegro (`publication.republish`) — 06 wyłącza je przed zakończeniem dubla.
         // Scenariusz `republishPatchScript`: "sync" (domyślnie), "ignore" (200 bez zapisu), "422", "503".
         if (parsed.publication && typeof parsed.publication.republish === "boolean") {
           spec.republishPatchLog = [...(spec.republishPatchLog ?? []), parsed.publication.republish];

@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-miniatury-przygotuj-bez-skoku",
+    date: "2026-12-03",
+    area: "08 · Poprawa miniatur",
+    title: "Miniatury: „Przygotuj poprawkę” nie przewija już listy na górę",
+    items: [
+      "Oferta, dla której klikniesz „Przygotuj poprawkę” na jej karcie, zostaje w tym samym miejscu raportu — nie trzeba przewijać z powrotem do miejsca, w którym była.",
+      "Przygotowana w ten sposób oferta nie znika też z filtra kategorii, w którym ją kliknięto (np. „zła kolejność”).",
+      "Zbiorczy przycisk „Przygotuj poprawki” działa jak dotąd: gotowe poprawki trafiają na górę raportu. Po nowym skanie kolejność jest liczona od nowa.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-11-23-duplikaty-pominiete-przy-zamykaniu",
     date: "2026-11-23",
     area: "06 · Duplikaty ofert",

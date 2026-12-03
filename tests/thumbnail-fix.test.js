@@ -623,6 +623,10 @@ function attempt(img, overrides = {}, engine = "fill") {
   };
   const fixB = rp.processedFix(ob, "B", 1, processed, { maxImages: 16, candidateHasOverlay: false });
   check("raport B: gotowe, nowa na 1., oryginał zostaje", [fixB.status, fixB.order, fixB.replaced], ["READY", [fp.NEW_IMAGE, IMGS[0], IMGS[1]], null]);
+  // 03.12.2026: mały podgląd do kart (pełny plik zostaje do publikacji); bez niego — pole nieobecne.
+  const fixBsmall = rp.processedFix(ob, "B", 1, { ...processed, smallUrl: "blob:maly" }, { maxImages: 16, candidateHasOverlay: false });
+  check("raport B: mały podgląd obok pełnego pliku", [fixBsmall.processed.previewUrl, fixBsmall.processed.smallUrl], ["blob:x", "blob:maly"]);
+  check("raport B: bez małego podglądu — brak pola", "smallUrl" in fixB.processed, false);
   const fixBfull = rp.processedFix(ob, "B", 1, processed, { maxImages: 2, candidateHasOverlay: false });
   check("raport B: pełna galeria → zastępuje oryginał", [fixBfull.status, fixBfull.order, fixBfull.replaced], ["READY", [fp.NEW_IMAGE, IMGS[0]], IMGS[1]]);
   const fixBovl = rp.processedFix(ob, "B", 1, processed, { maxImages: 16, candidateHasOverlay: true });

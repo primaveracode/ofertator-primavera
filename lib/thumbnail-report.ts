@@ -55,8 +55,10 @@ export interface ScanGallery {
 
 /** Wynik obróbki zdjęcia (ścieżka B) — w pamięci sesji przeglądarki. */
 export interface ScanFixProcessed {
-  /** Adres podglądu (URL obiektu w tej sesji przeglądarki). */
+  /** Adres pełnego pliku (URL obiektu w tej sesji przeglądarki) — do publikacji i podglądu w pełnym rozmiarze. */
   previewUrl: string;
+  /** Mały podgląd do kart raportu (≤ 320 px) — pełny plik rozkodowany w karcie to ok. 26 MB pamięci. */
+  smallUrl?: string;
   /** Obrabiane zdjęcie (oryginał). */
   sourceUrl: string;
   width: number;
@@ -534,6 +536,7 @@ export function reorderFix(o: ScanOffer, decision: OfferDecision): ScanFix {
 /** Wynik obróbki (z Workera) w postaci potrzebnej do planu. */
 export interface ProcessedInput {
   previewUrl: string;
+  smallUrl?: string;
   sourceUrl: string;
   width: number;
   height: number;
@@ -595,6 +598,7 @@ export function processedFix(
     newImage: NEW_IMAGE,
     processed: {
       previewUrl: p.previewUrl,
+      ...(p.smallUrl ? { smallUrl: p.smallUrl } : {}),
       sourceUrl: p.sourceUrl,
       width: p.width,
       height: p.height,

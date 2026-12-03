@@ -74,6 +74,13 @@ export interface FixJob {
 
 export interface ProcessedImage {
   blob: Blob;
+  /**
+   * Mały podgląd (dłuższy bok ≤ PREVIEW_SIDE_PX) do kart raportu. Pełny plik (do 2560 px)
+   * rozkodowany w karcie zajmował ok. 26 MB pamięci NA ZDJĘCIE (03.12.2026: laptop 16 GB
+   * „jak turbina” przy porządkowaniu miniatur); podgląd — ok. 0,4 MB. Pełny `blob` zostaje
+   * do publikacji i do „Otwórz w pełnym rozmiarze”.
+   */
+  preview: Blob;
   width: number;
   height: number;
   bytes: number;
@@ -135,12 +142,38 @@ async function bitmapToRgba(bitmap: ImageBitmap, width: number, height: number):
   return { data: d.data, width: d.width, height: d.height };
 }
 
+/** Piksele jako `ImageData` — bez kopii, gdy to już `Uint8ClampedArray` (płótno 2560² = 26 MB na kopię). */
+function toImageData(img: RgbaImage): ImageData {
+  const data =
+    img.data instanceof Uint8ClampedArray ? img.data : Uint8ClampedArray.from(img.data as ArrayLike<number>);
+  return new ImageData(data as Uint8ClampedArray<ArrayBuffer>, img.width, img.height);
+}
+
 async function encodeJpeg(img: RgbaImage, quality: number): Promise<Blob> {
   const canvas = new OffscreenCanvas(img.width, img.height);
   const g = canvas.getContext("2d");
   if (!g) throw new Error("brak kontekstu 2D");
-  g.putImageData(new ImageData(Uint8ClampedArray.from(img.data as ArrayLike<number>), img.width, img.height), 0, 0);
+  g.putImageData(toImageData(img), 0, 0);
   return canvas.convertToBlob({ type: "image/jpeg", quality });
+}
+
+/** Dłuższy bok podglądu w kartach raportu (karta pokazuje go w 160 px; zapas na ekrany HiDPI). */
+const PREVIEW_SIDE_PX = 320;
+
+/** Mały podgląd z gotowego pliku — tylko do wyświetlenia, nigdy do publikacji. */
+async function encodePreview(full: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(full);
+  try {
+    const fit = fitWithin(bitmap.width, bitmap.height, PREVIEW_SIDE_PX);
+    const canvas = new OffscreenCanvas(fit.width, fit.height);
+    const g = canvas.getContext("2d");
+    if (!g) throw new Error("brak kontekstu 2D");
+    g.imageSmoothingQuality = "high";
+    g.drawImage(bitmap, 0, 0, fit.width, fit.height);
+    return await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+  } finally {
+    bitmap.close();
+  }
 }
 
 async function decodeBlob(blob: Blob): Promise<Img> {
@@ -245,7 +278,8 @@ function getRuntime(): Promise<ModelRuntime> {
 async function runModel(img: Img): Promise<Float32Array> {
   const { ort, session } = await getRuntime();
   const size = SEGMENTATION_MODEL.inputSize;
-  const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height));
+  // Bez kopii pikseli (oryginał do 4096² = 67 MB) — createImageBitmap ich nie zmienia.
+  const bitmap = await createImageBitmap(toImageData(img));
   let input: Img;
   try {
     input = await bitmapToRgba(bitmap, size, size);
@@ -361,6 +395,7 @@ async function processJob(job: FixJob): Promise<ProcessedImage> {
 
   const result: ProcessedImage = {
     blob: bestEncoded.blob,
+    preview: await encodePreview(bestEncoded.blob),
     width: best.canvas.width,
     height: best.canvas.height,
     bytes: bestEncoded.blob.size,

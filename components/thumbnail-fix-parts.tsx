@@ -52,6 +52,9 @@ function SmallImage({
         src={src}
         alt={alt}
         loading="lazy"
+        decoding="async"
+        width={size}
+        height={size}
         className="h-full w-full object-contain"
         onError={() => setFailed(true)}
       />
@@ -67,6 +70,8 @@ function kb(bytes: number): string {
 export function FixSection({ fix, currentThumb }: { fix: ScanFix; currentThumb: string | null }) {
   const p = fix.processed;
   const proposed = fix.newImage === NEW_IMAGE ? p?.previewUrl ?? null : fix.newImage;
+  /** W karcie mały podgląd (pełny plik 2560 px to ok. 26 MB pamięci na kartę); link otwiera pełny. */
+  const proposedSmall = fix.newImage === NEW_IMAGE ? p?.smallUrl ?? proposed : proposed;
   return (
     <div className="mt-3 space-y-2.5 rounded-lg border border-hairline/70 bg-surface/50 p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -97,7 +102,7 @@ export function FixSection({ fix, currentThumb }: { fix: ScanFix; currentThumb: 
                 title="Otwórz w pełnym rozmiarze"
                 className="rounded-lg focus-visible:outline-none"
               >
-                <SmallImage url={proposed} size={160} alt="Proponowana miniatura" highlight full={!!p} />
+                <SmallImage url={proposedSmall ?? proposed} size={160} alt="Proponowana miniatura" highlight full={!!p} />
               </a>
             </>
           )}
@@ -137,7 +142,7 @@ export function FixSection({ fix, currentThumb }: { fix: ScanFix; currentThumb: 
               <figure key={`${url}-${i}`} className="w-[48px] shrink-0 space-y-0.5">
                 {url === NEW_IMAGE ? (
                   p ? (
-                    <SmallImage url={p.previewUrl} size={48} alt="Nowa miniatura" highlight full />
+                    <SmallImage url={p.smallUrl ?? p.previewUrl} size={48} alt="Nowa miniatura" highlight full />
                   ) : (
                     <div className="h-12 w-12 rounded-lg bg-muted" />
                   )

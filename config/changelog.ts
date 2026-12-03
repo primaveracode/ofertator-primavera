@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-miniatury-duplikaty-wydajnosc",
+    date: "2026-12-03",
+    area: "08 · Poprawa miniatur, 06 · Duplikaty ofert",
+    title: "Miniatury i Duplikaty: dużo mniejsze obciążenie komputera",
+    items: [
+      "Podgląd nowej miniatury w raporcie to teraz mały obrazek. Pełny plik otwiera się po kliknięciu podglądu i to on idzie do publikacji — bez zmian w jakości.",
+      "W trakcie skanu i przygotowywania poprawek raport odświeża się rzadziej (co 1–3 s przy dużych kontach), a odświeżają się tylko karty ofert, które się zmieniły. Pasek postępu biegnie jak dotąd.",
+      "Model wymiany tła zwalnia pamięć komputera po minucie bez pracy. Kolejne przygotowanie poprawki uruchamia go ponownie z pamięci przeglądarki (kilka sekund, bez pobierania).",
+      "Gdy obróbka zdjęcia przerwie się (np. zabraknie pamięci), zdjęcia oczekujące dostają błąd do ponowienia zamiast wiecznego „w toku”.",
+      "Duplikaty: w trakcie skanu dużego konta lista grup odświeża się rzadziej; wynik po skanie bez zmian.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-12-03-miniatury-przygotuj-bez-skoku",
     date: "2026-12-03",
     area: "08 · Poprawa miniatur",

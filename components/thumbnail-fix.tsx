@@ -160,8 +160,24 @@ const ENGINE_OPTIONS: Array<{ id: EnginePreference; label: string; note: string 
   },
 ];
 const REPORT_PAGE = 50;
-/** Dławienie odświeżania widoku w trakcie skanu. */
+/** Dławienie odświeżania paska postępu w trakcie skanu. */
 const RENDER_THROTTLE_MS = 400;
+/**
+ * Przebudowa RAPORTU (kategorie, sortowanie, karty) w trakcie pracy — rzadziej niż pasek
+ * postępu i tym rzadziej, im większy skan (03.12.2026: przy 20 tys. ofert jedna przebudowa
+ * to ~80 ms na szybkim komputerze, kilkaset na laptopie; co 400 ms = główny wątek zajęty
+ * prawie bez przerwy). Koniec każdego kroku odświeża raport od razu.
+ */
+const REPORT_THROTTLE_MIN_MS = 400;
+const REPORT_THROTTLE_MAX_MS = 3000;
+const reportThrottleMs = (offers: number) =>
+  Math.min(REPORT_THROTTLE_MAX_MS, Math.max(REPORT_THROTTLE_MIN_MS, Math.round(offers / 8)));
+/**
+ * Wątek obróbki (model IS-Net w onnxruntime) zwalniamy po tylu ms bezczynności. Pamięć
+ * WebAssembly modelu NIGDY nie maleje (ok. 1–2 GB po pierwszym zdjęciu) — trzymana przez
+ * całą sesję karty dusiła laptop 16 GB. Ponowne użycie: model z pamięci przeglądarki, kilka sekund.
+ */
+const FIX_WORKER_IDLE_MS = 60_000;
 
 /** Modele-sędziowie galerii do wyboru — z białej listy analizy zdjęć (pomiary w MODEL_NOTE). */
 const CLASSIFY_MODELS = VISION_MODELS.filter(
@@ -328,6 +344,10 @@ export function ThumbnailFix() {
    * Klucz oferty → kategoria sprzed poprawki (porządek i filtr kategorii); zerowane przy nowym skanie.
    */
   const keepPlaceRef = useSessionRef<Map<string, ReportBucket>>(sk("keepPlace"), new Map());
+  /** Odłożona przebudowa raportu (dławienie zależne od wielkości skanu). */
+  const reportTimerRef = useSessionRef<number | null>(sk("reportTimer"), null);
+  /** Zwolnienie wątku obróbki po bezczynności (FIX_WORKER_IDLE_MS). */
+  const fixIdleTimerRef = useSessionRef<number | null>(sk("fixIdleTimer"), null);
 
   const busy = phase !== "idle";
   const chosenAccounts = React.useMemo(
@@ -339,15 +359,24 @@ export function ThumbnailFix() {
     [accounts],
   );
 
-  /** Odświeżenie widoku — dławione, działa też po odmontowaniu zakładki. */
+  /**
+   * Odświeżenie widoku — dławione, działa też po odmontowaniu zakładki. Pasek postępu co
+   * RENDER_THROTTLE_MS, raport rzadziej (reportThrottleMs) — patrz komentarz przy stałych.
+   */
   const scheduleRender = React.useCallback(() => {
-    if (renderTimerRef.current !== null) return;
-    renderTimerRef.current = window.setTimeout(() => {
-      renderTimerRef.current = null;
-      setProgress({ ...progRef.current });
-      setVersion((v) => v + 1);
-    }, RENDER_THROTTLE_MS);
-  }, [progRef, renderTimerRef, setProgress, setVersion]);
+    if (renderTimerRef.current === null) {
+      renderTimerRef.current = window.setTimeout(() => {
+        renderTimerRef.current = null;
+        setProgress({ ...progRef.current });
+      }, RENDER_THROTTLE_MS);
+    }
+    if (reportTimerRef.current === null) {
+      reportTimerRef.current = window.setTimeout(() => {
+        reportTimerRef.current = null;
+        setVersion((v) => v + 1);
+      }, reportThrottleMs(offersRef.current.size));
+    }
+  }, [offersRef, progRef, renderTimerRef, reportTimerRef, setProgress, setVersion]);
 
   // ---- Web Worker ----------------------------------------------------------
   const getWorker = React.useCallback((): Worker => {
@@ -707,14 +736,25 @@ export function ThumbnailFix() {
       rows.push({ o, ...r });
       counts.set(r.bucket, (counts.get(r.bucket) ?? 0) + 1);
     });
+    // Klucze sortowania liczone RAZ na ofertę (03.12.2026): wcześniej każde porównanie szukało
+    // kategorii w dwóch mapach i wołało localeCompare — przy 20 tys. ofert ~4/5 czasu przebudowy.
+    // Kolejność ta sama: kategoria → konto (localeCompare, raz na etykietę) → ID (same cyfry,
+    // więc porównanie znaków = localeCompare).
     const order = new Map(BUCKET_ORDER.map((b, i) => [b, i]));
-    const place = (r: (typeof rows)[number]) => order.get(keepPlaceRef.current.get(r.o.key) ?? r.bucket) ?? 99;
-    rows.sort(
-      (a, b) =>
-        place(a) - place(b) ||
-        a.o.accountLabel.localeCompare(b.o.accountLabel) ||
-        a.o.offerId.localeCompare(b.o.offerId),
+    const labelRank = new Map(
+      Array.from(new Set(rows.map((r) => r.o.accountLabel)))
+        .sort((a, b) => a.localeCompare(b))
+        .map((l, i) => [l, i]),
     );
+    const keep = keepPlaceRef.current;
+    const keyed = rows.map((r) => ({
+      r,
+      place: order.get(keep.get(r.o.key) ?? r.bucket) ?? 99,
+      label: labelRank.get(r.o.accountLabel) ?? 0,
+      id: r.o.offerId,
+    }));
+    keyed.sort((a, b) => a.place - b.place || a.label - b.label || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (let i = 0; i < keyed.length; i++) rows[i] = keyed[i].r;
     const toClassify = rows.filter((r) => needsClassification(r.o, deep));
     /** Białe miniatury do taniego sprawdzenia treści (sama miniatura, SCREEN_MODEL). */
     const toScreen = rows.filter((r) => needsScreen(r.o, deep)).map((r) => r.o);
@@ -772,9 +812,11 @@ export function ThumbnailFix() {
   const count = (b: ReportBucket) => report.counts.get(b) ?? 0;
   const total = report.rows.length;
   /** Zdjęcia do oceny: pierwsza tura (dolna granica) i wszystkie nieocenione (górna). */
-  const toClassifyCounts = report.toClassify.map((r) => classifyImageCounts(r.o));
-  const toClassifyImages = toClassifyCounts.map((c) => c.all);
-  const toClassifyFirst = toClassifyCounts.map((c) => c.first);
+  // Raz na przebudowę raportu, nie przy każdym renderze (zaznaczenie, filtr, dialog).
+  const { toClassifyImages, toClassifyFirst } = React.useMemo(() => {
+    const counts = report.toClassify.map((r) => classifyImageCounts(r.o));
+    return { toClassifyImages: counts.map((c) => c.all), toClassifyFirst: counts.map((c) => c.first) };
+  }, [report]);
 
   // ---- Ocena modelem ---------------------------------------------------------
   const runClassify = React.useCallback(
@@ -1095,7 +1137,22 @@ export function ThumbnailFix() {
   const fullRange = estimateRange(toClassifyFirst, toClassifyImages);
 
   // ---- Etap 2: poprawki ------------------------------------------------------
+  /** Wątek obróbki bez pracy przez FIX_WORKER_IDLE_MS → zamknięty (zwalnia pamięć modelu). */
+  const releaseFixWorkerWhenIdle = React.useCallback(() => {
+    if (fixIdleTimerRef.current !== null) window.clearTimeout(fixIdleTimerRef.current);
+    fixIdleTimerRef.current = window.setTimeout(() => {
+      fixIdleTimerRef.current = null;
+      if (fixCallbacksRef.current.size > 0) return; // w międzyczasie przyszła praca
+      fixWorkerRef.current?.terminate();
+      fixWorkerRef.current = null;
+    }, FIX_WORKER_IDLE_MS);
+  }, [fixCallbacksRef, fixIdleTimerRef, fixWorkerRef]);
+
   const getFixWorker = React.useCallback((): Worker => {
+    if (fixIdleTimerRef.current !== null) {
+      window.clearTimeout(fixIdleTimerRef.current);
+      fixIdleTimerRef.current = null;
+    }
     if (!fixWorkerRef.current) {
       const worker = new Worker(new URL("../lib/thumbnail-fix-worker.ts", import.meta.url));
       worker.onmessage = (event: MessageEvent<FixWorkerOut>) => {
@@ -1106,17 +1163,37 @@ export function ThumbnailFix() {
             fixCallbacksRef.current.delete(msg.id);
             cb(msg);
           }
+          if (fixCallbacksRef.current.size === 0) releaseFixWorkerWhenIdle();
         } else if (msg.type === "model-progress") {
           setModelProgress({ loaded: msg.loaded, total: msg.total });
           if (msg.loaded >= msg.total) setModelCached(true);
         } else if (msg.type === "model-status") {
           setModelCached(msg.cached);
+          if (fixCallbacksRef.current.size === 0) releaseFixWorkerWhenIdle();
         }
       };
+      // Awaria wątku (np. brak pamięci przy modelu) NIE może zostawić „w toku” na zawsze:
+      // każde czekające zdjęcie dostaje błąd (do ponowienia), wątek idzie do kosza.
+      const fail = (reason: string) => {
+        console.error("[thumbnails] wątek obróbki:", reason);
+        if (fixWorkerRef.current === worker) fixWorkerRef.current = null;
+        worker.terminate();
+        const pending = Array.from(fixCallbacksRef.current.entries());
+        fixCallbacksRef.current.clear();
+        for (const [id, cb] of pending) cb({ type: "processed", id, ok: false, error: `Obróbka przerwana (${reason}).` });
+        if (pending.length > 0) {
+          toast.error(`Obróbka zdjęć przerwała się (${reason}). ${pending.length} zdjęć do ponowienia.`);
+        }
+      };
+      worker.onerror = (event) => {
+        event.preventDefault();
+        fail(event.message || "błąd wątku");
+      };
+      worker.onmessageerror = () => fail("nieczytelna wiadomość z wątku");
       fixWorkerRef.current = worker;
     }
     return fixWorkerRef.current;
-  }, [fixCallbacksRef, fixWorkerRef, setModelCached, setModelProgress]);
+  }, [fixCallbacksRef, fixIdleTimerRef, fixWorkerRef, releaseFixWorkerWhenIdle, setModelCached, setModelProgress]);
 
   const processOnWorker = React.useCallback(
     (job: FixJob, signal: AbortSignal): Promise<ProcessedMsg> =>
@@ -1142,9 +1219,11 @@ export function ThumbnailFix() {
   const toProcessedInput = React.useCallback(
     (r: ProcessedImage, sourceUrl: string): ProcessedInput => {
       const previewUrl = URL.createObjectURL(r.blob);
-      objectUrlsRef.current.push(previewUrl);
+      const smallUrl = URL.createObjectURL(r.preview);
+      objectUrlsRef.current.push(previewUrl, smallUrl);
       return {
         previewUrl,
+        smallUrl,
         sourceUrl,
         width: r.width,
         height: r.height,
@@ -1995,7 +2074,7 @@ export function ThumbnailFix() {
                     o={r.o}
                     bucket={r.bucket}
                     decision={r.decision}
-                    stamp={`${version}`}
+                    stamp={cardStamp(r.o, r.decision)}
                     canPrepare={
                       (!r.o.fix || retryable.has(r.o)) &&
                       !!r.decision &&
@@ -2215,6 +2294,29 @@ function FilterChip({
   );
 }
 
+/**
+ * Odcisk wszystkiego, co pokazuje karta oferty (OfferCard). Dane skanu siedzą w mutowanych
+ * obiektach, więc karta nie może porównać referencji — wcześniej dostawała numer wersji
+ * całego raportu i KAŻDA widoczna karta (z galerią do 16 zdjęć) renderowała się przy każdej
+ * przebudowie. Teraz tylko karta, której oferta się zmieniła (03.12.2026).
+ */
+function cardStamp(o: ScanOffer, d: OfferDecision | null): string {
+  let s = `${o.title}\u0001${o.thumbUrl ?? ""}\u0001${o.excluded ?? ""}\u0001${o.error ?? ""}\u0001${o.gallery?.erotica ?? ""}`;
+  if (d) {
+    s += `\u0002${d.state}|${d.candidateIndex}|${d.lowConfidence ? 1 : 0}|${d.candidateHasOverlay ? 1 : 0}|${d.reasons.join("\u0003")}`;
+  }
+  for (const img of o.gallery?.images ?? []) s += `\u0002${img.url}|${img.bg}|${img.code}`;
+  const f = o.fix;
+  if (f) {
+    s += `\u0004${f.status}|${f.path}|${f.lowConfidence ? 1 : 0}|${f.newImage ?? ""}|${f.reasons.join("\u0003")}|${f.order?.join("\u0003") ?? ""}`;
+    if (f.processed) s += `|${f.processed.previewUrl}`;
+    if (f.catalog) {
+      s += `|${f.catalog.productId ?? ""}|${f.catalog.productName ?? ""}|${f.catalog.message}|${f.catalog.images.map((i) => i.url).join("\u0003")}`;
+    }
+  }
+  return s;
+}
+
 function Thumb({ url, alt, size, highlight }: { url: string | null; alt: string; size: number; highlight?: boolean }) {
   const [failed, setFailed] = React.useState(false);
   const src = url ? (failed ? url : allegroThumbnailUrl(url) ?? url) : null;
@@ -2231,6 +2333,9 @@ function Thumb({ url, alt, size, highlight }: { url: string | null; alt: string;
           src={src}
           alt={alt}
           loading="lazy"
+          decoding="async"
+          width={size}
+          height={size}
           className="h-full w-full object-contain"
           onError={() => setFailed(true)}
         />
@@ -2273,7 +2378,8 @@ const OfferCard = React.memo(
     const cand = decision?.candidateIndex ?? null;
     const thumbUrl = images[0]?.url ?? o.thumbUrl;
     return (
-      <article className="inset-surface rounded-lg p-4">
+      // content-visibility: karty poza ekranem bez układu i malowania (po wielu „Pokaż kolejne”).
+      <article className="inset-surface rounded-lg p-4 [contain-intrinsic-size:auto_220px] [content-visibility:auto]">
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex items-center gap-2">
             <Thumb url={thumbUrl} alt="Obecna miniatura" size={88} />

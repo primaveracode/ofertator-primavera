@@ -131,6 +131,8 @@ const FETCH_BATCH = 200;
  * 29.10: 3 → 1 — przy 3 porcjach skan dostawał 429 „per application" od Allegro.
  */
 const FETCH_PARALLEL = 1;
+/** Najczęstsze odświeżenie raportu w trakcie skanu: 0,5 s, +1 s na każde 4000 ofert, do 5 s (03.12.2026). */
+const scanPublishMs = (offers: number) => Math.min(5000, 500 + Math.round(offers / 4));
 /** Kod oferty odrzuconej limitem zapytań (= `RATE_LIMITED_CODE` w `lib/dedup-fetch.ts`). */
 const RATE_LIMITED = "rate_limited";
 /** Allegro po przekroczeniu limitu blokuje aplikację na minutę — tyle czekamy przed ponowieniem. */
@@ -996,7 +998,22 @@ export function OfferDuplicates() {
     const perBatchErrors: PublicationErrorItem[][] = batches.map(() => []);
     let fetched = 0;
     let firstError: Error | null = null;
+    /*
+     * Każde `setOffers` = pełna przebudowa raportu i listy grup w głównym wątku. 03.12.2026
+     * (laptop 16 GB „jak turbina”): w trakcie skanu najwyżej raz na SCAN_PUBLISH_MS (rośnie
+     * z liczbą ofert), na końcu zawsze od razu (`publishNow`) — wynik ten sam.
+     */
+    let lastPublish = 0;
+    let publishTimer: number | null = null;
     const publish = () => {
+      const wait = scanPublishMs(collected.length) - (Date.now() - lastPublish);
+      if (wait <= 0) publishNow();
+      else if (publishTimer === null) publishTimer = window.setTimeout(publishNow, wait);
+    };
+    const publishNow = () => {
+      if (publishTimer !== null) window.clearTimeout(publishTimer);
+      publishTimer = null;
+      lastPublish = Date.now();
       collected.length = 0;
       errors.length = 0;
       for (const part of perBatch) collected.push(...part);
@@ -1014,6 +1031,7 @@ export function OfferDuplicates() {
           firstError = firstError ?? (err instanceof Error ? err : new Error(String(err)));
         }
       });
+      publishNow();
       if (firstError) throw firstError;
       if (errors.some((e) => e.code === RATE_LIMITED)) {
         toast.warning(
@@ -1033,6 +1051,7 @@ export function OfferDuplicates() {
           if (r.statsWarning) statsWarn = r.statsWarning;
           publish();
         });
+        publishNow();
       }
       if (controller.signal.aborted) {
         toast.info("Przerwano. Pokazuję to, co udało się pobrać.");
@@ -1069,6 +1088,8 @@ export function OfferDuplicates() {
         toast.error(err instanceof Error ? err.message : "Błąd skanowania.");
       }
     } finally {
+      // Odłożona porcja (przerwanie, błąd) — raport pokazuje wszystko, co pobrano.
+      if (publishTimer !== null) publishNow();
       setScanning(false);
       abortRef.current = null;
     }

@@ -322,6 +322,12 @@ export function ThumbnailFix() {
   const fixCallbacksRef = useSessionRef<Map<string, (m: ProcessedMsg) => void>>(sk("fixCallbacks"), new Map());
   /** Podglądy obrobionych zdjęć (URL obiektów) — zwalniane przy nowym skanie. */
   const objectUrlsRef = useSessionRef<string[]>(sk("objectUrls"), []);
+  /**
+   * Miejsce w raporcie ofert przygotowanych przyciskiem na karcie (prośba 02.12.2026):
+   * zostają tam, gdzie były, zamiast skakać na górę do „gotowych” — widok nie ucieka.
+   * Klucz oferty → kategoria sprzed poprawki (porządek i filtr kategorii); zerowane przy nowym skanie.
+   */
+  const keepPlaceRef = useSessionRef<Map<string, ReportBucket>>(sk("keepPlace"), new Map());
 
   const busy = phase !== "idle";
   const chosenAccounts = React.useMemo(
@@ -529,6 +535,7 @@ export function ThumbnailFix() {
     const { signal } = ctrl;
     const map = new Map<string, ScanOffer>();
     offersRef.current = map;
+    keepPlaceRef.current = new Map();
     objectUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
     objectUrlsRef.current = [];
     setNotes([]);
@@ -668,6 +675,7 @@ export function ThumbnailFix() {
     deep,
     idsAccount,
     idsParsed,
+    keepPlaceRef,
     labelOf,
     loadGalleries,
     mode,
@@ -700,9 +708,10 @@ export function ThumbnailFix() {
       counts.set(r.bucket, (counts.get(r.bucket) ?? 0) + 1);
     });
     const order = new Map(BUCKET_ORDER.map((b, i) => [b, i]));
+    const place = (r: (typeof rows)[number]) => order.get(keepPlaceRef.current.get(r.o.key) ?? r.bucket) ?? 99;
     rows.sort(
       (a, b) =>
-        (order.get(a.bucket) ?? 99) - (order.get(b.bucket) ?? 99) ||
+        place(a) - place(b) ||
         a.o.accountLabel.localeCompare(b.o.accountLabel) ||
         a.o.offerId.localeCompare(b.o.offerId),
     );
@@ -738,13 +747,14 @@ export function ThumbnailFix() {
       }
     }
     return { rows, counts, toClassify, toScreen, viaDeep, fixTargets, fixByPath, failedFixes, reviewWithoutModel, catalogToClassify };
-  }, [version, offersRef, deep]);
+  }, [version, offersRef, keepPlaceRef, deep]);
 
   const filteredRows = React.useMemo(() => {
     if (filter === "ALL") return report.rows;
     if (filter === "PROBLEMS") return report.rows.filter((r) => PROBLEM_BUCKETS.includes(r.bucket));
-    return report.rows.filter((r) => r.bucket === filter);
-  }, [report, filter]);
+    // Oferta przygotowana z karty nie znika z filtra kategorii, w której ją kliknięto.
+    return report.rows.filter((r) => r.bucket === filter || keepPlaceRef.current.get(r.o.key) === filter);
+  }, [report, filter, keepPlaceRef]);
 
   // ---- Etap 4: publikacja (kolejka akceptacji) ----------------------------
   const allOffers = React.useMemo(() => report.rows.map((r) => r.o), [report]);
@@ -1453,7 +1463,14 @@ export function ThumbnailFix() {
     setCostOpen(true);
   };
 
-  const prepareOne = React.useCallback((o: ScanOffer) => void runFixes([o]), [runFixes]);
+  const prepareOne = React.useCallback(
+    (o: ScanOffer) => {
+      // Pierwsza kategoria zostaje — „Przygotuj ponownie” też nie przesuwa karty.
+      if (!keepPlaceRef.current.has(o.key)) keepPlaceRef.current.set(o.key, offerBucket(o).bucket);
+      void runFixes([o]);
+    },
+    [keepPlaceRef, runFixes],
+  );
 
   // Czy model jest już w pamięci przeglądarki — sprawdzamy, gdy jest co poprawiać.
   const hasFixWork = report.fixTargets.length > 0 || report.rows.some((r) => r.o.fix);

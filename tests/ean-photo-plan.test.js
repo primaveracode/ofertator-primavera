@@ -282,6 +282,71 @@ check("plik: 27 Mpx odrzucony", p.checkUploadFile("image/webp", 6000, 4500).ok, 
 check("plik: wymiary 0 odrzucone", p.checkUploadFile("image/jpeg", 0, 0).ok, false);
 check("plik: > 2560 px — uwaga o skalowaniu", p.checkUploadFile("image/jpeg", 3000, 2000).notes.length, 1);
 
+// ---- replace-picked: dowolne zdjęcia wybrane kliknięciem (03.12) --------------------------------------------------------
+{
+  const id = (n) => `1${n}/a${n}0${n}`; // imageId z u(n)
+  const G5 = [u(1), u(2), u(3), u(4), u(5)];
+  const N3 = [{ sha256: "s1" }, { sha256: "s2" }, { sha256: "s3" }];
+  const pick = (picked) => ({ mode: "replace-picked", picked });
+  check("wybrane: zakres 0..∞", p.newImagesRange("replace-picked"), { min: 0, max: null });
+  check("wybrane: tryb jest na liście", p.PHOTO_MODES.includes("replace-picked"), true);
+
+  // Jedno zdjęcie → trzy nowe na jego miejscu.
+  const one = p.planGallery(G5, pick([id(3)]), N3, O);
+  check("wybrane: 1 → 3 nowe na miejscu wybranego", one.after, [u(1), u(2), "new:0", "new:1", "new:2", u(4), u(5)]);
+  check("wybrane: znika tylko wybrane", one.removed, [u(3)]);
+  check("wybrane: miniatura bez zmian", one.mainChanged, false);
+  check("wybrane: pary", one.pairs, { [id(3)]: "new:0" });
+
+  // Dwa wybrane, dwa nowe — każde na swoim miejscu, w kolejności klikania.
+  const two = p.planGallery(G5, pick([id(5), id(2)]), N2, O);
+  check("wybrane: 2 → 2 w kolejności klikania", two.after, [u(1), "new:1", u(3), u(4), "new:0"]);
+  check("wybrane: 2 → 2 pary", two.pairs, { [id(5)]: "new:0", [id(2)]: "new:1" });
+
+  // Więcej wybranych niż nowych — nadmiar znika.
+  const more = p.planGallery(G5, pick([id(3), id(2), id(5)]), N1, O);
+  check("wybrane: 3 wybrane, 1 nowe — reszta znika", more.after, [u(1), "new:0", u(4)]);
+  check("wybrane: z galerii schodzą wszystkie wybrane", more.removed, [u(2), u(3), u(5)]);
+  check("wybrane: pary z null", more.pairs, { [id(3)]: "new:0", [id(2)]: null, [id(5)]: null });
+
+  // Zero nowych = samo usunięcie (także głównego).
+  const del = p.planGallery(G5, pick([id(1), id(4)]), [], O);
+  check("wybrane: bez nowych — samo usunięcie", del.after, [u(2), u(3), u(5)]);
+  check("wybrane: usunięcie głównego zmienia miniaturę", del.mainChanged, true);
+  check("wybrane: usunięcie ok", del.ok, true);
+
+  // Nadmiar nowych za OSTATNIM KLIKNIĘTYM, nie za ostatnim w galerii.
+  const order = p.planGallery(G5, pick([id(4), id(2)]), N3, O);
+  check("wybrane: dodatkowe za ostatnim klikniętym", order.after, [u(1), "new:1", "new:2", u(3), "new:0", u(5)]);
+
+  check("wybrane: brak wyboru → odmowa", codes(p.planGallery(G5, pick([]), N1, O)), ["no_picks"]);
+  check("wybrane: brak wyboru (null) → odmowa", codes(p.planGallery(G5, { mode: "replace-picked" }, N1, O)), ["no_picks"]);
+  check("wybrane: zdjęcia nie ma w ofercie → odmowa", codes(p.planGallery(G5, pick([id(9)]), N1, O)), ["target_missing"]);
+  check("wybrane: brak części wybranych → odmowa (bez cichego dopasowania)", codes(p.planGallery(G5, pick([id(2), id(9)]), N2, O)), ["target_missing"]);
+  check("wybrane: wszystko usunięte → odmowa", codes(p.planGallery([u(1), u(2)], pick([id(1), id(2)]), [], O)), ["empty_result"]);
+  check("wybrane: limit galerii", codes(p.planGallery(G5, pick([id(1)]), N3, { maxImages: 6 })), ["over_limit"]);
+  check("wybrane: ten sam plik dwa razy w wyborze liczy się raz", p.planGallery(G5, pick([id(2), id(2)]), N1, O).after, [u(1), "new:0", u(3), u(4), u(5)]);
+  check("wybrane: duplikat nowych plików → odmowa", codes(p.planGallery(G5, pick([id(2)]), [{ sha256: "x" }, { sha256: "x" }], O)), ["duplicate_new"]);
+
+  // Opis paruje po wyborze, nie po pozycji (pozycje po usunięciu się przesuwają).
+  const swap = p.planGallery(G5, pick([id(3), id(2)]), N1, O); // u3 → new:0, u2 znika
+  check("wybrane opis: galeria", swap.after, [u(1), "new:0", u(4), u(5)]);
+  const dSwap = p.planDescription(swap, [u(2), u(3)]);
+  check("wybrane opis: wybrane 1 → N1, wybrane 2 znika", dSwap.after, [null, "new:0"]);
+  check("wybrane opis: liczniki", [dSwap.replaced, dSwap.removed], [1, 1]);
+  const dOne = p.planDescription(one, [u(3), u(4)]);
+  check("wybrane opis: 1 → 3 nowe — w opisie N1, reszta opisu bez zmian", dOne.after, ["new:0", u(4)]);
+  // Opis straciłby wszystkie zdjęcia, a główne zostaje stare → pierwsze dostaje główne z galerii (jak serwer).
+  const dDel = p.planDescription(p.planGallery(G5, pick([id(4)]), [], O), [u(4)]);
+  check("wybrane opis: pusty opis → pierwsze zdjęcie galerii", dDel.after, [u(1)]);
+  check("wybrane opis: akcja z adresem", dDel.actions, [{ oldId: id(4), newToken: u(1) }]);
+  check("wybrane opis: liczony jako podmieniony", [dDel.replaced, dDel.removed], [1, 0]);
+  check("wybrane opis: zdjęcie spoza wyboru nietknięte", p.planDescription(del, [u(2)]).actions, []);
+  check("wybrane opis: zatrzymane przez opis bez zmiany", p.descriptionHeld(del, [u(4)]), [u(4)]);
+  // Pozostałe tryby bez par — dawne zachowanie.
+  check("inne tryby: bez par", p.planGallery(G, { mode: "replace-main" }, N1, O).pairs, undefined);
+}
+
 // ---- czystość ----------------------------------------------------------------------------------------------------------
 const compiled = fs.readFileSync(path.join(__dirname, "out", "lib", "ean-photo-plan.js"), "utf8");
 check("ean-photo-plan: bez fetch", /\bfetch\(/.test(compiled), false);

@@ -13,7 +13,11 @@
  *  - `replace-at`   — podmiana wskazanego zdjęcia (po identyfikatorze pliku,
  *    gdy wskazano kafel; inaczej po pozycji),
  *  - `insert-at`    — wstawienie na pozycję, reszta przesuwa się w prawo,
- *  - `replace-all`  — cała galeria zastąpiona nowym zestawem.
+ *  - `replace-all`  — cała galeria zastąpiona nowym zestawem,
+ *  - `replace-picked` — (03.12, prośba użytkownika) dowolne zdjęcia oferty wybrane
+ *    kliknięciem, w galerii albo w opisie: wybrane k-te → nowe k-te na jego miejscu,
+ *    nadmiar nowych zaraz za ostatnim wybranym (jedno → kilka), nadmiar wybranych
+ *    znika (zero nowych = samo usunięcie). Wybór jest osobny dla każdej oferty.
  *
  * 🔴 Fałszywy sukces i ciche obcięcie są tu groźniejsze niż odmowa: plan,
  * który łamie limit galerii albo nie znajduje wskazanego zdjęcia, NIE jest
@@ -24,27 +28,33 @@ import { eanKey } from "@/lib/ean-search";
 
 // ---- Tryby i znaczniki --------------------------------------------------------
 
-export type PhotoMode = "replace-main" | "replace-at" | "insert-at" | "replace-all";
+export type PhotoMode = "replace-main" | "replace-picked" | "replace-at" | "insert-at" | "replace-all";
 
-export const PHOTO_MODES: readonly PhotoMode[] = ["replace-main", "replace-at", "insert-at", "replace-all"];
+export const PHOTO_MODES: readonly PhotoMode[] = ["replace-main", "replace-picked", "replace-at", "insert-at", "replace-all"];
 
 export const PHOTO_MODE_LABEL: Record<PhotoMode, string> = {
   "replace-main": "Nowe zdjęcie główne",
-  "replace-at": "Podmień wskazane zdjęcie",
+  "replace-picked": "Wybierz zdjęcia kliknięciem",
+  "replace-at": "Podmień zdjęcie na pozycji",
   "insert-at": "Wstaw na pozycję",
   "replace-all": "Zastąp całą galerię",
 };
 
 export const PHOTO_MODE_NOTE: Record<PhotoMode, string> = {
   "replace-main": "Nowe zdjęcie trafia na 1. miejsce (miniatura). Stare zdjęcie główne znika z galerii, reszta zostaje.",
-  "replace-at": "Wskazane zdjęcie zostaje zastąpione nowym na tej samej pozycji. Kliknij kafel w galerii albo podaj pozycję.",
+  "replace-picked":
+    "Kliknij w galerii albo w opisie oferty dowolne zdjęcia — jedno lub kilka. Wybrane 1 zastąpi nowe N1, wybrane 2 — N2 itd. " +
+    "Gdy nowych zdjęć jest więcej niż wybranych, dodatkowe wejdą zaraz za ostatnim wybranym (np. jedno zdjęcie → 3 nowe). " +
+    "Gdy mniej albo wcale — pozostałe wybrane po prostu znikną.",
+  "replace-at": "Zdjęcie na wskazanej pozycji zostaje zastąpione nowym. Konkretne zdjęcia wybierzesz kliknięciem w trybie „Wybierz zdjęcia kliknięciem”.",
   "insert-at": "Nowe zdjęcia wchodzą na wskazaną pozycję, dotychczasowe przesuwają się dalej. Nic nie znika.",
   "replace-all": "Cała galeria oferty zostaje zastąpiona nowymi zdjęciami, w kolejności wgrania.",
 };
 
-/** Ile nowych zdjęć przyjmuje tryb. */
+/** Ile nowych zdjęć przyjmuje tryb (`replace-picked` bez nowych = samo usunięcie wybranych). */
 export function newImagesRange(mode: PhotoMode): { min: number; max: number | null } {
-  return mode === "replace-main" || mode === "replace-at" ? { min: 1, max: 1 } : { min: 1, max: null };
+  if (mode === "replace-main" || mode === "replace-at") return { min: 1, max: 1 };
+  return mode === "replace-picked" ? { min: 0, max: null } : { min: 1, max: null };
 }
 
 const NEW_PREFIX = "new:";
@@ -77,6 +87,11 @@ export interface PhotoChange {
    * kolejność zdjęć, a podmienić trzeba ten sam plik, nie tę samą pozycję.
    */
   targetImageId?: string | null;
+  /**
+   * replace-picked: identyfikatory plików (`imageId`) wybranych zdjęć TEJ oferty,
+   * w kolejności klikania — wybrane k-te paruje się z nowym zdjęciem k-tym.
+   */
+  picked?: readonly string[] | null;
 }
 
 /** Nowe zdjęcie w planie (SHA-256 pliku — do wykrycia duplikatów i bramki EAN). */
@@ -98,6 +113,7 @@ export type PlanIssueCode =
   | "duplicate_new"
   | "bad_position"
   | "target_missing"
+  | "no_picks"
   | "over_limit"
   | "empty_result";
 
@@ -130,6 +146,11 @@ export interface GalleryPlan {
   /** Czy zmienia się miniatura (pozycja 1). */
   mainChanged: boolean;
   issues: PlanIssue[];
+  /**
+   * replace-picked: co dostaje każdy wybrany plik (`imageId` → znacznik `new:N`
+   * albo null = znika). Opis paruje po tym, nie po pozycjach (`planDescription`).
+   */
+  pairs?: Record<string, string | null>;
 }
 
 const keyOf = (entry: string): string => (isNewToken(entry) ? entry : imageId(entry) ?? entry);
@@ -179,7 +200,45 @@ export function planGallery(
 
   const tokens = newImages.map((_, i) => newToken(i));
   let after: string[];
+  let pairs: Record<string, string | null> | undefined;
   switch (change.mode) {
+    case "replace-picked": {
+      const picks = [...new Set((change.picked ?? []).filter((x) => typeof x === "string" && x.length > 0))];
+      if (picks.length === 0) {
+        return invalid(before, [
+          { code: "no_picks", message: "Kliknij w galerii albo w opisie zdjęcia tej oferty, które chcesz podmienić albo usunąć." },
+        ]);
+      }
+      const idxs = picks.map((id) => before.findIndex((u) => imageId(u) === id));
+      const lost = idxs.filter((i) => i < 0).length;
+      if (lost > 0) {
+        // Bez cichego „dopasowania” — inaczej nowe zdjęcia sparowałyby się z innymi starymi.
+        return invalid(before, [
+          {
+            code: "target_missing",
+            message:
+              lost === picks.length
+                ? "W tej ofercie nie ma wybranych zdjęć (galeria zmieniła się?) — odśwież i wybierz ponownie."
+                : `W tej ofercie brakuje ${lost} z ${picks.length} wybranych zdjęć (galeria zmieniła się?) — odśwież i wybierz ponownie.`,
+          },
+        ]);
+      }
+      const slot: Array<string | null> = before.slice();
+      pairs = {};
+      picks.forEach((id, k) => {
+        const t = k < tokens.length ? tokens[k] : null;
+        slot[idxs[k]] = t;
+        pairs![id] = t;
+      });
+      const extraAfter = idxs[picks.length - 1];
+      const extra = tokens.slice(picks.length);
+      after = [];
+      slot.forEach((e, i) => {
+        if (e !== null) after.push(e);
+        if (i === extraAfter) after.push(...extra);
+      });
+      break;
+    }
     case "replace-main":
       after = [tokens[0], ...before.slice(1)];
       break;
@@ -236,7 +295,7 @@ export function planGallery(
   }
 
   const diff = diffGallery(before, after);
-  return { ok: issues.length === 0, before, ...diff, after, issues };
+  return { ok: issues.length === 0, before, ...diff, after, issues, ...(pairs ? { pairs } : {}) };
 }
 
 /**
@@ -296,7 +355,11 @@ export function diffGallery(
 export interface DescriptionAction {
   /** Identyfikator pliku (`imageId`) starego zdjęcia w opisie. */
   oldId: string;
-  /** Znacznik nowego zdjęcia (`new:N`), które je zastąpi, albo null — usunąć z opisu. */
+  /**
+   * Znacznik nowego zdjęcia (`new:N`), które je zastąpi, albo null — usunąć z opisu.
+   * Wyjątek (tryb „wybrane zdjęcia”, opis straciłby wszystkie zdjęcia): adres zdjęcia,
+   * które zostaje na 1. miejscu galerii.
+   */
   newToken: string | null;
 }
 
@@ -343,7 +406,10 @@ export function planDescription(plan: GalleryPlan, descImages: readonly string[]
     const k = keyOf(u);
     if (!posOf.has(k)) posOf.set(k, i);
   });
+  const pairs = plan.pairs;
   const tokenFor = (k: string): string | null => {
+    // Tryb „wybrane zdjęcia”: wybrane k-te → nowe k-te (pozycje po usunięciach się przesuwają).
+    if (pairs) return pairs[k] ?? null;
     const i = posOf.get(k);
     const t = i === undefined ? undefined : plan.after[i];
     return t && isNewToken(t) ? t : null;
@@ -360,7 +426,9 @@ export function planDescription(plan: GalleryPlan, descImages: readonly string[]
   let after = resolve();
   if (after.every((x) => x === null)) {
     const main = plan.after[0];
-    if (main && isNewToken(main)) {
+    // Przy wybranych zdjęciach główne może zostać stare — serwer i tak wstawiłby wtedy pierwsze
+    // zdjęcie galerii (`applyDescriptionActions`), więc podgląd i zapis mówią to wprost.
+    if (main && (isNewToken(main) || pairs)) {
       actionOf.set(keyOf(before[0]), main);
       after = resolve();
     }
@@ -369,7 +437,7 @@ export function planDescription(plan: GalleryPlan, descImages: readonly string[]
     before,
     after,
     actions: [...actionOf.entries()].map(([oldId, newToken]) => ({ oldId, newToken })),
-    replaced: after.filter((x) => x !== null && isNewToken(x)).length,
+    replaced: after.filter((x, i) => x !== null && x !== before[i]).length,
     removed: after.filter((x) => x === null).length,
   };
 }

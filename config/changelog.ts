@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-zdjecia-po-ean-wybor-klikiem",
+    date: "2026-12-03",
+    area: "09 · Zmiana zdjęć po EAN",
+    title: "Zdjęcia po EAN: wybierasz kliknięciem dowolne zdjęcia z galerii i opisu",
+    items: [
+      "Nowy tryb „Wybierz zdjęcia kliknięciem”: kliknij w ofercie dowolne zdjęcia — w galerii albo w opisie, jedno lub kilka. Wybrane dostają znaczniki W1, W2… w kolejności klikania; drugi klik odznacza.",
+      "Wybrane 1 zastępuje nowe zdjęcie N1, wybrane 2 — N2 itd. Gdy nowych zdjęć jest więcej, dodatkowe wchodzą zaraz za ostatnim wybranym — tak jedno zdjęcie podmienisz na 2, 3 albo więcej.",
+      "Bez nowych plików wybrane zdjęcia po prostu znikają z oferty (także z opisu, gdy opcja opisu jest włączona).",
+      "Wybór jest osobny dla każdej oferty. „Ten sam wybór w zaznaczonych ofertach” przenosi go na inne zaznaczone oferty (ten sam plik albo ta sama pozycja w galerii).",
+      "Kliknięcie zdjęcia w trybie „Podmień zdjęcie na pozycji” przełącza na nowy tryb. Duże grupy ofert przewijają się i reagują na kliknięcia płynniej.",
+    ],
+    note: "Przeładuj stronę (F5). Pierwszą zmianę zrób na jednej ofercie i sprawdź ją w Allegro.",
+  },
+  {
     id: "2026-12-03-miniatury-duplikaty-wydajnosc",
     date: "2026-12-03",
     area: "08 · Poprawa miniatur, 06 · Duplikaty ofert",

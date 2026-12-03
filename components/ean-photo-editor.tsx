@@ -357,6 +357,8 @@ function Tile({
   onClick,
   title,
   badge,
+  mark,
+  pressed,
 }: {
   src: string | null;
   size: number;
@@ -366,6 +368,10 @@ function Tile({
   title?: string;
   /** Pieczątka w prawym dolnym rogu (np. „K” = zdjęcie z karty produktu). */
   badge?: string;
+  /** Znacznik w prawym górnym rogu — numer wybranego zdjęcia (tryb „wybrane zdjęcia”). */
+  mark?: string;
+  /** Stan przełącznika dla czytników ekranu (kafel do wybierania). */
+  pressed?: boolean;
 }) {
   const [failed, setFailed] = React.useState(false);
   const ringCls =
@@ -383,12 +389,15 @@ function Tile({
     >
       {src && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setFailed(true)} />
+        <img src={src} alt="" loading="lazy" decoding="async" className="h-full w-full object-contain" onError={() => setFailed(true)} />
       ) : (
         <span className="text-[11px] text-neutral-500">brak</span>
       )}
       {label && (
         <span className="absolute left-0 top-0 rounded-br bg-black/60 px-1 text-[11px] leading-[14px] text-white">{label}</span>
+      )}
+      {mark && (
+        <span className="absolute right-0 top-0 rounded-bl bg-destructive px-1 text-[11px] font-semibold leading-[14px] text-white">{mark}</span>
       )}
       {badge && (
         <span className="absolute bottom-0 right-0 rounded-tl bg-amber-500/90 px-1 text-[11px] font-semibold leading-[14px] text-black">{badge}</span>
@@ -397,7 +406,14 @@ function Tile({
   );
   if (!onClick) return <span title={title}>{body}</span>;
   return (
-    <button type="button" onClick={onClick} title={title} className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-champagne">
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      aria-pressed={pressed}
+      className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-champagne"
+    >
       {body}
     </button>
   );
@@ -417,30 +433,42 @@ interface RowData {
   desc: DescriptionPlan | null;
   /** Zdjęcia, które plan usuwa, a Allegro zostawi w galerii, bo są w niezmienianym opisie. */
   held: string[];
+  /** Wybrane kliknięciem zdjęcia tej oferty (`imageId`, kolejność klikania; tryb „wybrane zdjęcia”). */
+  picks: readonly string[];
   /** Wynik publikacji w tej sesji (etap 4). */
   run: RunItem | null;
 }
+
+const NO_PICKS: readonly string[] = [];
 
 const OfferRow = React.memo(function OfferRow({
   row,
   selected,
   onToggle,
   newUrls,
-  targetId,
-  onPickTarget,
+  pickMode,
+  onPick,
+  onCopyPicks,
+  onClearPicks,
 }: {
   row: RowData;
   selected: boolean;
   onToggle: (key: string) => void;
   newUrls: string[];
-  targetId: string | null;
-  onPickTarget: (id: string) => void;
+  /** Tryb „wybrane zdjęcia” — pokazujemy numery wybranych i akcje wyboru. */
+  pickMode: boolean;
+  onPick: (key: string, id: string) => void;
+  onCopyPicks: (key: string) => void;
+  onClearPicks: (key: string) => void;
 }) {
   const { offer, live, eligibility, plan, desc, held, run } = row;
+  const picks = pickMode ? row.picks : NO_PICKS;
   const selectable = eligibility !== null && isSelectable(eligibility);
   const changed = new Set(plan?.ok ? plan.changedPositions : []);
   const heldIds = new Set(held.map((u) => imageId(u) ?? u));
   const descImages = live?.descImages ?? [];
+  const pickNo = (id: string | null) => (id ? picks.indexOf(id) + 1 : 0);
+  const galleryIds = new Set((live?.images ?? []).map((u) => imageId(u)).filter((x): x is string => !!x));
   // Zdjęcia karty produktu (po identyfikatorze pliku) — pieczątka „K” w podglądzie.
   const cardIds = new Set(
     (live?.catalogImages ?? []).map((u) => imageId(u)).filter((x): x is string => !!x),
@@ -450,7 +478,9 @@ const OfferRow = React.memo(function OfferRow({
     return !!id && cardIds.has(id);
   }).length;
   return (
-    <div className="inset-surface rounded-lg px-3 py-3">
+    // `content-visibility: auto` — przeglądarka nie maluje ani nie układa wierszy poza ekranem. Przy setkach
+    // ofert (tysiące kafli) to ona, a nie React, decydowała o „przycięciu” po kliknięciu (pomiar 03.12).
+    <div className="inset-surface rounded-lg px-3 py-3 [contain-intrinsic-size:auto_180px] [content-visibility:auto]">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         <div className="pt-0.5">
           {selectable ? (
@@ -513,7 +543,7 @@ const OfferRow = React.memo(function OfferRow({
           <div className="flex flex-wrap gap-1.5" aria-label="Galeria przed zmianą">
             {live.images.map((u, i) => {
               const id = imageId(u);
-              const isTarget = !!targetId && id === targetId;
+              const no = pickNo(id);
               const removed = !!plan?.ok && plan.removed.includes(u) && !heldIds.has(id ?? u);
               const fromCard = !!id && cardIds.has(id);
               return (
@@ -522,13 +552,19 @@ const OfferRow = React.memo(function OfferRow({
                     src={thumb(u)}
                     size={44}
                     label={String(i + 1)}
-                    ring={isTarget ? "target" : null}
+                    ring={no > 0 ? "target" : null}
+                    mark={no > 0 ? `W${no}` : undefined}
+                    pressed={selectable && id ? no > 0 : undefined}
                     badge={fromCard ? "K" : undefined}
                     title={
-                      (removed ? "To zdjęcie zniknie z galerii" : "Kliknij, żeby wskazać to zdjęcie do podmiany") +
+                      (no > 0
+                        ? `Wybrane ${no} — kliknij, żeby odznaczyć`
+                        : removed
+                          ? "To zdjęcie zniknie z galerii"
+                          : `Zdjęcie ${i + 1} — kliknij, żeby wybrać do podmiany albo usunięcia`) +
                       (fromCard ? " · Z KARTY PRODUKTU — Allegro potrafi zostawić je w galerii po zmianie." : "")
                     }
-                    onClick={id ? () => onPickTarget(id) : undefined}
+                    onClick={selectable && id ? () => onPick(row.key, id) : undefined}
                   />
                 </span>
               );
@@ -542,9 +578,12 @@ const OfferRow = React.memo(function OfferRow({
                   {plan.after.map((e, i) => {
                     const n = newTokenIndex(e);
                     const slot = plan.slots[i];
+                    // Klucz po pliku (i jego kolejnym wystąpieniu), nie po pozycji — przesunięte zdjęcie
+                    // nie tworzy nowego <img> i nie pobiera się od nowa.
+                    const occ = plan.after.slice(0, i).filter((x) => x === e).length;
                     return (
                       <Tile
-                        key={`${e}#${i}`}
+                        key={`${e}#${occ}`}
                         src={n !== null ? newUrls[n] ?? null : thumb(e)}
                         size={44}
                         label={String(i + 1)}
@@ -594,19 +633,28 @@ const OfferRow = React.memo(function OfferRow({
               <span>W opisie:</span>
               {descImages.map((u, i) => {
                 const goes = !!desc && desc.actions.length > 0 && desc.after[i] !== u;
+                const id = imageId(u);
+                const no = pickNo(id);
+                // Allegro trzyma w galerii każde zdjęcie z opisu, więc wybór idzie po tym samym pliku w galerii.
+                const canPick = selectable && !!id && galleryIds.has(id);
                 return (
                   <span key={`d${u}#${i}`} className={goes ? "opacity-45" : undefined}>
                     <Tile
                       src={thumb(u)}
                       size={32}
                       badge="O"
+                      ring={no > 0 ? "target" : null}
+                      mark={no > 0 ? `W${no}` : undefined}
+                      pressed={canPick ? no > 0 : undefined}
                       title={
-                        goes
+                        (goes
                           ? desc?.after[i] === null
-                            ? "Zniknie z opisu (nie ma nowego zdjęcia na tę pozycję)"
+                            ? "Zniknie z opisu (nie ma dla niego nowego zdjęcia)"
                             : "Zostanie podmienione w opisie"
-                          : "Zdjęcie z opisu oferty — Allegro trzyma je też w galerii"
+                          : "Zdjęcie z opisu oferty — Allegro trzyma je też w galerii") +
+                        (canPick ? (no > 0 ? ` · wybrane ${no} — kliknij, żeby odznaczyć` : " · kliknij, żeby wybrać") : "")
                       }
+                      onClick={canPick ? () => onPick(row.key, id) : undefined}
                     />
                   </span>
                 );
@@ -644,6 +692,30 @@ const OfferRow = React.memo(function OfferRow({
               )}
             </div>
           )}
+          {pickMode && selectable && (
+            <div className="flex w-full flex-wrap items-center gap-2 text-[12px]">
+              {picks.length === 0 ? (
+                <span className="text-muted-foreground">
+                  Kliknij zdjęcia tej oferty (w galerii albo w opisie), które chcesz podmienić albo usunąć.
+                </span>
+              ) : (
+                <>
+                  <span className="text-foreground">
+                    Wybrane: {picks.length}
+                    {newUrls.length > 0
+                      ? ` → nowe: ${Math.min(picks.length, newUrls.length)}${newUrls.length > picks.length ? ` + ${newUrls.length - picks.length} dodatkowe za W${picks.length}` : ""}${picks.length > newUrls.length ? `, usunięte: ${picks.length - newUrls.length}` : ""}`
+                      : " — znikną (brak nowych zdjęć)"}
+                  </span>
+                  <Button type="button" size="sm" variant="outline" onClick={() => onCopyPicks(row.key)}>
+                    Ten sam wybór w zaznaczonych ofertach
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => onClearPicks(row.key)}>
+                    <X /> Wyczyść wybór
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -662,7 +734,9 @@ export function EanPhotoEditor() {
   const [files, setFiles] = useSessionState<NewFile[]>("ean.editor.files", []);
   const [mode, setMode] = useSessionState<PhotoMode>("ean.editor.mode", "replace-main");
   const [position, setPosition] = useSessionState("ean.editor.position", "1");
-  const [targetImageId, setTargetImageId] = useSessionState<string | null>("ean.editor.targetImage", null);
+  // Tryb „wybrane zdjęcia”: wybór OSOBNO w każdej ofercie (klucz `konto:oferta` → `imageId` w kolejności klikania).
+  // Każde konto ma własne kopie plików, więc ten sam „przód” ma w różnych ofertach różne identyfikatory.
+  const [picked, setPicked] = useSessionState<Record<string, string[]>>("ean.editor.picked", {});
   const [conflictAck, setConflictAck] = useSessionState("ean.editor.conflictAck", false);
   const [shown, setShown] = useSessionState("ean.editor.shown", ROWS_PAGE);
   const [allowModel, setAllowModel] = useSessionState("ean.editor.allowModel", false);
@@ -695,6 +769,7 @@ export function EanPhotoEditor() {
       if (!keepSelection) {
         setPrepared({});
         setSelected([]);
+        setPicked({});
         setConflictAck(false);
         setShown(ROWS_PAGE);
         // Wyniki publikacji dotyczą poprzedniego celu — nowy cel zaczyna od czystej karty
@@ -748,7 +823,7 @@ export function EanPhotoEditor() {
         }
       }
     },
-    [abortRef, setConflictAck, setPrepError, setPrepared, setPreparedFor, setProgress, setRun, setSelected, setShown],
+    [abortRef, setConflictAck, setPicked, setPrepError, setPrepared, setPreparedFor, setProgress, setRun, setSelected, setShown],
   );
 
   React.useEffect(() => {
@@ -945,40 +1020,82 @@ export function EanPhotoEditor() {
   const newImages: NewImage[] = React.useMemo(() => files.map((f) => ({ sha256: effective(f).sha256 })), [files]);
   const newUrls = React.useMemo(() => files.map((f) => effective(f).url), [files]);
   const filesOk = files.every((f) => f.check.ok) && !files.some((f) => f.white?.state === "working");
+  const pickMode = mode === "replace-picked";
+  // Plan liczymy, gdy pliki są gotowe; „wybrane zdjęcia” bez nowych plików = samo usunięcie wybranych.
+  const filesReady = filesOk && (files.length > 0 || pickMode);
   const posNum = Number(position);
   const change = React.useMemo(
     () => ({
       mode,
       position: mode === "replace-at" || mode === "insert-at" ? posNum : null,
-      targetImageId: mode === "replace-at" ? targetImageId : null,
     }),
-    [mode, posNum, targetImageId],
+    [mode, posNum],
   );
 
+  // Pamięć wierszy: wiersz liczy się od nowa tylko, gdy zmieniło się coś, od czego zależy. Kliknięcie
+  // zdjęcia w jednej ofercie przelicza i przerysowuje tylko ją (`OfferRow` jest `React.memo`), nie setki
+  // kafli we wszystkich ofertach — przy dużych grupach to różnica między płynnym a „zawieszonym” widokiem.
+  const rowCache = React.useRef(new Map<string, { deps: readonly unknown[]; row: RowData }>());
   const rows: RowData[] = React.useMemo(() => {
     if (!target) return [];
-    return target.offers.map((offer) => {
+    const cache = rowCache.current;
+    const out = target.offers.map((offer) => {
       const key = `${offer.accountId}:${offer.offerId}`;
       const live = prepared[key] ?? null;
+      const picks = picked[key] ?? NO_PICKS;
+      const deps = [offer, live, pickMode ? picks : null, change, newImages, filesReady, withDescription] as const;
+      const hit = cache.get(key);
+      if (hit && hit.deps.length === deps.length && hit.deps.every((d, i) => d === deps[i])) return hit.row;
       const eligibility = live
         ? offerEligibility({ readState: live.readState, status: live.status, imageCount: live.images.length, trust: live.trust })
         : null;
+      // W trybie „wybrane zdjęcia” oferta bez wyboru nie ma planu (zostaje bez zmian) — to nie jest jej problem.
       const plan =
-        live && eligibility && isSelectable(eligibility) && files.length > 0 && filesOk
-          ? planGallery(live.images, change, newImages, { maxImages: MAX_OFFER_IMAGES, catalogImages: live.catImgs })
+        live && eligibility && isSelectable(eligibility) && filesReady && (!pickMode || picks.length > 0)
+          ? planGallery(live.images, { ...change, picked: pickMode ? picks : null }, newImages, {
+              maxImages: MAX_OFFER_IMAGES,
+              catalogImages: live.catImgs,
+            })
           : null;
       // Opis: zdjęcia, które znikają z galerii, a są w opisie, zmieniamy razem z galerią (inaczej
       // Allegro je zostawi). Wyłączone albo opis nie do edycji → podgląd pokazuje, co zostanie.
       const descImages = live?.descImages ?? [];
       const desc = plan?.ok && withDescription && !live?.descUnsupported ? planDescription(plan, descImages) : null;
       const held = plan?.ok ? descriptionHeld(plan, descImages, desc?.actions ?? []) : [];
-      return { key, offer, live, eligibility, plan, desc: desc && desc.actions.length > 0 ? desc : null, held, run: null };
+      const row: RowData = {
+        key,
+        offer,
+        live,
+        eligibility,
+        plan,
+        desc: desc && desc.actions.length > 0 ? desc : null,
+        held,
+        picks,
+        run: null,
+      };
+      cache.set(key, { deps, row });
+      return row;
     });
-  }, [target, prepared, change, newImages, files.length, filesOk, withDescription]);
-  const viewRows: RowData[] = React.useMemo(
-    () => (run ? rows.map((r) => ({ ...r, run: run.items[r.key] ?? null })) : rows),
-    [rows, run],
-  );
+    if (cache.size > out.length * 2 + 50) {
+      const keep = new Set(out.map((r) => r.key));
+      for (const k of cache.keys()) if (!keep.has(k)) cache.delete(k);
+    }
+    return out;
+  }, [target, prepared, picked, pickMode, change, newImages, filesReady, withDescription]);
+  // Ta sama zasada dla wyników publikacji: nowy obiekt tylko dla oferty, której wynik się zmienił.
+  const viewCache = React.useRef(new Map<string, { row: RowData; item: RunItem | null; view: RowData }>());
+  const viewRows: RowData[] = React.useMemo(() => {
+    if (!run) return rows;
+    const cache = viewCache.current;
+    return rows.map((r) => {
+      const item = run.items[r.key] ?? null;
+      const hit = cache.get(r.key);
+      if (hit && hit.row === r && hit.item === item) return hit.view;
+      const view = { ...r, run: item };
+      cache.set(r.key, { row: r, item, view });
+      return view;
+    });
+  }, [rows, run]);
 
   const selectedSet = React.useMemo(() => new Set(selected), [selected]);
   const summary = React.useMemo(
@@ -1016,18 +1133,95 @@ export function EanPhotoEditor() {
     (key: string) => setSelected((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key])),
     [setSelected],
   );
-  const pickTarget = React.useCallback(
-    (id: string) => {
-      setTargetImageId(id);
-      setMode("replace-at");
+  /** Kliknięcie zdjęcia (galeria albo opis): przełącza wybór w TEJ ofercie i włącza tryb „wybrane zdjęcia”. */
+  const onPick = React.useCallback(
+    (key: string, id: string) => {
+      setMode("replace-picked");
+      let added = false;
+      setPicked((prev) => {
+        const cur = prev[key] ?? [];
+        added = !cur.includes(id);
+        const next = added ? [...cur, id] : cur.filter((x) => x !== id);
+        const out = { ...prev };
+        if (next.length > 0) out[key] = next;
+        else delete out[key];
+        return out;
+      });
+      // Klik w zdjęcie oferty to jednoznaczny wybór tej oferty (zasada D-28) — zaznaczamy ją.
+      if (added) setSelected((prev) => (prev.includes(key) ? prev : [...prev, key]));
     },
-    [setMode, setTargetImageId],
+    [setMode, setPicked, setSelected],
+  );
+  const onClearPicks = React.useCallback(
+    (key: string) =>
+      setPicked((prev) => {
+        if (!(key in prev)) return prev;
+        const out = { ...prev };
+        delete out[key];
+        return out;
+      }),
+    [setPicked],
+  );
+  // Do „Ten sam wybór w zaznaczonych ofertach” — aktualne dane bez przebudowy funkcji (stabilny `onCopyPicks`).
+  const copyCtx = React.useRef({ prepared, selected, picked });
+  React.useEffect(() => {
+    copyCtx.current = { prepared, selected, picked };
+  }, [prepared, selected, picked]);
+  const onCopyPicks = React.useCallback(
+    (fromKey: string) => {
+      const { prepared: prep, selected: sel, picked: pk } = copyCtx.current;
+      const src = pk[fromKey] ?? [];
+      const srcLive = prep[fromKey];
+      if (src.length === 0 || !srcLive || srcLive.readState !== "ok") return;
+      const positions = src.map((id) => srcLive.images.findIndex((u) => imageId(u) === id));
+      const next: Record<string, string[]> = { ...pk };
+      let done = 0;
+      const missed: string[] = [];
+      for (const key of sel) {
+        if (key === fromKey) continue;
+        const live = prep[key];
+        if (!live || live.readState !== "ok") continue;
+        const el = offerEligibility({ readState: live.readState, status: live.status, imageCount: live.images.length, trust: live.trust });
+        if (!isSelectable(el)) continue;
+        const ids = live.images.map((u) => imageId(u));
+        const out: string[] = [];
+        let ok = true;
+        src.forEach((id, k) => {
+          // Najpierw ten sam plik (to samo konto), inaczej ta sama pozycja w galerii.
+          let hit: string | null = ids.includes(id) ? id : null;
+          if (!hit) {
+            const p = positions[k];
+            hit = p >= 0 && p < ids.length ? ids[p] : null;
+          }
+          if (!hit || out.includes(hit)) ok = false;
+          else out.push(hit);
+        });
+        // Częściowy wybór sparowałby nowe zdjęcia z innymi starymi — taką ofertę zostawiamy bez zmian.
+        if (!ok) {
+          missed.push(`${live.accountLabel} ${live.offerId}`);
+          continue;
+        }
+        next[key] = out;
+        done++;
+      }
+      setPicked(next);
+      if (done === 0 && missed.length === 0) {
+        toast.message("Zaznacz checkboxem oferty, do których skopiować wybór.");
+        return;
+      }
+      const msg = `Ten sam wybór w ${plOffersLoc(done)}.${missed.length ? ` Pominięto ${plOffersAcc(missed.length)} — nie da się dopasować wszystkich wybranych zdjęć (np. krótsza galeria): ${missed.slice(0, 3).join(", ")}${missed.length > 3 ? "…" : ""}.` : ""}`;
+      if (missed.length) toast.warning(msg);
+      else toast.success(msg);
+    },
+    [setPicked],
   );
 
   const range = newImagesRange(mode);
   const fileProblem =
     files.length === 0
-      ? "Dodaj nowe zdjęcie."
+      ? pickMode
+        ? null
+        : "Dodaj nowe zdjęcie."
       : range.max !== null && files.length > range.max
         ? `Tryb „${PHOTO_MODE_LABEL[mode]}” przyjmuje jedno zdjęcie — wgrano ${files.length}.`
         : !files.every((f) => f.check.ok)
@@ -1037,7 +1231,19 @@ export function EanPhotoEditor() {
             : null;
 
   // Pierwsze nowe zdjęcie trafi na miniaturę — wtedy podpowiedź o tle jest najważniejsza.
-  const mainFileIdx = mode === "replace-main" || mode === "replace-all" || (mode === "insert-at" && posNum === 1) ? 0 : -1;
+  const pickedMainIdx = React.useMemo(() => {
+    if (!pickMode) return -1;
+    for (const r of rows) {
+      const n = r.plan?.ok && selectedSet.has(r.key) ? newTokenIndex(r.plan.after[0]) : null;
+      if (n !== null) return n;
+    }
+    return -1;
+  }, [pickMode, rows, selectedSet]);
+  const mainFileIdx = pickMode
+    ? pickedMainIdx
+    : mode === "replace-main" || mode === "replace-all" || (mode === "insert-at" && posNum === 1)
+      ? 0
+      : -1;
 
   if (!target) {
     return (
@@ -1049,6 +1255,7 @@ export function EanPhotoEditor() {
   }
 
   const selectableRows = rows.filter((r) => r.eligibility && isSelectable(r.eligibility));
+  const selectedNoPicks = pickMode ? selectableRows.filter((r) => selectedSet.has(r.key) && r.picks.length === 0).length : 0;
   const loading = progress !== null;
 
   // ---- publikacja (etap 4) -------------------------------------------------------------------------
@@ -1230,6 +1437,14 @@ export function EanPhotoEditor() {
     const okKeys = Object.entries(final).filter(([, v]) => v.status === "ok").map(([k]) => k);
     // Zmienione oferty odznaczamy — drugi przebieg nie może po cichu powtórzyć zmiany.
     setSelected((prev) => prev.filter((k) => !okKeys.includes(k)));
+    // Ich wybór zdjęć też — tych zdjęć już w galerii nie ma.
+    if (okKeys.length > 0) {
+      setPicked((prev) => {
+        const out = { ...prev };
+        for (const k of okKeys) delete out[k];
+        return out;
+      });
+    }
     setHistoryVersion((v) => v + 1);
     const msg = `Zmieniono ${n("ok")} z ${vals.length}.${n("pending") ? ` NIEPOTWIERDZONE: ${n("pending")}.` : ""}${n("stale") ? ` Galeria zmieniła się od podglądu: ${n("stale")}.` : ""}${n("error") ? ` Błędy: ${n("error")}.` : ""}${n("skipped") ? ` Nie podjęto próby: ${n("skipped")}.` : ""}`;
     if (n("ok") === vals.length) toast.success(msg);
@@ -1439,11 +1654,27 @@ export function EanPhotoEditor() {
               <Checkbox checked={withDescription} onCheckedChange={(v) => setWithDescription(v === true)} className="mt-0.5" />
               <span>
                 Zmień też zdjęcia w <strong>opisie</strong> (zalecane). Allegro trzyma w galerii każde zdjęcie użyte w opisie —
-                bez tej zmiany usuwane zdjęcie wraca na koniec galerii. Zdjęcie z opisu dostaje nowe zdjęcie z tej samej
-                pozycji galerii, a gdy nowych zdjęć jest mniej — znika z opisu. Tekst opisu zostaje nietknięty; galeria i opis
-                zapisują się razem.
+                bez tej zmiany usuwane zdjęcie wraca na koniec galerii.{" "}
+                {pickMode
+                  ? "Wybrane zdjęcie, które jest w opisie, dostaje w opisie swoje nowe zdjęcie (W1 → N1, W2 → N2…), a gdy nowego dla niego nie ma — znika z opisu."
+                  : "Zdjęcie z opisu dostaje nowe zdjęcie z tej samej pozycji galerii, a gdy nowych zdjęć jest mniej — znika z opisu."}{" "}
+                Tekst opisu zostaje nietknięty; galeria i opis zapisują się razem.
               </span>
             </label>
+          )}
+          {pickMode && (
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <span className="text-muted-foreground">
+                {Object.keys(picked).length === 0
+                  ? "Nic jeszcze nie wybrano — kliknij zdjęcia w galerii albo w opisie oferty niżej (znacznik W1, W2… pokazuje kolejność)."
+                  : `Wybrane zdjęcia w ${plOffersLoc(Object.keys(picked).length)}. Nowych zdjęć: ${files.length}${files.length === 0 ? " — wybrane zdjęcia zostaną tylko usunięte." : "."}`}
+              </span>
+              {Object.keys(picked).length > 0 && (
+                <Button type="button" size="sm" variant="ghost" onClick={() => setPicked({})}>
+                  <X /> Wyczyść wybór we wszystkich ofertach
+                </Button>
+              )}
+            </div>
           )}
           {(mode === "replace-at" || mode === "insert-at") && (
             <div className="flex flex-wrap items-center gap-3 text-[13px]">
@@ -1456,19 +1687,11 @@ export function EanPhotoEditor() {
                 value={position}
                 onChange={(e) => setPosition(e.target.value)}
                 className="w-20"
-                disabled={mode === "replace-at" && !!targetImageId}
               />
-              {mode === "replace-at" && targetImageId && (
-                <span className="flex items-center gap-2">
-                  <span className="text-muted-foreground">Wskazane zdjęcie:</span>
-                  <Tile src={`https://a.allegroimg.com/s128/${targetImageId}`} size={40} ring="target" />
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setTargetImageId(null)}>
-                    <X /> użyj pozycji
-                  </Button>
+              {mode === "replace-at" && (
+                <span className="text-[12px] text-muted-foreground">
+                  albo kliknij zdjęcia w ofercie niżej — przełączy na „Wybierz zdjęcia kliknięciem”
                 </span>
-              )}
-              {mode === "replace-at" && !targetImageId && (
-                <span className="text-[12px] text-muted-foreground">albo kliknij zdjęcie w galerii którejś oferty niżej</span>
               )}
               {mode === "insert-at" && (
                 <span className="text-[12px] text-muted-foreground">
@@ -1547,6 +1770,12 @@ export function EanPhotoEditor() {
         <span className="text-[12px] text-muted-foreground">
           zaznaczono {selected.length} z {selectableRows.length} możliwych do zmiany
         </span>
+        {pickMode && selectedNoPicks > 0 && (
+          <span className="text-[12px] text-warning-ink">
+            Zaznaczone bez wybranych zdjęć: {selectedNoPicks} — zostaną bez zmian (wybierz w nich zdjęcia albo użyj „Ten sam
+            wybór w zaznaczonych ofertach”).
+          </span>
+        )}
       </div>
 
       {/* ---------------- oferty ---------------- */}
@@ -1558,8 +1787,10 @@ export function EanPhotoEditor() {
             selected={selectedSet.has(r.key)}
             onToggle={toggle}
             newUrls={newUrls}
-            targetId={mode === "replace-at" ? targetImageId : null}
-            onPickTarget={pickTarget}
+            pickMode={pickMode}
+            onPick={onPick}
+            onCopyPicks={onCopyPicks}
+            onClearPicks={onClearPicks}
           />
         ))}
         {rows.length > shown && (

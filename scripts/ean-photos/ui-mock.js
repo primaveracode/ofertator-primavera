@@ -71,6 +71,23 @@ const offers = [
   },
 ];
 
+// `--many=N` (test wydajności „wybranych zdjęć”, 03.12): N dodatkowych ofert z tym samym EAN-em na obu kontach,
+// po 8 zdjęć w galerii i 2 w opisie — duża grupa, przy której liczy się, czy klik przerysowuje wszystkie wiersze.
+const manyArg = process.argv.find((a) => a.startsWith("--many="));
+const MANY = manyArg ? Math.max(0, Math.min(400, Number(manyArg.slice(7)) || 0)) : 0;
+const POOL = M.fixtures.slice(0, 24).map((f) => f.url);
+for (let i = 0; i < MANY; i++) {
+  const imgs = Array.from({ length: 8 }, (_, k) => POOL[(i + k) % POOL.length]);
+  offers.push({
+    id: String(70300000000 + i),
+    token: i % 2 === 0 ? "tok-a" : "tok-b",
+    name: `Oway Soothing Remedy 50 ml — wariant ${i + 1}`,
+    ean: EAN,
+    images: imgs,
+    description: { sections: [{ items: [I(imgs[0]), T(`<p>Opis ${i + 1}</p>`)] }, { items: [I(imgs[3])] }] },
+  });
+}
+
 (async () => {
   const mock = await startAllegroMock({ offers, descriptionImagesInGallery: true });
   if (process.argv.includes("--write-accounts")) {

@@ -160,6 +160,12 @@ export function resolveDescriptionActions(
       continue;
     }
     const n = newTokenIndex(a.newToken);
+    if (n === null && /^https:\/\//.test(a.newToken)) {
+      // Zdjęcie, które ZOSTAJE w galerii (tryb „wybrane zdjęcia”, opis bez innych zdjęć) — adres już
+      // jest na tym koncie; serwer i tak sprawdza, że to allegroimg i że jest w galerii docelowej.
+      out.push({ oldId: a.oldId, newUrl: a.newToken });
+      continue;
+    }
     const url = n === null ? undefined : uploaded[n];
     if (typeof url === "string" && url) out.push({ oldId: a.oldId, newUrl: url });
     else if (n !== null && !missing.includes(n)) missing.push(n);

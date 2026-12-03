@@ -85,6 +85,12 @@ check("weryfikacja: pusta galeria → mismatch", vg([NEW_A], []).kind, "mismatch
   });
   check("opis: brak adresu nowego zdjęcia → odmowa", pub.resolveDescriptionActions(d.actions, []), { ok: false, missing: [0] });
   check("opis: bez akcji → pusto", pub.resolveDescriptionActions([], [NEW_A]), { ok: true, actions: [] });
+  // Tryb „wybrane zdjęcia” (03.12): opis bez innych zdjęć dostaje zdjęcie, które zostaje w galerii — adres przechodzi bez zmian.
+  check("opis: adres zostającego zdjęcia przechodzi", pub.resolveDescriptionActions([{ oldId: "12/a202", newToken: u(1) }], []), {
+    ok: true,
+    actions: [{ oldId: "12/a202", newUrl: u(1) }],
+  });
+  check("opis: nie-adres i nie-znacznik → odmowa", pub.resolveDescriptionActions([{ oldId: "12/a202", newToken: "cokolwiek" }], []).ok, false);
 }
 {
   const T = (c) => ({ type: "TEXT", content: c });

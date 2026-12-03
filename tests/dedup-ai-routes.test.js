@@ -192,6 +192,154 @@ async function main() {
     );
   });
 
+  // ---- POST /api/dedup/ai-verify — weryfikacja AI wszystkich dubli (03.12.2026) ----------------
+  const verifyRoute = require(path.join(OUT_DIR, "app", "api", "dedup", "ai-verify", "route.js"));
+  const postVerify = async (body) => {
+    const res = await verifyRoute.POST(
+      new Request("http://localhost/api/dedup/ai-verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    return { status: res.status, body: await res.json() };
+  };
+  const same = [
+    { id: "961000001", ean: EAN, name: "Krem Nivea 50 ml" },
+    { id: "961000002", ean: EAN, name: "Krem Nivea 50 ml" },
+    { id: "961000003", ean: EAN, name: "Krem Nivea 50 ml" },
+  ];
+  const sameIds = same.map((x) => x.id);
+
+  await test("weryfikacja: model spoza listy -> 400 bad_model, zero wywolan", async () => {
+    await scenario(same, async () => {
+      const r = await postVerify({ accountId: env.accountId, model: "claude-opus-5-5", groups: [{ key: KEY, offerIds: sameIds }] });
+      assert.strictEqual(r.status, 400);
+      assert.strictEqual(r.body.code, "bad_model");
+      assert.strictEqual(anthropic.calls.length, 0);
+    });
+  });
+
+  await test("weryfikacja: ponad 200 ofert w zadaniu -> odmowa CALOSCI (too_many_offers)", async () => {
+    await scenario([], async () => {
+      const recheckIds = Array.from({ length: 201 }, (_, i) => String(962000000 + i));
+      const r = await postVerify({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [], recheckIds });
+      assert.strictEqual(r.status, 400);
+      assert.strictEqual(r.body.code, "too_many_offers");
+    });
+  });
+
+  await test("weryfikacja: zamknieta i nieistniejaca oferta -> stan z ODCZYTU, grupa przestaje byc dublem bez AI", async () => {
+    await scenario(
+      [
+        { id: "961000011", ean: EAN, name: "Krem Nivea 50 ml" },
+        { id: "961000012", ean: EAN, name: "Krem Nivea 50 ml", status: "ENDED" },
+        { id: "961000020", ean: EAN, name: "Krem Nivea 50 ml" },
+      ],
+      async () => {
+        const r = await postVerify({
+          accountId: env.accountId,
+          model: "claude-haiku-5-5",
+          groups: [{ key: KEY, offerIds: ["961000011", "961000012", "961000013"] }],
+          recheckIds: ["961000020"],
+        });
+        assert.strictEqual(r.status, 200);
+        const g = r.body.groups[0];
+        assert.strictEqual(g.outcome, "ZAMKNIETE");
+        assert.deepStrictEqual(
+          g.states.map((s) => `${s.offerId}:${s.state}`),
+          ["961000011:aktywna", "961000012:zamknieta", "961000013:brak"],
+        );
+        assert.strictEqual(g.states[1].status, "ENDED");
+        assert.match(g.skipped, /tylko jedna oferta/);
+        assert.strictEqual(anthropic.calls.length, 0, "bez AI — nie ma czego porównywać");
+        assert.strictEqual(r.body.costUsd, 0);
+        assert.deepStrictEqual(r.body.rechecked.map((s) => `${s.offerId}:${s.state}`), ["961000020:aktywna"]);
+        assert.ok(r.body.offers.some((o) => o.id === "961000020"), "wrócona oferta ze świeżymi danymi");
+        assert.strictEqual(r.body.rateLimited, false);
+      },
+    );
+  });
+
+  await test("weryfikacja: pewne duble -> AI potwierdza (DUBEL), polecenie weryfikacji, drugi raz z pamieci", async () => {
+    await scenario(same, async () => {
+      anthropic.replies.push(
+        modelReply([{ klucz: KEY, produkty: [{ oferty: sameIds, pewnosc: "wysoka", uzasadnienie: "ten sam krem" }] }]),
+      );
+      const r = await postVerify({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [{ key: KEY, offerIds: sameIds }] });
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(anthropic.calls.length, 1, "pewne duble też idą do AI (prośba 03.12)");
+      assert.match(anthropic.calls[0].system, /TRYB WERYFIKACJI/);
+      const g = r.body.groups[0];
+      assert.strictEqual(g.outcome, "DUBEL");
+      assert.strictEqual(g.verdicts.length, 0, "AI zgodne z regułami — nic do nadpisania");
+      assert.strictEqual(r.body.aiCalls, 1);
+      assert.ok(r.body.costUsd > 0);
+      const r2 = await postVerify({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [{ key: KEY, offerIds: sameIds }] });
+      assert.strictEqual(anthropic.calls.length, 1, "powtórka bez wywołania AI");
+      assert.strictEqual(r2.body.groups[0].fromCache, true);
+      assert.strictEqual(r2.body.groups[0].outcome, "DUBEL");
+      assert.strictEqual(r2.body.costUsd, 0);
+      // Inny model = nowa ocena (pamięć jest per model).
+      anthropic.replies.push(
+        modelReply([{ klucz: KEY, produkty: [{ oferty: sameIds, pewnosc: "wysoka", uzasadnienie: "ten sam krem" }] }]),
+      );
+      const r3 = await postVerify({ accountId: env.accountId, model: "claude-sonnet-5-5", groups: [{ key: KEY, offerIds: sameIds }] });
+      assert.strictEqual(anthropic.calls.length, 2);
+      assert.strictEqual(anthropic.calls[1].model, "claude-sonnet-5-5");
+      assert.deepStrictEqual(anthropic.calls[1].thinking, { type: "between_tools" });
+      assert.strictEqual(r3.body.groups[0].fromCache, undefined);
+    });
+  });
+
+  await test("weryfikacja: falszywy alarm -> ROZNE, rozstrzygniecia DIFFERENT zapisane dla zamykania", async () => {
+    await scenario(colors, async () => {
+      anthropic.replies.push(
+        modelReply([
+          {
+            klucz: KEY,
+            produkty: [
+              { oferty: ["960000001"], pewnosc: "wysoka", uzasadnienie: "czerwony" },
+              { oferty: ["960000002"], pewnosc: "wysoka", uzasadnienie: "różowy" },
+              { oferty: ["960000003"], pewnosc: "wysoka", uzasadnienie: "inny" },
+            ],
+          },
+        ]),
+      );
+      const r = await postVerify({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [{ key: KEY, offerIds: ids }] });
+      assert.strictEqual(r.status, 200);
+      const g = r.body.groups[0];
+      assert.strictEqual(g.outcome, "ROZNE");
+      assert.ok(g.verdicts.length > 0 && g.verdicts.every((v) => v.relation === "DIFFERENT"));
+      const aiServer = require(path.join(OUT_DIR, "lib", "dedup-ai-server.js"));
+      const byId = new Map(r.body.offers.map((o) => [o.id, o]));
+      const stored = await aiServer.readPairVerdicts([[byId.get("960000001"), byId.get("960000003")]]);
+      assert.strictEqual(stored[0] && stored[0].relation, "DIFFERENT", "serwer przy END zobaczy rozstrzygnięcie");
+    });
+  });
+
+  await test("weryfikacja: niespojna odpowiedz AI -> NIEOCENIONE, stan ofert i tak zwrocony", async () => {
+    await scenario(same, async () => {
+      anthropic.replies.push(modelReply([{ klucz: KEY, produkty: [{ oferty: ["961000001"], pewnosc: "wysoka" }] }]));
+      const r = await postVerify({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [{ key: KEY, offerIds: sameIds }] });
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.body.groups[0].outcome, "NIEOCENIONE");
+      assert.match(r.body.groups[0].skipped, /nie przypisało wszystkich ofert/);
+      assert.strictEqual(r.body.offers.length, 3);
+    });
+  });
+
+  await test("weryfikacja: limit Anthropic (429) -> 200, grupy NIEOCENIONE, stany zwrocone", async () => {
+    await scenario(same, async () => {
+      anthropic.replies.push({ status: 429, body: { error: { message: "rate limit" } } });
+      const r = await postVerify({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [{ key: KEY, offerIds: sameIds }] });
+      assert.strictEqual(r.status, 200, "świeży odczyt jest wartością sam w sobie — nie wyrzucamy go");
+      assert.strictEqual(r.body.groups[0].outcome, "NIEOCENIONE");
+      assert.match(r.body.groups[0].skipped, /429/);
+      assert.strictEqual(r.body.offers.length, 3);
+    });
+  });
+
   console.log(`\nOcena AI dubli (atrapa): ${passed} OK, ${failures.length} błędów`);
   if (failures.length > 0) process.exitCode = 1;
 }

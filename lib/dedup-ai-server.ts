@@ -23,18 +23,27 @@ import {
   buildDedupAiUserMessage,
   DEDUP_AI_LIMITS,
   DEDUP_AI_SYSTEM_PROMPT,
+  DEDUP_AI_VERIFY_LIMITS,
+  DEDUP_AI_VERIFY_SYSTEM_PROMPT,
   hasAiDecidablePair,
+  liveStateOf,
   pairFingerprintSource,
   parseDedupAiResponse,
   verdictsFromProducts,
+  verifyGroupFingerprintSource,
+  verifyOutcomeFromProducts,
   type DedupAiGroupRequest,
   type DedupAiGroupResult,
   type DedupAiPairVerdict,
+  type DedupAiProduct,
   type DedupAiPromptGroup,
   type DedupAiResponse,
+  type DedupAiVerifyGroupResult,
+  type DedupAiVerifyOfferState,
+  type DedupAiVerifyResponse,
 } from "@/lib/dedup-ai";
 import { compareOffers, DEFAULT_DEDUP_CONFIG, pairId } from "@/lib/dedup-detect";
-import { fetchDedupOffers } from "@/lib/dedup-fetch";
+import { fetchDedupOffers, RATE_LIMITED_CODE } from "@/lib/dedup-fetch";
 import { readJsonMany, writeJson } from "@/lib/storage";
 import type { DedupOfferInput } from "@/types";
 
@@ -134,13 +143,18 @@ interface CallResult {
   stopReason: string;
 }
 
-async function callModel(apiKey: string, model: string, userMessage: string): Promise<CallResult> {
+async function callModel(
+  apiKey: string,
+  model: string,
+  userMessage: string,
+  system: string = DEDUP_AI_SYSTEM_PROMPT,
+): Promise<CallResult> {
   const payload = {
     model,
     max_tokens: MAX_TOKENS,
     ...(acceptsTemperature(model) ? { temperature: 0 } : {}),
     ...thinkingParams(model),
-    system: DEDUP_AI_SYSTEM_PROMPT,
+    system,
     messages: [{ role: "user", content: userMessage }],
   };
   let attempt = 0;
@@ -369,4 +383,273 @@ async function storeVerdicts(
       console.warn(`[dedup-ai] zapis rozstrzygnięcia nieudany: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+}
+
+// ---- Weryfikacja AI wszystkich dubli (03.12.2026) ------------------------------------------
+//
+// Prośba 03.12: AI ma sprawdzić WSZYSTKIE grupy „Pewne duble” i „Do weryfikacji”, a zamknięte
+// oferty mają zaktualizować sekcję. Kolejność na serwerze:
+//  1. świeży odczyt KAŻDEJ oferty z Allegro (`no-store`) — to on rozstrzyga „zamknięta / nie istnieje”
+//     (model nie ma dostępu do konta, zgadywanie stanu = udawanie wyniku);
+//  2. grupy z najwyżej jedną aktywną ofertą → „to już nie jest dubel”, bez kosztu AI;
+//  3. pozostałe → model dzieli AKTYWNE oferty na produkty (wszystkie grupy, nie tylko niepewne);
+//     rozstrzygnięcia par zapisujemy jak przy „Oceń niepewne przez AI” (serwer używa ich przy END),
+//     a podział grupy pamiętamy 30 dni pod odciskiem (model + dane ofert) — powtórka nic nie kosztuje.
+// Nic w Allegro nie zmieniamy.
+
+/** Jak długo pamiętamy podział grupy z weryfikacji (s). */
+const VERIFY_GROUP_TTL_S = 30 * 24 * 3600;
+/** Budżet czasu żądania pod `maxDuration = 300` — po nim kolejnych wywołań modelu nie zaczynamy. */
+const VERIFY_TIME_BUDGET_MS = 230_000;
+
+interface StoredVerifyGroup {
+  products: DedupAiProduct[];
+  model: string;
+  at: string;
+}
+
+export function verifyGroupKey(model: string, offers: DedupOfferInput[]): string {
+  const hash = crypto.createHash("sha256").update(verifyGroupFingerprintSource(model, offers)).digest("hex");
+  return `dedup-ai-verify.${hash.slice(0, 40)}`;
+}
+
+async function readVerifyGroup(key: string): Promise<StoredVerifyGroup | null> {
+  try {
+    const [row] = await readJsonMany<StoredVerifyGroup>([key]);
+    return row && Array.isArray(row.products) && row.products.length > 0 ? row : null;
+  } catch (err) {
+    console.warn(`[dedup-ai-verify] odczyt pamięci nieudany: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
+function sanitizeVerifyInput(rawGroups: unknown, rawRecheck: unknown): { groups: DedupAiGroupRequest[]; recheckIds: string[] } {
+  const groupsIn = Array.isArray(rawGroups) ? rawGroups : [];
+  if (groupsIn.length > DEDUP_AI_VERIFY_LIMITS.maxGroups) {
+    throw new DedupAiInputError(
+      `Limit: najwyżej ${DEDUP_AI_VERIFY_LIMITS.maxGroups} grup na jedno żądanie weryfikacji (wskazano ${groupsIn.length}).`,
+      "too_many_groups",
+    );
+  }
+  const seenKeys = new Set<string>();
+  const groups: DedupAiGroupRequest[] = [];
+  for (const g of groupsIn) {
+    const key = String((g as { key?: unknown })?.key ?? "").trim().slice(0, 200);
+    const ids = Array.isArray((g as { offerIds?: unknown })?.offerIds)
+      ? Array.from(
+          new Set(((g as { offerIds: unknown[] }).offerIds).map((x) => String(x ?? "").trim()).filter((x) => /^\d{1,20}$/.test(x))),
+        )
+      : [];
+    if (!key || seenKeys.has(key) || ids.length < 2) continue;
+    seenKeys.add(key);
+    groups.push({ key, offerIds: ids });
+  }
+  const recheckIds = Array.isArray(rawRecheck)
+    ? Array.from(new Set(rawRecheck.map((x) => String(x ?? "").trim()).filter((x) => /^\d{1,20}$/.test(x))))
+    : [];
+  if (groups.length === 0 && recheckIds.length === 0) {
+    throw new DedupAiInputError("Brak grup ani ofert do weryfikacji.", "no_groups");
+  }
+  const total = new Set([...groups.flatMap((g) => g.offerIds), ...recheckIds]).size;
+  if (total > DEDUP_AI_VERIFY_LIMITS.maxOffersTotal) {
+    throw new DedupAiInputError(
+      `Limit: najwyżej ${DEDUP_AI_VERIFY_LIMITS.maxOffersTotal} ofert na jedno żądanie weryfikacji (wskazano ${total}). Podziel na porcje.`,
+      "too_many_offers",
+    );
+  }
+  return { groups, recheckIds };
+}
+
+export async function runDedupAiVerify(opts: {
+  accountId: string;
+  groups: unknown;
+  recheckIds?: unknown;
+  model: unknown;
+}): Promise<DedupAiVerifyResponse> {
+  const startedAt = Date.now();
+  const model = String(opts.model ?? "").trim();
+  if (!isAllowedDedupAiModel(model)) {
+    throw new DedupAiInputError("Niedozwolony model do weryfikacji dubli.", "bad_model");
+  }
+  const { groups, recheckIds } = sanitizeVerifyInput(opts.groups, opts.recheckIds);
+  const warnings: string[] = [];
+
+  // 1. Świeży odczyt — z opisem (sygnały zestawu w raporcie i treść dla modelu), bez pamięci podręcznej.
+  const allIds = Array.from(new Set([...groups.flatMap((g) => g.offerIds), ...recheckIds]));
+  const fetched = await fetchDedupOffers({ accountId: opts.accountId, offerIds: allIds, includeDescription: true });
+  const rateLimited = fetched.errors.length > 0 && fetched.errors.every((e) => e.code === RATE_LIMITED_CODE);
+  const byId = new Map(fetched.offers.map((o) => [o.id, o]));
+  const errById = new Map(fetched.errors.map((e) => [e.offerId, e]));
+  const stateOf = (id: string): DedupAiVerifyOfferState => liveStateOf(id, byId.get(id), errById.get(id));
+
+  const results = new Map<string, DedupAiVerifyGroupResult>();
+  const toAsk: Array<DedupAiPromptGroup & { cacheKey: string }> = [];
+  const skip = (
+    key: string,
+    states: DedupAiVerifyOfferState[],
+    outcome: "ZAMKNIETE" | "NIEOCENIONE",
+    skipped: string,
+  ) => results.set(key, { key, verdicts: [], products: [], states, outcome, skipped });
+
+  for (const g of groups) {
+    const states = g.offerIds.map(stateOf);
+    const active = states.filter((s) => s.state === "aktywna").map((s) => byId.get(s.offerId)!);
+    const unread = states.filter((s) => s.state === "nieodczytana");
+    if (unread.length > 0) {
+      skip(
+        g.key,
+        states,
+        "NIEOCENIONE",
+        rateLimited
+          ? "Allegro chwilowo ograniczyło liczbę zapytań — grupa do ponownej weryfikacji"
+          : `nie udało się odczytać ofert ${unread.slice(0, 5).map((s) => s.offerId).join(", ")} z Allegro — spróbuj ponownie`,
+      );
+      continue;
+    }
+    if (active.length < 2) {
+      skip(
+        g.key,
+        states,
+        "ZAMKNIETE",
+        active.length === 1
+          ? "w Allegro aktywna została tylko jedna oferta — to już nie jest dubel"
+          : "w Allegro nie ma już aktywnej oferty z tej grupy",
+      );
+      continue;
+    }
+    if (active.length > DEDUP_AI_LIMITS.maxOffersPerGroup) {
+      skip(
+        g.key,
+        states,
+        "NIEOCENIONE",
+        `za duża grupa dla AI (${active.length} aktywnych ofert, limit ${DEDUP_AI_LIMITS.maxOffersPerGroup}) — stan ofert odświeżony, produkty oceń ręcznie`,
+      );
+      continue;
+    }
+    const cacheKey = verifyGroupKey(model, active);
+    const stored = await readVerifyGroup(cacheKey);
+    if (stored) {
+      results.set(g.key, {
+        key: g.key,
+        verdicts: verdictsFromProducts(stored.products, active),
+        products: stored.products,
+        states,
+        outcome: verifyOutcomeFromProducts(stored.products),
+        fromCache: true,
+      });
+      continue;
+    }
+    toAsk.push({ key: g.key, offers: active, cacheKey });
+  }
+
+  // 2. Model — porcjami po kilka grup, dwa wywołania naraz, w budżecie czasu żądania.
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let aiCalls = 0;
+  if (toAsk.length > 0) {
+    const apiKey = await resolveApiKey();
+    const chunks: Array<typeof toAsk> = [];
+    for (let i = 0; i < toAsk.length; i += DEDUP_AI_LIMITS.groupsPerCall) {
+      chunks.push(toAsk.slice(i, i + DEDUP_AI_LIMITS.groupsPerCall));
+    }
+    const statesFor = (g: DedupAiPromptGroup) =>
+      (groups.find((x) => x.key === g.key)?.offerIds ?? []).map(stateOf);
+    const state: { fatal: AnthropicError | null } = { fatal: null };
+    await runWithConcurrency(chunks, CALL_CONCURRENCY, async (chunk) => {
+      const fatal = state.fatal;
+      if (fatal || Date.now() - startedAt > VERIFY_TIME_BUDGET_MS) {
+        const why = fatal ? `nie oceniono: ${fatal.message}` : "nie podjęto próby (limit czasu żądania) — uruchom weryfikację ponownie";
+        for (const g of chunk) skip(g.key, statesFor(g), "NIEOCENIONE", why);
+        return;
+      }
+      try {
+        aiCalls += 1;
+        const call = await callModel(apiKey, model, buildDedupAiUserMessage(chunk), DEDUP_AI_VERIFY_SYSTEM_PROMPT);
+        inputTokens += call.inputTokens;
+        outputTokens += call.outputTokens;
+        const parsed = parseDedupAiResponse(call.text, chunk);
+        for (const g of chunk) {
+          const p = parsed.get(g.key);
+          if (!p || "error" in p) {
+            const why = p && "error" in p ? p.error : "brak odpowiedzi";
+            skip(
+              g.key,
+              statesFor(g),
+              "NIEOCENIONE",
+              `${why}${call.stopReason === "max_tokens" ? " (odpowiedź obcięta)" : ""} — grupa nieoceniona`,
+            );
+            continue;
+          }
+          const verdicts = verdictsFromProducts(p.products, g.offers);
+          results.set(g.key, {
+            key: g.key,
+            verdicts,
+            products: p.products,
+            states: statesFor(g),
+            outcome: verifyOutcomeFromProducts(p.products),
+          });
+          await storeVerdicts(verdicts, g.offers, model, warnings);
+          try {
+            const row: StoredVerifyGroup = { products: p.products, model, at: new Date().toISOString() };
+            await writeJson(g.cacheKey, row, VERIFY_GROUP_TTL_S);
+          } catch (err) {
+            // Best-effort: bez pamięci powtórka po prostu znów zapyta model.
+            console.warn(`[dedup-ai-verify] zapis pamięci nieudany: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      } catch (err) {
+        const e =
+          err instanceof AnthropicError
+            ? err
+            : new AnthropicError(err instanceof Error ? err.message : "Nieoczekiwany błąd weryfikacji AI.", 500, "anthropic_error");
+        if (e.status === 401 || e.status === 403 || e.status === 429 || e.code === "missing_api_key") state.fatal = e;
+        for (const g of chunk) skip(g.key, statesFor(g), "NIEOCENIONE", `nie oceniono: ${e.message}`);
+      }
+    });
+    // Żadna grupa nie dostała oceny, a przyczyną jest klucz/limit — zwracamy błąd całości
+    // (ale tylko gdy nie mamy też czego zaktualizować ze świeżego odczytu).
+    if (
+      state.fatal &&
+      fetched.offers.length === 0 &&
+      Array.from(results.values()).every((r) => r.outcome === "NIEOCENIONE")
+    ) {
+      throw state.fatal;
+    }
+  }
+
+  const costUsd = actualDedupAiCost(model, inputTokens, outputTokens);
+  const out = groups.map(
+    (g) =>
+      results.get(g.key) ?? {
+        key: g.key,
+        verdicts: [],
+        products: [],
+        states: g.offerIds.map(stateOf),
+        outcome: "NIEOCENIONE" as const,
+        skipped: "nie oceniono",
+      },
+  );
+  const count = (o: string) => out.filter((r) => r.outcome === o).length;
+  const closedOffers = new Set(
+    out.flatMap((r) => r.states.filter((s) => s.state === "zamknieta" || s.state === "brak").map((s) => s.offerId)),
+  ).size;
+  console.info(
+    `[dedup-ai-verify] konto ${opts.accountId}: grup ${groups.length} (dubel ${count("DUBEL")}, różne ${count("ROZNE")}, ` +
+      `zamknięte ${count("ZAMKNIETE")}, niepewne ${count("NIEPEWNE")}, nieocenione ${count("NIEOCENIONE")}), ` +
+      `ofert zamkniętych/brak ${closedOffers}, ponownie sprawdzanych ${recheckIds.length}, wywołań ${aiCalls}, ` +
+      `tokeny ${inputTokens}/${outputTokens}, koszt $${costUsd.toFixed(4)}, model ${model}` +
+      (rateLimited ? ", LIMIT ALLEGRO" : ""),
+  );
+  return {
+    groups: out,
+    offers: fetched.offers,
+    rechecked: recheckIds.map(stateOf),
+    model,
+    inputTokens,
+    outputTokens,
+    costUsd,
+    aiCalls,
+    rateLimited,
+    warnings,
+  };
 }

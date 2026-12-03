@@ -19,6 +19,7 @@
     "../lib/dedup-apply.ts",
     "../lib/dedup-ai-server.ts",
     "../app/api/dedup/ai/route.ts",
+    "../app/api/dedup/ai-verify/route.ts",
     "../app/api/dedup/candidates/route.ts",
     "../lib/dedup-fetch.ts",
     "../lib/allegro.ts",

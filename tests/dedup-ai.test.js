@@ -165,6 +165,54 @@ check("rozstrzygalne: same pewne duble", ai.hasAiDecidablePair([red, red2]), fal
   check("koszt rzeczywisty: 1 mln wejścia na Haiku = $0,10", ai.actualDedupAiCost("claude-haiku-5-5", 1_000_000, 0), 0.1);
 }
 
+/* 7. Weryfikacja AI wszystkich dubli (03.12): stan z odczytu, wynik grupy, porcje, odcisk. */
+{
+  check("stan: ACTIVE → aktywna", ai.liveStateOf("1", o("1", "A")).state, "aktywna");
+  check("stan: ACTIVATING → aktywna", ai.liveStateOf("1", o("1", "A", { status: "ACTIVATING" })).state, "aktywna");
+  check("stan: brak statusu → aktywna (jak raport)", ai.liveStateOf("1", o("1", "A", { status: undefined })).state, "aktywna");
+  const ended = ai.liveStateOf("1", o("1", "A", { status: "ended" }));
+  check("stan: ENDED → zamknięta + status", [ended.state, ended.status], ["zamknieta", "ENDED"]);
+  check("stan: INACTIVE → zamknięta", ai.liveStateOf("1", o("1", "A", { status: "INACTIVE" })).state, "zamknieta");
+  check("stan: 404 → brak", ai.liveStateOf("1", undefined, { code: "not_found", message: "x" }).state, "brak");
+  check("stan: inny błąd → nieodczytana (nigdy „zamknięta”)", ai.liveStateOf("1", undefined, { message: "500" }).state, "nieodczytana");
+  check("stan: limit Allegro → nieodczytana", ai.liveStateOf("1", undefined, { code: "rate_limited", message: "429" }).state, "nieodczytana");
+
+  const P = (ids, confidence) => ({ offerIds: ids, confidence, reason: "" });
+  check("wynik: pewny produkt z 2 ofertami → DUBEL", ai.verifyOutcomeFromProducts([P(["1", "2"], "wysoka"), P(["3"], "niska")]), "DUBEL");
+  check("wynik: same pewne pojedyncze → ROZNE", ai.verifyOutcomeFromProducts([P(["1"], "wysoka"), P(["2"], "wysoka")]), "ROZNE");
+  check("wynik: niepewny wspólny produkt → NIEPEWNE", ai.verifyOutcomeFromProducts([P(["1", "2"], "srednia")]), "NIEPEWNE");
+  check("wynik: pojedyncze, jedno niepewne → NIEPEWNE", ai.verifyOutcomeFromProducts([P(["1"], "wysoka"), P(["2"], "niska")]), "NIEPEWNE");
+  check("wynik: pusto → NIEPEWNE", ai.verifyOutcomeFromProducts([]), "NIEPEWNE");
+
+  const fpA = ai.verifyGroupFingerprintSource("claude-haiku-5-5", [red, pink]);
+  check("odcisk grupy: kolejność ofert bez znaczenia", ai.verifyGroupFingerprintSource("claude-haiku-5-5", [pink, red]), fpA);
+  check("odcisk grupy: inny model = inny odcisk", ai.verifyGroupFingerprintSource("claude-sonnet-5-5", [red, pink]) === fpA, false);
+  check(
+    "odcisk grupy: zmiana tytułu = inny odcisk",
+    ai.verifyGroupFingerprintSource("claude-haiku-5-5", [red, { ...pink, name: "Lakier OPI różowy 30 ml" }]) === fpA,
+    false,
+  );
+
+  const g = (key, n, start = 0) => ({ key, offerIds: Array.from({ length: n }, (_, i) => String(start + i + 1)) });
+  const many = Array.from({ length: 45 }, (_, i) => g(`k${i}`, 2, i * 10));
+  const c1 = ai.chunkVerifyRequests(many);
+  check("porcje: 45 grup → 40 + 5", c1.chunks.map((c) => c.groups.length), [40, 5]);
+  const c2 = ai.chunkVerifyRequests([g("a", 150), g("b", 100, 1000), g("c", 250, 2000)]);
+  check("porcje: limit 200 ofert — grupy nie dzielone", c2.chunks.map((c) => c.groups.map((x) => x.key)), [["a"], ["b"]]);
+  check("porcje: grupa > 200 ofert → tooBig", c2.tooBig.map((x) => x.key), ["c"]);
+  const c3 = ai.chunkVerifyRequests([g("a", 199)], ["5000", "5001", "1"]);
+  check(
+    "porcje: oferty do ponownego sprawdzenia dopełniają porcję, bez ID z grup",
+    c3.chunks.map((c) => [c.groups.length, c.recheckIds]),
+    [[1, ["5000"]], [0, ["5001"]]],
+  );
+  check("porcje: same oferty do sprawdzenia", ai.chunkVerifyRequests([], ["7", "7", "8"]).chunks, [{ groups: [], recheckIds: ["7", "8"] }]);
+  check("porcje: pusto → brak żądań", ai.chunkVerifyRequests([]).chunks.length, 0);
+
+  const verifyCost = ai.estimateDedupAiCost("claude-haiku-5-5", [3, 2, 4], ai.DEDUP_AI_VERIFY_SYSTEM_PROMPT);
+  check("koszt weryfikacji: dłuższe polecenie = nie taniej", verifyCost.totalUsd >= ai.estimateDedupAiCost("claude-haiku-5-5", [3, 2, 4]).totalUsd, true);
+}
+
 console.log(`\nZaliczone: ${pass}`);
 if (failures.length > 0) {
   console.log(`NIEZALICZONE: ${failures.length}\n`);

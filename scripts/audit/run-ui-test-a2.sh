@@ -74,6 +74,11 @@ if { [ -z "${SKIP_DEDUP:-}" ] && [ -z "${UI_ONLY:-}" ]; } || [ "${UI_ONLY:-}" = 
   echo "=== scripts/dedup/ui-test.js"
   PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" node scripts/dedup/ui-test.js || RC=1
 fi
+# Weryfikacja AI dubli (03.12.2026) — przy pełnym przebiegu, UI_ONLY=dedup i UI_ONLY=dedup-verify (sam ten test).
+if { [ -z "${SKIP_DEDUP:-}" ] && [ -z "${UI_ONLY:-}" ]; } || [ "${UI_ONLY:-}" = "dedup" ] || [ "${UI_ONLY:-}" = "dedup-verify" ]; then
+  echo "=== scripts/dedup/ui-test-verify.js"
+  PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" node scripts/dedup/ui-test-verify.js || RC=1
+fi
 echo "--- błędy serwera dev:"
 grep -aiE "⨯|unhandled" "$SCR/dev.out" | head -10
 exit $RC

@@ -24,6 +24,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-duplikaty-weryfikacja-ai",
+    date: "2026-12-03",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: weryfikacja wszystkich dubli przez AI",
+    items: [
+      "Nowy przycisk „Zweryfikuj duble przez AI” nad listą grup. Obejmuje wszystkie pewne duble i grupy do sprawdzenia.",
+      "Najpierw ofertator odczytuje na nowo z Allegro stan każdej oferty. Oferty już zamknięte albo nieistniejące znikają z listy dubli, a grupa, w której została jedna aktywna oferta, przestaje być dublem.",
+      "Potem AI (do wyboru Claude Haiku 5.5 albo Sonnet 5.5) sprawdza, czy pozostałe aktywne oferty to naprawdę ten sam produkt. Fałszywe alarmy są rozdzielane; liczą się tylko odpowiedzi z wysoką pewnością.",
+      "Przed startem okno pokazuje szacowany koszt. Grupy sprawdzone wcześniej tym samym modelem przy tych samych danych nic nie kosztują.",
+      "Oferty zamknięte wcześniej w tej sesji są sprawdzane ponownie — jeśli ktoś je wznowił, wracają na listę.",
+      "Podsumowanie nad listą pokazuje, co zamknięto w Allegro, co wróciło i ile kosztowała weryfikacja. Nic nie jest zamykane automatycznie.",
+    ],
+    note: "Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-12-03-miniatury-duplikaty-wydajnosc",
     date: "2026-12-03",
     area: "08 · Poprawa miniatur, 06 · Duplikaty ofert",

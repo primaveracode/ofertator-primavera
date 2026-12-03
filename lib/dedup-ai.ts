@@ -299,12 +299,16 @@ export interface DedupAiCostEstimate {
 }
 
 /** Szacunek kosztu oceny grup (rząd wielkości do decyzji, nie faktura). */
-export function estimateDedupAiCost(model: string, groupSizes: number[]): DedupAiCostEstimate {
+export function estimateDedupAiCost(
+  model: string,
+  groupSizes: number[],
+  systemPrompt: string = DEDUP_AI_SYSTEM_PROMPT,
+): DedupAiCostEstimate {
   const groups = groupSizes.filter((n) => n >= 2);
   const calls = Math.ceil(groups.length / DEDUP_AI_LIMITS.groupsPerCall);
   const offers = groups.reduce((s, n) => s + n, 0);
   const inputTokens = Math.ceil(
-    (calls * DEDUP_AI_SYSTEM_PROMPT.length + offers * CHARS_PER_OFFER) / CHARS_PER_TOKEN,
+    (calls * systemPrompt.length + offers * CHARS_PER_OFFER) / CHARS_PER_TOKEN,
   );
   const outputTokens =
     offers * OUTPUT_TOKENS_PER_OFFER +
@@ -319,4 +323,155 @@ export function estimateDedupAiCost(model: string, groupSizes: number[]): DedupA
 export function actualDedupAiCost(model: string, inputTokens: number, outputTokens: number): number {
   const rates = ratesFor(model);
   return (inputTokens * rates.inputPerMTok + outputTokens * rates.outputPerMTok) / 1_000_000;
+}
+
+// ---- Weryfikacja AI wszystkich dubli (03.12.2026) ------------------------------------------
+//
+// Prośba użytkownika 03.12: „dużo jest false positive […] oferty, które teoretycznie są wykryte,
+// jednakże ich nie ma, a z drugiej strony niby są” — niech AI sprawdzi WSZYSTKIE grupy „Pewne
+// duble” i „Do weryfikacji”, a zamknięte oferty niech zaktualizują sekcję.
+//
+// Podział ról (zasada domu 1 — awaria nie udaje wyniku):
+//  - czy oferta jest zamknięta / nie istnieje — rozstrzyga ŚWIEŻY ODCZYT z Allegro na serwerze,
+//    nigdy model (model nie ma dostępu do konta i mógłby tylko zgadywać);
+//  - czy aktywne oferty grupy to naprawdę ten sam towar — ocenia model (wszystkie grupy, nie tylko
+//    niepewne), na tych samych zasadach co „Oceń niepewne przez AI”: tylko pewność „wysoka”,
+//    twardych różnic reguł AI nie zmienia.
+
+export const DEDUP_AI_VERIFY_LIMITS = {
+  /** Grup w jednym żądaniu do serwera. */
+  maxGroups: 40,
+  /** Ofert odczytywanych z Allegro w jednym żądaniu (jak porcja skanu: 200 z opisem ≤ 4,5 MB odpowiedzi). */
+  maxOffersTotal: 200,
+} as const;
+
+export const DEDUP_AI_VERIFY_SYSTEM_PROMPT = `${DEDUP_AI_SYSTEM_PROMPT}
+
+TRYB WERYFIKACJI: automat uznał oferty każdej grupy za duble (albo za prawie pewne duble) i zespół zamierza zakończyć nadmiarowe.
+Wszystkie przesłane oferty są w tej chwili aktywne na Allegro (zamknięte usunięto wcześniej).
+Sprawdź, czy to naprawdę ten sam towar. Fałszywy alarm oznacza zamknięcie dobrej oferty innego produktu,
+więc przy jakiejkolwiek wątpliwości daj "pewnosc": "srednia" albo "niska".`;
+
+/** Stan oferty wg świeżego odczytu z Allegro. */
+export type DedupLiveState = "aktywna" | "zamknieta" | "brak" | "nieodczytana";
+
+export interface DedupAiVerifyOfferState {
+  offerId: string;
+  state: DedupLiveState;
+  /** `publication.status` z Allegro (gdy odczyt się udał). */
+  status?: string;
+  /** Powód braku odczytu albo komunikat Allegro. */
+  message?: string;
+}
+
+/**
+ * Wynik grupy:
+ *  - `DUBEL` — AI z wysoką pewnością widzi ten sam towar w co najmniej dwóch aktywnych ofertach;
+ *  - `ROZNE` — AI z wysoką pewnością widzi same różne produkty (fałszywy alarm);
+ *  - `ZAMKNIETE` — w Allegro aktywna została najwyżej jedna oferta: to już nie jest dubel (bez AI);
+ *  - `NIEPEWNE` — AI nie jest pewne; zostaje do decyzji człowieka;
+ *  - `NIEOCENIONE` — grupy nie oceniono (powód w `skipped`).
+ */
+export type DedupAiVerifyOutcome = "DUBEL" | "ROZNE" | "ZAMKNIETE" | "NIEPEWNE" | "NIEOCENIONE";
+
+export interface DedupAiVerifyGroupResult extends DedupAiGroupResult {
+  outcome: DedupAiVerifyOutcome;
+  /** Stan każdej oferty grupy po świeżym odczycie. */
+  states: DedupAiVerifyOfferState[];
+}
+
+/** Odpowiedź `POST /api/dedup/ai-verify`. */
+export interface DedupAiVerifyResponse {
+  groups: DedupAiVerifyGroupResult[];
+  /** Świeże dane ofert odczytanych z Allegro (aktywnych i zamkniętych) — do podmiany w raporcie. */
+  offers: DedupOfferInput[];
+  /** Stan ofert z `recheckIds` (zamkniętych wcześniej w tej sesji) — czy nie wróciły. */
+  rechecked: DedupAiVerifyOfferState[];
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  /** Ile wywołań modelu poszło naprawdę (bez pamięci). */
+  aiCalls: number;
+  /** Allegro odrzuciło odczyt limitem zapytań — porcję trzeba ponowić po przerwie. */
+  rateLimited: boolean;
+  warnings: string[];
+}
+
+/** Stan oferty po odczycie. Brak statusu w odczycie = jak w raporcie: nie wykluczamy (`aktywna`). */
+export function liveStateOf(
+  offerId: string,
+  offer: DedupOfferInput | undefined,
+  error?: { code?: string; message?: string },
+): DedupAiVerifyOfferState {
+  if (offer) {
+    const status = offer.status ? String(offer.status).toUpperCase() : undefined;
+    const live = !status || status === "ACTIVE" || status === "ACTIVATING";
+    return { offerId, state: live ? "aktywna" : "zamknieta", ...(status ? { status } : {}) };
+  }
+  if (error?.code === "not_found") {
+    return { offerId, state: "brak", message: error.message || "Allegro nie zna tej oferty." };
+  }
+  return { offerId, state: "nieodczytana", message: error?.message || "Nie udało się odczytać oferty." };
+}
+
+/** Wynik grupy z podziału AI na produkty (tylko aktywne oferty). */
+export function verifyOutcomeFromProducts(products: DedupAiProduct[]): "DUBEL" | "ROZNE" | "NIEPEWNE" {
+  if (products.some((p) => p.offerIds.length >= 2 && p.confidence === "wysoka")) return "DUBEL";
+  if (products.length > 0 && products.every((p) => p.confidence === "wysoka")) return "ROZNE";
+  return "NIEPEWNE";
+}
+
+/**
+ * Źródło odcisku grupy w pamięci weryfikacji: model + dane wszystkich aktywnych ofert.
+ * Inny model albo zmiana tytułu / EAN-u / karty którejkolwiek oferty = nowa ocena.
+ */
+export function verifyGroupFingerprintSource(model: string, offers: DedupOfferInput[]): string {
+  const part = (o: DedupOfferInput) =>
+    [o.id, String(o.name ?? "").trim(), normalizeEan(o.rawEan).key ?? "", String(o.productId ?? "")].join("\u0001");
+  return [model, ...[...offers].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)).map(part)].join("\u0002");
+}
+
+export interface DedupAiVerifyChunk {
+  groups: DedupAiGroupRequest[];
+  recheckIds: string[];
+}
+
+/**
+ * Dzieli grupy (i oferty do ponownego sprawdzenia) na żądania w limitach trasy. Grupa większa niż
+ * limit ofert jednego żądania trafia do `tooBig` — nie jest dzielona (rozdzielenie grupy fałszuje ocenę).
+ */
+export function chunkVerifyRequests(
+  groups: DedupAiGroupRequest[],
+  recheckIds: string[] = [],
+): { chunks: DedupAiVerifyChunk[]; tooBig: DedupAiGroupRequest[] } {
+  const { maxGroups, maxOffersTotal } = DEDUP_AI_VERIFY_LIMITS;
+  const chunks: DedupAiVerifyChunk[] = [];
+  const tooBig: DedupAiGroupRequest[] = [];
+  let cur: DedupAiVerifyChunk = { groups: [], recheckIds: [] };
+  let count = 0;
+  const flush = () => {
+    if (cur.groups.length > 0 || cur.recheckIds.length > 0) chunks.push(cur);
+    cur = { groups: [], recheckIds: [] };
+    count = 0;
+  };
+  for (const g of groups) {
+    const n = g.offerIds.length;
+    if (n > maxOffersTotal) {
+      tooBig.push(g);
+      continue;
+    }
+    if (cur.groups.length >= maxGroups || count + n > maxOffersTotal) flush();
+    cur.groups.push(g);
+    count += n;
+  }
+  const inGroups = new Set(groups.flatMap((g) => g.offerIds));
+  for (const id of Array.from(new Set(recheckIds))) {
+    if (inGroups.has(id)) continue;
+    if (count + 1 > maxOffersTotal) flush();
+    cur.recheckIds.push(id);
+    count += 1;
+  }
+  flush();
+  return { chunks, tooBig };
 }

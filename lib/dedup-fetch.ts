@@ -42,6 +42,8 @@ export const DEDUP_FETCH_CONCURRENCY = 6;
 
 /** Kod błędu oferty nieodczytanej przez limit zapytań Allegro (do ponowienia po przerwie). */
 export const RATE_LIMITED_CODE = "rate_limited";
+/** Kod błędu oferty, której Allegro nie zna (404) — nie istnieje albo nie należy do konta. */
+export const NOT_FOUND_CODE = "not_found";
 
 export {
   GTIN_PARAMETER_IDS,
@@ -242,7 +244,13 @@ export async function fetchDedupOffers(opts: {
           return null;
         }
         if (!res.ok) {
-          errors.push({ offerId, message: await readAllegroError(res) });
+          // 404 osobnym kodem: weryfikacja AI dubli (03.12) pokazuje „oferta nie istnieje”
+          // zamiast ogólnego błędu odczytu. Inne błędy — bez kodu, jak dotąd.
+          errors.push({
+            offerId,
+            message: await readAllegroError(res),
+            ...(res.status === 404 ? { code: NOT_FOUND_CODE } : {}),
+          });
           return null;
         }
         return offerToDedupInput(await res.json(), {

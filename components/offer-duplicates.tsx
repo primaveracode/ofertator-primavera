@@ -96,11 +96,16 @@ import {
   exportDuplicatesToXlsx,
 } from "@/lib/export-duplicates";
 import {
+  chunkVerifyRequests,
   DEDUP_AI_LIMITS,
+  DEDUP_AI_VERIFY_SYSTEM_PROMPT,
   estimateDedupAiCost,
   pairFingerprintSource,
   type DedupAiGroupResult,
   type DedupAiResponse,
+  type DedupAiVerifyGroupResult,
+  type DedupAiVerifyOutcome,
+  type DedupAiVerifyResponse,
 } from "@/lib/dedup-ai";
 import type { DedupCandidatesResponse } from "@/lib/dedup-candidates";
 import { DEDUP_AI_MODELS, DEFAULT_DEDUP_AI_MODEL_ID } from "@/config/models";
@@ -396,6 +401,46 @@ interface StoredAiVerdict {
   fp: string;
 }
 
+/** Etykiety wyniku weryfikacji AI grupy (03.12). */
+const VERIFY_OUTCOME_LABEL: Record<DedupAiVerifyOutcome, string> = {
+  DUBEL: "potwierdzony dubel",
+  ROZNE: "różne produkty — fałszywy alarm",
+  ZAMKNIETE: "przestała być dublem (oferty zamknięte w Allegro)",
+  NIEPEWNE: "AI nie jest pewne — zdecyduj ręcznie",
+  NIEOCENIONE: "nieocenione",
+};
+
+/** Oferta wymieniona w podsumowaniu weryfikacji. */
+interface VerifyListedOffer {
+  offerId: string;
+  name: string;
+  status?: string;
+}
+
+/** Podsumowanie ostatniej weryfikacji AI (stan sesji konta). */
+interface VerifySummary {
+  at: string;
+  model: string;
+  groups: number;
+  checkedOffers: number;
+  outcomes: Record<DedupAiVerifyOutcome, number>;
+  /** Zamknięte w Allegro — zniknęły z dubli. */
+  closed: VerifyListedOffer[];
+  /** Allegro ich nie zna (404) — zniknęły z dubli. */
+  missing: VerifyListedOffer[];
+  /** Zamknięte wcześniej, a znów aktywne — wróciły na listę. */
+  returned: VerifyListedOffer[];
+  /** Zamknięte wcześniej i nadal zamknięte. */
+  stillClosed: number;
+  unread: number;
+  tooBig: number;
+  aiCalls: number;
+  fromCache: number;
+  costUsd: number;
+  /** Weryfikacja przerwana przed końcem — dlaczego. */
+  stopped?: string;
+}
+
 /** Czy w grupie są pary niepewne — tylko je może rozstrzygnąć ocena AI. */
 function hasUnsurePairs(g: DuplicateGroup): boolean {
   return g.offers.some((o) => o.role === "unsure") || g.pairs.some((p) => p.relation === "UNSURE");
@@ -483,6 +528,19 @@ export function OfferDuplicates() {
   const [aiSpentUsd, setAiSpentUsd] = useSessionState(sk("aiSpentUsd"), 0);
   const [aiModel, setAiModel] = useSessionState(sk("aiModel"), DEFAULT_DEDUP_AI_MODEL_ID);
   const [aiOpen, setAiOpen] = React.useState(false);
+
+  // Weryfikacja AI wszystkich dubli (03.12) — świeży odczyt stanu z Allegro + ocena AI grup.
+  const [verifyOpen, setVerifyOpen] = React.useState(false);
+  const [verifyRunning, setVerifyRunning] = useSessionState(sk("verifyRunning"), false);
+  const [verifyProgress, setVerifyProgress] = useSessionState(sk("verifyProgress"), () => ({
+    done: 0,
+    total: 0,
+    waiting: false,
+  }));
+  const [verifySummary, setVerifySummary] = useSessionState<VerifySummary | null>(sk("verifySummary"), null);
+  /** Oferty, które weryfikacja zastała zamknięte — przy następnej sprawdzamy, czy nie wróciły. */
+  const [verifyClosedIds, setVerifyClosedIds] = useSessionState<string[]>(sk("verifyClosedIds"), () => []);
+  const verifyAbortRef = useSessionRef<AbortController | null>(sk("verifyAbort"), null);
 
   // Wygaszanie
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -645,6 +703,36 @@ export function OfferDuplicates() {
     () => estimateDedupAiCost(aiModel, aiCandidates.fit.map((g) => g.offers.length)),
     [aiModel, aiCandidates],
   );
+
+  /**
+   * Weryfikacja AI (03.12): WSZYSTKIE grupy „Pewne duble” i „Do weryfikacji” + oferty zamknięte
+   * wcześniej w tej sesji (czy nie wróciły). Koszt to górna granica — grupy, w których zostanie
+   * jedna aktywna oferta, i grupy z pamięci nic nie kosztują.
+   */
+  const verifyPlan = React.useMemo(() => {
+    const groups = report.groups.filter((g) => g.status === "DUPLIKAT" || g.status === "DO_WERYFIKACJI");
+    const inReport = new Set(offers.map((o) => o.id));
+    const recheck = new Set<string>(verifyClosedIds);
+    for (const r of applyResult && !applyResult.dryRun ? applyResult.results : []) {
+      if (r.status === "CLOSE_CONFIRMED") recheck.add(r.offerId);
+    }
+    const recheckIds = Array.from(recheck).filter((id) => !inReport.has(id));
+    const { chunks, tooBig } = chunkVerifyRequests(
+      groups.map((g) => ({ key: g.key, offerIds: g.offers.map((o) => o.offerId) })),
+      recheckIds,
+    );
+    const aiSizes = groups
+      .map((g) => g.offers.length)
+      .filter((n) => n <= DEDUP_AI_LIMITS.maxOffersPerGroup);
+    return {
+      groups,
+      recheckIds,
+      chunks,
+      tooBig: tooBig.length,
+      offerCount: groups.reduce((s, g) => s + g.offers.length, 0),
+      estimate: estimateDedupAiCost(aiModel, aiSizes, DEDUP_AI_VERIFY_SYSTEM_PROMPT),
+    };
+  }, [report.groups, offers, verifyClosedIds, applyResult, aiModel]);
 
   /**
    * Podpowiedź „którą ofertę zamknąć” (D-28, D-32): w każdym klastrze pewnych dubli zostaje
@@ -958,6 +1046,8 @@ export function OfferDuplicates() {
     setEndSkips({});
     setAllowWholeGroup(false);
     setAiGroups({});
+    setVerifySummary(null);
+    setVerifyClosedIds([]);
     setProgress({ done: 0, total: ids.length });
 
     const collected: DedupOfferInput[] = [];
@@ -1342,6 +1432,195 @@ export function OfferDuplicates() {
     );
     if (warnings.length > 0) toast.warning(Array.from(new Set(warnings)).join(" "), { duration: 12000 });
   };
+
+  // --- Weryfikacja AI wszystkich dubli (03.12) ---------------------------------
+
+  /**
+   * Porcjami po `/api/dedup/ai-verify`. Serwer czyta KAŻDĄ ofertę na nowo z Allegro (to odczyt
+   * rozstrzyga „zamknięta / nie istnieje”, nie model), a aktywne oferty grup ocenia AI. Tu:
+   *  - świeże dane podmieniają oferty w raporcie; zamknięte i nieistniejące znikają z raportu
+   *    (jak po `dropConfirmed` — brak aktywności potwierdził ODCZYT) i z zaznaczenia;
+   *  - oferty zamknięte wcześniej, które znów są aktywne, wracają na listę;
+   *  - rozstrzygnięcia par AI nakładamy na raport (`pairOverrides`), podział grupy — przy karcie.
+   * Koszt pokazany i zatwierdzony wcześniej w oknie (bramka kosztu). Allegro w niczym nie zmieniamy.
+   */
+  const runVerify = async () => {
+    setVerifyOpen(false);
+    if (!activeId || verifyRunning || scanning || applying || aiRunning) return;
+    const plan = verifyPlan;
+    if (plan.chunks.length === 0) return;
+    const ctrl = new AbortController();
+    verifyAbortRef.current = ctrl;
+    const groupsTotal = plan.chunks.reduce((s, c) => s + c.groups.length, 0);
+    setVerifyRunning(true);
+    setVerifyProgress({ done: 0, total: groupsTotal, waiting: false });
+
+    const before = new Map(offers.map((o) => [o.id, o]));
+    const nameOf = (id: string, fresh?: DedupOfferInput) => fresh?.name ?? before.get(id)?.name ?? "";
+    const summary: VerifySummary = {
+      at: new Date().toISOString(),
+      model: aiModel,
+      groups: 0,
+      checkedOffers: 0,
+      outcomes: { DUBEL: 0, ROZNE: 0, ZAMKNIETE: 0, NIEPEWNE: 0, NIEOCENIONE: 0 },
+      closed: [],
+      missing: [],
+      returned: [],
+      stillClosed: 0,
+      unread: 0,
+      tooBig: plan.tooBig,
+      aiCalls: 0,
+      fromCache: 0,
+      costUsd: 0,
+    };
+    const closedSeen = new Set<string>();
+    const warnings: string[] = [];
+
+    try {
+      for (const chunk of plan.chunks) {
+        if (ctrl.signal.aborted) {
+          summary.stopped = "Przerwano na żądanie — reszta grup nie została sprawdzona.";
+          break;
+        }
+        let r: DedupAiVerifyResponse | null = null;
+        for (let attempt = 0; attempt <= RATE_LIMIT_ROUNDS && !ctrl.signal.aborted; attempt++) {
+          let res: Response;
+          let data: unknown;
+          try {
+            res = await fetch("/api/dedup/ai-verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: ctrl.signal,
+              body: JSON.stringify({ accountId: activeId, model: aiModel, groups: chunk.groups, recheckIds: chunk.recheckIds }),
+            });
+            data = await res.json().catch(() => null);
+          } catch {
+            if (!ctrl.signal.aborted) summary.stopped = "Brak odpowiedzi serwera — sprawdzono tylko część grup. Uruchom ponownie.";
+            break;
+          }
+          if (!res.ok || !data) {
+            const err = data as { error?: string; retryAfter?: number } | null;
+            const wait = err?.retryAfter ? ` Spróbuj za ok. ${Math.ceil(err.retryAfter)} s.` : "";
+            summary.stopped = `${err?.error || "Weryfikacja AI nie powiodła się."}${wait}`;
+            break;
+          }
+          const resp = data as DedupAiVerifyResponse;
+          if (resp.rateLimited && attempt < RATE_LIMIT_ROUNDS) {
+            // Allegro blokuje aplikację na minutę — czekamy i powtarzamy tę samą porcję.
+            setVerifyProgress((p) => ({ ...p, waiting: true }));
+            await sleepUnlessAborted(RATE_LIMIT_WAIT_MS, ctrl.signal);
+            setVerifyProgress((p) => ({ ...p, waiting: false }));
+            continue;
+          }
+          r = resp;
+          break;
+        }
+        if (!r) {
+          if (ctrl.signal.aborted && !summary.stopped) summary.stopped = "Przerwano na żądanie — reszta grup nie została sprawdzona.";
+          break;
+        }
+
+        // --- wynik porcji -> raport -------------------------------------------------
+        summary.costUsd += r.costUsd;
+        summary.aiCalls += r.aiCalls;
+        summary.checkedOffers += r.offers.length;
+        warnings.push(...r.warnings);
+        const fresh = new Map(r.offers.map((o) => [o.id, o]));
+        const drop = new Set<string>();
+        const listed = new Set<string>();
+        for (const g of r.groups) {
+          summary.groups += 1;
+          summary.outcomes[g.outcome] += 1;
+          if (g.fromCache) summary.fromCache += 1;
+          for (const s of g.states) {
+            if (listed.has(s.offerId)) continue;
+            if (s.state === "zamknieta") {
+              listed.add(s.offerId);
+              drop.add(s.offerId);
+              closedSeen.add(s.offerId);
+              summary.closed.push({ offerId: s.offerId, name: nameOf(s.offerId, fresh.get(s.offerId)), status: s.status });
+            } else if (s.state === "brak") {
+              listed.add(s.offerId);
+              drop.add(s.offerId);
+              closedSeen.add(s.offerId);
+              summary.missing.push({ offerId: s.offerId, name: nameOf(s.offerId) });
+            } else if (s.state === "nieodczytana") {
+              listed.add(s.offerId);
+              summary.unread += 1;
+            }
+          }
+        }
+        const back: DedupOfferInput[] = [];
+        for (const s of r.rechecked) {
+          const o = fresh.get(s.offerId);
+          if (s.state === "aktywna" && o) {
+            back.push(o);
+            summary.returned.push({ offerId: s.offerId, name: o.name, status: s.status });
+          } else if (s.state === "zamknieta" || s.state === "brak") {
+            summary.stillClosed += 1;
+            closedSeen.add(s.offerId);
+          }
+        }
+        const verdictUpdates: Record<string, StoredAiVerdict> = {};
+        const groupUpdates: Record<string, DedupAiGroupResult> = {};
+        for (const g of r.groups) {
+          groupUpdates[g.key] = g;
+          for (const v of g.verdicts) {
+            const oa = fresh.get(v.a) ?? before.get(v.a);
+            const ob = fresh.get(v.b) ?? before.get(v.b);
+            if (!oa || !ob) continue;
+            verdictUpdates[pairId(v.a, v.b)] = { relation: v.relation, reason: v.reason, fp: pairFingerprintSource(oa, ob) };
+          }
+        }
+        setOffers((prev) => {
+          const seen = new Set<string>();
+          const next: DedupOfferInput[] = [];
+          for (const o of prev) {
+            seen.add(o.id);
+            if (drop.has(o.id)) continue;
+            const f = fresh.get(o.id);
+            next.push(f && !drop.has(f.id) ? f : o);
+          }
+          for (const o of back) if (!seen.has(o.id)) next.push(o);
+          return next;
+        });
+        if (drop.size > 0) {
+          setSelected((prev) => {
+            if (![...prev].some((id) => drop.has(id))) return prev;
+            return new Set([...prev].filter((id) => !drop.has(id)));
+          });
+        }
+        setAiVerdicts((prev) => ({ ...prev, ...verdictUpdates }));
+        setAiGroups((prev) => ({ ...prev, ...groupUpdates }));
+        setVerifyProgress((p) => ({ ...p, done: Math.min(p.total, p.done + chunk.groups.length) }));
+      }
+    } finally {
+      const returnedIds = new Set(summary.returned.map((x) => x.offerId));
+      setVerifyClosedIds((prev) => {
+        const next = new Set(prev.filter((id) => !returnedIds.has(id)));
+        for (const id of closedSeen) next.add(id);
+        return Array.from(next);
+      });
+      setAiSpentUsd((prev) => prev + summary.costUsd);
+      setVerifySummary(summary);
+      setVerifyRunning(false);
+      setVerifyProgress((p) => ({ ...p, waiting: false }));
+      verifyAbortRef.current = null;
+    }
+
+    const gone = summary.closed.length + summary.missing.length;
+    const text =
+      `Weryfikacja AI: ${summary.groups} ${plGroups(summary.groups)} sprawdzonych. ` +
+      `Zamknięte w Allegro: ${gone}` +
+      (summary.returned.length > 0 ? `, wróciło aktywnych: ${summary.returned.length}` : "") +
+      `. AI: potwierdzone duble ${summary.outcomes.DUBEL}, fałszywe alarmy ${summary.outcomes.ROZNE}, ` +
+      `niepewne ${summary.outcomes.NIEPEWNE}. Koszt: ${formatUsd(summary.costUsd)}.`;
+    if (summary.stopped) toast.warning(`${text} ${summary.stopped}`, { duration: 15000 });
+    else toast.success(text, { duration: 12000 });
+    if (warnings.length > 0) toast.warning(Array.from(new Set(warnings)).join(" "), { duration: 12000 });
+  };
+
+  const stopVerify = () => verifyAbortRef.current?.abort();
 
   // --- Zaznaczanie ----------------------------------------------------------
 
@@ -2054,8 +2333,10 @@ export function OfferDuplicates() {
                 setEndSkips({});
                 setScanSource(null);
                 setAiGroups({});
+                setVerifySummary(null);
+                setVerifyClosedIds([]);
               }}
-              disabled={scanning}
+              disabled={scanning || verifyRunning}
             >
               Wyczyść
             </Button>
@@ -2096,7 +2377,7 @@ export function OfferDuplicates() {
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <Button
-              disabled={scanning || validIds.length === 0}
+              disabled={scanning || verifyRunning || validIds.length === 0}
               onClick={() => {
                 setScanSource({ kind: "ids" });
                 void runScan(validIds);
@@ -2111,7 +2392,7 @@ export function OfferDuplicates() {
             </Button>
             <Button
               variant="outline"
-              disabled={scanning}
+              disabled={scanning || verifyRunning}
               onClick={() => void handleScanCandidates()}
               title="Szybko: tylko oferty, które w indeksie ofert (09) dzielą EAN, kartę produktu albo sygnaturę z inną aktywną ofertą."
             >
@@ -2120,7 +2401,7 @@ export function OfferDuplicates() {
             </Button>
             <Button
               variant="outline"
-              disabled={scanning}
+              disabled={scanning || verifyRunning}
               onClick={() => void handleScanWholeAccount()}
             >
               <Search className="mr-1.5 h-4 w-4" />
@@ -2342,7 +2623,7 @@ export function OfferDuplicates() {
                   size="sm"
                   className="mt-2"
                   onClick={() => void retryFailedFetches()}
-                  disabled={scanning}
+                  disabled={scanning || verifyRunning}
                 >
                   <RotateCcw className="mr-1.5 h-4 w-4" />
                   Pobierz ponownie nieudane ({fetchErrors.length})
@@ -2387,6 +2668,72 @@ export function OfferDuplicates() {
         </Card>
       )}
 
+      {/* ---------------- Wynik weryfikacji AI (03.12) ---------------- */}
+      {verifySummary && (
+        <Card>
+          <CardContent className="space-y-2 pt-4 text-sm">
+            <div className="flex items-start justify-between gap-3">
+              <p className="flex items-center gap-1.5 font-medium">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                Weryfikacja AI · {new Date(verifySummary.at).toLocaleString("pl-PL")} ·{" "}
+                {DEDUP_AI_MODELS.find((m) => m.id === verifySummary.model)?.label.split(" (")[0] ?? verifySummary.model}
+              </p>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2"
+                onClick={() => setVerifySummary(null)}
+                aria-label="Zamknij podsumowanie weryfikacji"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <p>
+              Sprawdzono <strong>{verifySummary.groups}</strong> {plGroups(verifySummary.groups)} — stan{" "}
+              {fmtCount(verifySummary.checkedOffers)} ofert odczytany na nowo z Allegro.
+            </p>
+            <ul className="space-y-0.5 text-xs">
+              <li>Potwierdzone duble: {verifySummary.outcomes.DUBEL}</li>
+              <li>Różne produkty (fałszywy alarm, AI rozdzieliło): {verifySummary.outcomes.ROZNE}</li>
+              <li>Przestały być dublem (oferty zamknięte w Allegro): {verifySummary.outcomes.ZAMKNIETE}</li>
+              <li>AI niepewne — zdecyduj ręcznie: {verifySummary.outcomes.NIEPEWNE}</li>
+              {verifySummary.outcomes.NIEOCENIONE > 0 && (
+                <li className="text-warning">Nieocenione (powód przy grupie): {verifySummary.outcomes.NIEOCENIONE}</li>
+              )}
+              {verifySummary.tooBig > 0 && (
+                <li className="text-warning">
+                  Za duże do sprawdzenia jednym żądaniem: {verifySummary.tooBig} {plGroups(verifySummary.tooBig)} — sprawdź ręcznie.
+                </li>
+              )}
+              {verifySummary.unread > 0 && (
+                <li className="text-warning">Nie udało się odczytać: {verifySummary.unread} ofert — uruchom weryfikację ponownie.</li>
+              )}
+              {verifySummary.stillClosed > 0 && (
+                <li>Zamknięte wcześniej i nadal zamknięte: {verifySummary.stillClosed}</li>
+              )}
+            </ul>
+            <VerifyOfferList
+              title="Zamknięte w Allegro — zniknęły z dubli"
+              items={verifySummary.closed}
+            />
+            <VerifyOfferList title="Nie istnieją w Allegro — zniknęły z dubli" items={verifySummary.missing} />
+            <VerifyOfferList
+              title="Wróciły — zamknięte wcześniej, a znów aktywne (z powrotem na liście)"
+              items={verifySummary.returned}
+              warn
+            />
+            <p className="text-xs text-muted-foreground">
+              Koszt: {formatUsd(verifySummary.costUsd)} ({verifySummary.aiCalls}{" "}
+              {verifySummary.aiCalls === 1 ? "wywołanie" : "wywołań"} modelu
+              {verifySummary.fromCache > 0 ? `, ${verifySummary.fromCache} ${plGroups(verifySummary.fromCache)} z pamięci bez kosztu` : ""}
+              ). Czy oferta jest zamknięta, rozstrzyga odczyt z Allegro; AI ocenia tylko, czy aktywne oferty to ten sam
+              produkt. Nic nie zostało zamknięte ani zmienione w Allegro.
+            </p>
+            {verifySummary.stopped && <p className="text-xs font-medium text-warning">{verifySummary.stopped}</p>}
+          </CardContent>
+        </Card>
+      )}
+
       {/* ---------------- Pasek sortowania ---------------- */}
       {report.groups.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 inset-surface rounded-lg px-3 py-2">
@@ -2422,6 +2769,32 @@ export function OfferDuplicates() {
                 {aiRunning
                   ? `Ocena AI… ${aiProgress.done}/${aiProgress.total}`
                   : `Oceń niepewne przez AI (${aiCandidates.fit.length})`}
+              </Button>
+            )}
+            {(verifyPlan.groups.length > 0 || verifyRunning) && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setVerifyOpen(true)}
+                disabled={scanning || applying || aiRunning || verifyRunning}
+                title="Ofertator odczyta na nowo z Allegro stan każdej oferty z pewnych dubli i grup do sprawdzenia (zamknięte znikną z listy), a AI oceni, czy aktywne oferty to naprawdę ten sam produkt — po pokazaniu kosztu i Twojej zgodzie."
+              >
+                {verifyRunning ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="mr-1.5 h-4 w-4" />
+                )}
+                {verifyRunning
+                  ? verifyProgress.waiting
+                    ? "Weryfikacja AI — przerwa (limit Allegro)…"
+                    : `Weryfikacja AI… ${verifyProgress.done}/${verifyProgress.total}`
+                  : `Zweryfikuj duble przez AI (${verifyPlan.groups.length})`}
+              </Button>
+            )}
+            {verifyRunning && (
+              <Button variant="ghost" size="sm" onClick={stopVerify}>
+                <X className="mr-1.5 h-4 w-4" />
+                Przerwij weryfikację
               </Button>
             )}
           </div>
@@ -2820,6 +3193,87 @@ export function OfferDuplicates() {
             >
               <Sparkles className="mr-1.5 h-4 w-4" />
               Oceń za ok. {formatUsd(aiEstimate.totalUsd)}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ---------------- Weryfikacja AI — bramka kosztu (03.12) ---------------- */}
+      <Dialog open={verifyOpen} onOpenChange={setVerifyOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Zweryfikować wszystkie duble przez AI?</DialogTitle>
+            <DialogDescription>
+              Sprawdzimy{" "}
+              <strong>
+                {verifyPlan.groups.length} {plGroups(verifyPlan.groups.length)}
+              </strong>{" "}
+              (pewne duble: {cleanCount}, do sprawdzenia: {verifyCount}; {fmtCount(verifyPlan.offerCount)} ofert).
+              Najpierw ofertator odczyta na nowo z Allegro stan każdej oferty — zamknięte i nieistniejące znikną z
+              listy. Potem AI oceni, czy pozostałe aktywne oferty to naprawdę ten sam produkt; bierzemy tylko odpowiedzi
+              z wysoką pewnością. Nic nie jest zamykane — zmieni się tylko raport.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-sm">
+            <div className="space-y-1.5">
+              <Label htmlFor="dup-verify-model">Model</Label>
+              <Select value={aiModel} onValueChange={setAiModel}>
+                <SelectTrigger id="dup-verify-model">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DEDUP_AI_MODELS.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="inset-surface rounded-lg p-3 text-xs">
+              <p>
+                Szacowany koszt: najwyżej ok.{" "}
+                <strong className="text-sm">{formatUsd(verifyPlan.estimate.totalUsd)}</strong> (
+                {verifyPlan.estimate.calls} {verifyPlan.estimate.calls === 1 ? "wywołanie" : "wywołań"} modelu).
+                Grupy, w których zostanie jedna aktywna oferta, i grupy sprawdzone wcześniej tym samym modelem przy
+                tych samych danych nic nie kosztują.
+              </p>
+              {verifyPlan.recheckIds.length > 0 && (
+                <p className="mt-1">
+                  Sprawdzimy też {fmtCount(verifyPlan.recheckIds.length)} ofert zamkniętych wcześniej w tej sesji — czy
+                  nie wróciły (sam odczyt, bez kosztu AI).
+                </p>
+              )}
+              {aiSpentUsd > 0 && (
+                <p className="mt-1 text-muted-foreground">Wydano w tej sesji: {formatUsd(aiSpentUsd)}.</p>
+              )}
+              {verifyPlan.tooBig > 0 && (
+                <p className="mt-1 text-warning">
+                  {verifyPlan.tooBig} {plGroups(verifyPlan.tooBig)} ma ponad 200 ofert — te sprawdź ręcznie.
+                </p>
+              )}
+              <p className="mt-1 text-muted-foreground">
+                Weryfikacja idzie porcjami ({verifyPlan.chunks.length}{" "}
+                {verifyPlan.chunks.length === 1 ? "żądanie" : "żądań"}); przy dużym koncie potrwa kilka minut i można ją
+                przerwać.
+              </p>
+            </div>
+            {anthropic && !anthropic.configured && (
+              <p className="text-xs font-medium text-destructive">
+                Brak klucza API Anthropic — bez niego ofertator odświeży tylko stan ofert, bez oceny AI.
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setVerifyOpen(false)}>
+              Anuluj
+            </Button>
+            <Button
+              onClick={() => void runVerify()}
+              disabled={verifyRunning || scanning || applying || aiRunning || verifyPlan.chunks.length === 0}
+            >
+              <ShieldCheck className="mr-1.5 h-4 w-4" />
+              Zweryfikuj za najwyżej ok. {formatUsd(verifyPlan.estimate.totalUsd)}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3286,6 +3740,34 @@ export function OfferDuplicates() {
   );
 }
 
+/** Rozwijana lista ofert w podsumowaniu weryfikacji AI (pusta = nic nie pokazujemy). */
+function VerifyOfferList({ title, items, warn }: { title: string; items: VerifyListedOffer[]; warn?: boolean }) {
+  if (items.length === 0) return null;
+  return (
+    <details className="text-xs">
+      <summary className={`cursor-pointer font-medium ${warn ? "text-warning" : ""}`}>
+        {title}: {items.length}
+      </summary>
+      <ul className="mt-1 max-h-56 space-y-0.5 overflow-y-auto pl-4">
+        {items.map((o) => (
+          <li key={o.offerId} className="flex gap-2">
+            <a
+              className="shrink-0 font-mono underline-offset-4 hover:underline"
+              href={`https://allegro.pl/oferta/${o.offerId}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {o.offerId}
+            </a>
+            <span className="min-w-0 truncate">{o.name || "—"}</span>
+            {o.status && <span className="shrink-0 text-muted-foreground">{o.status}</span>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function Stat({
   label,
   value,
@@ -3618,9 +4100,12 @@ function GroupCardInner({
             <div className="space-y-1 rounded-md border border-hairline/70 bg-muted/40 p-2.5 text-xs">
               <p className="flex items-center gap-1.5 font-medium">
                 <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                {ai.skipped
-                  ? `Ocena AI pominęła tę grupę: ${ai.skipped}`
-                  : `Ocena AI${ai.fromCache ? " (z pamięci)" : ""}: ${ai.products.length} ${plProducts(ai.products.length)}`}
+                {"outcome" in ai
+                  ? `Weryfikacja AI${ai.fromCache ? " (z pamięci)" : ""}: ${VERIFY_OUTCOME_LABEL[(ai as DedupAiVerifyGroupResult).outcome]}` +
+                    (ai.skipped ? ` — ${ai.skipped}` : ` (${ai.products.length} ${plProducts(ai.products.length)})`)
+                  : ai.skipped
+                    ? `Ocena AI pominęła tę grupę: ${ai.skipped}`
+                    : `Ocena AI${ai.fromCache ? " (z pamięci)" : ""}: ${ai.products.length} ${plProducts(ai.products.length)}`}
               </p>
               {!ai.skipped && (
                 <>

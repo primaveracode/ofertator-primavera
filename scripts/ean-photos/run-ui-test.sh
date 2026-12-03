@@ -4,17 +4,21 @@
 # w jednym przebiegu. Repo bez `.env.local` albo z nim — `.env.development.local` i tak odcina Upstash i Allegro.
 #
 # Użycie (Git Bash, z katalogu repo albo worktree):
-#   bash scripts/ean-photos/run-ui-test.sh <katalog-wyników> <ścieżka do node_modules/playwright-core>
+#   bash scripts/ean-photos/run-ui-test.sh <katalog-wyników> <ścieżka do node_modules/playwright-core> [plik testu] [argumenty atrapy]
+# Domyślnie `ui-test.js`. „Wybrane zdjęcia” (03.12): `ui-test-picked.js`; wydajność: `ui-test-picked.js --many=150`.
 # Kod wyjścia = wynik testu. NIE uruchamiaj przy działającym `next dev` ani w trakcie `npm run build`.
 set -u
-SCR="$1"; PW="$2"
+SCR="$1"; PW="$2"; TEST="${3:-ui-test.js}"; MOCK_ARGS="${4:-}"
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$APPDATA/npm"
 mkdir -p "$SCR"
 
-if [ -e .env.development.local ] || [ -e AGENTS.md ]; then
-  echo "STOP: są już pliki izolacji (.env.development.local / AGENTS.md) — nie nadpisuję"; exit 1
+if [ -e .env.development.local ] || [ -e .env.production.local ] || [ -e AGENTS.md ]; then
+  echo "STOP: są już pliki izolacji (.env.development.local / .env.production.local / AGENTS.md) — nie nadpisuję"; exit 1
 fi
+# PROD=1: zamiast `next dev` czysty build + `next start` (pomiar wydajności jak u zespołu; React w trybie dev
+# jest wielokrotnie wolniejszy). Ta sama izolacja — `.env.production.local` = kopia `.env.development.local`.
+PROD="${PROD:-0}"
 if [ -e .data/allegro-accounts.json ]; then echo "STOP: .data/allegro-accounts.json istnieje — nie nadpisuję"; exit 1; fi
 if netstat -ano | grep -q ":3000 .*LISTEN"; then echo "STOP: port 3000 zajęty"; exit 1; fi
 DATA_EXISTED=$([ -e .data ] && echo 1 || echo 0)
@@ -31,14 +35,16 @@ cleanup() {
   killtree "${DEV_PID:-}"
   killtree "${MOCK_PID:-}"
   killrest
-  rm -f .env.development.local AGENTS.md .data/allegro-accounts.json
+  rm -f .env.development.local .env.production.local AGENTS.md .data/allegro-accounts.json
+  [ "$PROD" = 1 ] && rm -rf .next
   rm -f .data/ean-* .data/image-backup.* .data/description-backup.* 2>/dev/null
   [ "$DATA_EXISTED" = 0 ] && rm -rf .data
   echo "--- sprzątanie: env=$([ -e .env.development.local ] && echo JEST || echo brak) agents=$([ -e AGENTS.md ] && echo JEST || echo brak) .data=$(ls .data 2>/dev/null | tr '\n' ' ') port3000=$(netstat -ano | grep -c ':3000 .*LISTEN') node_z_tego_katalogu=$(powershell -NoProfile -Command "\$r='$ROOTWIN'; @(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { \$c=\$_.CommandLine; \$c -and (\$c.Contains(\$r+'\\node_modules\\') -or \$c.Contains(\$r+'\\.next\\') -or \$c.Contains('ean-photos/ui-mock.js')) }).Count")"
 }
 trap cleanup EXIT
 
-node scripts/ean-photos/ui-mock.js --write-accounts > "$SCR/mock.out" 2>&1 &
+# shellcheck disable=SC2086
+node scripts/ean-photos/ui-mock.js --write-accounts $MOCK_ARGS > "$SCR/mock.out" 2>&1 &
 MOCK_PID=$!
 for _ in $(seq 1 50); do grep -q "^ATRAPA" "$SCR/mock.out" 2>/dev/null && break; node -e "setTimeout(()=>{},200)"; done
 ORIGIN=$(grep "^ATRAPA" "$SCR/mock.out" | awk '{print $2}')
@@ -59,14 +65,20 @@ EOF
 
 # `.next` po `npm run build` psuje `next dev` (Turbopack: „next/font/google queries have exactly one entry”, 09.11).
 rm -rf .next
-npm run dev > "$SCR/dev.out" 2>&1 &
+if [ "$PROD" = 1 ]; then
+  cp .env.development.local .env.production.local
+  npm run build > "$SCR/build.out" 2>&1 || { echo "STOP: build nie przeszedł"; tail -20 "$SCR/build.out"; exit 1; }
+  npx next start -p 3000 > "$SCR/dev.out" 2>&1 &
+else
+  npm run dev > "$SCR/dev.out" 2>&1 &
+fi
 DEV_PID=$!
 curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-connrefused --max-time 180 http://localhost:3000/login
 curl -s -o /dev/null --max-time 180 http://localhost:3000/
 echo "dev: /login $(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/login)"
 grep -aq "localhost:3000" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał na porcie 3000"; grep -a "Local\|⨯" "$SCR/dev.out"; exit 1; }
 
-ATRAPA="$ORIGIN" PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" node scripts/ean-photos/ui-test.js
+ATRAPA="$ORIGIN" PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" MOCK_ARGS="$MOCK_ARGS" node "scripts/ean-photos/$TEST"
 RC=$?
 echo "--- błędy serwera dev:"
 grep -aiE "⨯|unhandled|error" "$SCR/dev.out" | grep -av "galeria po zapisie" | head -15

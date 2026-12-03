@@ -1463,6 +1463,12 @@ export function ThumbnailFix() {
     setCostOpen(true);
   };
 
+  /** Przyciski zbiorcze (u góry panelu): gotowe poprawki idą razem na górę raportu, jak przed 02.12. */
+  const prepareMany = (targets: ScanOffer[]) => {
+    keepPlaceRef.current = new Map();
+    void runFixes(targets);
+  };
+
   const prepareOne = React.useCallback(
     (o: ScanOffer) => {
       // Pierwsza kategoria zostaje — „Przygotuj ponownie” też nie przesuwa karty.
@@ -1905,12 +1911,12 @@ export function ThumbnailFix() {
             </SubPanel>
 
             <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={() => void runFixes(report.fixTargets)} disabled={busy || report.fixTargets.length === 0}>
+              <Button onClick={() => prepareMany(report.fixTargets)} disabled={busy || report.fixTargets.length === 0}>
                 {phase === "fixing" ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Wand2 className="mr-1.5 h-4 w-4" />}
                 Przygotuj poprawki ({report.fixTargets.length})
               </Button>
               {retryable.size > 0 && (
-                <Button variant="outline" onClick={() => void runFixes(Array.from(retryable))} disabled={busy}>
+                <Button variant="outline" onClick={() => prepareMany(Array.from(retryable))} disabled={busy}>
                   {report.reviewWithoutModel.length > 0 && modelReady && fixEngine !== "fill"
                     ? `Ponów nieudane i „do weryfikacji” z modelem (${retryable.size})`
                     : `Ponów nieudane (${retryable.size})`}

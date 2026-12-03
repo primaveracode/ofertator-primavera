@@ -3905,8 +3905,8 @@ const REPUBLISH_PATCH_CONCURRENCY = 6;
 const REPUBLISH_REQUEST_TIMEOUT_MS = 15_000;
 
 /**
- * WŁĄCZA / WYŁĄCZA WZNAWIANIE ALLEGRO (`publication.republish`) ofert — blokada zamkniętych
- * ofert (06) wyłącza je na ofercie, która wróciła do sprzedaży.
+ * WŁĄCZA / WYŁĄCZA WZNAWIANIE ALLEGRO (`publication.republish`) ofert — 06 Duplikaty wyłącza
+ * je przed zakończeniem dubla (END), żeby Allegro go nie wznowiło.
  *
  * `PATCH /sale/product-offers/{id}` z samym `{ publication: { republish } }`. „Zrobione” tylko
  * wtedy, gdy wartość widać w ofercie: w ciele odpowiedzi 200 albo w odczycie kontrolnym (202,

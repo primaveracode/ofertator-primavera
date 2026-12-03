@@ -1,7 +1,8 @@
 /**
- * Test UI zakładki Duplikaty (D-29, D-32) w izolacji — trasy /api/allegro/status, /api/dedup/* i krok
- * strażnika blokady podstawione atrapą Playwrighta, zero kontaktu z Allegro i z API Anthropic. Sprawdza:
- * porównanie par (pewne duble / różne produkty), zamykanie jednym żądaniem, blokadę po zamknięciu,
+ * Test UI zakładki Duplikaty (D-29, D-32) w izolacji — trasy /api/allegro/status i /api/dedup/*
+ * podstawione atrapą Playwrighta, zero kontaktu z Allegro i z API Anthropic. Sprawdza:
+ * porównanie par (pewne duble / różne produkty), zamykanie jednym żądaniem, brak panelu blokady
+ * i strażnika (usunięte 03.12.2026), wyłączenie wznawiania przed zamknięciem,
  * dosprawdzanie, „Zakończ ponownie”, limit 200, widok 375 px, limit zapytań Allegro (ponowienie po 60 s),
  * „Pobierz ponownie nieudane”, ocenę AI z bramką kosztu, skan „Kandydaci z indeksu” i brak usuniętych
  * paneli „Nowe duble” / „Duble na wszystkich kontach”. Trwa ok. 3 min.
@@ -49,6 +50,7 @@ let endPlan = null; // (body) => response
 let verifyPlan = null;
 let offersPlan = null; // (body, ids, dataset) => odpowiedź; null = wszystko z dataset
 let offersCalls = [];
+let lockCalls = [];
 
 async function setup(page, dataset) {
   await page.route("**/api/allegro/status", (route) => route.fulfill({ json: { configured: true, connected: true, env: "sandbox", accounts: [{ id: "atrapa", label: "ATRAPA", env: "sandbox", expiresAt: 99999999999999, active: true }], activeId: "atrapa", activeLabel: "ATRAPA" } }));
@@ -72,8 +74,8 @@ async function setup(page, dataset) {
     verifyCalls.push(body);
     await route.fulfill({ json: verifyPlan(body) });
   });
-  // Strażnik blokady (co ~10 min z karty) — atrapa: przebieg pominięty, nic nie idzie do Allegro.
-  await page.route("**/api/offer-lock/tick", (route) => route.fulfill({ json: { skipped: true, busy: false, offers: [], accounts: {} } }));
+  // Strażnik blokady usunięty 03.12.2026 — żadne żądanie do /api/offer-lock nie może paść.
+  await page.route("**/api/offer-lock/**", (route) => { lockCalls.push(route.request().url()); return route.fulfill({ status: 404, json: {} }); });
   page.on("console", (m) => { if (m.type() === "error") log.push("console.error: " + m.text().slice(0, 200)); });
   page.on("pageerror", (e) => log.push("pageerror: " + e.message));
 }
@@ -85,14 +87,14 @@ const resp = (results, dryRun = false) => {
     closeRequested: c("CLOSE_REQUESTED"), verificationPending: c("VERIFICATION_PENDING"), inconsistent: c("INCONSISTENT"),
     failed: c("CLOSE_FAILED"), skippedBlocked: c("SKIPPED_BLOCKED"), skippedUncertain: c("SKIPPED_UNCERTAIN"),
     message: `atrapa: potwierdzone ${c("CLOSE_CONFIRMED")}`,
-    ...(dryRun ? {} : { lock: { locked: c("CLOSE_CONFIRMED") + c("CLOSE_REQUESTED") }, republishOff: { done: 0, failed: 0, notTried: 0 } }),
+    ...(dryRun ? {} : { republishOff: { done: c("CLOSE_CONFIRMED") + c("CLOSE_REQUESTED"), failed: 0, notTried: 0 } }),
   };
 };
 
 const check = (name, cond, extra = "") => { log.push(`${cond ? "OK  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); };
 
 async function openTab(page) {
-  await page.goto("http://localhost:3000/", { waitUntil: "networkidle", timeout: 120000 });
+  await page.goto(`http://localhost:${process.env.UI_PORT || 3000}/`, { waitUntil: "networkidle", timeout: 120000 });
   await page.getByRole("button", { name: /Duplikaty ofert/ }).first().click({ timeout: 120000 });
   await page.waitForSelector('textarea[placeholder^="Wklej kolumnę"]', { timeout: 120000 });
 }
@@ -120,7 +122,7 @@ async function scan(page, ids) {
     check("oferty oznaczone „produkt A”", (text1.match(/produkt A/g) || []).length >= 4);
     check("grupy „różne produkty” zwinięte", (await page.getByRole("button", { name: /Pokaż oferty/ }).count()) === 2 && !text1.includes("Perfumy Chanel Bleu 100 ml + krem"));
     check("brak paneli „Nowe duble” i „Duble na wszystkich kontach”", !/Nowe duble|Duble na wszystkich kontach|Policz duble/.test(text1));
-    check("panel blokady zamkniętych ofert widoczny", /Blokada zamkniętych ofert/.test(text1));
+    check("BRAK panelu blokady zamkniętych ofert", !/Blokada zamkniętych ofert|Zablokowane oferty|Strażnik/.test(text1));
     check("brak wzmianki o paczkach", !/paczk/i.test(text1));
     await page.screenshot({ path: `${OUT}/s1-report.png`, fullPage: true });
 
@@ -132,12 +134,13 @@ async function scan(page, ids) {
     await page.getByRole("button", { name: /Zakończ zaznaczone/ }).click();
     const dlgText = await page.locator('[role="dialog"][data-state="open"]').innerText();
     check("dialog: jedno polecenie, bez paczek", dlgText.includes("jednym poleceniem") && !/paczk/i.test(dlgText));
-    check("dialog: zapowiedź blokady zamkniętych ofert", /blokady zamkniętych ofert/.test(dlgText));
+    check("dialog: bez blokady, z zapowiedzią wyłączenia wznawiania", !/blokad/i.test(dlgText) && /wyłączy im automatyczne wznawianie/.test(dlgText));
     await page.getByRole("button", { name: /Tak, zakończ/ }).click();
     await page.waitForFunction(() => /sprawdzam stan w Allegro automatycznie/.test(document.body.innerText), null, { timeout: 30000 });
     check("jedno żądanie /end ze wszystkimi ofertami", endCalls.length === 1 && endCalls[0].offerIds.length === 2 && endCalls[0].dryRun === false, JSON.stringify(endCalls.map((c) => c.offerIds)));
     check("żądanie: bez zgody na niepewne, z grupami i kluczami", endCalls[0].allowUnsure === false && Object.keys(endCalls[0].groupMembers || {}).length === 2 && Object.keys(endCalls[0].expectedEans || {}).length === 2, JSON.stringify({ u: endCalls[0].allowUnsure, g: endCalls[0].groupMembers }));
-    check("wynik: oferty trafiły do blokady", /Do blokady zamkniętych ofert trafiło: 2/.test(await page.evaluate(() => document.body.innerText)));
+    { const t = await page.evaluate(() => document.body.innerText);
+      check("wynik: wznawianie wyłączone przed zakończeniem, bez blokady", /wznawianie Allegro wyłączone przed zakończeniem: 2/.test(t) && !/blokad/i.test(t)); }
     await page.screenshot({ path: `${OUT}/s1-followup.png`, fullPage: true });
     await page.waitForFunction(() => /próba 2 z 4/.test(document.body.innerText), null, { timeout: 30000 });
     check("automatyczne dosprawdzenie po ~10 s (SAM ODCZYT)", verifyCalls.length >= 1 && verifyCalls[0].items.map((i) => i.offerId).join() === "402", JSON.stringify(verifyCalls.map((v) => v.items.map((i) => i.offerId))));
@@ -422,6 +425,8 @@ async function scan(page, ids) {
     t10 = await p10.evaluate(() => document.body.innerText);
     check("D-33/AI: po ocenie „inny produkt” 902 odznaczona, z komunikatem", !/Zaznaczono \d+ ofert\w* do zakończenia/.test(t10));
     await p10.close();
+    // Strażnik usunięty: przez cały test (kilka minut, pierwszy przebieg był po 30 s) zero żądań /api/offer-lock.
+    check("brak żądań strażnika /api/offer-lock", lockCalls.length === 0, lockCalls.slice(0, 3).join(", "));
   } catch (e) {
     log.push("WYJĄTEK: " + (e && e.stack ? e.stack.split("\n").slice(0, 3).join(" | ") : e));
   } finally {

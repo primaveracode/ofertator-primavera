@@ -161,7 +161,7 @@ async function setup(page, calls, handlers = {}) {
 }
 
 async function openAnalyzed(page) {
-  await page.goto("http://localhost:3000/", { waitUntil: "networkidle", timeout: 120000 });
+  await page.goto(`http://localhost:${process.env.UI_PORT || 3000}/`, { waitUntil: "networkidle", timeout: 120000 });
   await page.getByRole("button", { name: /Analiza zaśmieconych ofert/ }).first().click({ timeout: 60000 });
   await page.waitForLoadState("networkidle");
   const ids = page.locator("#cleanup-ids");

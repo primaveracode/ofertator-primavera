@@ -8,6 +8,8 @@
 # Kod wyjścia ≠ 0, gdy którykolwiek test nie przeszedł. NIE uruchamiaj przy działającym `next dev` ani w trakcie builda.
 set -u
 SCR="$1"; PW="$2"
+# UI_PORT (domyślnie 3000) — gdy 3000 zajmuje serwer innej sesji, test idzie na innym porcie (03.12.2026).
+PORT="${UI_PORT:-3000}"; export UI_PORT="$PORT"
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$APPDATA/npm"
 mkdir -p "$SCR"
@@ -16,7 +18,7 @@ if [ -e .env.development.local ] || [ -e AGENTS.md ]; then
   echo "STOP: są już pliki izolacji (.env.development.local / AGENTS.md) — nie nadpisuję"; exit 1
 fi
 if [ -e .data/allegro-accounts.json ]; then echo "STOP: .data/allegro-accounts.json istnieje — nie nadpisuję"; exit 1; fi
-if netstat -ano | grep -q ":3000 .*LISTEN"; then echo "STOP: port 3000 zajęty"; exit 1; fi
+if netstat -ano | grep -q ":$PORT .*LISTEN"; then echo "STOP: port $PORT zajęty"; exit 1; fi
 DATA_EXISTED=$([ -e .data ] && echo 1 || echo 0)
 
 killtree() { [ -n "${1:-}" ] && [ -e "/proc/$1/winpid" ] && taskkill //PID "$(cat "/proc/$1/winpid")" //T //F >/dev/null 2>&1; }
@@ -33,7 +35,7 @@ cleanup() {
   rm -f .env.development.local AGENTS.md .data/allegro-accounts.json
   rm -f .data/login-fail.* .data/dup-watch* .data/ean-* 2>/dev/null
   [ "$DATA_EXISTED" = 0 ] && rm -rf .data
-  echo "--- sprzątanie: env=$([ -e .env.development.local ] && echo JEST || echo brak) agents=$([ -e AGENTS.md ] && echo JEST || echo brak) .data=$(ls .data 2>/dev/null | tr '\n' ' ') port3000=$(netstat -ano | grep -c ':3000 .*LISTEN') node_z_tego_katalogu=$(nodecount)"
+  echo "--- sprzątanie: env=$([ -e .env.development.local ] && echo JEST || echo brak) agents=$([ -e AGENTS.md ] && echo JEST || echo brak) .data=$(ls .data 2>/dev/null | tr '\n' ' ') port$PORT=$(netstat -ano | grep -c ":$PORT .*LISTEN") node_z_tego_katalogu=$(nodecount)"
 }
 trap cleanup EXIT
 
@@ -42,7 +44,7 @@ APP_PASSWORD=
 ALLEGRO_ENV=sandbox
 ALLEGRO_CLIENT_ID=atrapa
 ALLEGRO_CLIENT_SECRET=atrapa
-ALLEGRO_REDIRECT_URI=http://localhost:3000/api/allegro/callback
+ALLEGRO_REDIRECT_URI=http://localhost:$PORT/api/allegro/callback
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
 ANTHROPIC_API_KEY=
@@ -52,12 +54,12 @@ printf '%s' '{"accounts":[{"id":"atrapa","label":"ATRAPA","env":"sandbox","acces
 
 # `.next` po `npm run build` psuje `next dev` (Turbopack, 09.11).
 rm -rf .next
-npm run dev > "$SCR/dev.out" 2>&1 &
+npm run dev -- -p "$PORT" > "$SCR/dev.out" 2>&1 &
 DEV_PID=$!
-curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-connrefused --max-time 180 http://localhost:3000/login
-curl -s -o /dev/null --max-time 180 http://localhost:3000/
-echo "dev: /login $(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/login)"
-grep -aq "localhost:3000" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał na porcie 3000"; grep -a "Local\|⨯" "$SCR/dev.out"; exit 1; }
+curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-connrefused --max-time 180 http://localhost:$PORT/login
+curl -s -o /dev/null --max-time 180 http://localhost:$PORT/
+echo "dev: /login $(curl -s -o /dev/null -w '%{http_code}' http://localhost:$PORT/login)"
+grep -aq "localhost:$PORT" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał na porcie $PORT"; grep -a "Local\|⨯" "$SCR/dev.out"; exit 1; }
 
 RC=0
 # UI_ONLY=dedup uruchamia tylko test Duplikatów (scripts/dedup/ui-test.js).

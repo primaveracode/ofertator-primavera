@@ -26,11 +26,12 @@ import {
   Zap,
   ChevronDown,
   ChevronRight,
-  Lock,
+  Repeat,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
 import { allegroThumbnailUrl } from "@/lib/allegro-thumbnail";
+import { collectAllOfferIds } from "@/lib/collect-offer-ids";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { exportTableCsv, exportTableXlsx, type TableCell } from "@/lib/export-table";
 import { useSessionRef, useSessionState } from "@/lib/session-state";
@@ -52,7 +53,6 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { PanelHeader, SectionHeader } from "@/components/ui/section";
-import { OfferLockPanel } from "@/components/offer-lock-panel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -418,14 +418,7 @@ function chunkAiGroups(groups: DuplicateGroup[]): DuplicateGroup[][] {
   return out;
 }
 
-/** Sumuje wynik blokady z dwóch przebiegów (zamknięcie + „Zakończ ponownie”) w jednym raporcie. */
-function sumLock(a?: DedupEndResponse["lock"], b?: DedupEndResponse["lock"]): DedupEndResponse["lock"] {
-  if (!a) return b;
-  if (!b) return a;
-  const error = b.error ?? a.error;
-  return { locked: a.locked + b.locked, ...(error ? { error } : {}) };
-}
-
+/** Sumuje wyłączenie wznawiania z dwóch przebiegów (zamknięcie + „Zakończ ponownie”). */
 function sumRepublish(
   a?: DedupEndResponse["republishOff"],
   b?: DedupEndResponse["republishOff"],
@@ -866,45 +859,28 @@ export function OfferDuplicates() {
     signal: AbortSignal,
   ): Promise<{ ids: string[]; complete: boolean; note?: string }> => {
     if (!activeId) return { ids: [], complete: true };
-    const ids: string[] = [];
-    const seen = new Set<string>();
-    let off = 0;
-    for (let page = 0; page < MAX_LIST_PAGES; page++) {
-      const params = new URLSearchParams({
-        accountId: activeId,
-        limit: "1000",
-        offset: String(off),
-        status: "ACTIVE",
-      });
-      let r: ListOffersResponse;
-      try {
+    /*
+     * Stronicowanie po `offset` na żywym koncie potrafi oddać tę samą ofertę na dwóch stronach
+     * (audyt 04.11) — a wtedy inna oferta nie przychodzi wcale i jej dubel nie trafia do skanu.
+     * `collectAllOfferIds` porównuje liczbę różnych ID z `totalCount` i dobiera brakujące
+     * kolejnymi przejściami listy (03.12.2026).
+     */
+    const r = await collectAllOfferIds(
+      async (offset, limit) => {
+        const params = new URLSearchParams({
+          accountId: activeId,
+          limit: String(limit),
+          offset: String(offset),
+          status: "ACTIVE",
+        });
         const res = await fetch(`/api/allegro/offers?${params.toString()}`, { signal });
         const data = await res.json();
         if (!res.ok) throw new Error(data?.error || "Błąd pobierania ofert.");
-        r = data as ListOffersResponse;
-      } catch (err) {
-        if ((err as Error)?.name === "AbortError") throw err;
-        return {
-          ids,
-          complete: false,
-          note: `Lista ofert urwała się na stronie ${page + 1}: ${
-            err instanceof Error ? err.message : "błąd pobierania"
-          }. Skan obejmie ${ids.length} ofert — to NIE jest całe konto.`,
-        };
-      }
-      // Stronicowanie po `offset` na żywym koncie potrafi oddać tę samą ofertę na dwóch
-      // stronach — powtórka dawała fałszywą grupę „oferta sama ze sobą" (audyt 04.11).
-      for (const o of r.offers) if (o.id && !seen.has(o.id)) { seen.add(o.id); ids.push(o.id); }
-      off += r.offers.length;
-      if (r.offers.length === 0 || off >= r.totalCount) {
-        return { ids, complete: true };
-      }
-    }
-    return {
-      ids,
-      complete: false,
-      note: `Konto ma więcej niż ${MAX_LIST_PAGES * 1000} aktywnych ofert — skan obejmie pierwsze ${ids.length}.`,
-    };
+        return data as ListOffersResponse;
+      },
+      { pageSize: 1000, maxPages: MAX_LIST_PAGES, maxPasses: 3 },
+    );
+    return { ids: r.ids, complete: r.complete, note: r.note };
   };
 
   // --- Skanowanie -----------------------------------------------------------
@@ -1469,7 +1445,6 @@ export function OfferDuplicates() {
           results,
           dryRun: false,
           message: `Po ponownym zakończeniu: ${r.message ?? ""}`,
-          lock: sumLock(prev.lock, r.lock),
           republishOff: sumRepublish(prev.republishOff, r.republishOff),
         };
       });
@@ -1496,6 +1471,9 @@ export function OfferDuplicates() {
             groupMembers,
             acknowledgeWholeGroup: allowWholeGroup,
             extraSetWords: config.set.setWords.slice(DEFAULT_DEDUP_CONFIG.set.setWords.length),
+            // Serwer porównuje pary na tych samych ustawieniach, przy których powstał raport.
+            titleSimilarityThreshold: config.titleSimilarityThreshold,
+            scanDescription: config.set.scanDescription,
           }),
         });
         data = await res.json().catch(() => null);
@@ -2005,7 +1983,7 @@ export function OfferDuplicates() {
             Porównuje oferty o tym samym kodzie (EAN, karta produktu albo sygnatura) parami i
             rozdziela je na pewne duble, oferty niepewne i inne produkty (zestaw, inna pojemność,
             odcień). W każdym produkcie zostaje oferta z najlepszymi wynikami; nic nie jest kończone
-            bez Twojego potwierdzenia, a zamknięte oferty trafiają do blokady, która nie pozwala im wrócić.
+            bez Twojego potwierdzenia. Przed zakończeniem dubla ofertator wyłącza mu wznawianie Allegro.
           </>
         }
       />
@@ -2574,36 +2552,24 @@ export function OfferDuplicates() {
               <CardDescription>{applyResult.message}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm">
-              {!applyResult.dryRun && (applyResult.lock || applyResult.republishOff) && (
-                <div className="flex items-start gap-2 rounded-lg border border-hairline/70 bg-muted/40 p-3 text-xs">
-                  <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <div className="space-y-0.5">
-                    {applyResult.lock &&
-                      (applyResult.lock.error ? (
-                        <p className="text-destructive">
-                          Nie udało się dodać zamkniętych ofert do blokady: {applyResult.lock.error}. Dodaj je
-                          w panelu „Blokada zamkniętych ofert” niżej (przycisk „Dodaj zamknięte wcześniej w 06”).
-                        </p>
-                      ) : (
-                        <p>
-                          Do blokady zamkniętych ofert trafiło: <strong>{applyResult.lock.locked}</strong>{" "}
-                          {plOffers(applyResult.lock.locked)}. Gdyby któraś wróciła do sprzedaży, strażnik
-                          zamknie ją ponownie; Ofertator nie pozwoli jej też włączyć.
-                        </p>
-                      ))}
-                    {applyResult.republishOff &&
-                      applyResult.republishOff.done + applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 && (
-                        <p className={applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 ? "text-warning" : undefined}>
-                          Automatyczne wznawianie Allegro wyłączone: {applyResult.republishOff.done}
-                          {applyResult.republishOff.failed + applyResult.republishOff.notTried > 0
-                            ? ` (nie udało się: ${applyResult.republishOff.failed + applyResult.republishOff.notTried} — blokada i tak je pilnuje)`
-                            : ""}
-                          .
-                        </p>
-                      )}
+              {!applyResult.dryRun &&
+                applyResult.republishOff &&
+                applyResult.republishOff.done + applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 && (
+                  <div className="flex items-start gap-2 rounded-lg border border-hairline/70 bg-muted/40 p-3 text-xs">
+                    <Repeat className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <p
+                      className={
+                        applyResult.republishOff.failed + applyResult.republishOff.notTried > 0 ? "text-warning-ink" : undefined
+                      }
+                    >
+                      Automatyczne wznawianie Allegro wyłączone przed zakończeniem: {applyResult.republishOff.done}
+                      {applyResult.republishOff.failed + applyResult.republishOff.notTried > 0
+                        ? ` (nie udało się: ${applyResult.republishOff.failed + applyResult.republishOff.notTried} — te oferty Allegro może wznowić; wyłącz im wznawianie w Allegro)`
+                        : ""}
+                      .
+                    </p>
                   </div>
-                </div>
-              )}
+                )}
               {/* D-33: pominięte pogrupowane po powodzie — przy kilkudziesięciu wierszach lista niżej
                   nie mówi, CO zrobić; podsumowanie tak. */}
               {(() => {
@@ -2747,9 +2713,8 @@ export function OfferDuplicates() {
               {!applyResult.dryRun && restorableIds.length > 0 && (
                 <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-hairline/70 p-3">
                   <p className="flex-1 text-xs text-muted-foreground">
-                    Zakończenie jest <strong>odwracalne</strong>, ale zamknięte oferty są w blokadzie —
-                    żeby przywrócić ofertę, najpierw zdejmij jej blokadę w panelu „Blokada zamkniętych
-                    ofert” niżej (wpisując ODBLOKUJ). Zablokowanych przywracanie nie wyśle.
+                    Zakończenie jest <strong>odwracalne</strong> — zamknięte przez pomyłkę oferty z tego
+                    wyniku możesz przywrócić (wznawianie Allegro zostaje wyłączone).
                   </p>
                   <Button
                     variant="success"
@@ -2770,9 +2735,6 @@ export function OfferDuplicates() {
           </Card>
         </div>
       )}
-
-      {/* ---------------- Blokada zamkniętych ofert (D-32) ---------------- */}
-      <OfferLockPanel busy={scanning || applying} />
 
       {/* ---------------- Ocena AI — bramka kosztu ---------------- */}
       <Dialog open={aiOpen} onOpenChange={setAiOpen}>
@@ -2884,10 +2846,9 @@ export function OfferDuplicates() {
               Zakończyć {selectedOffers.length} {plOffersAcc(selectedOffers.length)}?
             </DialogTitle>
             <DialogDescription>
-              Oferty zostaną <strong>zakończone (END)</strong> na koncie Allegro i trafią do{" "}
-              <strong>blokady zamkniętych ofert</strong> — nie włączą się ponownie, dopóki nie zdejmiesz
-              blokady. Serwer zamknie ofertę tylko wtedy, gdy zostaje aktywna oferta tego samego
-              produktu (albo za Twoją zgodą niżej).
+              Oferty zostaną <strong>zakończone (END)</strong> na koncie Allegro; tuż przed tym
+              ofertator wyłączy im automatyczne wznawianie Allegro. Serwer zamknie ofertę tylko wtedy,
+              gdy zostaje aktywna oferta tego samego produktu (albo za Twoją zgodą niżej).
             </DialogDescription>
           </DialogHeader>
 
@@ -3719,8 +3680,7 @@ function GroupCardInner({
               ? "To różne produkty pod wspólnym kodem — ofertator niczego tu nie zaznacza."
               : suggestion.kind === "suggest"
                 ? "Ofertator zaznaczył słabsze oferty w każdym produkcie — każdą możesz odznaczyć. Ofert niepewnych i innych produktów nie zaznacza."
-                : "Tu ofertator niczego nie zaznaczył — zdecyduj sam albo użyj oceny AI."}{" "}
-            Zakończona oferta trafia do blokady zamkniętych ofert.
+                : "Tu ofertator niczego nie zaznaczył — zdecyduj sam albo użyj oceny AI."}
           </p>
         </CardContent>
       )}

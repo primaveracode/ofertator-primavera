@@ -96,6 +96,15 @@ export async function POST(req: NextRequest) {
             .slice(0, 50)
         : undefined,
       acknowledgeWholeGroup: body.acknowledgeWholeGroup === true,
+      // Ustawienia raportu — serwer porównuje pary tak samo jak raport (zakres jak suwak w UI).
+      titleSimilarityThreshold:
+        typeof body.titleSimilarityThreshold === "number" &&
+        Number.isFinite(body.titleSimilarityThreshold) &&
+        body.titleSimilarityThreshold >= 0.5 &&
+        body.titleSimilarityThreshold <= 1
+          ? body.titleSimilarityThreshold
+          : undefined,
+      scanDescription: typeof body.scanDescription === "boolean" ? body.scanDescription : undefined,
     });
     return NextResponse.json(result);
   } catch (err) {

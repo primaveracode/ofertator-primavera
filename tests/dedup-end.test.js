@@ -1007,12 +1007,11 @@ async function main() {
 
   // ======================================================================
   // GRUPA 8 — D-32 (23.11.2026): przesłanka dubla = AKTYWNA oferta zostająca TEGO SAMEGO
-  // produktu; po zamknięciu blokada zamkniętych ofert i wyłączone wznawianie
+  // produktu; wznawianie Allegro wyłączane przed zamknięciem (blokadę usunięto 03.12.2026)
   // ======================================================================
   const path = require("node:path");
   const OUT = path.join(__dirname, "out-server", "lib");
   const aiServer = require(path.join(OUT, "dedup-ai-server.js"));
-  const lockServer = require(path.join(OUT, "offer-lock-server.js"));
   const fetchMod = env.dedupFetch;
   const EAN = "5901234123457";
   const KEY = "05901234123457";
@@ -1172,12 +1171,12 @@ async function main() {
     );
   });
 
-  await test("8H: zamknieta oferta trafia do BLOKADY, a wlaczone wznawianie jest wylaczane", async () => {
+  await test("8H: wlaczone wznawianie Allegro jest wylaczane PRZED poleceniem END (03.12.2026)", async () => {
     await scenario(
       {
         offers: [
           { id: "950000071", ean: EAN, name: "Krem Nivea Soft 50 ml", republish: true },
-          { id: "950000072", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+          { id: "950000072", ean: EAN, name: "Krem Nivea Soft 50 ml", republish: true },
         ],
       },
       async (mock) => {
@@ -1189,25 +1188,28 @@ async function main() {
           allowSetRemoval: false,
         });
         assert.strictEqual(stateOf(r, "950000071"), "CLOSE_CONFIRMED");
-        assert.deepStrictEqual(r.lock, { locked: 1 });
+        assert.strictEqual(r.lock, undefined, "blokady zamkniętych ofert już nie ma");
         assert.deepStrictEqual(r.republishOff, { done: 1, failed: 0, notTried: 0 });
         assert.strictEqual(mock.offerRepublish("950000071"), false);
-        const locked = await lockServer.getLockedIds(env.accountId);
-        assert.ok(locked.has("950000071"), "oferta w rejestrze blokady");
-        assert.ok(!locked.has("950000072"), "oferta zostająca NIE jest blokowana");
+        assert.strictEqual(mock.offerRepublish("950000072"), true, "oferta zostająca bez zmian");
+        // Kolejność: PATCH wznawiania zanim poleci polecenie END.
+        const seq = mock.calls.map((c) => `${c.method} ${c.path}`);
+        const patchAt = seq.findIndex((c) => c === "PATCH /sale/product-offers/950000071");
+        const endAt = seq.findIndex((c) => c.startsWith("PUT /sale/offer-publication-commands/"));
+        assert.ok(patchAt >= 0 && endAt > patchAt, `PATCH wznawiania (${patchAt}) przed END (${endAt})`);
       },
     );
   });
 
-  await test("8I: Allegro odmawia zamkniecia -> oferta NIE trafia do blokady", async () => {
+  await test("8I: wznawiania nie da sie wylaczyc -> END i tak idzie, wynik mowi o nieudanym wylaczeniu", async () => {
     await scenario(
       {
         offers: [
-          { id: "950000081", ean: EAN, name: "Krem Nivea Soft 50 ml", taskStatus: "FAIL", taskMessage: "Trwa transakcja." },
+          { id: "950000081", ean: EAN, name: "Krem Nivea Soft 50 ml", republish: true, republishPatchScript: ["422", "422"] },
           { id: "950000082", ean: EAN, name: "Krem Nivea Soft 50 ml" },
         ],
       },
-      async () => {
+      async (mock) => {
         const r = await endDuplicateOffers({
           accountId: env.accountId,
           offerIds: ["950000081"],
@@ -1215,19 +1217,19 @@ async function main() {
           dryRun: false,
           allowSetRemoval: false,
         });
-        assert.strictEqual(stateOf(r, "950000081"), "CLOSE_FAILED");
-        assert.strictEqual(r.lock, undefined);
-        const locked = await lockServer.getLockedIds(env.accountId);
-        assert.ok(!locked.has("950000081"));
+        assert.strictEqual(stateOf(r, "950000081"), "CLOSE_CONFIRMED");
+        assert.strictEqual(mock.offerStatus("950000081"), "ENDED");
+        assert.strictEqual(r.republishOff.done, 0);
+        assert.strictEqual(r.republishOff.failed + r.republishOff.notTried, 1);
       },
     );
   });
 
-  await test("8J: tryb probny pokazuje przeslanke i niczego nie blokuje", async () => {
+  await test("8J: tryb probny pokazuje przeslanke i niczego nie zapisuje", async () => {
     await scenario(
       {
         offers: [
-          { id: "950000091", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+          { id: "950000091", ean: EAN, name: "Krem Nivea Soft 50 ml", republish: true },
           { id: "950000092", ean: EAN, name: "Krem Nivea Soft 50 ml" },
         ],
       },
@@ -1242,9 +1244,36 @@ async function main() {
         assert.strictEqual(stateOf(r, "950000091"), "DETECTED");
         assert.match(r.results[0].message, /ten sam produkt co oferta 950000092/);
         assert.strictEqual(mock.countCalls("PUT "), 0);
-        assert.strictEqual((await lockServer.getLockedIds(env.accountId)).size, 0);
+        assert.strictEqual(mock.countCalls("PATCH "), 0);
+        assert.strictEqual(mock.offerRepublish("950000091"), true);
       },
     );
+  });
+
+  await test("8K: serwer porownuje na ustawieniach raportu (opisy wylaczone) -> pewny dubel zamkniety", async () => {
+    // Słowo zestawu tylko w OPISIE jednej oferty: przy „opisach” para jest niepewna, bez nich — ten sam produkt.
+    const desc = { sections: [{ items: [{ type: "TEXT", content: "<p>Zestaw prezentowy dostępny osobno.</p>" }] }] };
+    const offers = [
+      { id: "950000101", ean: EAN, name: "Krem Nivea Soft 50 ml", description: desc },
+      { id: "950000102", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+    ];
+    await scenario({ offers }, async (mock) => {
+      const base = {
+        accountId: env.accountId,
+        offerIds: ["950000101"],
+        groupMembers: { [KEY]: ["950000101", "950000102"] },
+        dryRun: false,
+        allowSetRemoval: false,
+      };
+      // Raport z „opisami” (domyślnie): para niepewna — serwer też, nic nie wysyła.
+      const r1 = await endDuplicateOffers({ ...base, scanDescription: true });
+      assert.strictEqual(stateOf(r1, "950000101"), "SKIPPED_UNCERTAIN");
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+      // Raport BEZ opisów pokazał pewnego dubla — serwer ocenia tak samo i zamyka.
+      const r2 = await endDuplicateOffers({ ...base, scanDescription: false });
+      assert.strictEqual(stateOf(r2, "950000101"), "CLOSE_CONFIRMED", r2.results[0].message);
+      assert.strictEqual(mock.offerStatus("950000101"), "ENDED");
+    });
   });
 
   // ======================================================================

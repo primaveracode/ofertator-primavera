@@ -44,7 +44,6 @@ import {
 } from "@/lib/dedup-detect";
 import { readPairVerdicts, type StoredPairVerdict } from "@/lib/dedup-ai-server";
 import { DEDUP_FETCH_CONCURRENCY, offerToDedupInput } from "@/lib/dedup-fetch";
-import { lockOffers } from "@/lib/offer-lock-server";
 import {
   appendDedupAudit,
   getDedupAllowlist,
@@ -175,8 +174,8 @@ async function reviewOffer(opts: {
   allowlistEans: Set<string>;
   /** Klucz GTIN grupy, do której przeglądarka przypisała tę ofertę. */
   expectedEan?: string;
-  /** Własne słowa zestawu z ustawień wykrywania (te same, które widział raport). */
-  extraSetWords?: string[];
+  /** Ustawienia wykrywania z raportu (słowa zestawu, opisy) — `dedupConfigFor`. */
+  config: DedupConfig;
 }): Promise<Reviewed> {
   const { accountId, offerId } = opts;
   const base = {
@@ -218,17 +217,9 @@ async function reviewOffer(opts: {
   }
 
   const input = offerToDedupInput(raw, { includeDescription: true, fallbackId: offerId });
-  // Te same słowa zestawu co w raporcie w przeglądarce — wcześniej serwer znał
+  // Te same ustawienia zestawu co w raporcie w przeglądarce (słowa, opisy) — wcześniej serwer znał
   // tylko słownik domyślny, więc oferta uznana w UI za zestaw mogła przejść.
-  const setSignals = detectSetSignals(
-    input,
-    opts.extraSetWords && opts.extraSetWords.length > 0
-      ? {
-          ...DEFAULT_DEDUP_CONFIG.set,
-          setWords: [...DEFAULT_DEDUP_CONFIG.set.setWords, ...opts.extraSetWords],
-        }
-      : DEFAULT_DEDUP_CONFIG.set,
-  );
+  const setSignals = detectSetSignals(input, opts.config.set);
   const kind: DuplicateOfferKind = setSignals.some((s) => s.kind !== "priceOutlier")
     ? "ZESTAW"
     : "POJEDYNCZY_PRODUKT";
@@ -367,10 +358,13 @@ const SNAPSHOT_CONCURRENCY = 10;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Stany po END, przy których oferta trafia do blokady zamkniętych ofert (Allegro nie odmówiło). */
-const LOCKABLE_STATES = new Set<OfferCloseState>(["CLOSE_CONFIRMED", "CLOSE_REQUESTED", "VERIFICATION_PENDING", "INCONSISTENT"]);
-/** Budżet wyłączania wznawiania po zamknięciu (mieści się w zapasie `maxDuration`). */
+/**
+ * Budżet wyłączania wznawiania PRZED poleceniem END (mieści się w zapasie `maxDuration`:
+ * ocena ≤ 90 s + to ≤ 25 s + END ≤ ~35 s + odczyt kontrolny ≤ reszta do `REQUEST_DEADLINE_MS`).
+ */
 const REPUBLISH_BUDGET_MS = 25_000;
+/** Ponowna próba wyłączenia wznawiania po END (tylko oferty, którym nie wyszło przed END). */
+const REPUBLISH_RETRY_BUDGET_MS = 15_000;
 
 /** Czyta PRAWDZIWY `publication.status` jednej oferty. Nigdy nie rzuca. */
 async function readPublicationStatus(
@@ -423,12 +417,29 @@ async function readSurvivor(accountId: string, offerId: string): Promise<Survivo
   }
 }
 
-/** Konfiguracja porównania — te same słowa zestawu, które widział raport w przeglądarce. */
-function dedupConfigFor(extraSetWords?: string[]): DedupConfig {
-  if (!extraSetWords || extraSetWords.length === 0) return DEFAULT_DEDUP_CONFIG;
+/**
+ * Konfiguracja porównania — TE SAME ustawienia, przy których powstał raport w przeglądarce:
+ * słowa zestawu, próg podobieństwa tytułów, szukanie w opisach (03.12.2026: wcześniej tylko słowa,
+ * więc po zmianie suwaka albo wyłączeniu „opisów” serwer oceniał pary inaczej niż raport i pomijał
+ * pewne duble jako „niepewne”). Brak pola = wartość domyślna.
+ */
+export function dedupConfigFor(opts: {
+  extraSetWords?: string[];
+  titleSimilarityThreshold?: number;
+  scanDescription?: boolean;
+}): DedupConfig {
+  const extra = opts.extraSetWords ?? [];
+  if (extra.length === 0 && opts.titleSimilarityThreshold === undefined && opts.scanDescription === undefined) {
+    return DEFAULT_DEDUP_CONFIG;
+  }
   return {
     ...DEFAULT_DEDUP_CONFIG,
-    set: { ...DEFAULT_DEDUP_CONFIG.set, setWords: [...DEFAULT_DEDUP_CONFIG.set.setWords, ...extraSetWords] },
+    titleSimilarityThreshold: opts.titleSimilarityThreshold ?? DEFAULT_DEDUP_CONFIG.titleSimilarityThreshold,
+    set: {
+      ...DEFAULT_DEDUP_CONFIG.set,
+      setWords: [...DEFAULT_DEDUP_CONFIG.set.setWords, ...extra],
+      scanDescription: opts.scanDescription ?? DEFAULT_DEDUP_CONFIG.set.scanDescription,
+    },
   };
 }
 
@@ -512,6 +523,10 @@ export interface EndDuplicatesOptions {
   acknowledgeWholeGroup?: boolean;
   /** Własne słowa zestawu z ustawień wykrywania w przeglądarce. */
   extraSetWords?: string[];
+  /** Próg podobieństwa tytułów z raportu (0,5–1). */
+  titleSimilarityThreshold?: number;
+  /** Czy raport szukał sygnałów zestawu w opisach. */
+  scanDescription?: boolean;
 }
 
 /**
@@ -646,6 +661,7 @@ async function runEndDuplicates(
   ids: string[],
   startedAt: number,
 ): Promise<DedupEndResponse> {
+  const config = dedupConfigFor(opts);
   const allowlist = await getDedupAllowlist();
   const allowlistOfferIds = new Set(allowlist.offerIds);
   // Klucze GTIN — lista wyjątków porównywana tak samo jak grupy w raporcie.
@@ -671,7 +687,7 @@ async function runEndDuplicates(
           allowlistOfferIds,
           allowlistEans,
           expectedEan: opts.expectedEans?.[offerId],
-          extraSetWords: opts.extraSetWords,
+          config,
         }),
   );
 
@@ -754,7 +770,6 @@ async function runEndDuplicates(
    * wyżej świadoma zgoda (`acknowledgeWholeGroup`).
    */
   if (approved.length > 0 && (opts.groupMembers || !opts.dryRun)) {
-    const config = dedupConfigFor(opts.extraSetWords);
     const allowUnsure = opts.allowUnsure === true || opts.allowSetRemoval === true;
     const leaving = new Set(approved.map((r) => r.offerId));
     const groupOf = new Map<string, { key: string; survivors: string[] }>();
@@ -938,7 +953,7 @@ async function runEndDuplicates(
       record(
         r,
         "DETECTED",
-        "TRYB PRÓBNY — nic nie zostało wysłane. Po zatwierdzeniu oferta zostanie ZAKOŃCZONA (END) i trafi do blokady zamkniętych ofert." +
+        "TRYB PRÓBNY — nic nie zostało wysłane. Po zatwierdzeniu oferta zostanie ZAKOŃCZONA (END), a jej wznawianie Allegro wyłączone." +
           (r.premise ? ` Przesłanka: ${r.premise}.` : ""),
       );
     }
@@ -957,6 +972,24 @@ async function runEndDuplicates(
     saveDedupSnapshot(opts.accountId, r.offerId, r.raw),
   );
   approved.forEach((r, i) => snapshotOk.set(r.offerId, snapshots[i]));
+
+  /*
+   * --- WZNAWIANIE ALLEGRO wyłączone PRZED zakończeniem (03.12.2026) ---------
+   * 23.11 zakończone duble wracały do sprzedaży ~15 min po potwierdzonym END. Oferta z włączonym
+   * `publication.republish` może zostać wznowiona przez Allegro zaraz po zakończeniu, a wyłączenie
+   * PO END (jak dotąd) bywało za późno albo nieudane na ofercie już zakończonej (niesprawdzone).
+   * Na ofercie AKTYWNEJ zapis na pewno jest dozwolony. Best-effort: błąd nie wstrzymuje END
+   * (zasada domu „pomocnicze nie blokują”), wynik raportujemy osobno.
+   */
+  const withRepublish = approved.filter((r) => r.republish === true).map((r) => r.offerId);
+  let republishOff: DedupEndResponse["republishOff"];
+  let republishLeft: string[] = [];
+  if (withRepublish.length > 0) {
+    const budget = Math.min(REPUBLISH_BUDGET_MS, startedAt + REQUEST_DEADLINE_MS - 130_000 - Date.now());
+    const rep = await setOffersRepublish(opts.accountId, withRepublish, false, Math.max(5_000, budget));
+    republishOff = { done: rep.done.length, failed: rep.failed.length, notTried: rep.notTried.length };
+    republishLeft = [...rep.failed.map((f) => f.offerId), ...rep.notTried];
+  }
 
   // --- JEDNO zbiorcze polecenie END ----------------------------------------
   //
@@ -1057,39 +1090,22 @@ async function runEndDuplicates(
     );
   }
 
-  /*
-   * BLOKADA ZAMKNIĘTYCH OFERT (prośba 23.11: „żeby NIGDY się już nie włączały”). Do rejestru
-   * trafia każda oferta, którą polecenie END objęło i której Allegro nie odrzuciło — także
-   * „w toku” i „rozbieżna”: strażnik blokady dokończy zamknięcie, gdy oferta okaże się aktywna.
-   * Wznawianie Allegro (`publication.republish`) wyłączamy od razu tam, gdzie było włączone.
-   * Oba kroki best-effort: nie zmieniają stanu zamknięcia, raportują wynik osobno.
-   */
-  const lockIds = new Set(
-    results.filter((x) => LOCKABLE_STATES.has(x.status) && approved.some((r) => r.offerId === x.offerId)).map((x) => x.offerId),
-  );
-  let lock: DedupEndResponse["lock"];
-  let republishOff: DedupEndResponse["republishOff"];
-  if (lockIds.size > 0) {
-    const items = approved.filter((r) => lockIds.has(r.offerId)).map((r) => ({ offerId: r.offerId, ean: r.ean, name: r.name }));
-    try {
-      const l = await lockOffers(opts.accountId, items, "dedup");
-      lock = { locked: l.added.length + l.already.length };
-    } catch (err) {
-      const why = err instanceof Error ? err.message : String(err);
-      console.error(`[dedup] blokada zamkniętych ofert nie zapisała się: ${why}`);
-      lock = { locked: 0, error: `Nie udało się zapisać blokady (${why}) — dodaj oferty do blokady ręcznie w panelu blokady.` };
-    }
-    const withRepublish = approved.filter((r) => lockIds.has(r.offerId) && r.republish === true).map((r) => r.offerId);
-    if (withRepublish.length > 0) {
-      const budget = Math.min(REPUBLISH_BUDGET_MS, startedAt + REQUEST_DEADLINE_MS + 30_000 - Date.now());
-      const rep = await setOffersRepublish(opts.accountId, withRepublish, false, Math.max(0, budget));
-      republishOff = { done: rep.done.length, failed: rep.failed.length, notTried: rep.notTried.length };
+  // Druga próba wyłączenia wznawiania — tylko tam, gdzie przed END się nie udało (best-effort,
+  // w zapasie pod `maxDuration`; Allegro może przyjąć zapis także na ofercie zakończonej).
+  if (republishOff && republishLeft.length > 0) {
+    const budget = Math.min(REPUBLISH_RETRY_BUDGET_MS, startedAt + REQUEST_DEADLINE_MS + 30_000 - Date.now());
+    if (budget > 2_000) {
+      const rep = await setOffersRepublish(opts.accountId, republishLeft, false, budget);
+      republishOff = {
+        done: republishOff.done + rep.done.length,
+        failed: rep.failed.length,
+        notTried: rep.notTried.length,
+      };
     }
   }
 
   await appendDedupAudit(audit);
   const summary = summarize(results, false);
-  if (lock) summary.lock = lock;
   if (republishOff) summary.republishOff = republishOff;
   // Jedna linia na żądanie — potwierdzenie przebiegu w `vercel logs` bez dziennika z Redisa.
   console.log(

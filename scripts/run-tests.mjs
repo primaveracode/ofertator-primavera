@@ -44,7 +44,7 @@ export const PURE_TESTS = [
   "republish-offers",
   "anthropic-key-check",
   "audit-a1",
-  "offer-lock",
+  "collect-offer-ids",
 ];
 
 export const SERVER_TESTS = [
@@ -74,7 +74,6 @@ export const SERVER_TESTS = [
   "audit-e",
   "audit-f",
   "token-refresh-lock",
-  "offer-lock-routes",
   "dedup-ai-routes",
 ];
 

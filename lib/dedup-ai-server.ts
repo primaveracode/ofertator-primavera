@@ -86,7 +86,18 @@ export function pairVerdictKey(a: DedupOfferInput, b: DedupOfferInput): string {
 export async function readPairVerdicts(
   pairs: Array<[DedupOfferInput, DedupOfferInput]>,
 ): Promise<Array<StoredPairVerdict | null>> {
-  if (pairs.length === 0) return [];
+  return (await readPairVerdictsChecked(pairs)).rows;
+}
+
+/**
+ * Jak `readPairVerdicts`, ale mówi, czy odczyt się udał (audyt 07.12, D4). Zamykanie (END) nie może
+ * brać „brak rozstrzygnięcia” z awarii magazynu za „AI nie sprzeciwia się” — sprzeciw AI („inny
+ * produkt”) przepadłby po cichu i oferta zostałaby zamknięta wbrew D-33.
+ */
+export async function readPairVerdictsChecked(
+  pairs: Array<[DedupOfferInput, DedupOfferInput]>,
+): Promise<{ ok: boolean; rows: Array<StoredPairVerdict | null> }> {
+  if (pairs.length === 0) return { ok: true, rows: [] };
   try {
     const keys = pairs.map(([a, b]) => pairVerdictKey(a, b));
     // Porcjami: od D-33 zamykanie pyta o KAŻDĄ parę bez twardej różnicy (nie tylko niepewne),
@@ -95,10 +106,10 @@ export async function readPairVerdicts(
     for (let i = 0; i < keys.length; i += PAIR_READ_CHUNK) {
       rows.push(...(await readJsonMany<StoredPairVerdict>(keys.slice(i, i + PAIR_READ_CHUNK))));
     }
-    return rows.map((r) => (r && (r.relation === "SAME" || r.relation === "DIFFERENT") ? r : null));
+    return { ok: true, rows: rows.map((r) => (r && (r.relation === "SAME" || r.relation === "DIFFERENT") ? r : null)) };
   } catch (err) {
     console.warn(`[dedup-ai] odczyt rozstrzygnięć nieudany: ${err instanceof Error ? err.message : String(err)}`);
-    return pairs.map(() => null);
+    return { ok: false, rows: pairs.map(() => null) };
   }
 }
 

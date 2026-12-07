@@ -885,10 +885,51 @@ async function main() {
         offerIds: ids,
         groupMembers: { "05901234123457": ids },
         acknowledgeWholeGroup: true,
+        acknowledgedWholeIds: ids,
         dryRun: false,
         allowSetRemoval: false,
       });
       assert.strictEqual(r.confirmed, 2);
+    });
+  });
+
+  await test("6C2: audyt 07.12 — sama flaga zgody bez listy ofert (stary klient) -> stale_client, zero polecen", async () => {
+    const ids = ["930000051", "930000052"];
+    await scenario({ offers: ids.map((id) => ({ id, ean: "5901234123457" })) }, async (mock) => {
+      await assert.rejects(
+        () =>
+          endDuplicateOffers({
+            accountId: env.accountId,
+            offerIds: ids,
+            groupMembers: { "05901234123457": ids },
+            acknowledgeWholeGroup: true,
+            dryRun: false,
+            allowSetRemoval: false,
+          }),
+        (err) => err && err.code === "stale_client",
+      );
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
+  await test("6C3: audyt 07.12 — zgoda nie obejmuje calej grupy (brak jednej oferty na liscie) -> whole_group", async () => {
+    const ids = ["930000061", "930000062"];
+    await scenario({ offers: ids.map((id) => ({ id, ean: "5901234123457" })) }, async (mock) => {
+      await assert.rejects(
+        () =>
+          endDuplicateOffers({
+            accountId: env.accountId,
+            offerIds: ids,
+            groupMembers: { "05901234123457": ids },
+            acknowledgeWholeGroup: true,
+            acknowledgedWholeIds: [ids[0]],
+            dryRun: false,
+            allowSetRemoval: false,
+          }),
+        (err) => err && err.code === "whole_group",
+      );
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+      for (const id of ids) assert.strictEqual(mock.offerStatus(id), "ACTIVE");
     });
   });
 
@@ -1350,6 +1391,152 @@ async function main() {
       assert.strictEqual(code("960000024"), "not_active");
       assert.strictEqual(code("960000025"), "stale");
       assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
+  // ======================================================================
+  // GRUPA 10 — audyt 07.12.2026, pakiet A: zgoda per oferta (D1), błąd magazynu ocen AI (D4),
+  // tryb próbny bez zgód (D5), awaria dziennika po END (D13), równoległe END (blokada konta)
+  // ======================================================================
+
+  await test("10A: wholeConsentIds — tylko z flaga i lista, same cyfry", () => {
+    const { wholeConsentIds } = env.dedupApply;
+    assert.deepStrictEqual([...wholeConsentIds({ acknowledgeWholeGroup: true, acknowledgedWholeIds: ["1", " 2 ", "x"] })], ["1", "2"]);
+    assert.strictEqual(wholeConsentIds({ acknowledgeWholeGroup: true }).size, 0);
+    assert.strictEqual(wholeConsentIds({ acknowledgeWholeGroup: false, acknowledgedWholeIds: ["1"] }).size, 0);
+  });
+
+  await test("10B: D1 — zgoda na caly produkt dla INNEJ oferty nie przepuszcza tej, ktora serwer uznal za inny produkt", async () => {
+    const offers = [
+      { id: "970000001", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+      { id: "970000002", ean: EAN, name: "Zestaw Nivea Soft krem 50 ml + balsam 200 ml" },
+    ];
+    await scenario({ offers }, async (mock) => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["970000001"],
+        groupMembers: { [KEY]: ["970000001", "970000002"] },
+        acknowledgeWholeGroup: true,
+        // Zgoda dana w dialogu dla oferty z innej grupy — nie dotyczy 970000001.
+        acknowledgedWholeIds: ["970009999"],
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(stateOf(r, "970000001"), "SKIPPED_BLOCKED");
+      assert.strictEqual(r.results[0].skipCode, "different_product");
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+      assert.strictEqual(mock.offerStatus("970000001"), "ACTIVE");
+    });
+  });
+
+  await test("10C: D1 — zgoda na caly produkt dla TEJ oferty -> zamknieta z przeslanka swiadomej zgody", async () => {
+    const offers = [
+      { id: "970000011", ean: EAN, name: "Krem Nivea Soft 50 ml" },
+      { id: "970000012", ean: EAN, name: "Zestaw Nivea Soft krem 50 ml + balsam 200 ml" },
+    ];
+    await scenario({ offers }, async () => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ["970000011"],
+        groupMembers: { [KEY]: ["970000011", "970000012"] },
+        acknowledgeWholeGroup: true,
+        acknowledgedWholeIds: ["970000011"],
+        dryRun: false,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(stateOf(r, "970000011"), "CLOSE_CONFIRMED");
+      assert.match(r.results[0].message, /świadoma zgoda na zakończenie całego produktu/);
+    });
+  });
+
+  await test("10D: D4 — blad magazynu przy odczycie ocen AI -> SKIPPED_UNCERTAIN (survivor_unread), zero polecen", async () => {
+    const offers = [
+      { id: "970000021", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+      { id: "970000022", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+    ];
+    const storage = require(path.join(OUT, "storage.js"));
+    const original = storage.readJsonMany;
+    await scenario({ offers }, async (mock) => {
+      storage.readJsonMany = async () => {
+        throw new Error("Upstash niedostepny (atrapa)");
+      };
+      try {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["970000021"],
+          groupMembers: { [KEY]: ["970000021", "970000022"] },
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "970000021"), "SKIPPED_UNCERTAIN");
+        assert.strictEqual(r.results[0].skipCode, "survivor_unread");
+        assert.match(r.results[0].message, /ocen AI/);
+        assert.strictEqual(mock.countCalls("PUT "), 0);
+        assert.strictEqual(mock.offerStatus("970000021"), "ACTIVE");
+      } finally {
+        storage.readJsonMany = original;
+      }
+    });
+  });
+
+  await test("10E: D5 — tryb probny przy calej grupie nie pisze o zgodzie, ktorej nie bylo", async () => {
+    const ids = ["970000031", "970000032"];
+    await scenario({ offers: ids.map((id) => ({ id, ean: EAN })) }, async (mock) => {
+      const r = await endDuplicateOffers({
+        accountId: env.accountId,
+        offerIds: ids,
+        groupMembers: { [KEY]: ids },
+        dryRun: true,
+        allowSetRemoval: false,
+      });
+      assert.strictEqual(stateOf(r, ids[0]), "DETECTED");
+      assert.match(r.results[0].message, /wymagana osobna zgoda/);
+      assert.doesNotMatch(r.results[0].message, /świadoma zgoda/);
+      assert.strictEqual(mock.countCalls("PUT "), 0);
+    });
+  });
+
+  await test("10F: D13 — dziennik nie zapisal sie po END -> wynik zostaje (bez 500), z ostrzezeniem", async () => {
+    const offers = [
+      { id: "970000041", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+      { id: "970000042", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+    ];
+    const store = require(path.join(OUT, "dedup-store.js"));
+    const original = store.appendDedupAudit;
+    await scenario({ offers }, async () => {
+      store.appendDedupAudit = async () => {
+        throw new Error("Upstash niedostepny (atrapa)");
+      };
+      try {
+        const r = await endDuplicateOffers({
+          accountId: env.accountId,
+          offerIds: ["970000041"],
+          groupMembers: { [KEY]: ["970000041", "970000042"] },
+          dryRun: false,
+          allowSetRemoval: false,
+        });
+        assert.strictEqual(stateOf(r, "970000041"), "CLOSE_CONFIRMED");
+        assert.match(r.message || "", /dzienniku decyzji/);
+      } finally {
+        store.appendDedupAudit = original;
+      }
+    });
+  });
+
+  await test("10G: dwa rownolegle END na jednym koncie -> drugie 409 end_in_progress", async () => {
+    const offers = [
+      { id: "970000051", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+      { id: "970000052", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+      { id: "970000053", ean: EAN, name: "Lakier hybrydowy Semilac Strong White 7 ml" },
+    ];
+    await scenario({ offers }, async () => {
+      const members = { [KEY]: ["970000051", "970000052", "970000053"] };
+      const run = (id) =>
+        endDuplicateOffers({ accountId: env.accountId, offerIds: [id], groupMembers: members, dryRun: false, allowSetRemoval: false });
+      const out = await Promise.allSettled([run("970000051"), run("970000052")]);
+      const rejected = out.filter((x) => x.status === "rejected");
+      assert.strictEqual(rejected.length, 1, "dokladnie jedno zadanie odrzucone");
+      assert.strictEqual(rejected[0].reason.code, "end_in_progress");
     });
   });
 

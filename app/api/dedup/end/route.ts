@@ -96,6 +96,13 @@ export async function POST(req: NextRequest) {
             .slice(0, 50)
         : undefined,
       acknowledgeWholeGroup: body.acknowledgeWholeGroup === true,
+      // Zgoda tylko dla ofert pokazanych w ostrzeżeniu dialogu (audyt 07.12, D1); pułap jak lista END.
+      acknowledgedWholeIds: Array.isArray(body.acknowledgedWholeIds)
+        ? body.acknowledgedWholeIds
+            .map((v: unknown) => String(v ?? "").trim())
+            .filter((v: string) => /^\d+$/.test(v))
+            .slice(0, 1000)
+        : undefined,
       // Ustawienia raportu — serwer porównuje pary tak samo jak raport (zakres jak suwak w UI).
       titleSimilarityThreshold:
         typeof body.titleSimilarityThreshold === "number" &&

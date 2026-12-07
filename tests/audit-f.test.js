@@ -163,7 +163,7 @@ async function main() {
   await test("H7: grupa zaznaczona w całości ze świadomą zgodą nadal się kończy (bez odczytu „zostających”)", () =>
     scenario([{ id: A, ean: EAN }, { id: B, ean: EAN }], async (mock) => {
       await assert.rejects(end([A, B], { [EAN]: [A, B] }), (e) => e.code === "whole_group");
-      const r = await end([A, B], { [EAN]: [A, B] }, { acknowledgeWholeGroup: true });
+      const r = await end([A, B], { [EAN]: [A, B] }, { acknowledgeWholeGroup: true, acknowledgedWholeIds: [A, B] });
       assert.strictEqual(stateOf(r, A), "CLOSE_CONFIRMED");
       assert.strictEqual(stateOf(r, B), "CLOSE_CONFIRMED");
       assert.strictEqual(endCommands(mock), 1);

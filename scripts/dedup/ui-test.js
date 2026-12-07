@@ -425,6 +425,76 @@ async function scan(page, ids) {
     t10 = await p10.evaluate(() => document.body.innerText);
     check("D-33/AI: po ocenie „inny produkt” 902 odznaczona, z komunikatem", !/Zaznaczono \d+ ofert\w* do zakończenia/.test(t10));
     await p10.close();
+    // ---------- Scenariusz 11 (audyt 07.12, pakiet A): zgody per oferta, tryb próbny bez zgód, niepełny skan ----------
+    endCalls = [];
+    const p11 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p11, SMALL);
+    await openTab(p11);
+    await scan(p11, SMALL.map((o) => o.id));
+    // Cała grupa Diora: do podpowiedzi 102 dokładamy 101.
+    await p11.getByRole("checkbox", { name: "Zaznacz ofertę 101" }).click();
+    endPlan = (body) => resp(body.offerIds.map((id) => ({
+      offerId: id, name: "x", status: body.dryRun === false ? "CLOSE_CONFIRMED" : "DETECTED", message: "atrapa",
+    })), body.dryRun !== false);
+    // 1) Zgoda zaznaczona, potem „Anuluj” → po ponownym otwarciu zgoda zdjęta, „Tak, zakończ” nieaktywne.
+    await p11.getByRole("button", { name: /Zakończ zaznaczone/ }).click();
+    const dlg11 = p11.locator('[role="dialog"][data-state="open"]');
+    const wholeBox = dlg11.getByRole("checkbox").last();
+    await wholeBox.click();
+    check("A/D1: po zaznaczeniu zgody „Tak, zakończ” aktywne", await dlg11.getByRole("button", { name: /Tak, zakończ/ }).isEnabled());
+    await dlg11.getByRole("button", { name: /^Anuluj$/ }).click();
+    // 2) Tryb próbny po anulowanym dialogu — bez żadnych zgód.
+    await p11.getByRole("button", { name: /Tryb próbny/ }).click();
+    for (let i = 0; i < 75 && endCalls.length === 0; i++) await p11.waitForTimeout(200);
+    await p11.waitForTimeout(500);
+    const dry = endCalls[endCalls.length - 1];
+    check(
+      "A/D5: tryb próbny wysyła zgody = false i pustą listę",
+      dry && dry.dryRun === true && dry.allowUnsure === false && dry.acknowledgeWholeGroup === false && Array.isArray(dry.acknowledgedWholeIds) && dry.acknowledgedWholeIds.length === 0,
+      JSON.stringify(dry && { u: dry.allowUnsure, w: dry.acknowledgeWholeGroup, ids: dry.acknowledgedWholeIds }),
+    );
+    await p11.getByRole("button", { name: /Zakończ zaznaczone/ }).click();
+    check("A/D1: po „Anuluj” zgoda wygasła (checkbox pusty, „Tak, zakończ” nieaktywne)",
+      (await dlg11.getByRole("checkbox").last().getAttribute("data-state")) === "unchecked" && (await dlg11.getByRole("button", { name: /Tak, zakończ/ }).isDisabled()));
+    // 3) Zgoda i zatwierdzenie → serwer dostaje listę ofert pokazanych w ostrzeżeniu.
+    await dlg11.getByRole("checkbox").last().click();
+    const before11 = endCalls.length;
+    await dlg11.getByRole("button", { name: /Tak, zakończ/ }).click();
+    for (let i = 0; i < 75 && endCalls.length === before11; i++) await p11.waitForTimeout(200);
+    await p11.waitForTimeout(800);
+    if (endCalls.length === before11) {
+      const dbg = await p11.evaluate(() => document.body.innerText.slice(0, 1500));
+      log.push("DEBUG A/D1: brak realnego END; strona: " + dbg.replace(/\s+/g, " ").slice(0, 600));
+    }
+    const real = endCalls[endCalls.length - 1];
+    check(
+      "A/D1: realne END ze zgodą tylko dla ofert grupy (101, 102)",
+      real && real.dryRun === false && real.acknowledgeWholeGroup === true && JSON.stringify([...real.acknowledgedWholeIds].sort()) === JSON.stringify(["101", "102"]),
+      JSON.stringify(real && real.acknowledgedWholeIds),
+    );
+    await p11.close();
+
+    // 4) Przerwany skan → bez automatycznego zaznaczenia; w trakcie skanu przyciski skanu nieaktywne (D6, D9).
+    const p12 = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await setup(p12, SMALL);
+    await p12.route("**/api/dedup/offers", async (route) => {
+      await new Promise((r) => setTimeout(r, 6000));
+      const body = JSON.parse(route.request().postData() || "{}");
+      const ids = new Set(body.offerIds || []);
+      await route.fulfill({ json: { offers: SMALL.filter((o) => ids.has(o.id)), errors: [] } }).catch(() => {});
+    });
+    await openTab(p12);
+    await p12.fill('textarea[placeholder^="Wklej kolumnę"]', SMALL.map((o) => o.id).join("\n"));
+    await p12.getByRole("button", { name: /Szukaj duplikatów w podanych ID/ }).click();
+    await p12.waitForTimeout(800);
+    check("A/D6: w trakcie skanu „Kandydaci z indeksu” nieaktywne", await p12.getByRole("button", { name: /Kandydaci z indeksu/ }).isDisabled());
+    await p12.getByRole("button", { name: /^Przerwij$/ }).click();
+    await p12.waitForFunction(() => /Skan niepełny — podpowiedzi nie zostały zaznaczone automatycznie/.test(document.body.innerText), null, { timeout: 20000 });
+    await p12.waitForTimeout(800);
+    const t12 = await p12.evaluate(() => document.body.innerText);
+    check("A/D9: po przerwanym skanie nic nie zaznaczone automatycznie", !/Zaznaczono \d+ ofert\w* do zakończenia/.test(t12));
+    await p12.close();
+
     // Strażnik usunięty: przez cały test (kilka minut, pierwszy przebieg był po 30 s) zero żądań /api/offer-lock.
     check("brak żądań strażnika /api/offer-lock", lockCalls.length === 0, lockCalls.slice(0, 3).join(", "));
   } catch (e) {

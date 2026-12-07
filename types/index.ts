@@ -1227,6 +1227,8 @@ export interface DedupEndRequest {
   groupMembers?: Record<string, string[]>;
   /** Świadoma zgoda na zakończenie wszystkich ofert danego EAN-u. */
   acknowledgeWholeGroup?: boolean;
+  /** Oferty objęte tą zgodą — te, które dialog pokazał w ostrzeżeniu (audyt 07.12, D1). */
+  acknowledgedWholeIds?: string[];
   /** Własne słowa zestawu z ustawień wykrywania (serwer sprawdza nimi ofertę jeszcze raz). */
   extraSetWords?: string[];
   /**

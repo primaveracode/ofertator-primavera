@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-07-duplikaty-zgody-per-oferta",
+    date: "2026-12-07",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: bezpieczniejsze zamykanie (zgody tylko dla pokazanych ofert)",
+    items: [
+      "Zgoda „kończę wszystkie oferty produktu / grupy” dotyczy teraz wyłącznie ofert, które okno zamykania pokazało w ostrzeżeniu. Oferta, którą serwer dopiero przy zamykaniu uzna za inny produkt, zostaje pominięta z powodem.",
+      "Każda zgoda w oknie zamykania (na niepewne, na cały produkt) wygasa po „Anuluj” — przy ponownym otwarciu trzeba ją zaznaczyć jeszcze raz.",
+      "„Tryb próbny” pokazuje wynik bez żadnych zgód: niepewne i całe produkty widać jako pominięte, dopóki nie potwierdzisz ich w oknie zamykania.",
+      "Gdy chwilowo nie da się odczytać zapisanych ocen AI, oferty, których te oceny dotyczą, są pomijane („ponów za chwilę”) zamiast zamykane.",
+      "W trakcie skanu, oceny AI albo weryfikacji przyciski zamykania i skanu są nieaktywne. Po przerwanym skanie podpowiedzi nie zaznaczają się same — zaznacz je ręcznie albo dokończ skan.",
+    ],
+    note: "Przeładuj stronę (F5) — bez tego zamknięcie całej grupy zostanie wstrzymane z prośbą o odświeżenie.",
+  },
+  {
     id: "2026-12-03-duplikaty-weryfikacja-ai",
     date: "2026-12-03",
     area: "06 · Duplikaty ofert",

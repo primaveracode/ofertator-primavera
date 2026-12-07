@@ -42,7 +42,7 @@ import {
   signatureKey,
   type DedupConfig,
 } from "@/lib/dedup-detect";
-import { readPairVerdicts, type StoredPairVerdict } from "@/lib/dedup-ai-server";
+import { readPairVerdictsChecked, type StoredPairVerdict } from "@/lib/dedup-ai-server";
 import { DEDUP_FETCH_CONCURRENCY, offerToDedupInput } from "@/lib/dedup-fetch";
 import {
   appendDedupAudit,
@@ -521,6 +521,12 @@ export interface EndDuplicatesOptions {
   groupMembers?: Record<string, string[]>;
   /** Świadoma zgoda na zakończenie WSZYSTKICH ofert danego EAN-u. */
   acknowledgeWholeGroup?: boolean;
+  /**
+   * Audyt 07.12 (D1): oferty, których dotyczy zgoda „cała grupa / cały produkt” — dokładnie te,
+   * które dialog pokazał w ostrzeżeniu. Zgoda działa tylko na nie; sama flaga
+   * `acknowledgeWholeGroup` bez tej listy niczego nie przepuszcza (stary klient → F5).
+   */
+  acknowledgedWholeIds?: string[];
   /** Własne słowa zestawu z ustawień wykrywania w przeglądarce. */
   extraSetWords?: string[];
   /** Próg podobieństwa tytułów z raportu (0,5–1). */
@@ -552,6 +558,17 @@ export function wholeGroupsSelected(
     .filter(([, members]) => Array.isArray(members) && members.length > 0)
     .filter(([, members]) => members.every((id) => chosen.has(String(id))))
     .map(([ean]) => ean);
+}
+
+/**
+ * Oferty objęte zgodą „cała grupa / cały produkt” (audyt 07.12, D1). Pusta, gdy brak flagi
+ * `acknowledgeWholeGroup` albo listy `acknowledgedWholeIds`. Czysta funkcja — eksport dla testów.
+ */
+export function wholeConsentIds(
+  opts: Pick<EndDuplicatesOptions, "acknowledgeWholeGroup" | "acknowledgedWholeIds">,
+): Set<string> {
+  if (opts.acknowledgeWholeGroup !== true || !Array.isArray(opts.acknowledgedWholeIds)) return new Set();
+  return new Set(opts.acknowledgedWholeIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s)));
 }
 
 /**
@@ -618,10 +635,21 @@ export async function endDuplicateOffers(
       );
     }
     const whole = wholeGroupsSelected(ids, opts.groupMembers);
-    if (whole.length > 0 && !opts.acknowledgeWholeGroup) {
+    if (whole.length > 0 && opts.acknowledgeWholeGroup === true && !Array.isArray(opts.acknowledgedWholeIds)) {
+      // Klient sprzed audytu 07.12 wysyła samą flagę — bez listy ofert nie wiemy, czego dotyczy zgoda.
       throw new AllegroError(
-        `Wstrzymano: zaznaczono WSZYSTKIE aktywne oferty ${whole.length} ${whole.length === 1 ? "EAN-u" : "EAN-ów"} ` +
-          `(${whole.slice(0, 5).join(", ")}${whole.length > 5 ? "…" : ""}). Po zakończeniu ten produkt zniknie ze sprzedaży — ` +
+        "Strona ma starą wersję ofertatora — przeładuj ją (F5), zeskanuj oferty ponownie i potwierdź jeszcze raz. Nic nie wysłano.",
+        400,
+        "stale_client",
+      );
+    }
+    const consent = wholeConsentIds(opts);
+    // Zgoda musi obejmować KAŻDĄ ofertę każdej grupy zaznaczonej w całości (audyt 07.12, D1).
+    const unconsented = whole.filter((key) => !(opts.groupMembers?.[key] ?? []).every((id) => consent.has(String(id))));
+    if (unconsented.length > 0) {
+      throw new AllegroError(
+        `Wstrzymano: zaznaczono WSZYSTKIE aktywne oferty ${unconsented.length} ${unconsented.length === 1 ? "EAN-u" : "EAN-ów"} ` +
+          `(${unconsented.slice(0, 5).join(", ")}${unconsented.length > 5 ? "…" : ""}). Po zakończeniu ten produkt zniknie ze sprzedaży — ` +
           "to nie jest usunięcie duplikatu. Zostaw choć jedną ofertę albo potwierdź świadomie.",
         400,
         "whole_group",
@@ -771,6 +799,7 @@ async function runEndDuplicates(
    */
   if (approved.length > 0 && (opts.groupMembers || !opts.dryRun)) {
     const allowUnsure = opts.allowUnsure === true || opts.allowSetRemoval === true;
+    const consent = wholeConsentIds(opts);
     const leaving = new Set(approved.map((r) => r.offerId));
     const groupOf = new Map<string, { key: string; survivors: string[] }>();
     for (const [key, members] of Object.entries(opts.groupMembers ?? {})) {
@@ -826,7 +855,17 @@ async function runEndDuplicates(
       }
       cmpOf.set(r.offerId, out);
     }
-    const aiRows = await readPairVerdicts(aiPairs);
+    const aiRead = await readPairVerdictsChecked(aiPairs);
+    const aiRows = aiRead.rows;
+    // Awaria magazynu: nie wiemy, czy AI nie oceniło któreś pary jako „inny produkt” (D-33) —
+    // oferty z takimi parami wstrzymujemy, zamiast brać brak odczytu za brak sprzeciwu (audyt 07.12, D4).
+    const aiUnread = new Set<string>();
+    if (!aiRead.ok) {
+      for (const r of approved) {
+        const c = cmpOf.get(r.offerId);
+        if (c && c.active.some((x) => aiPairIdx.includes(x))) aiUnread.add(r.offerId);
+      }
+    }
     aiPairIdx.forEach((cmp, i) => {
       const v = aiRows[i];
       // Jak w raporcie: rozstrzygnięcie działa tylko wtedy, gdy mówi co innego niż reguły.
@@ -851,7 +890,7 @@ async function runEndDuplicates(
         continue;
       }
       if (g.survivors.length === 0) {
-        // Cała grupa zaznaczona (zgoda wyżej). Zestaw — tylko ze zgodą na niepewne.
+        // Cała grupa zaznaczona (przy realnym zapisie zgoda sprawdzona wyżej). Zestaw — tylko ze zgodą na niepewne.
         if (r.kind === "ZESTAW" && !allowUnsure) {
           held.set(r.offerId, {
             state: "SKIPPED_BLOCKED",
@@ -861,8 +900,21 @@ async function runEndDuplicates(
             code: "set_needs_consent",
           });
         } else {
-          r.premise = "zamknięta cała grupa — świadoma zgoda";
+          // Tryb próbny nie przyjmuje zgód (audyt 07.12, D5) — nie piszemy o zgodzie, której nie było.
+          r.premise = opts.dryRun
+            ? "zaznaczona cała grupa — przy zatwierdzeniu wymagana osobna zgoda w oknie zamykania"
+            : "zamknięta cała grupa — świadoma zgoda";
         }
+        continue;
+      }
+      if (aiUnread.has(r.offerId)) {
+        held.set(r.offerId, {
+          state: "SKIPPED_UNCERTAIN",
+          reason:
+            "Nie udało się odczytać zapisanych ocen AI dla tej oferty — nie wiem, czy AI nie uznało jej za inny produkt niż oferty, które zostają. " +
+            "Nic nie wysłano; ponów za chwilę.",
+          code: "survivor_unread",
+        });
         continue;
       }
       const c = cmpOf.get(r.offerId) ?? { active: [], unread: 0 };
@@ -911,8 +963,10 @@ async function runEndDuplicates(
         });
         continue;
       }
-      if (opts.acknowledgeWholeGroup) {
-        // Zaznaczono wszystkie oferty TEGO produktu (zostają tylko inne produkty) — świadoma zgoda.
+      if (consent.has(r.offerId)) {
+        // Zaznaczono wszystkie oferty TEGO produktu (zostają tylko inne produkty) — świadoma zgoda,
+        // ale tylko dla ofert pokazanych w ostrzeżeniu dialogu (audyt 07.12, D1). Oferta, którą serwer
+        // dopiero na świeżych danych uznał za inny produkt, NIE jest objęta cudzą zgodą.
         if (r.kind === "ZESTAW" && !allowUnsure) {
           held.set(r.offerId, {
             state: "SKIPPED_BLOCKED",
@@ -1104,7 +1158,14 @@ async function runEndDuplicates(
     }
   }
 
-  await appendDedupAudit(audit);
+  // Wynik END już jest — awaria dziennika nie może zamienić go w 500 („stan nieznany” dla
+  // wszystkich ofert, także pominiętych, którym nic nie wysłano; audyt 07.12, D13).
+  try {
+    await appendDedupAudit(audit);
+  } catch (err) {
+    console.error("[dedup] końcowy wpis do dziennika nie zapisał się", err);
+    generalErrors.push("Wynik nie zapisał się w dzienniku decyzji (stan ofert powyżej jest odczytany z Allegro).");
+  }
   const summary = summarize(results, false);
   if (republishOff) summary.republishOff = republishOff;
   // Jedna linia na żądanie — potwierdzenie przebiegu w `vercel logs` bez dziennika z Redisa.

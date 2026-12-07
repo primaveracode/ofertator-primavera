@@ -866,23 +866,40 @@ export function OfferDuplicates() {
    * serwer zamknie je wyłącznie ze świadomą zgodą (ta sama co dla całej grupy).
    */
   const wholeProducts = React.useMemo(() => {
-    const out: Array<{ key: string; label: string }> = [];
+    const out: Array<{ key: string; label: string; offerIds: string[] }> = [];
     for (const g of report.groups) {
       if (g.offers.every((o) => selected.has(o.offerId))) continue; // cała grupa — liczona wyżej
       for (const c of g.clusters) {
         if (c.offerIds.every((id) => selected.has(id))) {
-          out.push({ key: `${g.key}#${c.id}`, label: `${g.keyLabel}: produkt ${c.id}` });
+          out.push({ key: `${g.key}#${c.id}`, label: `${g.keyLabel}: produkt ${c.id}`, offerIds: [...c.offerIds] });
         }
       }
       for (const o of g.offers) {
         if (o.role === "distinct" && selected.has(o.offerId)) {
-          out.push({ key: `${g.key}#${o.offerId}`, label: `${g.keyLabel}: oferta ${o.offerId}` });
+          out.push({ key: `${g.key}#${o.offerId}`, label: `${g.keyLabel}: oferta ${o.offerId}`, offerIds: [o.offerId] });
         }
       }
     }
     return out;
   }, [report, selected]);
   const overLimit = selectedOffers.length > MAX_PER_RUN;
+  /**
+   * Audyt 07.12 (D6): skan, zamykanie, ocena AI i weryfikacja zmieniają ten sam raport i zaznaczenie —
+   * nigdy dwie naraz (END z niepełnego raportu, zaznaczenie zmienione pod otwartym dialogiem, dwa płatne przebiegi).
+   */
+  const busy = scanning || applying || aiRunning || verifyRunning;
+  /** Oferty pokazane w ostrzeżeniu „cała grupa / cały produkt” — tylko ich dotyczy zgoda (audyt 07.12, D1). */
+  const wholeConsentIds = React.useMemo(
+    () => [...wholeGroups.flatMap((g) => g.offers.map((o) => o.offerId)), ...wholeProducts.flatMap((w) => w.offerIds)],
+    [wholeGroups, wholeProducts],
+  );
+  /** Otwarcie i zamknięcie dialogu zamykania: każda zgoda wygasa — nie przechodzi na kolejne zaznaczenie. */
+  const resetEndConsents = () => {
+    setAllowUnsure(false);
+    setAllowWholeGroup(false);
+    setTypedCount("");
+    setLargeShareWarning(null);
+  };
   const typedOk =
     selectedOffers.length < TYPE_CONFIRM_FROM || typedCount.trim() === String(selectedOffers.length);
 
@@ -1033,6 +1050,10 @@ export function OfferDuplicates() {
       toast.error("Brak prawidłowych ID ofert (każde ID to same cyfry, jedno w linii).");
       return;
     }
+    if (scanning || applying || aiRunning || verifyRunning) {
+      toast.warning("Poczekaj, aż skończy się zamykanie, ocena AI albo weryfikacja.");
+      return;
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -1053,6 +1074,8 @@ export function OfferDuplicates() {
     const collected: DedupOfferInput[] = [];
     const errors: PublicationErrorItem[] = [];
     let statsWarn: string | undefined;
+    /** Skan przerwany albo z błędem — grupy mogą być niepełne, więc bez automatycznego zaznaczenia (D-28; audyt 07.12, D9). */
+    let partial = false;
     /*
      * FETCH_PARALLEL porcji naraz (wcześniej jedna po drugiej). Wyniki składamy
      * w KOLEJNOŚCI porcji, żeby raport był identyczny jak przy skanie
@@ -1120,9 +1143,12 @@ export function OfferDuplicates() {
         publishNow();
       }
       if (controller.signal.aborted) {
+        partial = true;
         toast.info("Przerwano. Pokazuję to, co udało się pobrać.");
         return;
       }
+      // Oferty, których Allegro nie oddało przez limit zapytań — luka w grupach, nie brak oferty.
+      if (errors.some((e) => e.code === RATE_LIMITED)) partial = true;
       toast.success(
         `Sprawdzono ${collected.length} ${plOffers(collected.length)}.` +
           (errors.length > 0 ? ` Nie udało się pobrać ${errors.length}.` : ""),
@@ -1148,6 +1174,7 @@ export function OfferDuplicates() {
         }
       }
     } catch (err) {
+      partial = true;
       if ((err as Error)?.name === "AbortError") {
         toast.info("Przerwano. Pokazuję to, co udało się pobrać.");
       } else {
@@ -1156,6 +1183,14 @@ export function OfferDuplicates() {
     } finally {
       // Odłożona porcja (przerwanie, błąd) — raport pokazuje wszystko, co pobrano.
       if (publishTimer !== null) publishNow();
+      if (partial) {
+        setAutoSelectPending(false);
+        toast.warning(
+          "Skan niepełny — podpowiedzi nie zostały zaznaczone automatycznie (w grupach może brakować ofert). " +
+            "Dokończ skan albo zaznacz ręcznie.",
+          { duration: 10000 },
+        );
+      }
       setScanning(false);
       abortRef.current = null;
     }
@@ -1362,7 +1397,7 @@ export function OfferDuplicates() {
    */
   const runAi = async () => {
     setAiOpen(false);
-    if (!activeId || aiRunning || aiCandidates.fit.length === 0) return;
+    if (!activeId || aiRunning || scanning || applying || verifyRunning || aiCandidates.fit.length === 0) return;
     const chunks = chunkAiGroups(aiCandidates.fit);
     setAiRunning(true);
     setAiProgress({ done: 0, total: aiCandidates.fit.length });
@@ -1700,6 +1735,15 @@ export function OfferDuplicates() {
   const callEnd = async (dryRun: boolean, acknowledgeLargeShare = false, retryIds?: string[]) => {
     const ids = retryIds ?? selectedOffers.map((o) => o.offerId);
     if (!activeId || ids.length === 0 || ids.length > MAX_PER_RUN) return;
+    if (applying || scanning || aiRunning || verifyRunning) {
+      toast.warning("Poczekaj, aż skończy się skan, ocena AI albo weryfikacja — raport jeszcze się zmienia.");
+      return;
+    }
+    // Tryb próbny NIE przyjmuje zgód (audyt 07.12, D5): pokazuje, co serwer zrobi bez nich; zgody
+    // daje się wyłącznie w oknie zamykania, dla ofert, które to okno pokazało.
+    const sendUnsure = !dryRun && allowUnsure;
+    const sendWhole = !dryRun && !retryIds && allowWholeGroup;
+    const wholeIds = sendWhole ? wholeConsentIds.filter((id) => ids.includes(id)) : [];
     setApplying(true);
     if (!retryIds) setApplyResult(null);
     setLargeShareWarning(null);
@@ -1761,15 +1805,15 @@ export function OfferDuplicates() {
             accountId: activeId,
             offerIds: ids,
             dryRun,
-            // Tryb próbny NIE podnosi tej flagi na siłę. Ma pokazać dokładnie to,
-            // co się stanie przy zatwierdzeniu — a domyślnie oferty niepewne są pomijane (D-32).
-            allowUnsure,
+            // Tryb próbny bez zgód — pokazuje stan domyślny: niepewne i całe produkty są pomijane (D-32).
+            allowUnsure: sendUnsure,
             expectedEans,
             scannedOfferCount: offers.length,
             runOfferCount: ids.length,
             acknowledgeLargeShare,
             groupMembers,
-            acknowledgeWholeGroup: allowWholeGroup,
+            acknowledgeWholeGroup: sendWhole,
+            acknowledgedWholeIds: wholeIds,
             extraSetWords: config.set.setWords.slice(DEFAULT_DEDUP_CONFIG.set.setWords.length),
             // Serwer porównuje pary na tych samych ustawieniach, przy których powstał raport.
             titleSimilarityThreshold: config.titleSimilarityThreshold,
@@ -2377,7 +2421,7 @@ export function OfferDuplicates() {
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <Button
-              disabled={scanning || verifyRunning || validIds.length === 0}
+              disabled={busy || validIds.length === 0}
               onClick={() => {
                 setScanSource({ kind: "ids" });
                 void runScan(validIds);
@@ -2392,7 +2436,7 @@ export function OfferDuplicates() {
             </Button>
             <Button
               variant="outline"
-              disabled={scanning || verifyRunning}
+              disabled={busy}
               onClick={() => void handleScanCandidates()}
               title="Szybko: tylko oferty, które w indeksie ofert (09) dzielą EAN, kartę produktu albo sygnaturę z inną aktywną ofertą."
             >
@@ -2401,7 +2445,7 @@ export function OfferDuplicates() {
             </Button>
             <Button
               variant="outline"
-              disabled={scanning || verifyRunning}
+              disabled={busy}
               onClick={() => void handleScanWholeAccount()}
             >
               <Search className="mr-1.5 h-4 w-4" />
@@ -2623,7 +2667,7 @@ export function OfferDuplicates() {
                   size="sm"
                   className="mt-2"
                   onClick={() => void retryFailedFetches()}
-                  disabled={scanning || verifyRunning}
+                  disabled={busy}
                 >
                   <RotateCcw className="mr-1.5 h-4 w-4" />
                   Pobierz ponownie nieudane ({fetchErrors.length})
@@ -2758,7 +2802,7 @@ export function OfferDuplicates() {
                 variant="outline"
                 size="sm"
                 onClick={() => setAiOpen(true)}
-                disabled={scanning || applying || aiRunning}
+                disabled={busy}
                 title="Model AI oceni oferty niepewne (np. różne kolory w tytułach) — po pokazaniu kosztu i Twojej zgodzie."
               >
                 {aiRunning ? (
@@ -2906,7 +2950,7 @@ export function OfferDuplicates() {
               <Button
                 variant="outline"
                 onClick={() => void callEnd(true)}
-                disabled={applying || overLimit}
+                disabled={busy || overLimit}
               >
                 {applying ? (
                   <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
@@ -2918,14 +2962,12 @@ export function OfferDuplicates() {
               <Button
                 variant="destructive"
                 onClick={() => {
-                  setAllowUnsure(false);
-                  setTypedCount("");
-                  // Zgoda na duży udział NIE przechodzi na kolejny przebieg —
-                  // wygasa razem z zamknięciem dialogu.
-                  setLargeShareWarning(null);
+                  // Żadna zgoda (niepewne, cała grupa / produkt, duży udział) NIE przechodzi na kolejny
+                  // przebieg ani z anulowanego dialogu (audyt 07.12, D1).
+                  resetEndConsents();
                   setConfirmOpen(true);
                 }}
-                disabled={applying || overLimit}
+                disabled={busy || overLimit}
               >
                 <PowerOff className="mr-1.5 h-4 w-4" />
                 Zakończ zaznaczone
@@ -2977,7 +3019,7 @@ export function OfferDuplicates() {
                       <span>
                         Pominięte: {total} {plOffers(total)} — serwer ich nie zamknął
                         {applyResult.dryRun
-                          ? " (tryb próbny: tak samo stanie się przy zatwierdzeniu)."
+                          ? " (tryb próbny, bez zgód: tak stanie się przy zatwierdzeniu, chyba że w oknie zamykania zaznaczysz zgodę na niepewne albo na cały produkt)."
                           : ". Odznaczono je i do następnego skanu nie są podpowiadane."}
                       </span>
                     </p>
@@ -3314,7 +3356,14 @@ export function OfferDuplicates() {
       </Dialog>
 
       {/* ---------------- Dialog potwierdzenia ---------------- */}
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <Dialog
+        open={confirmOpen}
+        onOpenChange={(open) => {
+          // Esc / klik obok = jak „Anuluj”: zgody wygasają (audyt 07.12, D1).
+          if (!open) resetEndConsents();
+          setConfirmOpen(open);
+        }}
+      >
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>
@@ -3427,7 +3476,7 @@ export function OfferDuplicates() {
                 variant="destructive"
                 size="sm"
                 onClick={() => void callEnd(false, true)}
-                disabled={applying || !typedOk}
+                disabled={busy || !typedOk}
               >
                 Sprawdziłem zaznaczenie — kończ mimo to
               </Button>
@@ -3462,13 +3511,20 @@ export function OfferDuplicates() {
           )}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)} disabled={applying}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                resetEndConsents();
+                setConfirmOpen(false);
+              }}
+              disabled={applying}
+            >
               Anuluj
             </Button>
             <Button
               variant="destructive"
               onClick={() => void callEnd(false)}
-              disabled={applying || !typedOk || (wholeGroups.length > 0 && !allowWholeGroup)}
+              disabled={busy || !typedOk || (wholeGroups.length > 0 && !allowWholeGroup)}
             >
               {applying ? (
                 <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
@@ -3515,7 +3571,7 @@ export function OfferDuplicates() {
             <Button variant="outline" onClick={() => setRetryConfirmOpen(false)}>
               Anuluj
             </Button>
-            <Button variant="destructive" onClick={retryEnd} disabled={applying || !retryTypedOk}>
+            <Button variant="destructive" onClick={retryEnd} disabled={busy || !retryTypedOk}>
               <PowerOff className="mr-1.5 h-4 w-4" />
               Tak, zakończ ponownie
             </Button>

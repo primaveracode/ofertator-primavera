@@ -799,6 +799,11 @@ export function ThumbnailFix() {
   // ---- Etap 4: publikacja (kolejka akceptacji) ----------------------------
   const allOffers = React.useMemo(() => report.rows.map((r) => r.o), [report]);
   const pub = useThumbnailPublish(allOffers, busy);
+  /** Czy trwa publikacja — obróbka nie zwalnia wtedy starych adresów podglądu (może je właśnie wgrywać). */
+  const publishingRef = React.useRef(false);
+  publishingRef.current = pub.publishing;
+  /** Licznik zadań obróbki — ten sam identyfikator dwóch zadań gubił odpowiedź pierwszego (audyt 07.12, M13). */
+  const fixJobSeqRef = React.useRef(0);
   const hasFixes = report.rows.some((r) => r.o.fix);
   /** Status publikacji oferty do eksportu (pakiet P3c). */
   const pubInfo = React.useCallback(
@@ -1269,7 +1274,7 @@ export function ThumbnailFix() {
     ) => {
       const msg = await processOnWorker(
         {
-          id: `${o.key}#${path}#${url}`,
+          id: `${o.key}#${path}#${url}#${++fixJobSeqRef.current}`,
           url,
           engine: fixEngine,
           allowModel: allowModel || modelCached === true,
@@ -1277,6 +1282,7 @@ export function ThumbnailFix() {
         },
         signal,
       );
+      const old = o.fix?.processed;
       o.fix = msg.ok
         ? processedFix(o, path, originalIndex, toProcessedInput(msg.result, url), {
             maxImages: MAX_OFFER_IMAGES,
@@ -1284,8 +1290,15 @@ export function ThumbnailFix() {
             catalog,
           })
         : failedFix(path, msg.error, catalog);
+      // Audyt 07.12 (M13): poprzedni plik obróbki tej oferty jest już niepotrzebny — zwalniamy pamięć
+      // (pełny plik ~26 MB po rozkodowaniu). W trakcie publikacji nie — mogłaby go właśnie wgrywać.
+      if (old && o.fix?.processed?.previewUrl !== old.previewUrl && !publishingRef.current) {
+        const gone = [old.previewUrl, old.smallUrl].filter((u): u is string => !!u);
+        gone.forEach((u) => URL.revokeObjectURL(u));
+        objectUrlsRef.current = objectUrlsRef.current.filter((u) => !gone.includes(u));
+      }
     },
-    [allowModel, fixEngine, modelCached, processOnWorker, toProcessedInput],
+    [allowModel, fixEngine, modelCached, objectUrlsRef, processOnWorker, toProcessedInput],
   );
 
   /** Ścieżka C po ocenie (albo bez potrzeby oceny): gotowe / obróbka / wymaga zdjęcia. */

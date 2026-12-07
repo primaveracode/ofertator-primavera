@@ -187,6 +187,29 @@ async function scan(page, ids) {
     await p2.waitForFunction(() => /Przywróć zakończone \(200\)/.test(document.body.innerText), null, { timeout: 30000 });
     check("200 ofert = jedno żądanie /end", endCalls.length === 1 && endCalls[0].offerIds.length === 200, String(endCalls.map((c) => c.offerIds.length)));
     check("bez dosprawdzania, gdy wszystko potwierdzone", verifyCalls.length === 0);
+    // Audyt 07.12 (D15): przywracanie od 25 ofert wymaga wpisania liczby; 5xx = „NIE WIADOMO”.
+    const restoreCalls = [];
+    await p2.route("**/api/dedup/restore", async (route) => {
+      const body = route.request().postDataJSON();
+      restoreCalls.push(body);
+      if (body.dryRun) {
+        return route.fulfill({ json: { dryRun: true, results: body.offerIds.map((id) => ({ offerId: id, status: "RESTORE_DRY_RUN", message: "próba" })) } });
+      }
+      return route.fulfill({ status: 500, json: { error: "atrapa: przerwane w trakcie" } });
+    });
+    await p2.getByRole("button", { name: /Przywróć zakończone \(200\)/ }).click();
+    await p2.waitForFunction(() => /Wpisz liczbę ofert do przywrócenia \(200\)/.test(document.body.innerText), null, { timeout: 15000 });
+    const restoreBtn = p2.getByRole("button", { name: /^Przywróć \(200\)$/ });
+    check("D15: „Przywróć (200)” nieaktywne bez wpisanej liczby", await restoreBtn.isDisabled());
+    await p2.fill("#dup-restore-typed", "199");
+    check("D15: zła liczba — nadal nieaktywne", await restoreBtn.isDisabled());
+    await p2.fill("#dup-restore-typed", "200");
+    check("D15: po wpisaniu 200 — aktywne", await restoreBtn.isEnabled());
+    await restoreBtn.click();
+    await p2.waitForFunction(() => /NIE WIADOMO, czy oferty przywrócono/.test(document.body.innerText), null, { timeout: 15000 });
+    const t2r = await p2.evaluate(() => document.body.innerText);
+    check("D15: błąd 5xx z JSON-em = „NIE WIADOMO”, z komunikatem serwera", /HTTP 500: atrapa: przerwane w trakcie\) — NIE WIADOMO/.test(t2r));
+    check("D15: zapis poszedł raz, po próbie", restoreCalls.length === 2 && restoreCalls[1].dryRun === false && restoreCalls[1].offerIds.length === 200, String(restoreCalls.length));
     await p2.screenshot({ path: `${OUT}/s2-done-375.png`, fullPage: false });
     await p2.close();
 
@@ -256,6 +279,17 @@ async function scan(page, ids) {
     await p5.waitForFunction(() => (document.getElementById("al-offers") || {}).value === "18484251898", null, { timeout: 15000 });
     check("lista wyjątków: po udanym odczycie „Zapisz” aktywne, lista wczytana", await p5.getByRole("button", { name: /^Zapisz$/ }).isEnabled());
     check("lista wyjątków: żaden zapis nie poszedł po nieudanym odczycie", allowlistPosts.length === 0, String(allowlistPosts.length));
+    // Audyt 07.12 (D16): zapis niesie listę bazową z odczytu — serwer scala zmiany zamiast nadpisywać.
+    await p5.fill("#al-offers", "18484251898\n18484251899");
+    await p5.getByRole("button", { name: /^Zapisz$/ }).click();
+    await p5.waitForFunction(() => /Lista wyjątków zapisana/.test(document.body.innerText), null, { timeout: 15000 });
+    const sent = allowlistPosts[0] || {};
+    check(
+      "D16: zapis z listą bazową z odczytu",
+      JSON.stringify(sent.base) === JSON.stringify({ offerIds: ["18484251898"], eans: [] }) &&
+        JSON.stringify(sent.offerIds) === JSON.stringify(["18484251898", "18484251899"]),
+      JSON.stringify(sent),
+    );
     await p5.close();
 
     // ---------- Scenariusz 6 (audyt 10.11, H7): na koncie trwa inne kończenie ofert → odmowa bez skutków ----------

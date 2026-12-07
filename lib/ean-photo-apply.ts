@@ -49,7 +49,9 @@ import {
   type DescriptionEdit,
   type OfferFingerprint,
 } from "@/lib/ean-photo-publish";
+import { offerTrustedPaths, trustBlocksImages } from "@/lib/ean-photo-plan";
 import { saveImageBackup } from "@/lib/image-backup-store";
+import { tryLock } from "@/lib/storage";
 import { collectImageUrls, getOfferDescription, parseDescription, replaceDescriptionImage } from "@/lib/offer-description";
 import { listAccounts } from "@/lib/token-store";
 import { runWithConcurrency } from "@/lib/concurrency";
@@ -225,7 +227,50 @@ export async function patchGalleryWithDescription(
  * `keepMultipacks` (04.11, zapis z zakładki 08): oferta z sygnałem zestawu w tytule (odczyt z Allegro,
  * nie z przeglądarki) zostaje bez zmian — zdjęcia zestawów zostają takie, jakie są (decyzja użytkownika).
  */
+/** Czas blokady zapisu jednej oferty (ms) — dłużej niż najdłuższy zapis (budżet trasy, audyt 07.12, M3/M12). */
+const OFFER_LOCK_TTL_MS = 180_000;
+
+/**
+ * Zapis zdjęć jednej oferty pod blokadą per oferta (audyt 07.12, M12): dwie karty / dwa żądania na tej
+ * samej ofercie nie zapisują naraz — wcześniej wygrywał ostatni zapis, a historia miała dwie kopie.
+ * Tryb próbny niczego nie zapisuje, więc bez blokady.
+ */
 export async function applyOfferPhotos(
+  it: ApplyItemInput,
+  opts: { dryRun: boolean; label?: string; keepMultipacks?: boolean },
+): Promise<ApplyItemResult> {
+  if (opts.dryRun) return applyOfferPhotosUnlocked(it, opts);
+  const refused = (message: string): ApplyItemResult => ({
+    accountId: it.accountId,
+    accountLabel: opts.label ?? it.accountId,
+    offerId: it.offerId,
+    title: "",
+    status: "skipped",
+    message,
+    before: [],
+    target: it.target,
+    actual: null,
+    backupTimestamp: null,
+    at: Date.now(),
+    dryRun: false,
+  });
+  let release: (() => Promise<void>) | null;
+  try {
+    release = await tryLock(`ean-photo-apply.${it.accountId}.${it.offerId}`, OFFER_LOCK_TTL_MS);
+  } catch {
+    return refused("Nie udało się sprawdzić, czy ta oferta nie jest właśnie zapisywana gdzie indziej — nic nie zapisano. Spróbuj ponownie.");
+  }
+  if (!release) {
+    return refused("Ta oferta jest właśnie zapisywana w innym oknie albo żądaniu — nic nie zapisano. Sprawdź ją za chwilę.");
+  }
+  try {
+    return await applyOfferPhotosUnlocked(it, opts);
+  } finally {
+    await release();
+  }
+}
+
+async function applyOfferPhotosUnlocked(
   it: ApplyItemInput,
   opts: { dryRun: boolean; label?: string; keepMultipacks?: boolean },
 ): Promise<ApplyItemResult> {
@@ -255,6 +300,16 @@ export async function applyOfferPhotos(
   const withPre = { ...base, title: pre.name, before: pre.images };
   const set = opts.keepMultipacks ? multipackReason(pre.name) : null;
   if (set) return { ...withPre, status: "skipped", actual: pre.images, message: multipackMessage(set) };
+  // Audyt 07.12 (M2): karta produktu z zaufanymi zdjęciami (`trustedContent` ∋ `images`) — Allegro i tak nie
+  // przyjmie zdjęć oferty; nie robimy kopii ani PATCH-a, wynik mówi dlaczego.
+  if (trustBlocksImages(offerTrustedPaths(pre.raw))) {
+    return {
+      ...withPre,
+      status: "skipped",
+      actual: pre.images,
+      message: "Karta produktu Allegro wymusza swoje zdjęcia (zaufane wartości karty obejmują zdjęcia) — nic nie zapisano.",
+    };
+  }
   if (!sameGallery(pre.images, it.expected)) {
     return {
       ...withPre,

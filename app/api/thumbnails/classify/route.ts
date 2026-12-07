@@ -24,8 +24,11 @@ const OFFER_CONCURRENCY = 5;
 
 /** Ofert na żądanie (UI wysyła paczki i pokazuje postęp oraz koszt). */
 const MAX_OFFERS_PER_REQUEST = 5;
-/** Budżet czasu pod `maxDuration = 300` — sprawdzany przed KAŻDĄ ofertą. */
-const TIME_BUDGET_MS = 250_000;
+/**
+ * Budżet czasu pod `maxDuration = 300` — sprawdzany przed KAŻDĄ ofertą. Audyt 07.12 (M8): oferta startująca
+ * tuż przed 250. s (galeria do 16 zdjęć, ponowienia 429/5xx) mogła nie zdążyć — opłacona ocena przepadała.
+ */
+const TIME_BUDGET_MS = 180_000;
 /** Pole `only` (etapowanie): galeria Allegro ma najwyżej 16 zdjęć — zapas na zmiany. */
 const MAX_ONLY_URLS = 32;
 

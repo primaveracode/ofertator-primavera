@@ -9,8 +9,13 @@ import type { ApiErrorBody } from "@/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-/** Budżet czasu pod `maxDuration` — oferty, do których nie zdążymy, wracają jako „nie podjęto próby". */
-const TIME_BUDGET_MS = 250_000;
+/**
+ * Budżet czasu pod `maxDuration` — oferty, do których nie zdążymy, wracają jako „nie podjęto próby".
+ * Audyt 07.12 (M3): to czas na START oferty, a jedna oferta (PATCH z opisem 60 s, odczyty, kopie) bywa
+ * dłuższa niż 150 s. Przy 250 s funkcja mogła zginąć w trakcie — potwierdzone zapisy bez wpisu w historii
+ * („Cofnij” ich nie widział). Start tylko przy co najmniej ~170 s zapasu do 300 s.
+ */
+const TIME_BUDGET_MS = 130_000;
 
 const strArr = (v: unknown): string[] | null =>
   Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : null;
@@ -63,6 +68,19 @@ export async function POST(req: NextRequest) {
   }
   if (items.length === 0) {
     return NextResponse.json<ApiErrorBody>({ error: "Brak ofert do zapisu.", code: "no_offers" }, { status: 400 });
+  }
+  // Audyt 07.12 (M12): ta sama oferta dwa razy w jednym żądaniu — drugi zapis nadpisałby wpis pierwszego
+  // w historii. Interfejs tego nie wysyła; odmowa CAŁOŚCI, nic nie zapisano.
+  const seenItems = new Set<string>();
+  for (const it of items) {
+    const k = `${it.accountId}:${it.offerId}`;
+    if (seenItems.has(k)) {
+      return NextResponse.json<ApiErrorBody>(
+        { error: `Oferta ${it.offerId} występuje w żądaniu dwa razy — nic nie zapisano.`, code: "duplicate_offer" },
+        { status: 400 },
+      );
+    }
+    seenItems.add(k);
   }
   if (items.length > APPLY_MAX_OFFERS) {
     return NextResponse.json<ApiErrorBody>(

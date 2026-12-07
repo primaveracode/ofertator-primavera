@@ -16,7 +16,7 @@ import { allegroFetchForAccount, getAllegroConfig, readAllegroError } from "@/li
 import { runWithConcurrency } from "@/lib/concurrency";
 import { extractIndexRecord, isIndexedStatus, type EanIndexRecord } from "@/lib/ean-index";
 import { patchIndex } from "@/lib/ean-index-search";
-import { trustBlocksImages, trustedPaths, type TrustState } from "@/lib/ean-photo-plan";
+import { offerTrustedPaths, trustBlocksImages, trustedPaths, type TrustState } from "@/lib/ean-photo-plan";
 import { collectImageUrls, parseDescription } from "@/lib/offer-description";
 import { listAccounts } from "@/lib/token-store";
 
@@ -153,15 +153,7 @@ function catalogImagesOf(raw: unknown): string[] {
 }
 
 /** `trustedContent` bywa też w samym wpisie `productSet` oferty — wtedy bez dodatkowego żądania. */
-function trustInOffer(raw: unknown): string[] | null {
-  const set = (raw as { productSet?: unknown })?.productSet;
-  if (!Array.isArray(set)) return null;
-  for (const entry of set) {
-    const paths = trustedPaths((entry as { product?: unknown })?.product);
-    if (paths !== null) return paths;
-  }
-  return null;
-}
+const trustInOffer = offerTrustedPaths;
 
 /**
  * Świeży odczyt wskazanych ofert + stan karty produktu. Przy okazji poprawia

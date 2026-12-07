@@ -216,10 +216,10 @@ export async function classifyGallery(opts: {
     pending.push({ index, url: img.url, sendUrl: resizedAllegroImageUrl(img.url, CLASSIFY_IMAGE_PX) ?? img.url });
   });
 
-  const fresh: Array<{ key: string; value: unknown }> = [];
   for (let i = 0; i < pending.length; i += CLASSIFY_IMAGES_PER_CALL) {
     const chunk = pending.slice(i, i + CLASSIFY_IMAGES_PER_CALL);
     const outcomes = await classifyChunk(chunk, title, model, apiKey, usage);
+    const fresh: Array<{ key: string; value: unknown }> = [];
     chunk.forEach((item, j) => {
       const o = outcomes[j];
       if (o.ok) {
@@ -229,13 +229,13 @@ export async function classifyGallery(opts: {
         result[item.index] = { url: item.url, ai: null, source: "failed", error: o.error };
       }
     });
-  }
-
-  if (fresh.length > 0) {
-    try {
-      await writeJsonMany(fresh, CACHE_TTL_SECONDS);
-    } catch {
-      // brak zapisu cache nie może wywrócić klasyfikacji
+    // Audyt 07.12 (M8): zapis po KAŻDEJ porcji — opłacone oceny nie giną, gdy funkcja zginie przy następnej.
+    if (fresh.length > 0) {
+      try {
+        await writeJsonMany(fresh, CACHE_TTL_SECONDS);
+      } catch {
+        // brak zapisu cache nie może wywrócić klasyfikacji
+      }
     }
   }
 

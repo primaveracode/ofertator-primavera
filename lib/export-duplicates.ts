@@ -33,7 +33,12 @@ const HEADERS = [
   // podjęciem decyzji poza aplikacją.
   "Różnice wariantu",
   "Uzasadnienie grupy",
+  // Audyt 07.12 (D18): powód z ostatniego zamykania (D-33) — w raporcie był tylko znacznikiem przy ofercie.
+  "Powód pominięcia (ostatnie zamykanie)",
 ] as const;
+
+/** Powód, dla którego serwer nie zamknął oferty w ostatnim zamykaniu (D-33); brak = pusta komórka. */
+export type SkipReasonOf = (offerId: string) => string | undefined;
 
 type Cell = string | number;
 
@@ -43,7 +48,7 @@ const ROLE_LABEL: Record<DuplicateOffer["role"], string> = {
   distinct: "inny produkt",
 };
 
-function groupRows(group: DuplicateGroup): Cell[][] {
+function groupRows(group: DuplicateGroup, skipReasonOf?: SkipReasonOf): Cell[][] {
   return group.offers.map((o) => [
     group.ean,
     group.keyLabel ?? group.key,
@@ -67,11 +72,12 @@ function groupRows(group: DuplicateGroup): Cell[][] {
     o.eanSource,
     (group.variantDifferences ?? []).map((v) => v.label).join("; "),
     group.reasons.join(" | "),
+    skipReasonOf?.(o.offerId) ?? "",
   ]);
 }
 
-export function toDuplicateRows(groups: DuplicateGroup[]): Cell[][] {
-  return groups.flatMap(groupRows);
+export function toDuplicateRows(groups: DuplicateGroup[], skipReasonOf?: SkipReasonOf): Cell[][] {
+  return groups.flatMap((g) => groupRows(g, skipReasonOf));
 }
 
 function triggerDownload(blob: Blob, filename: string): void {
@@ -89,16 +95,17 @@ function triggerDownload(blob: Blob, filename: string): void {
  * Treść CSV (bez BOM). Komórki przez wspólne `csvCell` — tytuł zaczynający się od `=`, `+`,
  * `-`, `@` nie wykona się w Excelu jako formuła (audyt 07.12, D11; wzór audytu 10.11, L2).
  */
-export function duplicatesCsvText(groups: DuplicateGroup[]): string {
-  return tableToCsv(HEADERS, toDuplicateRows(groups));
+export function duplicatesCsvText(groups: DuplicateGroup[], skipReasonOf?: SkipReasonOf): string {
+  return tableToCsv(HEADERS, toDuplicateRows(groups, skipReasonOf));
 }
 
 /** CSV z separatorem `;` i BOM — Excel PL otwiera go poprawnie. */
 export function exportDuplicatesToCsv(
   groups: DuplicateGroup[],
+  skipReasonOf?: SkipReasonOf,
   filename = "duplikaty-ofert.csv",
 ): void {
-  const blob = new Blob(["﻿" + duplicatesCsvText(groups)], {
+  const blob = new Blob(["﻿" + duplicatesCsvText(groups, skipReasonOf)], {
     type: "text/csv;charset=utf-8;",
   });
   triggerDownload(blob, filename);
@@ -107,10 +114,11 @@ export function exportDuplicatesToCsv(
 /** XLSX przez SheetJS (ładowany dynamicznie, by nie obciążać bundla). */
 export async function exportDuplicatesToXlsx(
   groups: DuplicateGroup[],
+  skipReasonOf?: SkipReasonOf,
   filename = "duplikaty-ofert.xlsx",
 ): Promise<void> {
   const XLSX = await import("xlsx");
-  const data = [HEADERS as unknown as string[], ...toDuplicateRows(groups)];
+  const data = [HEADERS as unknown as string[], ...toDuplicateRows(groups, skipReasonOf)];
   const ws = XLSX.utils.aoa_to_sheet(data);
   ws["!cols"] = [
     { wch: 15 },
@@ -135,6 +143,7 @@ export async function exportDuplicatesToXlsx(
     { wch: 16 },
     // „Różnice wariantu" — szeroka, bo niesie pełne etykiety tokenów.
     { wch: 44 },
+    { wch: 60 },
     { wch: 60 },
   ];
   // Szerokości muszą odpowiadać nagłówkom 1:1. Rozjazd po dołożeniu kolumny

@@ -68,6 +68,7 @@
     "../app/api/login/route.ts",
     "../proxy.ts",
     "../app/api/allegro/publication/route.ts",
-    "../app/api/dedup/restore/route.ts"
+    "../app/api/dedup/restore/route.ts",
+    "../app/api/dedup/allowlist/route.ts"
   ]
 }

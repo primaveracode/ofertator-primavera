@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
       acknowledgedWholeIds: Array.isArray(body.acknowledgedWholeIds)
         ? body.acknowledgedWholeIds
             .map((v: unknown) => String(v ?? "").trim())
-            .filter((v: string) => /^\d+$/.test(v))
+            .filter((v: string) => /^[1-9]\d*$/.test(v))
             .slice(0, 1000)
         : undefined,
       // Ustawienia raportu — serwer porównuje pary tak samo jak raport (zakres jak suwak w UI).
@@ -134,7 +134,7 @@ function sanitizeGroupMembers(raw: unknown): Record<string, string[]> | undefine
   const out: Record<string, string[]> = {};
   for (const [ean, members] of Object.entries(raw as Record<string, unknown>)) {
     if (!Array.isArray(members)) continue;
-    const ids = members.map((m) => String(m).trim()).filter((m) => /^\d+$/.test(m));
+    const ids = members.map((m) => String(m).trim()).filter((m) => /^[1-9]\d*$/.test(m));
     if (ids.length > 0) out[String(ean)] = ids;
   }
   return out;

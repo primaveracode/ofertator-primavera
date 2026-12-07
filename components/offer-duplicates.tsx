@@ -581,6 +581,10 @@ export function OfferDuplicates() {
   );
   /** Oferty przywrócone (potwierdzone odczytem) — blokada ponownego ACTIVATE. */
   const [restoredIds, setRestoredIds] = useSessionState<string[]>(sk("restoredIds"), () => []);
+  /** D16: lista wyjątków, jaką ta karta odczytała przy otwarciu okna — serwer nakłada na nią zmiany. */
+  const allowlistBaseRef = React.useRef<{ offerIds: string[]; eans: string[] } | null>(null);
+  /** D15: wpisana liczba ofert w oknie przywracania (od `TYPE_CONFIRM_FROM`). */
+  const [restoreTyped, setRestoreTyped] = React.useState("");
   const [rechecking, setRechecking] = useSessionState(sk("rechecking"), false);
   /**
    * Ostrzeżenie o zbyt dużym udziale zaznaczenia w koncie. Trzymane osobno od
@@ -729,6 +733,8 @@ export function OfferDuplicates() {
       recheckIds,
       chunks,
       tooBig: tooBig.length,
+      // Audyt 07.12 (D18): grupy, które serwer pominie dla AI — ostrzeżenie przed startem, nie po fakcie.
+      tooBigForAi: groups.filter((g) => g.offers.length > DEDUP_AI_LIMITS.maxOffersPerGroup && g.offers.length <= 200).length,
       offerCount: groups.reduce((s, g) => s + g.offers.length, 0),
       estimate: estimateDedupAiCost(aiModel, aiSizes, DEDUP_AI_VERIFY_SYSTEM_PROMPT),
     };
@@ -775,6 +781,15 @@ export function OfferDuplicates() {
     }
     return marks;
   }, [exclusions, endSkips]);
+
+  /** Powód pominięcia z ostatniego zamykania (D-33) do eksportu grup — audyt 07.12, D18. */
+  const skipReasonOf = React.useCallback(
+    (id: string) => {
+      const s = endSkips[id];
+      return s ? s.message ?? SKIP_VIEW[skipKindOf(s.code)].label : undefined;
+    },
+    [endSkips],
+  );
 
   const selectSuggestions = React.useCallback(
     (announce: boolean) => {
@@ -1065,6 +1080,10 @@ export function OfferDuplicates() {
     setVisibleGroups(GROUPS_PAGE);
     setApplyResult(null);
     setEndSkips({});
+    // Audyt 07.12 (D18): nowy skan = nowy raport — przywrócone z poprzedniego zamykania i jego
+    // dosprawdzanie w tle nie dotyczą już tego, co widać.
+    setRestoredIds([]);
+    followUpAbortRef.current?.abort();
     setAllowWholeGroup(false);
     setAiGroups({});
     setVerifySummary(null);
@@ -2103,6 +2122,7 @@ export function OfferDuplicates() {
   /** Krok 1: podgląd (tryb próbny serwera — sam odczyt) i dialog. */
   const requestRestoreEnded = async () => {
     if (restorableIds.length === 0 || !activeId) return;
+    setRestoreTyped("");
     setRestoring(true);
     try {
       const res = await fetch("/api/dedup/restore", {
@@ -2123,8 +2143,13 @@ export function OfferDuplicates() {
     }
   };
 
+  /** Ile ofert przywróci krok 2 i czy wpisano ich liczbę (od `TYPE_CONFIRM_FROM`, audyt 07.12, D15). */
+  const restoreCount = (restorePreview ?? []).filter((r) => r.status === "RESTORE_DRY_RUN").length;
+  const restoreTypedOk = restoreCount < TYPE_CONFIRM_FROM || restoreTyped.trim() === String(restoreCount);
+
   /** Krok 2: zapis (ACTIVATE) po potwierdzeniu, z odczytem i wpisem w dzienniku. */
   const restoreEnded = async () => {
+    if (!restoreTypedOk) return;
     const ids = (restorePreview ?? [])
       .filter((r) => r.status === "RESTORE_DRY_RUN")
       .map((r) => r.offerId);
@@ -2140,9 +2165,11 @@ export function OfferDuplicates() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data) {
+        // Audyt 07.12 (D15): 5xx (także z komunikatem w JSON-ie) = polecenie mogło już wyjść — stan nieznany.
         toast.error(
-          data?.error ||
-            "Serwer nie odpowiedział poprawnie — NIE WIADOMO, czy oferty przywrócono. Sprawdź je w Allegro.",
+          res.status >= 500 || !data
+            ? `Serwer zgłosił błąd (HTTP ${res.status}${data?.error ? `: ${data.error}` : ""}) — NIE WIADOMO, czy oferty przywrócono. Sprawdź je w Allegro.`
+            : data.error || `HTTP ${res.status}`,
         );
         return;
       }
@@ -2205,6 +2232,7 @@ export function OfferDuplicates() {
       const res = await fetch("/api/dedup/allowlist");
       const data = await res.json();
       if (res.ok) {
+        allowlistBaseRef.current = { offerIds: data?.offerIds ?? [], eans: data?.eans ?? [] };
         setAllowlistOfferIds((data?.offerIds ?? []).join("\n"));
         setAllowlistEans((data?.eans ?? []).join("\n"));
         setAllowlistState("ready");
@@ -2228,6 +2256,8 @@ export function OfferDuplicates() {
         body: JSON.stringify({
           offerIds: uniqueNonEmptyLines(allowlistOfferIds),
           eans: uniqueNonEmptyLines(allowlistEans),
+          // Audyt 07.12 (D16): serwer nakłada zmiany względem tej listy na listę aktualną.
+          base: allowlistBaseRef.current ?? { offerIds: [], eans: [] },
         }),
       });
       const data = await res.json();
@@ -2235,7 +2265,13 @@ export function OfferDuplicates() {
         toast.error(data?.error || "Nie udało się zapisać listy wyjątków.");
         return;
       }
-      toast.success("Lista wyjątków zapisana.");
+      const mine = uniqueNonEmptyLines(allowlistOfferIds).length + uniqueNonEmptyLines(allowlistEans).length;
+      const saved = (data?.offerIds?.length ?? 0) + (data?.eans?.length ?? 0);
+      toast.success(
+        saved === mine
+          ? "Lista wyjątków zapisana."
+          : "Lista wyjątków zapisana — połączona ze zmianami zapisanymi w międzyczasie w innej karcie.",
+      );
       setAllowSets(toAllowSets(data));
       setAllowlistOpen(false);
     } catch {
@@ -2680,7 +2716,7 @@ export function OfferDuplicates() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => exportDuplicatesToCsv(report.groups)}
+                  onClick={() => exportDuplicatesToCsv(report.groups, skipReasonOf)}
                 >
                   <Download className="mr-1.5 h-4 w-4" />
                   Eksport CSV
@@ -2688,7 +2724,7 @@ export function OfferDuplicates() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void exportDuplicatesToXlsx(report.groups)}
+                  onClick={() => void exportDuplicatesToXlsx(report.groups, skipReasonOf)}
                 >
                   <FileSpreadsheet className="mr-1.5 h-4 w-4" />
                   Eksport XLSX
@@ -3294,6 +3330,12 @@ export function OfferDuplicates() {
                   {verifyPlan.tooBig} {plGroups(verifyPlan.tooBig)} ma ponad 200 ofert — te sprawdź ręcznie.
                 </p>
               )}
+              {verifyPlan.tooBigForAi > 0 && (
+                <p className="mt-1 text-warning">
+                  {verifyPlan.tooBigForAi} {plGroups(verifyPlan.tooBigForAi)} ma ponad {DEDUP_AI_LIMITS.maxOffersPerGroup}{" "}
+                  ofert — AI ich nie oceni (stan ofert i tak zostanie odczytany); te sprawdź ręcznie.
+                </p>
+              )}
               <p className="mt-1 text-muted-foreground">
                 Weryfikacja idzie porcjami ({verifyPlan.chunks.length}{" "}
                 {verifyPlan.chunks.length === 1 ? "żądanie" : "żądań"}); przy dużym koncie potrwa kilka minut i można ją
@@ -3339,13 +3381,25 @@ export function OfferDuplicates() {
               </div>
             ))}
           </div>
+          {restoreCount >= TYPE_CONFIRM_FROM && (
+            <div className="space-y-1.5">
+              <Label htmlFor="dup-restore-typed">Wpisz liczbę ofert do przywrócenia ({restoreCount}), żeby potwierdzić</Label>
+              <Input
+                id="dup-restore-typed"
+                inputMode="numeric"
+                value={restoreTyped}
+                onChange={(e) => setRestoreTyped(e.target.value)}
+                className="w-32"
+              />
+            </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setRestorePreview(null)}>
               Anuluj
             </Button>
             <Button
               variant="success"
-              disabled={!(restorePreview ?? []).some((r) => r.status === "RESTORE_DRY_RUN")}
+              disabled={restoreCount === 0 || !restoreTypedOk}
               onClick={() => void restoreEnded()}
             >
               <RotateCcw className="mr-1.5 h-4 w-4" />
@@ -3720,7 +3774,7 @@ export function OfferDuplicates() {
                 if (e.key === "Enter") void loadPicker(0);
               }}
             />
-            <Button variant="outline" onClick={() => void loadPicker(0)}>
+            <Button variant="outline" onClick={() => void loadPicker(0)} aria-label="Szukaj ofert">
               <Search className="h-4 w-4" />
             </Button>
           </div>
@@ -4241,7 +4295,9 @@ function GroupCardInner({
             {distinctOnly
               ? "To różne produkty pod wspólnym kodem — ofertator niczego tu nie zaznacza."
               : suggestion.kind === "suggest"
-                ? "Ofertator zaznaczył słabsze oferty w każdym produkcie — każdą możesz odznaczyć. Ofert niepewnych i innych produktów nie zaznacza."
+                ? suggestion.end.some((e) => selected.has(e.offerId))
+                  ? "Ofertator zaznaczył słabsze oferty w każdym produkcie — każdą możesz odznaczyć. Ofert niepewnych i innych produktów nie zaznacza."
+                  : "Ofertator podpowiada zamknięcie słabszych ofert (znaczniki przy ofertach), ale nic tu nie jest zaznaczone — zaznacz je ręcznie albo przyciskiem „Zaznacz podpowiedzi”."
                 : "Tu ofertator niczego nie zaznaczył — zdecyduj sam albo użyj oceny AI."}
           </p>
         </CardContent>

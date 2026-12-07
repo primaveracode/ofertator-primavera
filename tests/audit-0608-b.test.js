@@ -171,7 +171,7 @@ const base = { key: "k1:100000001", accountId: "k1", accountLabel: "Konto", offe
   };
   const dup = exDup.duplicatesCsvText([group]).split("\r\n");
   check("D11: CSV 06 — nazwa-formuła z apostrofem", dup[1].includes(";'@SUM(A1);"), true);
-  check("D11: uzasadnienie z „+” z apostrofem", dup[1].endsWith(";'+opis"), true);
+  check("D11: uzasadnienie z „+” z apostrofem", dup[1].includes(";'+opis;"), true);
   check("D11: liczba ujemna bez zmian", dup[1].includes(";-5;"), true);
   check("D11: kolumn = nagłówków", dup[1].split(";").length, dup[0].split(";").length);
 }

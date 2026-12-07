@@ -108,33 +108,37 @@ export function MultipackRestore({ ops, onDone }: { ops: OpSummary[]; onDone: ()
     const byOp = new Map<string, Candidate[]>();
     for (const c of list) byOp.set(c.op.id, [...(byOp.get(c.op.id) ?? []), c]);
     const next = new Map(results);
-    for (const [opId, group] of byOp) {
-      for (let i = 0; i < group.length; i += APPLY_MAX_OFFERS) {
-        const chunk = group.slice(i, i + APPLY_MAX_OFFERS);
-        const res = await fetch("/api/ean-photos/undo", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            opId,
-            dryRun,
-            items: chunk.map((c) => ({ accountId: c.item.accountId, offerId: c.item.offerId })),
-          }),
-        });
-        const body = await res.json().catch(() => null);
-        if (!res.ok || !body) {
-          throw new Error(body?.error ?? `HTTP ${res.status}${dryRun ? "" : " — sprawdź oferty (stan nieznany)"}`);
-        }
-        for (const r of body.results as Array<{ accountId: string; offerId: string; undo: { status: UndoStatus; message: string } }>) {
-          tally[r.undo.status] = (tally[r.undo.status] ?? 0) + 1;
-          if (!dryRun) next.set(keyOf(opId, r), r.undo);
-          if (!dryRun && r.undo.status === "ok") restored.push(keyOf(opId, r));
+    // Audyt 07.12 (M13): błąd kolejnej paczki nie może zgubić wyników paczek, które już przywróciły oferty.
+    try {
+      for (const [opId, group] of byOp) {
+        for (let i = 0; i < group.length; i += APPLY_MAX_OFFERS) {
+          const chunk = group.slice(i, i + APPLY_MAX_OFFERS);
+          const res = await fetch("/api/ean-photos/undo", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              opId,
+              dryRun,
+              items: chunk.map((c) => ({ accountId: c.item.accountId, offerId: c.item.offerId })),
+            }),
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok || !body) {
+            throw new Error(body?.error ?? `HTTP ${res.status}${dryRun ? "" : " — sprawdź oferty (stan nieznany)"}`);
+          }
+          for (const r of body.results as Array<{ accountId: string; offerId: string; undo: { status: UndoStatus; message: string } }>) {
+            tally[r.undo.status] = (tally[r.undo.status] ?? 0) + 1;
+            if (!dryRun) next.set(keyOf(opId, r), r.undo);
+            if (!dryRun && r.undo.status === "ok") restored.push(keyOf(opId, r));
+          }
         }
       }
-    }
-    if (!dryRun) {
-      setResults(next);
-      // Przywrócone znikają z zaznaczenia — ponowne „Przywróć” dotyczy tylko reszty.
-      setSelected((prev) => new Set([...prev].filter((k) => !restored.includes(k))));
+    } finally {
+      if (!dryRun) {
+        setResults(next);
+        // Przywrócone znikają z zaznaczenia — ponowne „Przywróć” dotyczy tylko reszty.
+        setSelected((prev) => new Set([...prev].filter((k) => !restored.includes(k))));
+      }
     }
     return tally;
   };

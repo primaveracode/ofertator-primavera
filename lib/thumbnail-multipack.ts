@@ -65,6 +65,10 @@ export function multipackMessage(reason: string): string {
  * `null` = ofertę wolno oceniać i poprawiać.
  */
 export function thumbnailExclusionFor(title: string | null | undefined): { reason: string } | null {
+  // Audyt 07.12 (M13): bez tytułu nie sprawdzimy zakazu NIVEA ani zestawu — oferta nie idzie do modelu.
+  if (!String(title ?? "").trim()) {
+    return { reason: "Pominięto: oferta bez tytułu — nie da się sprawdzić zakazu analizy (NIVEA) ani zestawu." };
+  }
   const nivea = analysisExclusionFor(title);
   if (nivea) return { reason: nivea.reason };
   const set = multipackReason(title);

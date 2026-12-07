@@ -365,6 +365,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const REPUBLISH_BUDGET_MS = 25_000;
 /** Ponowna próba wyłączenia wznawiania po END (tylko oferty, którym nie wyszło przed END). */
 const REPUBLISH_RETRY_BUDGET_MS = 15_000;
+/** Przywracanie (audyt 07.12, D15): po tylu ms nie czytamy kolejnych ofert przed ACTIVATE. */
+const RESTORE_READ_BUDGET_MS = 120_000;
+/** Przywracanie: po tylu ms od startu nie robimy powtórki odczytu potwierdzającego. */
+const RESTORE_REQUEST_BUDGET_MS = 230_000;
 
 /** Czyta PRAWDZIWY `publication.status` jednej oferty. Nigdy nie rzuca. */
 async function readPublicationStatus(
@@ -568,7 +572,7 @@ export function wholeConsentIds(
   opts: Pick<EndDuplicatesOptions, "acknowledgeWholeGroup" | "acknowledgedWholeIds">,
 ): Set<string> {
   if (opts.acknowledgeWholeGroup !== true || !Array.isArray(opts.acknowledgedWholeIds)) return new Set();
-  return new Set(opts.acknowledgedWholeIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s)));
+  return new Set(opts.acknowledgedWholeIds.map((s) => String(s).trim()).filter((s) => /^[1-9]\d*$/.test(s)));
 }
 
 /**
@@ -585,7 +589,7 @@ export async function endDuplicateOffers(
 ): Promise<DedupEndResponse> {
   const startedAt = Date.now();
   const ids = Array.from(
-    new Set(opts.offerIds.map((s) => String(s).trim()).filter((s) => /^\d+$/.test(s))),
+    new Set(opts.offerIds.map((s) => String(s).trim()).filter((s) => /^[1-9]\d*$/.test(s))),
   );
   if (ids.length === 0) {
     throw new AllegroError("Brak prawidłowych ID ofert.", 400, "no_offers");
@@ -1038,9 +1042,12 @@ async function runEndDuplicates(
   const withRepublish = approved.filter((r) => r.republish === true).map((r) => r.offerId);
   let republishOff: DedupEndResponse["republishOff"];
   let republishLeft: string[] = [];
+  /** Oferty, którym wyłączono wznawianie przed END (audyt 07.12, D17 — informacja przy pozycji, gdy END się nie uda). */
+  const republishOffIds = new Set<string>();
   if (withRepublish.length > 0) {
     const budget = Math.min(REPUBLISH_BUDGET_MS, startedAt + REQUEST_DEADLINE_MS - 130_000 - Date.now());
     const rep = await setOffersRepublish(opts.accountId, withRepublish, false, Math.max(5_000, budget));
+    rep.done.forEach((id) => republishOffIds.add(id));
     republishOff = { done: rep.done.length, failed: rep.failed.length, notTried: rep.notTried.length };
     republishLeft = [...rep.failed.map((f) => f.offerId), ...rep.notTried];
   }
@@ -1136,10 +1143,15 @@ async function runEndDuplicates(
       );
     }
 
+    // D17: wznawianie wyłączone, a oferta nie jest potwierdzenie zamknięta — może zostać w sprzedaży bez wznawiania.
+    const republishNote =
+      state !== "CLOSE_CONFIRMED" && republishOffIds.has(r.offerId)
+        ? " Wznawianie Allegro tej oferty wyłączono przed próbą zakończenia — jeśli zostaje w sprzedaży, włącz je w Allegro, gdy jest potrzebne."
+        : "";
     record(
       r,
       state,
-      `${message}${r.premise ? ` Przesłanka: ${r.premise}.` : ""}${snapshotNote}`,
+      `${message}${r.premise ? ` Przesłanka: ${r.premise}.` : ""}${republishNote}${snapshotNote}`,
       Boolean(snapshotOk.get(r.offerId)),
     );
   }
@@ -1147,8 +1159,10 @@ async function runEndDuplicates(
   // Druga próba wyłączenia wznawiania — tylko tam, gdzie przed END się nie udało (best-effort,
   // w zapasie pod `maxDuration`; Allegro może przyjąć zapis także na ofercie zakończonej).
   if (republishOff && republishLeft.length > 0) {
-    const budget = Math.min(REPUBLISH_RETRY_BUDGET_MS, startedAt + REQUEST_DEADLINE_MS + 30_000 - Date.now());
-    if (budget > 2_000) {
+    // Audyt 07.12 (D14): w budżecie żądania, nie 30 s ponad nim — wcześniej mogła startować w 280. s
+    // i zabić funkcję po END (bez wyniku i dziennika).
+    const budget = Math.min(REPUBLISH_RETRY_BUDGET_MS, startedAt + REQUEST_DEADLINE_MS - Date.now());
+    if (budget >= 5_000) {
       const rep = await setOffersRepublish(opts.accountId, republishLeft, false, budget);
       republishOff = {
         done: republishOff.done + rep.done.length,
@@ -1205,7 +1219,7 @@ export async function verifyDuplicateOffers(
   opts: VerifyDuplicatesOptions,
 ): Promise<DedupEndResponse> {
   const items = opts.items
-    .filter((i) => /^\d+$/.test(String(i.offerId).trim()));
+    .filter((i) => /^[1-9]\d*$/.test(String(i.offerId).trim()));
   if (items.length === 0) {
     throw new AllegroError("Brak ofert do sprawdzenia.", 400, "no_offers");
   }
@@ -1294,7 +1308,7 @@ export async function restoreDuplicateOffers(opts: {
   dryRun: boolean;
 }): Promise<DedupRestoreResponse> {
   const ids = Array.from(
-    new Set(opts.offerIds.map((x) => String(x).trim()).filter((x) => /^\d+$/.test(x))),
+    new Set(opts.offerIds.map((x) => String(x).trim()).filter((x) => /^[1-9]\d*$/.test(x))),
   );
   if (ids.length === 0) throw new AllegroError("Brak prawidłowych ID ofert.", 400, "no_offers");
   if (ids.length > DEDUP_MAX_PER_RUN) {
@@ -1321,11 +1335,19 @@ export async function restoreDuplicateOffers(opts: {
     }
   };
 
-  const before = await runWithConcurrency(ids, DEDUP_FETCH_CONCURRENCY, read);
+  // Audyt 07.12 (D15): budżet czasu pod `maxDuration` — czego nie odczytamy przed nim, tego nie przywracamy.
+  const startedAt = Date.now();
+  const before = await runWithConcurrency(ids, DEDUP_FETCH_CONCURRENCY, async (offerId) =>
+    Date.now() - startedAt > RESTORE_READ_BUDGET_MS ? ({ notTried: true } as const) : read(offerId),
+  );
   const results: DedupRestoreItemResult[] = [];
   const toActivate: string[] = [];
   ids.forEach((offerId, i) => {
     const b = before[i];
+    if ("notTried" in b) {
+      results.push({ offerId, status: "RESTORE_FAILED", message: "Nie podjęto próby (limit czasu żądania) — nic nie wysłano. Przywróć tę ofertę jeszcze raz." });
+      return;
+    }
     if ("error" in b) {
       results.push({ offerId, status: "RESTORE_FAILED", message: `Nie udało się odczytać oferty: ${b.error}. Nic nie wysłano.` });
       return;
@@ -1348,14 +1370,18 @@ export async function restoreDuplicateOffers(opts: {
   });
 
   if (!opts.dryRun && toActivate.length > 0) {
+    let tasks = new Map<string, OfferTaskRecord>();
     try {
-      await changeOffersPublicationDetailed(opts.accountId, toActivate, "ACTIVATE");
+      tasks = (await changeOffersPublicationDetailed(opts.accountId, toActivate, "ACTIVATE")).tasks;
     } catch (err) {
       console.error("[dedup] polecenie ACTIVATE przerwane błędem — stan ustalam odczytem", err);
     }
-    // Odczyt potwierdzający z jedną powtórką po 2 s (polecenia są asynchroniczne).
+    // Odczyt potwierdzający z jedną powtórką po 2 s (polecenia są asynchroniczne) — powtórka tylko w budżecie.
     let after = await runWithConcurrency(toActivate, DEDUP_FETCH_CONCURRENCY, read);
-    if (after.some((a) => !("error" in a) && !isPublishedStatus(a.status))) {
+    if (
+      Date.now() - startedAt < RESTORE_REQUEST_BUDGET_MS &&
+      after.some((a) => !("error" in a) && !isPublishedStatus(a.status))
+    ) {
       await new Promise((r) => setTimeout(r, 2000));
       after = await runWithConcurrency(toActivate, DEDUP_FETCH_CONCURRENCY, read);
     }
@@ -1373,6 +1399,15 @@ export async function restoreDuplicateOffers(opts: {
           status: "RESTORED",
           message: `Przywrócono — POTWIERDZONE odczytem (${a.status}).`,
           offer: offerToDedupInput(a.raw, { includeDescription: true, fallbackId: offerId }),
+        });
+      } else if (tasks.get(offerId)?.status === "FAIL") {
+        // D15: Allegro odrzuciło ACTIVATE — to błąd z powodem, nie „sprawdź za chwilę”.
+        const why = tasks.get(offerId)?.message;
+        results.push({
+          offerId,
+          name,
+          status: "RESTORE_FAILED",
+          message: `Allegro odrzuciło przywrócenie${why ? `: ${why}` : ""}. Oferta ma status ${a.status || "nieznany"}.`,
         });
       } else {
         results.push({ offerId, name, status: "RESTORE_PENDING", message: `Polecenie wysłane, ale oferta nadal ma status ${a.status || "nieznany"} — sprawdź ją za chwilę.` });

@@ -55,6 +55,14 @@ const MAX_TOKENS = 8000;
 const MAX_RETRIES = 3;
 const RETRYABLE_STATUS = new Set([500, 502, 503, 529]);
 const CALL_CONCURRENCY = 2;
+/**
+ * Audyt 07.12 (D8): budżet czasu `/api/dedup/ai` pod `maxDuration = 300` (jak w weryfikacji) — po nim
+ * kolejnych wywołań modelu nie zaczynamy, grupy wracają „nie podjęto próby”. Bez niego 40 grup na Sonnecie
+ * mogło przekroczyć limit funkcji: opłacone wywołania, a w przeglądarce koszt 0 i brak wyniku.
+ */
+const AI_TIME_BUDGET_MS = 230_000;
+/** Limit jednego wywołania modelu (s × 1000) — zawieszone połączenie nie zjada całego budżetu. */
+const CALL_TIMEOUT_MS = 90_000;
 /** Jak długo pamiętamy rozstrzygnięcie pary (s). */
 export const DEDUP_AI_VERDICT_TTL_S = 30 * 24 * 3600;
 /** Ile kluczy rozstrzygnięć czytamy jednym MGET (D-33). */
@@ -178,6 +186,7 @@ async function callModel(
   model: string,
   userMessage: string,
   system: string = DEDUP_AI_SYSTEM_PROMPT,
+  deadline: number = Date.now() + AI_TIME_BUDGET_MS + CALL_TIMEOUT_MS,
 ): Promise<CallResult> {
   const payload = {
     model,
@@ -190,14 +199,19 @@ async function callModel(
   let attempt = 0;
   while (true) {
     let res: Response;
+    const left = deadline - Date.now();
+    if (left < 5_000) {
+      throw new AnthropicError("Model nie odpowiedział w limicie czasu żądania (wywołanie mogło zostać naliczone).", 504, "timeout");
+    }
     try {
       res = await fetch(ANTHROPIC_MESSAGES_URL, {
         method: "POST",
         headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(Math.min(CALL_TIMEOUT_MS, left)),
       });
     } catch {
-      if (attempt < MAX_RETRIES) {
+      if (attempt < MAX_RETRIES && deadline - Date.now() >= 5_000) {
         attempt++;
         await sleep(500 * attempt);
         continue;
@@ -262,6 +276,7 @@ export async function runDedupAi(opts: {
     throw new DedupAiInputError("Niedozwolony model do oceny dubli.", "model_not_allowed");
   }
   const requested = sanitizeGroups(opts.groups);
+  const startedAt = Date.now();
   const results = new Map<string, DedupAiGroupResult>();
   const warnings: string[] = [];
 
@@ -332,14 +347,21 @@ export async function runDedupAi(opts: {
     const state: { fatal: AnthropicError | null } = { fatal: null };
     await runWithConcurrency(chunks, CALL_CONCURRENCY, async (chunk) => {
       const fatal = state.fatal;
-      if (fatal) {
+      if (fatal || Date.now() - startedAt > AI_TIME_BUDGET_MS) {
+        const why = fatal ? `nie oceniono: ${fatal.message}` : "nie podjęto próby (limit czasu żądania) — uruchom ocenę ponownie";
         for (const g of chunk) {
-          results.set(g.key, { key: g.key, verdicts: [], products: [], skipped: `nie oceniono: ${fatal.message}` });
+          results.set(g.key, { key: g.key, verdicts: [], products: [], skipped: why });
         }
         return;
       }
       try {
-        const call = await callModel(apiKey, model, buildDedupAiUserMessage(chunk));
+        const call = await callModel(
+          apiKey,
+          model,
+          buildDedupAiUserMessage(chunk),
+          DEDUP_AI_SYSTEM_PROMPT,
+          startedAt + AI_TIME_BUDGET_MS + CALL_TIMEOUT_MS / 2,
+        );
         inputTokens += call.inputTokens;
         outputTokens += call.outputTokens;
         const parsed = parseDedupAiResponse(call.text, chunk);
@@ -610,7 +632,13 @@ export async function runDedupAiVerify(opts: {
       }
       try {
         aiCalls += 1;
-        const call = await callModel(apiKey, model, buildDedupAiUserMessage(chunk), DEDUP_AI_VERIFY_SYSTEM_PROMPT);
+        const call = await callModel(
+          apiKey,
+          model,
+          buildDedupAiUserMessage(chunk),
+          DEDUP_AI_VERIFY_SYSTEM_PROMPT,
+          startedAt + VERIFY_TIME_BUDGET_MS + CALL_TIMEOUT_MS / 2,
+        );
         inputTokens += call.inputTokens;
         outputTokens += call.outputTokens;
         const parsed = parseDedupAiResponse(call.text, chunk);

@@ -210,13 +210,19 @@ const offers = [
       op: OP,
       dryRun: false,
       items: [
-        { accountId: B, offerId: "80100000001", expected: [OLD, img("bb", "03")], target: ["https://zly.pl/x.jpg"] },
-        { accountId: B, offerId: "80100000001", expected: [OLD, img("bb", "03")], target: [urlB, urlB] },
-        { accountId: B, offerId: "80100000001", expected: [OLD, img("bb", "03")], target: [] },
+        // Osobne numery ofert: ta sama oferta dwa razy w żądaniu to odmowa całości (audyt 07.12, M12 — niżej).
+        { accountId: B, offerId: "80100000011", expected: [OLD, img("bb", "03")], target: ["https://zly.pl/x.jpg"] },
+        { accountId: B, offerId: "80100000012", expected: [OLD, img("bb", "03")], target: [urlB, urlB] },
+        { accountId: B, offerId: "80100000013", expected: [OLD, img("bb", "03")], target: [] },
         { accountId: "obce", offerId: "80100000001", expected: [OLD], target: [urlB] },
       ],
     });
     assert.deepStrictEqual(r.body.results.map((x) => x.status), ["error", "error", "error", "error"]);
+    assert.strictEqual(writes().length, before);
+    // Audyt 07.12 (M12): ta sama oferta dwa razy w jednym żądaniu → 400 `duplicate_offer`, nic nie zapisano.
+    const dup = await post(applyRoute, "/api/ean-photos/apply", { op: OP, dryRun: false, items: [itemA(), itemA()] });
+    assert.strictEqual(dup.status, 400);
+    assert.strictEqual(dup.body.code, "duplicate_offer");
     assert.strictEqual(writes().length, before);
     const many = Array.from({ length: 11 }, (_, i) => ({ accountId: A, offerId: String(70200000000 + i), expected: [OLD], target: [urlA] }));
     const r2 = await post(applyRoute, "/api/ean-photos/apply", { op: OP, dryRun: false, items: many });
@@ -227,10 +233,10 @@ const offers = [
 
   await test("10. historia: operacja z wszystkimi wynikami; szczegóły po id", async () => {
     const list = (await getHistory()).body.ops;
-    // 70100000001 ok, 70100000002 niepotwierdzone, 80100000002 stale, 70100000003 błąd + 2 pozycje odrzucone walidacją (błędy też są w historii)
-    assert.deepStrictEqual(list[0].counts, { total: 6, ok: 1, pending: 1, failed: 4, undone: 0 });
+    // 70100000001 ok, 70100000002 niepotwierdzone, 80100000002 stale, 70100000003 błąd + 4 pozycje odrzucone walidacją (błędy też są w historii)
+    assert.deepStrictEqual(list[0].counts, { total: 8, ok: 1, pending: 1, failed: 6, undone: 0 });
     const op = (await getHistory(`?id=${OP.id}`)).body.op;
-    assert.strictEqual(op.items.length, 6);
+    assert.strictEqual(op.items.length, 8);
     assert.strictEqual(op.items.find((i) => i.offerId === "70100000001").accountLabel, "Konto A");
     assert.strictEqual((await getHistory("?id=nie-ma-takiej")).status, 404);
   });

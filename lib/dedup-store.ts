@@ -46,6 +46,42 @@ export async function getDedupAllowlist(): Promise<DedupAllowlist> {
   };
 }
 
+/** Lista wyjątków w postaci zapisu: bez pustych i duplikatów, EAN-y jako same cyfry. */
+export function cleanAllowlist(list: Partial<DedupAllowlist> | null | undefined): DedupAllowlist {
+  return {
+    offerIds: Array.from(new Set((list?.offerIds ?? []).map((s) => String(s).trim()).filter(Boolean))),
+    eans: Array.from(new Set((list?.eans ?? []).map((s) => String(s).replace(/\D/g, "")).filter(Boolean))),
+  };
+}
+
+/**
+ * Audyt 07.12 (D16): zmiany z jednej karty (dodane i usunięte względem listy, którą ta karta odczytała)
+ * nakładane na listę AKTUALNĄ. Wcześniej zapis nadpisywał całość — druga karta kasowała wpis dodany
+ * w pierwszej, a to lista ochronna (tych ofert i EAN-ów nigdy nie zamykamy).
+ */
+export function mergeAllowlist(current: DedupAllowlist, base: DedupAllowlist, next: DedupAllowlist): DedupAllowlist {
+  const apply = (cur: string[], b: string[], n: string[]) => {
+    const removed = new Set(b.filter((x) => !n.includes(x)));
+    const added = n.filter((x) => !b.includes(x));
+    return Array.from(new Set([...cur.filter((x) => !removed.has(x)), ...added]));
+  };
+  const c = cleanAllowlist(current);
+  const bb = cleanAllowlist(base);
+  const nn = cleanAllowlist(next);
+  return { offerIds: apply(c.offerIds, bb.offerIds, nn.offerIds), eans: apply(c.eans, bb.eans, nn.eans) };
+}
+
+/** Zapisuje zmiany listy wyjątków względem `base` (odczytanej przez kartę) na liście aktualnej — pod blokadą. */
+export async function mergeDedupAllowlist(base: DedupAllowlist, next: DedupAllowlist): Promise<DedupAllowlist> {
+  let saved: DedupAllowlist = emptyAllowlist();
+  await withLock(ALLOWLIST_KEY, async () => {
+    const current = await getDedupAllowlist();
+    saved = mergeAllowlist(current, base, next);
+    await writeJson(ALLOWLIST_KEY, saved);
+  });
+  return saved;
+}
+
 /** Nadpisuje listę wyjątków (odsiewa puste i duplikaty). */
 export async function setDedupAllowlist(
   list: DedupAllowlist,

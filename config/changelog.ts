@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-07-duplikaty-miniatury-drobne-poprawki",
+    date: "2026-12-07",
+    area: "06 · Duplikaty ofert, 08 · Poprawa miniatur",
+    title: "Duplikaty i miniatury: pewniejsze długie operacje i drobne poprawki",
+    items: [
+      "Duplikaty: przywracanie od 25 ofert wymaga wpisania ich liczby. Gdy Allegro odrzuci przywrócenie, przy ofercie widać powód Allegro. Błąd serwera w trakcie przywracania jest opisany jako „nie wiadomo, czy oferty przywrócono”.",
+      "Duplikaty: lista wyjątków zapisana w dwóch kartach naraz łączy zmiany obu kart — żaden wpis nie znika. Stara karta (sprzed odświeżenia) nie zapisze listy, tylko poprosi o F5.",
+      "Duplikaty: długa ocena przez AI kończy się w limicie czasu — grupy, do których nie zdążyła, są oznaczone „nie podjęto próby”. Szacowany koszt jest dokładniejszy (nieco wyższy). Okno weryfikacji od razu mówi, ile grup jest za dużych dla AI.",
+      "Duplikaty: eksport grup ma kolumnę z powodem pominięcia z ostatniego zamykania. Nowy skan czyści listę przywróconych ofert. Gdy zamknięcie oferty się nie uda, a wznawianie zostało już wyłączone, przy ofercie jest o tym informacja.",
+      "Poprawa miniatur i zdjęcia po EAN: oferta, której karta produktu wymusza swoje zdjęcia, jest pomijana z powodem (bez prób zapisu). Ta sama oferta nie zapisze się w dwóch oknach naraz, a oferta bez tytułu nie trafia do oceny modelem.",
+    ],
+    note: "Przeładuj stronę (F5) — bez tego zapis listy wyjątków w Duplikatach zostanie wstrzymany z prośbą o odświeżenie.",
+  },
+  {
     id: "2026-12-07-duplikaty-dokladniejsze-porownanie",
     date: "2026-12-07",
     area: "06 · Duplikaty ofert",

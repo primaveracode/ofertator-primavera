@@ -309,6 +309,11 @@ export function legacyPairFingerprintSource(a: DedupOfferInput, b: DedupOfferInp
 const CHARS_PER_TOKEN = 2.8;
 /** Znaków na ofertę w poleceniu: tytuł + obudowa JSON + wycinek opisu + uwagi reguł. */
 const CHARS_PER_OFFER = 260 + DEDUP_AI_LIMITS.descriptionChars;
+/**
+ * Znaków na jedną uwagę reguł (`ruleNotes`: „id / id: niepewne — powody”, do 40 na grupę). Audyt 07.12 (D18):
+ * bez nich szacunek zaniżał wejście o ok. 17 %. Liczymy górną granicę (każda para z uwagą).
+ */
+const CHARS_PER_RULE_NOTE = 120;
 const OUTPUT_TOKENS_PER_OFFER = 25;
 const OUTPUT_TOKENS_PER_GROUP = 60;
 const OUTPUT_TOKENS_THINKING_PER_CALL = 1500;
@@ -329,8 +334,9 @@ export function estimateDedupAiCost(
   const groups = groupSizes.filter((n) => n >= 2);
   const calls = Math.ceil(groups.length / DEDUP_AI_LIMITS.groupsPerCall);
   const offers = groups.reduce((s, n) => s + n, 0);
+  const notes = groups.reduce((s, n) => s + Math.min(40, (n * (n - 1)) / 2), 0);
   const inputTokens = Math.ceil(
-    (calls * systemPrompt.length + offers * CHARS_PER_OFFER) / CHARS_PER_TOKEN,
+    (calls * systemPrompt.length + offers * CHARS_PER_OFFER + notes * CHARS_PER_RULE_NOTE) / CHARS_PER_TOKEN,
   );
   const outputTokens =
     offers * OUTPUT_TOKENS_PER_OFFER +

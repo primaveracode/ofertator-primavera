@@ -111,8 +111,19 @@ function offerPayload(spec) {
     description: spec.description ?? { sections: [] },
     // „Poprawa miniatur": kategoria (Erotyka) i karta produktu z katalogu.
     ...(spec.categoryId ? { category: { id: spec.categoryId } } : {}),
-    ...(spec.productId || spec.productImages
-      ? { productSet: [{ product: { id: spec.productId ?? "prod-1", images: (spec.productImages ?? []).map((url) => ({ url })) } }] }
+    // `productTrustedPaths` (audyt 07.12, M2): karta z zaufanymi wartościami w samym wpisie oferty.
+    ...(spec.productId || spec.productImages || spec.productTrustedPaths
+      ? {
+          productSet: [
+            {
+              product: {
+                id: spec.productId ?? "prod-1",
+                images: (spec.productImages ?? []).map((url) => ({ url })),
+                ...(spec.productTrustedPaths ? { trustedContent: { paths: spec.productTrustedPaths } } : {}),
+              },
+            },
+          ],
+        }
       : {}),
   };
 }

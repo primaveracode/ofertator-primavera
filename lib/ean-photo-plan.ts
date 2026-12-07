@@ -489,6 +489,20 @@ export function trustedPaths(product: unknown): string[] | null {
   return out.filter(Boolean);
 }
 
+/**
+ * `trustedContent` z wpisów `productSet` samej oferty (bez dodatkowego żądania o kartę). `null` — żaden
+ * wpis go nie ma. Przeniesione z `ean-photo-prepare.ts` (audyt 07.12, M2), żeby zapis mógł sprawdzić to samo.
+ */
+export function offerTrustedPaths(raw: unknown): string[] | null {
+  const set = (raw as { productSet?: unknown })?.productSet;
+  if (!Array.isArray(set)) return null;
+  for (const entry of set) {
+    const paths = trustedPaths((entry as { product?: unknown })?.product);
+    if (paths !== null) return paths;
+  }
+  return null;
+}
+
 /** Czy ścieżki obejmują zdjęcia (`images`, `images[0]`, `/images`, `images.url`…). */
 export function trustBlocksImages(paths: readonly string[] | null): boolean {
   if (!paths) return false;

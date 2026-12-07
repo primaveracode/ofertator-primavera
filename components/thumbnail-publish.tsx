@@ -257,7 +257,8 @@ export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): Thumbna
             body: JSON.stringify({
               op: meta,
               dryRun,
-              items: payload.map((p) => ({ accountId: p.accountId, offerId: p.offerId, expected: p.expected, target: p.target })),
+              // M1: `description` tylko przy pełnej galerii (nowa wersja zastępuje oryginał także w opisie).
+              items: payload.map((p) => ({ accountId: p.accountId, offerId: p.offerId, expected: p.expected, target: p.target, description: p.description })),
             }),
           });
           const body = await res.json().catch(() => null);
@@ -335,8 +336,9 @@ export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): Thumbna
         <p className="text-muted-foreground">
           Zaznacz poprawki „gotowe do akceptacji” (pole przy ofercie) albo wszystkie naraz. Przed zapisem
           ofertator czyta każdą ofertę jeszcze raz — jeśli jej galeria zmieniła się od skanu, oferta zostanie
-          pominięta. Zmieniana jest wyłącznie lista zdjęć; oryginał zostaje w galerii. Każdą zmianę można
-          cofnąć w historii poniżej.
+          pominięta. Zmieniana jest lista zdjęć; oryginał zostaje w galerii — chyba że galeria jest pełna:
+          wtedy nowa wersja zastępuje oryginał, także w opisie oferty, jeśli jest tam użyty. Każdą zmianę
+          można cofnąć w historii poniżej.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -388,8 +390,12 @@ export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): Thumbna
               Opublikować {summary.total} {plOffers(summary.total)} w Allegro?
             </DialogTitle>
             <DialogDescription>
-              Zmieni się wyłącznie lista zdjęć ofert — nowa miniatura na 1. miejscu, oryginał zostaje w galerii.
-              Przed każdą zmianą zapisuje się kopia galerii („Cofnij” w historii).
+              {summary.replaced === 0
+                ? "Zmieni się wyłącznie lista zdjęć ofert — nowa miniatura na 1. miejscu, oryginał zostaje w galerii."
+                : summary.replaced === summary.total
+                  ? "Galerie są pełne — nowa miniatura na 1. miejscu zastąpi oryginał. Jeśli oryginał jest użyty w opisie oferty, zostanie podmieniony także tam."
+                  : "Nowa miniatura na 1. miejscu, oryginał zostaje w galerii — z wyjątkiem ofert z pełną galerią (niżej)."}{" "}
+              Przed każdą zmianą zapisuje się kopia galerii, a przy zmianie opisu także opisu („Cofnij” w historii).
             </DialogDescription>
           </DialogHeader>
           <ul className="space-y-1 text-sm">
@@ -406,6 +412,12 @@ export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): Thumbna
                 </>
               )}
             </li>
+            {summary.replaced > 0 && summary.replaced < summary.total && (
+              <li className="text-muted-foreground">
+                Pełna galeria: <strong>{summary.replaced}</strong> — nowa wersja zastąpi oryginał, także w opisie
+                oferty, jeśli jest tam użyty.
+              </li>
+            )}
             {summary.shrink > 0 && (
               <li className="text-muted-foreground">
                 {summary.shrink} {summary.shrink === 1 ? "plik przekracza" : "pliki przekraczają"} 4 MB — przed

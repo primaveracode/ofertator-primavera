@@ -852,6 +852,8 @@ export function ThumbnailFix() {
 
       let spent = 0;
       let failedOffers = 0;
+      /** Oferty z nieudaną oceną w TYM przebiegu — bez automatycznej powtórki w kolejnej turze (M4). */
+      const failedInRun = new Set<ScanOffer>();
       const repixel: Array<ReturnType<typeof pixelJob>> = [];
       let cursor = 0;
       const runner = async () => {
@@ -912,12 +914,26 @@ export function ThumbnailFix() {
                   }
                 });
               }
+              let imageFailed = false;
               server.forEach((s, i) => {
                 const img = o.gallery?.images[i];
                 if (!img || s.source === "skipped") return; // nie oceniano w tej turze — to nie awaria
+                if (s.code === null) {
+                  // M4 (audyt 07.12): awaria to nie ocena — zdjęcie zostaje „do oceny” z powodem,
+                  // oferta nie jest „oceniona” i można ją ponowić bez nowego skanu.
+                  img.code = undefined;
+                  img.aiError = s.error ?? "model nie zwrócił oceny";
+                  imageFailed = true;
+                  return;
+                }
                 img.code = s.code;
-                img.aiError = s.error;
+                img.aiError = undefined;
               });
+              if (imageFailed) {
+                failedOffers++;
+                failedInRun.add(o);
+                continue;
+              }
               // Ostatecznie ocenione dopiero, gdy kolejna tura nie jest potrzebna.
               if (nextClassifyUrls(o) === null) o.classified = true;
             }
@@ -953,7 +969,7 @@ export function ThumbnailFix() {
             cursor = 0;
             await Promise.all(Array.from({ length: Math.min(CLASSIFY_PARALLEL, batches.length) }, runner));
           }
-          round = round.filter((o) => !o.error && !o.excluded && !o.classified);
+          round = round.filter((o) => !o.error && !o.excluded && !o.classified && !failedInRun.has(o));
         }
         if (repixel.length > 0 && !signal.aborted) await analyzePixels(repixel, signal);
         if (failedOffers > 0) {
@@ -2458,7 +2474,9 @@ const OfferCard = React.memo(
                   <figcaption className="text-[11px] leading-tight text-muted-foreground">
                     {i + 1}. {img.bg === undefined ? "…" : img.bg === null ? "nieczyt." : BG_SHORT[img.bg]}
                     {ai && <span className="block">{IMAGE_TYPE_LABEL[ai.type]}</span>}
-                    {img.code === null && <span className="block text-warning-ink">bez oceny</span>}
+                    {(img.code === null || (img.code === undefined && img.aiError)) && (
+                      <span className="block text-warning-ink">bez oceny</span>
+                    )}
                   </figcaption>
                 </figure>
               );

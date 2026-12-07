@@ -3,6 +3,7 @@
  * Jeden wiersz = jedna oferta w grupie, żeby w Excelu dało się sortować
  * i filtrować po EAN-ie. Wzorowane na `lib/export-cleanup.ts`.
  */
+import { tableToCsv } from "@/lib/export-table";
 import type { DuplicateGroup, DuplicateOffer } from "@/types";
 
 const HEADERS = [
@@ -84,9 +85,12 @@ function triggerDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function csvCell(value: Cell): string {
-  const s = String(value ?? "");
-  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+/**
+ * Treść CSV (bez BOM). Komórki przez wspólne `csvCell` — tytuł zaczynający się od `=`, `+`,
+ * `-`, `@` nie wykona się w Excelu jako formuła (audyt 07.12, D11; wzór audytu 10.11, L2).
+ */
+export function duplicatesCsvText(groups: DuplicateGroup[]): string {
+  return tableToCsv(HEADERS, toDuplicateRows(groups));
 }
 
 /** CSV z separatorem `;` i BOM — Excel PL otwiera go poprawnie. */
@@ -94,11 +98,7 @@ export function exportDuplicatesToCsv(
   groups: DuplicateGroup[],
   filename = "duplikaty-ofert.csv",
 ): void {
-  const lines = [
-    HEADERS.join(";"),
-    ...toDuplicateRows(groups).map((r) => r.map(csvCell).join(";")),
-  ];
-  const blob = new Blob(["﻿" + lines.join("\r\n")], {
+  const blob = new Blob(["﻿" + duplicatesCsvText(groups)], {
     type: "text/csv;charset=utf-8;",
   });
   triggerDownload(blob, filename);

@@ -68,6 +68,8 @@
     "../lib/parse.ts",
     "../lib/csv.ts",
     "../lib/export-table.ts",
+    "../lib/export-thumbnails.ts",
+    "../lib/export-duplicates.ts",
     "../lib/collect-offer-ids.ts"
   ]
 }

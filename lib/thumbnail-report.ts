@@ -39,7 +39,12 @@ export interface ScanImage {
   bg?: BackgroundClass | null;
   whiteShare?: number;
   phash?: string | null;
-  /** Kod oceny modelu; `undefined` = nie pytano, `null` = model nie ocenił. */
+  /**
+   * Kod oceny modelu; `undefined` = nie pytano albo ocena się nie udała (wtedy `aiError`)
+   * — do ponowienia; `null` = model nie ocenił (tylko stan sprzed 07.12 i karta produktu).
+   * Audyt 07.12 (M4): awaria oceny galerii zostaje `undefined` + `aiError`, żeby nie
+   * zamknęła oferty jako „ocenionej” i dała się ponowić bez nowego skanu.
+   */
   code?: string | null;
   aiError?: string;
 }
@@ -215,6 +220,11 @@ export function nextClassifyUrls(o: ScanOffer): string[] | null {
   return state === "DO_OBROBKI" || state === "BRAK_PACKSHOTU" ? pending.map((img) => img.url) : null;
 }
 
+/** Zdjęcia galerii, których ocena modelem się nie udała (do ponowienia) — M4. */
+export function failedImages(o: ScanOffer): ScanImage[] {
+  return (o.gallery?.images ?? []).filter((img) => img.code === undefined && !!img.aiError);
+}
+
 /** Część galerii oceniona, ale werdykt wymaga kolejnej tury (np. przerwana ocena). */
 function partiallyClassified(o: ScanOffer): boolean {
   const images = o.gallery?.images ?? [];
@@ -261,7 +271,8 @@ export function screenFlagged(o: ScanOffer): boolean {
  */
 export function needsScreen(o: ScanOffer, deep: boolean): boolean {
   if (deep || o.excluded || o.error || o.classified) return false;
-  if (o.gallery && (o.gallery.usesCatalogImages || o.gallery.images.some((img) => img.code !== undefined))) return false;
+  // Galerię już oceniano (także nieudanie — M4: ponawia się ocena galerii, nie sprawdzenie).
+  if (o.gallery && (o.gallery.usesCatalogImages || o.gallery.images.some((img) => img.code !== undefined || img.aiError))) return false;
   return thumbBg(o) === "white" && (o.screen === undefined || o.screen.code === null);
 }
 
@@ -283,6 +294,25 @@ export function offerBucket(o: ScanOffer): { bucket: ReportBucket; decision: Off
     if (o.gallery.usesCatalogImages) return { bucket: "KATALOG", decision: null };
     if (o.gallery.images.some((img) => img.bg === undefined)) return { bucket: "W_TOKU", decision: null };
     const screen = screenResult(o);
+    // M4 (audyt 07.12): nieudana ocena modelem to nie wynik — oferta czeka na ponowienie.
+    const failed = o.classified ? [] : failedImages(o);
+    if (failed.length > 0) {
+      const first = o.gallery.images[0];
+      return {
+        bucket: "DO_KLASYFIKACJI",
+        decision: {
+          state: "DO_KLASYFIKACJI",
+          source: "model",
+          candidateIndex: null,
+          lowConfidence: false,
+          candidateHasOverlay: false,
+          reasons: [
+            `Model nie ocenił ${failed.includes(first) ? "miniatury" : `${failed.length} zdj. galerii`} (${failed[0].aiError}) — wyniku nie ma; ponów ocenę modelem.`,
+            ...(screen && screen.problems.length > 0 ? [`Sprawdzenie miniatury: ${screen.problems.join("; ")}.`] : []),
+          ],
+        },
+      };
+    }
     if (screen && o.gallery.images.every((img) => img.code === undefined)) {
       // Biała miniatura z zastrzeżeniem: bez oceny galerii piksele dałyby „OK” — nie dają.
       if (screen.problems.length > 0) {
@@ -299,6 +329,21 @@ export function offerBucket(o: ScanOffer): { bucket: ReportBucket; decision: Off
         };
       }
       return { bucket: "OK", decision: screenOkDecision(screen.lowConfidence) };
+    }
+    // M5 (audyt 07.12): zastrzeżenie ze sprawdzenia, a sędzia nie ocenił miniatury — wyniku
+    // nie ma. Bez tego piksele (białe tło) dawały „OK” i zastrzeżenie znikało.
+    if (screen && screen.problems.length > 0 && o.gallery.images[0]?.code === null) {
+      return {
+        bucket: "NIE_SPRAWDZONO",
+        decision: {
+          state: "NIE_SPRAWDZONO",
+          source: null,
+          candidateIndex: null,
+          lowConfidence: false,
+          candidateHasOverlay: false,
+          reasons: [`Sprawdzenie miniatury: ${screen.problems.join("; ")} — model nie ocenił miniatury w galerii, wyniku nie ma.`],
+        },
+      };
     }
     if (!o.classified && partiallyClassified(o)) {
       // Werdykt z części galerii nie jest ostateczny — nie pokazujemy go jako wyniku.
@@ -349,6 +394,8 @@ export function needsClassification(o: ScanOffer, deep: boolean): boolean {
   if (o.gallery.images.some((img) => img.bg === undefined)) return false;
   // Ocena przerwana między turami — dokończyć (oceny z tury 1 są w cache, nie płacimy drugi raz).
   if (o.gallery.images.some((img) => img.code !== undefined)) return nextClassifyUrls(o) !== null;
+  // Ocena nieudana (M4) — do ponowienia także bez trybu dokładnego.
+  if (failedImages(o).length > 0) return true;
   return deep || offerBucket(o).bucket === "DO_KLASYFIKACJI";
 }
 

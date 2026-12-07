@@ -2,6 +2,7 @@
  * Eksport raportu „Poprawy miniatur" do CSV i XLSX — PO STRONIE KLIENTA.
  * Jeden wiersz = jedna oferta. Wzorowane na lib/export-duplicates.ts.
  */
+import { tableToCsv } from "@/lib/export-table";
 import { REPORT_HEADERS, reportRow, type ScanOffer } from "@/lib/thumbnail-report";
 
 type Cell = string | number;
@@ -34,9 +35,12 @@ function triggerDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function csvCell(value: Cell): string {
-  const s = String(value ?? "");
-  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+/**
+ * Treść CSV (bez BOM). Komórki przez wspólne `csvCell` — tytuł zaczynający się od `=`, `+`,
+ * `-`, `@` nie wykona się w Excelu jako formuła (audyt 07.12, M7; wzór audytu 10.11, L2).
+ */
+export function thumbnailsCsvText(offers: ScanOffer[], publish?: PublishInfo): string {
+  return tableToCsv(headers(), offers.map((o) => row(o, publish)));
 }
 
 /** CSV z separatorem `;` i BOM — Excel PL otwiera go poprawnie. */
@@ -45,8 +49,7 @@ export function exportThumbnailsToCsv(
   publish?: PublishInfo,
   filename = "poprawa-miniatur.csv",
 ): void {
-  const lines = [headers().join(";"), ...offers.map((o) => row(o, publish).map(csvCell).join(";"))];
-  triggerDownload(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" }), filename);
+  triggerDownload(new Blob(["﻿" + thumbnailsCsvText(offers, publish)], { type: "text/csv;charset=utf-8;" }), filename);
 }
 
 /** XLSX przez SheetJS (ładowany dynamicznie, by nie obciążać bundla). */

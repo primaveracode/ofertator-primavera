@@ -37,6 +37,10 @@ export const MULTIPACK_CONFIG: SetDetectionConfig = {
     "\\b([2-9]|\\d{2,})\\s*szt\\b", // „3 szt” (ale nie „1 szt”)
     "\\b([2-9]|\\d{2,})\\s*sztuk\\w*\\b", // „4 sztuki”, „10 sztuk”
     "\\b\\d+\\s*(pak|pack|pac)\\b", // „2-pak”, „3 pack”
+    // Audyt 07.12 (M6): ta lista ZASTĘPUJE domyślną z Duplikatów — dopisane wzorce, które
+    // tam są, a tu ginęły. Bez „karton” (jak w nagłówku: opis opakowania, nie zestaw).
+    "\\b([2-9]|\\d{2,})\\s*op(ak\\w*)?\\b", // „2 opakowania”, „2 op.”, „3op” (ale nie „1 opakowanie”)
+    "\\bzgrzew[kc]\\w*\\b", // „zgrzewka”, „zgrzewki”, „w zgrzewce”
   ],
   bonusWords: DEFAULT_BONUS_WORDS,
   scanDescription: false,

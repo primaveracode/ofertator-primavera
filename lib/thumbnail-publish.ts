@@ -7,6 +7,9 @@
  * odmowa przy galerii zmienionej od skanu (`stale`), kopia listy zdjęć, PATCH
  * wyłącznie `images`, odczyt potwierdzający ZBIÓR i KOLEJNOŚĆ, kontrola „inne pola
  * bez zmian”, wpis w historii z „Cofnij”. Ten moduł tylko składa dane wejściowe.
+ * Wyjątek (audyt 07.12, M1): pełna galeria — nowa wersja ZASTĘPUJE oryginał; gdy oryginał
+ * jest też w OPISIE, podmieniamy go tam w tym samym PATCH-u (inaczej Allegro dołoży go
+ * z powrotem do galerii). Plik spoza opisu = opis bez zmian (serwer sprawdza świeży opis).
  *
  * Zasady (decyzje użytkownika z `docs/THUMBNAIL_FIX.md` §8 i §15.1):
  *  - do publikacji trafia WYŁĄCZNIE poprawka „gotowe do akceptacji” (READY),
@@ -15,7 +18,8 @@
  *  - P-3 A: bez oznaczenia „AI” (trasa wgrywania nie wysyła `isAiCoCreated`),
  *  - zakaz NIVEA: oferta wykluczona nie ma poprawki i nie przejdzie.
  */
-import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
+import { imageId } from "@/lib/ean-index";
+import { UPLOAD_MAX_BYTES, type DescriptionChangeInput } from "@/lib/ean-photo-publish";
 import { MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
 import { NEW_IMAGE, type FixPath } from "@/lib/thumbnail-fix-plan";
 import type { ScanOffer } from "@/lib/thumbnail-report";
@@ -84,6 +88,11 @@ export interface PublishItem {
   expected: string[];
   /** Galeria do wysłania. */
   target: string[];
+  /**
+   * Zmiana zdjęcia w OPISIE (audyt 07.12, M1): tylko gdy nowa wersja zastępuje oryginał
+   * (pełna galeria) — oryginał w opisie zostaje podmieniony na nową wersję.
+   */
+  description?: DescriptionChangeInput[];
 }
 
 /**
@@ -108,9 +117,23 @@ export function buildPublishItem(
   if (target.length === expected.length && target.every((u, i) => u === expected[i])) {
     return { ok: false, reason: "proponowana galeria jest identyczna z obecną — nie ma czego zapisać" };
   }
+  // M1: oryginał usunięty z galerii, a użyty w opisie, wróciłby do galerii (Allegro trzyma
+  // w niej każde zdjęcie z opisu) — 17 zdjęć = odmowa albo „opublikowano z ostrzeżeniem”.
+  const description: DescriptionChangeInput[] | undefined =
+    fix.replaced && order.includes(NEW_IMAGE)
+      ? [{ oldId: imageId(fix.replaced) ?? fix.replaced, newUrl: newUrl as string }]
+      : undefined;
   return {
     ok: true,
-    item: { key: o.key, accountId: o.accountId, offerId: o.offerId, path: fix.path, expected, target },
+    item: {
+      key: o.key,
+      accountId: o.accountId,
+      offerId: o.offerId,
+      path: fix.path,
+      expected,
+      target,
+      ...(description ? { description } : {}),
+    },
   };
 }
 
@@ -131,19 +154,23 @@ export function publishSummary(offers: ScanOffer[]): {
   uploads: number;
   /** Ile plików do wgrania zostanie zmniejszonych (ponad limit rozmiaru). */
   shrink: number;
+  /** Ile ofert z pełną galerią: nowa wersja zastępuje oryginał (także w opisie) — M1. */
+  replaced: number;
 } {
   const byPath: Record<FixPath, number> = { A: 0, B: 0, C: 0 };
   const accounts = new Set<string>();
   const uploads = new Set<string>();
   const shrink = new Set<string>();
+  let replaced = 0;
   for (const o of offers) {
+    if (o.fix?.replaced && needsUpload(o)) replaced++;
     if (o.fix) byPath[o.fix.path]++;
     accounts.add(o.accountId);
     const k = uploadKey(o);
     if (k) uploads.add(k);
     if (k && willShrinkUpload(o)) shrink.add(k);
   }
-  return { total: offers.length, byPath, accounts: accounts.size, uploads: uploads.size, shrink: shrink.size };
+  return { total: offers.length, byPath, accounts: accounts.size, uploads: uploads.size, shrink: shrink.size, replaced };
 }
 
 /** Identyfikator operacji w historii (wspólnej z zakładką 09). */

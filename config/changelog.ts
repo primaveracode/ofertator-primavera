@@ -24,6 +24,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-07-miniatury-uczciwe-wyniki",
+    date: "2026-12-07",
+    area: "08 · Poprawa miniatur",
+    title: "Poprawa miniatur: uczciwsze wyniki oceny i publikacji",
+    items: [
+      "Gdy galeria jest pełna i nowa miniatura zastępuje oryginał, oryginał jest podmieniany także w opisie oferty (jeśli jest tam użyty). Wcześniej Allegro dokładało go z powrotem do galerii. Okno publikacji mówi, ile takich ofert jest w wyborze; kopia opisu zapisuje się przed zmianą.",
+      "Nieudana ocena modelem nie kończy już oferty jako „ocenionej”: oferta zostaje w „do oceny modelem” z powodem i można ją ponowić bez nowego skanu.",
+      "Zastrzeżenie ze sprawdzenia białej miniatury (np. aranżacja) nie znika, gdy ocena galerii się nie uda.",
+      "Zestawy rozpoznawane szerzej: „2 opakowania”, „2 op.”, „zgrzewka” — ich zdjęcia zostają bez zmian.",
+      "Eksport CSV (także w 06 Duplikaty): tytuł zaczynający się od „=”, „+”, „-” albo „@” nie uruchomi się w Excelu jako formuła.",
+    ],
+    note: "Przeładuj stronę (F5) przed kolejną publikacją miniatur.",
+  },
+  {
     id: "2026-12-07-duplikaty-zgody-per-oferta",
     date: "2026-12-07",
     area: "06 · Duplikaty ofert",

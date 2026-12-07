@@ -75,11 +75,11 @@ async function main() {
   ];
   const ids = colors.map((o) => o.id);
 
-  await test("model spoza listy -> 400 bad_model, zero wywolan", async () => {
+  await test("model spoza listy -> 400 model_not_allowed, zero wywolan", async () => {
     await scenario(colors, async () => {
       const r = await post({ accountId: env.accountId, model: "claude-opus-5-5", groups: [{ key: KEY, offerIds: ids }] });
       assert.strictEqual(r.status, 400);
-      assert.strictEqual(r.body.code, "bad_model");
+      assert.strictEqual(r.body.code, "model_not_allowed");
       assert.strictEqual(anthropic.calls.length, 0);
     });
   });
@@ -192,6 +192,64 @@ async function main() {
     );
   });
 
+  // ---- Audyt 07.12 (D3): pamięć rozstrzygnięć ---------------------------------------------------
+  const oneProduct = (pewnosc) =>
+    modelReply([{ klucz: KEY, produkty: [{ oferty: ids, pewnosc, uzasadnienie: "ten sam lakier" }] }]);
+
+  await test("D3: inny model -> nowa ocena, nie werdykt innego modelu z pamieci", async () => {
+    await scenario(colors, async () => {
+      anthropic.replies.push(oneProduct("wysoka"));
+      await post({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [{ key: KEY, offerIds: ids }] });
+      assert.strictEqual(anthropic.calls.length, 1);
+      anthropic.replies.push(oneProduct("wysoka"));
+      const r = await post({ accountId: env.accountId, model: "claude-sonnet-5-5", groups: [{ key: KEY, offerIds: ids }] });
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(anthropic.calls.length, 2, "Sonnet ocenia od nowa");
+      assert.strictEqual(anthropic.calls[1].model, "claude-sonnet-5-5");
+      assert.ok(!r.body.groups[0].fromCache);
+    });
+  });
+
+  await test("D3: ponowna ocena bez wysokiej pewnosci kasuje stary werdykt „ten sam”", async () => {
+    await scenario(colors, async () => {
+      anthropic.replies.push(oneProduct("wysoka"));
+      const r1 = await post({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [{ key: KEY, offerIds: ids }] });
+      assert.deepStrictEqual(r1.body.groups[0].verdicts.map((v) => v.relation), ["SAME", "SAME"]);
+      // Ponowna ocena (inny model, więc bez pamięci) — model nie jest pewny.
+      anthropic.replies.push(oneProduct("niska"));
+      const r2 = await post({ accountId: env.accountId, model: "claude-sonnet-5-5", groups: [{ key: KEY, offerIds: ids }] });
+      assert.strictEqual(r2.body.groups[0].verdicts.length, 0);
+      // Stary „ten sam” Haiku zniknął: Haiku nie bierze go już z pamięci, tylko pyta model.
+      anthropic.replies.push(oneProduct("wysoka"));
+      const r3 = await post({ accountId: env.accountId, model: "claude-haiku-5-5", groups: [{ key: KEY, offerIds: ids }] });
+      assert.strictEqual(anthropic.calls.length, 3, "werdykt z pamięci usunięty — kolejne wywołanie");
+      assert.ok(!r3.body.groups[0].fromCache);
+    });
+  });
+
+  await test("D3: klucz sprzed zmiany odcisku — sprzeciw „inny produkt” zostaje, dawny „ten sam” nie", async () => {
+    resetStore(env.dataDir);
+    const aiServer = require(path.join(OUT_DIR, "lib", "dedup-ai-server.js"));
+    const storage = require(path.join(OUT_DIR, "lib", "storage.js"));
+    const mk = (i) => [
+      { id: String(971000000 + i), name: `Lakier ${i}`, rawEan: EAN, descriptionText: `opis ${i}` },
+      { id: "971999999", name: "Lakier wzorcowy", rawEan: EAN, descriptionText: "opis wzorca" },
+    ];
+    const pairs = [mk(0), mk(1), mk(2), mk(3)];
+    const verdict = (relation) => ({ relation, reason: "atrapa", model: "claude-haiku-5-5", at: "2026-12-01T10:00:00Z" });
+    await storage.writeJson(aiServer.legacyPairVerdictKey(...pairs[0]), verdict("DIFFERENT"));
+    await storage.writeJson(aiServer.legacyPairVerdictKey(...pairs[1]), verdict("SAME"));
+    await storage.writeJson(aiServer.legacyPairVerdictKey(...pairs[2]), verdict("DIFFERENT"));
+    await storage.writeJson(aiServer.pairVerdictKey(...pairs[2]), verdict("SAME"));
+    const r = await aiServer.readPairVerdictsChecked(pairs);
+    assert.strictEqual(r.ok, true);
+    assert.deepStrictEqual(
+      r.rows.map((x) => (x ? x.relation : null)),
+      ["DIFFERENT", null, "SAME", null],
+      "stary DIFFERENT działa, stary SAME nie, nowy klucz ma pierwszeństwo",
+    );
+  });
+
   // ---- POST /api/dedup/ai-verify — weryfikacja AI wszystkich dubli (03.12.2026) ----------------
   const verifyRoute = require(path.join(OUT_DIR, "app", "api", "dedup", "ai-verify", "route.js"));
   const postVerify = async (body) => {
@@ -211,11 +269,11 @@ async function main() {
   ];
   const sameIds = same.map((x) => x.id);
 
-  await test("weryfikacja: model spoza listy -> 400 bad_model, zero wywolan", async () => {
+  await test("weryfikacja: model spoza listy -> 400 model_not_allowed, zero wywolan", async () => {
     await scenario(same, async () => {
       const r = await postVerify({ accountId: env.accountId, model: "claude-opus-5-5", groups: [{ key: KEY, offerIds: sameIds }] });
       assert.strictEqual(r.status, 400);
-      assert.strictEqual(r.body.code, "bad_model");
+      assert.strictEqual(r.body.code, "model_not_allowed");
       assert.strictEqual(anthropic.calls.length, 0);
     });
   });

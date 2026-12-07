@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-07-duplikaty-dokladniejsze-porownanie",
+    date: "2026-12-07",
+    area: "06 · Duplikaty ofert",
+    title: "Duplikaty: dokładniejsze porównanie ofert i pamięć ocen AI",
+    items: [
+      "Liczba bez jednostki w jednym tytule i miara albo numer w drugim (np. „EDP 100” i „EDP 50 ml”) dają teraz „niepewne”, a nie „ten sam produkt”. „50 SPF” jest rozpoznawane jak „SPF 50”.",
+      "Rozpoznawane są też wielopaki „3-pak”, „2 op.”, „×2” i stężenie „Parfum” (obok „EDT” albo „Eau de Parfum” to inny produkt). „1 szt.” nie jest już traktowane jak zestaw.",
+      "Zapamiętana ocena AI pary przestaje obowiązywać także po zmianie opisu albo sygnatury oferty. Wybór innego modelu (np. Sonnet) zawsze ocenia od nowa, a ponowna ocena bez pewności usuwa poprzedni wynik.",
+    ],
+    note: "Pary, które AI oceniło wcześniej jako „ten sam produkt”, wracają do „niepewnych” — przed zamknięciem oceń je jeszcze raz („Oceń niepewne przez AI”). Wcześniejsze oceny „inny produkt” nadal chronią oferty przed zamknięciem. Przeładuj stronę (F5).",
+  },
+  {
     id: "2026-12-07-miniatury-uczciwe-wyniki",
     date: "2026-12-07",
     area: "08 · Poprawa miniatur",

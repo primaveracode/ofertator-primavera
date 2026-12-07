@@ -470,7 +470,8 @@ export const DEFAULT_QUANTITY_PATTERNS = [
   "\\b\\d+\\s*x\\b", // „2x", „3 x"
   // „x2"… „x12" — wielopak. Nie „X 50" (nazwa produktu, audyt 30.10).
   "\\bx\\s*(?:[2-9]|1[0-2])\\b",
-  "\\b\\d+\\s*szt\\b", // „3 szt"
+  // „3 szt", ale nie „1 szt” (audyt 07.12, D10: jedna sztuka to nie wielopak — fałszywe „inny produkt”).
+  "\\b([2-9]|\\d{2,})\\s*szt\\b",
   "\\bsztuk\\w*\\b",
   // „2 opakowania" — samo „opakowanie 50 ml" to jeden produkt (audyt 30.10).
   "\\b\\d+\\s*opak\\w*\\b",
@@ -478,6 +479,9 @@ export const DEFAULT_QUANTITY_PATTERNS = [
   "\\bkarton\\w*\\b",
   // „2-pack", „3 pack" (myślnik znika przy zwijaniu tekstu).
   "\\b\\d+\\s*pack\\w*\\b",
+  // Audyt 07.12 (D10): „3-pak” (myślnik znika przy zwijaniu), „2op.” / „2 op.” (nie „1 op.”).
+  "\\b\\d+\\s*pak\\b",
+  "\\b([2-9]|\\d{2,})\\s*op\\b",
   // Bez „palet*": w kosmetykach „paleta cieni" to jeden produkt (audyt 30.10).
 ];
 
@@ -632,7 +636,8 @@ function compileSetDictionary(config: SetDetectionConfig): CompiledSetDictionary
  * dwa razy — sprawdzone testem regresji (tests/dedup-regression.test.js).
  */
 function foldBoth(value: string | null | undefined): { text: string; plusText: string } {
-  const plusText = foldTextWithPlus(value);
+  // „×2”, „2×50 ml” — znak mnożenia jak „x” (audyt 07.12, D10); bez tego znikał przy zwijaniu.
+  const plusText = foldTextWithPlus(value == null ? value : String(value).replace(/×/g, "x"));
   return { text: plusText.replace(/[^a-z0-9]+/g, " ").trim(), plusText };
 }
 
@@ -987,6 +992,8 @@ const CODE_PREFIXES: Record<string, string> = {
   nr: "numer",
   no: "numer",
 };
+/** „50 SPF”, „30spf” — SPF zapisany ZA liczbą (audyt 07.12, D2: dotąd goła liczba obok „SPF 30” dawała „ten sam”). */
+const CODE_POSTFIX_RE = /(^|[^a-z0-9])(\d{1,3})\s*spf(?![a-z])/g;
 const CODE_RE = new RegExp(
   `(^|[^a-z0-9])(${Object.keys(CODE_PREFIXES).sort((a, b) => b.length - a.length).join("|")})\\s*\\.?\\s*(\\d{1,4})([a-z]?)(?![0-9])`,
   "g",
@@ -1038,6 +1045,11 @@ interface OfferFeatures {
   codes: Map<string, Set<string>>;
   /** Gołe liczby (bez jednostki i przedrostka), z licznościami. */
   bareNumbers: Map<string, number>;
+  /**
+   * Liczby z miar (zapis i wartość po przeliczeniu) i numerów z przedrostkiem, jako wartości liczbowe —
+   * do porównania z gołymi liczbami drugiej oferty (audyt 07.12, D2).
+   */
+  qualifiedNumbers: Set<string>;
   /** Nazwy kolorów z licznościami. */
   colors: Map<string, number>;
   concentrations: Set<string>;
@@ -1081,16 +1093,29 @@ function computeFeatures(offer: DedupOfferInput, config: DedupConfig, dictionary
   let rest = measureText(title);
 
   const measures = new Map<string, Set<string>>();
+  const qualifiedNumbers = new Set<string>();
   rest = rest.replace(MEASURE_RE, (_m, pre: string, num: string, unitRaw: string) => {
     const unit = MEASURE_UNITS[unitRaw];
-    if (unit) addTo(measures, unit.unit, formatNumber(Number(num) * unit.factor));
+    if (unit) {
+      addTo(measures, unit.unit, formatNumber(Number(num) * unit.factor));
+      qualifiedNumbers.add(formatNumber(Number(num)));
+      qualifiedNumbers.add(formatNumber(Number(num) * unit.factor));
+    }
     return `${pre} `;
   });
 
   const codes = new Map<string, Set<string>>();
   rest = rest.replace(CODE_RE, (_m, pre: string, prefix: string, num: string, suffix: string) => {
     const family = CODE_PREFIXES[prefix];
-    if (family) addTo(codes, family, `${Number(num)}${suffix ?? ""}`);
+    if (family) {
+      addTo(codes, family, `${Number(num)}${suffix ?? ""}`);
+      qualifiedNumbers.add(formatNumber(Number(num)));
+    }
+    return `${pre} `;
+  });
+  rest = rest.replace(CODE_POSTFIX_RE, (_m, pre: string, num: string) => {
+    addTo(codes, "SPF", String(Number(num)));
+    qualifiedNumbers.add(formatNumber(Number(num)));
     return `${pre} `;
   });
 
@@ -1104,6 +1129,8 @@ function computeFeatures(offer: DedupOfferInput, config: DedupConfig, dictionary
 
   const concentrations = new Set<string>();
   for (const [re, label] of CONCENTRATIONS) if (re.test(padded)) concentrations.add(label);
+  // „Parfum” (bez „eau de”) to osobne stężenie (audyt 07.12, D10) — „Parfum” obok „EDT” to inny produkt.
+  if (/ parfum /.test(padded.replace(/ eau de parfum /g, " "))) concentrations.add("parfum");
 
   const typeMarkers = new Set<string>();
   for (const { word, re } of typeMarkerRegexes) if (re?.test(padded)) typeMarkers.add(word);
@@ -1148,6 +1175,7 @@ function computeFeatures(offer: DedupOfferInput, config: DedupConfig, dictionary
     measures,
     codes,
     bareNumbers,
+    qualifiedNumbers,
     colors,
     concentrations,
     typeMarkers,
@@ -1226,6 +1254,26 @@ function countConflict(a: Map<string, number>, b: Map<string, number>): { a: str
   const oa = own(a, b);
   const ob = own(b, a);
   return oa.length > 0 && ob.length > 0 ? { a: oa, b: ob } : null;
+}
+
+/** Wartość liczbowa gołej liczby z tytułu („05” → „5”, „1,5” → „1.5”). */
+const numberValue = (t: string) => formatNumber(Number(t.replace(",", ".")));
+
+/**
+ * Audyt 07.12 (D2): liczby z różnych rodzin. Goła liczba jednej oferty, której druga nie ma w ŻADNEJ
+ * postaci, przy mierze / numerze drugiej oferty, którego pierwsza nie ma w żadnej postaci — np.
+ * „EDP 100” / „EDP 50 ml”. Wcześniej każda rodzina była porównywana osobno, więc taka para dawała „ten sam”.
+ */
+function mixedNumberConflict(fa: OfferFeatures, fb: OfferFeatures): { bare: string[]; qualified: string[] } | null {
+  const all = (f: OfferFeatures) => new Set([...Array.from(f.bareNumbers.keys()).map(numberValue), ...f.qualifiedNumbers]);
+  const allA = all(fa);
+  const allB = all(fb);
+  const check = (x: OfferFeatures, y: OfferFeatures, allX: Set<string>, allY: Set<string>) => {
+    const bare = Array.from(x.bareNumbers.keys()).filter((t) => !allY.has(numberValue(t)));
+    const qualified = Array.from(y.qualifiedNumbers).filter((v) => !allX.has(v));
+    return bare.length > 0 && qualified.length > 0 ? { bare, qualified } : null;
+  };
+  return check(fa, fb, allA, allB) ?? check(fb, fa, allB, allA);
 }
 
 function setDiff(a: Set<string>, b: Set<string>): { onlyA: string[]; onlyB: string[] } {
@@ -1334,6 +1382,12 @@ export function compareOffers(
     if (c) {
       variant = true;
       unsureReasons.push(`różne liczby w tytułach: ${c.a.join(", ")} / ${c.b.join(", ")}`);
+    } else {
+      const m = mixedNumberConflict(fa, fb);
+      if (m) {
+        variant = true;
+        unsureReasons.push(`różne liczby w tytułach: ${m.bare.join(", ")} (bez jednostki) / ${m.qualified.join(", ")} (miara albo numer)`);
+      }
     }
   }
   {

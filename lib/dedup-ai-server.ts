@@ -26,6 +26,7 @@ import {
   DEDUP_AI_VERIFY_LIMITS,
   DEDUP_AI_VERIFY_SYSTEM_PROMPT,
   hasAiDecidablePair,
+  legacyPairFingerprintSource,
   liveStateOf,
   pairFingerprintSource,
   parseDedupAiResponse,
@@ -44,7 +45,7 @@ import {
 } from "@/lib/dedup-ai";
 import { compareOffers, DEFAULT_DEDUP_CONFIG, pairId } from "@/lib/dedup-detect";
 import { fetchDedupOffers, RATE_LIMITED_CODE } from "@/lib/dedup-fetch";
-import { readJsonMany, writeJson } from "@/lib/storage";
+import { deleteKeys, readJsonMany, writeJson } from "@/lib/storage";
 import type { DedupOfferInput } from "@/types";
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -82,6 +83,12 @@ export function pairVerdictKey(a: DedupOfferInput, b: DedupOfferInput): string {
   return `dedup-ai-pair.${hash.slice(0, 40)}`;
 }
 
+/** Klucz sprzed audytu 07.12 (odcisk bez opisu i sygnatury) — czytany przejściowo, patrz `readPairVerdictsChecked`. */
+export function legacyPairVerdictKey(a: DedupOfferInput, b: DedupOfferInput): string {
+  const hash = crypto.createHash("sha256").update(legacyPairFingerprintSource(a, b)).digest("hex");
+  return `dedup-ai-pair.${hash.slice(0, 40)}`;
+}
+
 /** Zapisane rozstrzygnięcia par (best-effort: błąd magazynu = brak rozstrzygnięć). */
 export async function readPairVerdicts(
   pairs: Array<[DedupOfferInput, DedupOfferInput]>,
@@ -99,14 +106,26 @@ export async function readPairVerdictsChecked(
 ): Promise<{ ok: boolean; rows: Array<StoredPairVerdict | null> }> {
   if (pairs.length === 0) return { ok: true, rows: [] };
   try {
-    const keys = pairs.map(([a, b]) => pairVerdictKey(a, b));
+    // Audyt 07.12 (D3): odcisk obejmuje opis i sygnaturę. Przez okres TTL czytamy też klucz sprzed zmiany —
+    // ale tylko jego „inny produkt” (sprzeciw nie może przepaść przez zmianę odcisku); dawny „ten sam”
+    // nie wie o opisie, więc nie liczy się (para wraca do „niepewne”, ocena AI od nowa).
+    const keys = pairs.flatMap(([a, b]) => [pairVerdictKey(a, b), legacyPairVerdictKey(a, b)]);
     // Porcjami: od D-33 zamykanie pyta o KAŻDĄ parę bez twardej różnicy (nie tylko niepewne),
     // więc przy dużej grupie kluczy jest wiele — jedno MGET na kilka tysięcy kluczy to zbędne ryzyko.
     const rows: Array<StoredPairVerdict | null> = [];
     for (let i = 0; i < keys.length; i += PAIR_READ_CHUNK) {
       rows.push(...(await readJsonMany<StoredPairVerdict>(keys.slice(i, i + PAIR_READ_CHUNK))));
     }
-    return { ok: true, rows: rows.map((r) => (r && (r.relation === "SAME" || r.relation === "DIFFERENT") ? r : null)) };
+    const valid = (r: StoredPairVerdict | null | undefined) => (r && (r.relation === "SAME" || r.relation === "DIFFERENT") ? r : null);
+    return {
+      ok: true,
+      rows: pairs.map((_, i) => {
+        const current = valid(rows[2 * i]);
+        if (current) return current;
+        const legacy = valid(rows[2 * i + 1]);
+        return legacy && legacy.relation === "DIFFERENT" ? legacy : null;
+      }),
+    };
   } catch (err) {
     console.warn(`[dedup-ai] odczyt rozstrzygnięć nieudany: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, rows: pairs.map(() => null) };
@@ -240,7 +259,7 @@ export async function runDedupAi(opts: {
 }): Promise<DedupAiResponse> {
   const model = String(opts.model ?? "").trim();
   if (!isAllowedDedupAiModel(model)) {
-    throw new DedupAiInputError("Niedozwolony model do oceny dubli.", "bad_model");
+    throw new DedupAiInputError("Niedozwolony model do oceny dubli.", "model_not_allowed");
   }
   const requested = sanitizeGroups(opts.groups);
   const results = new Map<string, DedupAiGroupResult>();
@@ -283,10 +302,11 @@ export async function runDedupAi(opts: {
       results.set(g.key, { key: g.key, verdicts: [], products: [], skipped: "reguły nie mają tu wątpliwości — nic do oceny" });
       continue;
     }
-    // Wszystkie pary niepewne już rozstrzygnięte (te same dane ofert) → bez kosztu.
+    // Wszystkie pary niepewne już rozstrzygnięte (te same dane ofert) TYM SAMYM modelem → bez kosztu.
+    // Audyt 07.12 (D3): wybór innego modelu („dla pewności” Sonnet) to nowa ocena, nie werdykt Haiku z pamięci.
     const pairs = unsurePairs(offers);
     const stored = await readPairVerdicts(pairs);
-    if (stored.length > 0 && stored.every((s) => s !== null)) {
+    if (stored.length > 0 && stored.every((s) => s !== null && s.model === model)) {
       results.set(g.key, {
         key: g.key,
         verdicts: pairs.map(([a, b], i) => {
@@ -381,6 +401,21 @@ async function storeVerdicts(
 ): Promise<void> {
   const byId = new Map(offers.map((o) => [o.id, o]));
   const at = new Date().toISOString();
+  // Audyt 07.12 (D3): ponowna ocena bez wysokiej pewności dla pary niepewnej kasuje jej stary werdykt —
+  // inaczej zamykanie dalej korzystałoby z dawnego „ten sam”, którego model już nie potwierdza.
+  const decided = new Set(verdicts.map((v) => pairId(v.a, v.b)));
+  const stale = unsurePairs(offers)
+    .filter(([a, b]) => !decided.has(pairId(a.id, b.id)))
+    .flatMap(([a, b]) => [pairVerdictKey(a, b), legacyPairVerdictKey(a, b)]);
+  if (stale.length > 0) {
+    try {
+      await deleteKeys(stale);
+    } catch (err) {
+      const msg = "Nie udało się usunąć części starych rozstrzygnięć AI — sprawdź grupy przed zamknięciem.";
+      if (!warnings.includes(msg)) warnings.push(msg);
+      console.warn(`[dedup-ai] usunięcie starych rozstrzygnięć nieudane: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   for (const v of verdicts) {
     const a = byId.get(v.a);
     const b = byId.get(v.b);
@@ -480,7 +515,7 @@ export async function runDedupAiVerify(opts: {
   const startedAt = Date.now();
   const model = String(opts.model ?? "").trim();
   if (!isAllowedDedupAiModel(model)) {
-    throw new DedupAiInputError("Niedozwolony model do weryfikacji dubli.", "bad_model");
+    throw new DedupAiInputError("Niedozwolony model do weryfikacji dubli.", "model_not_allowed");
   }
   const { groups, recheckIds } = sanitizeVerifyInput(opts.groups, opts.recheckIds);
   const warnings: string[] = [];

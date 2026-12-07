@@ -45,6 +45,7 @@ export const PURE_TESTS = [
   "anthropic-key-check",
   "audit-a1",
   "audit-0608-b",
+  "audit-0608-c",
   "collect-offer-ids",
 ];
 

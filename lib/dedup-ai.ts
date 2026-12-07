@@ -14,7 +14,7 @@
  * źródło odcisku pary. Wywołanie API i zapis rozstrzygnięć: `lib/dedup-ai-server.ts`.
  * Testy: `tests/dedup-ai.test.js`.
  */
-import { compareOffers, DEFAULT_DEDUP_CONFIG, normalizeEan, pairId } from "@/lib/dedup-detect";
+import { compareOffers, DEFAULT_DEDUP_CONFIG, normalizeEan, pairId, signatureKey } from "@/lib/dedup-detect";
 import { ratesFor } from "@/lib/image-cost";
 import { thinkingAlwaysOn } from "@/config/models";
 import type { DedupOfferInput } from "@/types";
@@ -270,9 +270,31 @@ export function hasAiDecidablePair(offers: DedupOfferInput[]): boolean {
 
 /**
  * Źródło odcisku pary: rozstrzygnięcie AI obowiązuje tylko dla tych samych danych ofert.
- * Zmiana tytułu, EAN-u albo karty produktu którejkolwiek oferty unieważnia je.
+ * Zmiana tytułu, EAN-u, karty produktu, OPISU albo SYGNATURY którejkolwiek oferty unieważnia je —
+ * opis i sygnatura też idą do modelu (audyt 07.12, D3; wcześniej zmiana opisu zostawiała stary werdykt).
  */
 export function pairFingerprintSource(a: DedupOfferInput, b: DedupOfferInput): string {
+  const part = (o: DedupOfferInput) =>
+    [
+      "v2",
+      o.id,
+      String(o.name ?? "").trim(),
+      normalizeEan(o.rawEan).key ?? "",
+      String(o.productId ?? ""),
+      signatureKey(o.externalId) ?? "",
+      String(o.descriptionText ?? "").trim(),
+    ].join("\u0001");
+  return [a, b]
+    .sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+    .map(part)
+    .join("\u0002");
+}
+
+/**
+ * Odcisk sprzed audytu 07.12 (bez opisu i sygnatury). Czytany przejściowo (TTL 30 dni) WYŁĄCZNIE
+ * dla sprzeciwu „inny produkt” — dawny „ten sam” nie wie o opisie, więc nie przepuszcza zamknięcia.
+ */
+export function legacyPairFingerprintSource(a: DedupOfferInput, b: DedupOfferInput): string {
   const part = (o: DedupOfferInput) =>
     [o.id, String(o.name ?? "").trim(), normalizeEan(o.rawEan).key ?? "", String(o.productId ?? "")].join("\u0001");
   return [a, b]

@@ -131,15 +131,13 @@ export function collectImageUrls(d: AllegroDescription | null): string[] {
 
 // ---- Walidacja przed zapisem -------------------------------------------------
 
+/** Domeny zdjęć Allegro: sama domena albo jej subdomena (M14 audytu 06/08 — wcześniej „nieallegro.pl” przechodziło). */
+const ALLEGRO_IMAGE_DOMAINS = ["allegroimg.com", "allegro.pl", "allegrosandbox.pl", "allegrostatic.com"];
+
 function isAllegroHostedImage(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase();
-    return (
-      host.includes("allegroimg.com") ||
-      host.endsWith("allegro.pl") ||
-      host.endsWith("allegrosandbox.pl") ||
-      host.endsWith("allegrostatic.com")
-    );
+    return ALLEGRO_IMAGE_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
   } catch {
     return false;
   }

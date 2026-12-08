@@ -167,7 +167,7 @@
       },
       "whiteMinChannel": {
         "value": 250,
-        "status": "skalibrowane na 59 zdjęciach",
+        "status": "skalibrowane na 59 zdjęciach; decyzja użytkownika 2026-12-08 (M9 audytu 06/08): zostaje 250 — przy 255 aż 12 z 29 białych miniatur wychodzi jako near_white (przy 253: 1, przy 254: 3)",
         "note": "Allegro wymaga 255, ale w wariancie 128 px kompresja JPEG zamienia biel na 250–254. Prawdziwa biel: 92–100% pikseli tła ≥ 250; złamana biel i jasnoszare (242–247): 0%."
       },
       "whiteShareOfBackground": {

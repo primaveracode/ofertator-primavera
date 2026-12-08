@@ -9,7 +9,8 @@
  *  - D19: numer oferty z zerem na początku odrzucany,
  *  - M2: karta z zaufanymi zdjęciami → bez kopii i bez PATCH,
  *  - M12: oferta zapisywana gdzie indziej (blokada) → bez zapisu,
- *  - M13: oferta bez tytułu nie idzie w 08 do modelu.
+ *  - M13: oferta bez tytułu nie idzie w 08 do modelu,
+ *  - M14 (08.12): zdjęcie w opisie tylko z domeny Allegro lub jej subdomeny.
  *
  * Uruchomienie:
  *   npx tsc -p tests/tsconfig.server.json && node tests/audit-0608-d.test.js
@@ -241,6 +242,35 @@ async function main() {
     const mp = require(path.join(OUT_DIR, "lib", "thumbnail-multipack.js"));
     assert.match(mp.thumbnailExclusionFor("  ").reason, /bez tytułu/);
     assert.strictEqual(mp.thumbnailExclusionFor("Szampon 400 ml"), null);
+  });
+
+  // ---- M14 ----
+  await test("M14: zdjęcie w opisie — fałszywe domeny odrzucone, domeny Allegro przyjęte", async () => {
+    const od = require(path.join(OUT_DIR, "lib", "offer-description.js"));
+    const ok = (url) => od.validateDescriptionPayload({ sections: [{ items: [{ type: "IMAGE", url }] }] }).length === 0;
+    for (const url of [
+      "https://a.allegroimg.com/original/aa/bb",
+      "https://allegroimg.com/original/aa/bb",
+      "https://8.allegroimg.com/s512/aa/bb",
+      "https://assets.allegrostatic.com/x.png",
+      "https://upload.allegro.pl/x.jpg",
+      "https://a.allegrosandbox.pl/x.jpg",
+    ]) {
+      assert.ok(ok(url), `przyjęte: ${url}`);
+    }
+    for (const url of [
+      "https://allegroimg.com.zly.net/x.jpg",
+      "https://nieallegro.pl/x.jpg",
+      "https://fakeallegrostatic.com/x.jpg",
+      "https://xallegroimg.com/x.jpg",
+      "https://evil.net/x.jpg",
+      "nie-adres",
+    ]) {
+      assert.ok(!ok(url), `odrzucone: ${url}`);
+    }
+    // Adres, który Allegro samo zwróciło w tej ofercie, nadal przechodzi (bez zmian).
+    const known = "https://cdn.inny.pl/stare.jpg";
+    assert.strictEqual(od.validateDescriptionPayload({ sections: [{ items: [{ type: "IMAGE", url: known }] }] }, [known]).length, 0);
   });
 
   global.fetch = realFetch;

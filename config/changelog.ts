@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-08-zdjecia-z-dysku-sprawdzane",
+    date: "2026-12-08",
+    area: "09 · Zmiana zdjęć po EAN, 04 · Analiza zaśmieconych ofert",
+    title: "Zdjęcia z dysku: minimum 400 px i sprawdzanie zawartości pliku",
+    items: [
+      "Minimalny rozmiar zdjęcia to teraz 400 px na dłuższym boku — tyle wymaga Allegro. Wcześniej zakładki 09 i 04 błędnie odrzucały zdjęcia od 400 do 499 px.",
+      "Zmiana zdjęć po EAN rozpoznaje rodzaj pliku po jego zawartości, nie po końcówce nazwy. Plik, który tylko udaje zdjęcie, dostaje błąd od razu po dodaniu, a nie dopiero przy zapisie. Zdjęcie PNG zapisane jako „.jpg” przejdzie normalnie.",
+      "Przed wysłaniem do Allegro serwer jeszcze raz sprawdza rodzaj i wymiary każdego zdjęcia z dysku i odmawia z czytelnym powodem.",
+    ],
+  },
+  {
     id: "2026-12-07-duplikaty-miniatury-drobne-poprawki",
     date: "2026-12-07",
     area: "06 · Duplikaty ofert, 08 · Poprawa miniatur",

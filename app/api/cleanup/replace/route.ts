@@ -10,6 +10,7 @@ import {
 } from "@/lib/allegro";
 import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
 import { getImageBackup } from "@/lib/image-backup-store";
+import { checkUploadBytes } from "@/lib/ean-photo-plan";
 import { allegroImageTypeFromBytes } from "@/lib/image-dimensions";
 import type { ApiErrorBody, ReplaceImageResponse } from "@/types";
 
@@ -106,6 +107,11 @@ export async function POST(req: NextRequest) {
       },
       { status: 400 },
     );
+  }
+  // Wymiary z nagłówka pliku (M11 audytu 06/08) — klient sprawdza je przy wyborze, serwer nie ufa klientowi.
+  const sized = checkUploadBytes(new Uint8Array(data));
+  if (!sized.ok) {
+    return NextResponse.json<ApiErrorBody>({ error: sized.error, code: sized.code }, { status: 400 });
   }
 
   const startedAt = Date.now();

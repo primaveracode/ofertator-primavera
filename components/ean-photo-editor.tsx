@@ -60,6 +60,8 @@ import {
   PHOTO_MODE_LABEL,
   PHOTO_MODE_NOTE,
   checkUploadFile,
+  UNRECOGNIZED_CONTENT,
+  UPLOAD_MIN_LONGER_PX,
   defaultSelected,
   descriptionHeld,
   isSelectable,
@@ -90,6 +92,7 @@ import type { ProbableReason } from "@/lib/ean-search";
 import { HEURISTICS_CONFIG, MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
 import type { FixJob, FixWorkerOut, ProcessedImage } from "@/lib/thumbnail-fix-worker";
 import { BACKGROUND_LABEL, analyzeBackground, type BackgroundClass } from "@/lib/thumbnail-heuristics";
+import { allegroImageTypeFromBytes } from "@/lib/image-dimensions";
 import { hammingDistance, perceptualHash } from "@/lib/image-phash";
 import { ENGINE_LABEL } from "@/lib/thumbnail-process";
 import { QC_LABEL } from "@/lib/thumbnail-qc";
@@ -231,6 +234,9 @@ interface DupeInfo {
 async function readNewFile(file: File): Promise<NewFile> {
   const buf = await file.arrayBuffer();
   const sha256 = await sha256Hex(buf);
+  // Typ z BAJTÓW, nie z rozszerzenia (M11 audytu 06/08): .jpg, który jest PNG-iem, przejdzie jako PNG,
+  // a plik, który nie jest JPEG/PNG/WEBP, zostanie odrzucony od razu, nie dopiero przy zapisie.
+  const sniffedType = allegroImageTypeFromBytes(new Uint8Array(buf));
   let width = 0;
   let height = 0;
   let bg: BackgroundClass | null = null;
@@ -246,13 +252,13 @@ async function readNewFile(file: File): Promise<NewFile> {
   return {
     id: `${sha256.slice(0, 12)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: file.name,
-    type: file.type,
+    type: sniffedType ?? file.type,
     width,
     height,
     bytes: file.size,
     sha256,
     url: URL.createObjectURL(file),
-    check: checkUploadFile(file.type, width, height),
+    check: checkUploadFile(sniffedType ?? UNRECOGNIZED_CONTENT, width, height),
     bg,
     useWhite: false,
     white: null,
@@ -1513,7 +1519,7 @@ export function EanPhotoEditor() {
             }`}
           >
             <ImagePlus className="h-6 w-6 text-muted-foreground" aria-hidden />
-            <span className="text-muted-foreground">Przeciągnij tu zdjęcia (JPEG, PNG, WEBP; min. 500 px na dłuższym boku)</span>
+            <span className="text-muted-foreground">Przeciągnij tu zdjęcia (JPEG, PNG, WEBP; min. {UPLOAD_MIN_LONGER_PX} px na dłuższym boku)</span>
             <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
               Wybierz pliki…
             </Button>

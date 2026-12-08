@@ -48,6 +48,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
+import { UPLOAD_MIN_LONGER_PX } from "@/lib/ean-photo-plan";
 import { prepareUploadBlob } from "@/lib/upload-blob";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -1604,7 +1605,7 @@ export function OfferCleanup() {
 
   /**
    * Sprawdza plik JESZCZE PRZED wysyłką: format i wymiary. Limity są
-   * z zasad Allegro dla galerii: dłuższy bok min. 500 px, maks. 2560×2560
+   * z zasad Allegro dla galerii: dłuższy bok min. 400 px (`UPLOAD_MIN_LONGER_PX`), maks. 2560×2560
    * (większe Allegro przeskaluje), maks. 26 Mpx.
    */
   const handleReplaceFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1627,12 +1628,12 @@ export function OfferCleanup() {
     probe.onload = () => {
       const longer = Math.max(probe.width, probe.height);
       const megapixels = (probe.width * probe.height) / 1_000_000;
-      if (longer < 500) {
+      if (longer < UPLOAD_MIN_LONGER_PX) {
         URL.revokeObjectURL(url);
         setReplaceFile(null);
         setReplacePreview(null);
         setReplaceError(
-          `Za małe zdjęcie: ${probe.width}×${probe.height} px. Allegro wymaga min. 500 px na dłuższym boku.`,
+          `Za małe zdjęcie: ${probe.width}×${probe.height} px. Allegro wymaga min. ${UPLOAD_MIN_LONGER_PX} px na dłuższym boku.`,
         );
         return;
       }

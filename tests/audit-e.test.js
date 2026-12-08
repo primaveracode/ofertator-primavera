@@ -321,6 +321,18 @@ async function main() {
       assert.strictEqual(mock.countCalls("POST /sale/images"), 0);
     }));
 
+  // M11 audytu 06/08 (08.12): wymiary z bajtów pliku także na serwerze podmiany — klient mógł nie sprawdzić.
+  const tiny = () => new File([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xc8, 0x01, 0x2c, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9])], "male.jpg", { type: "image/jpeg" });
+
+  await test("M11: za małe zdjęcie (300×200) → odmowa z wymiarami, nic nie wgrane", () =>
+    scenario([{ id: OFFER, name: "Krem", images: [IMG(1), IMG(2), IMG(3)] }], async (mock) => {
+      const r = await sendForm(replaceRoute, "/api/cleanup/replace", { offerId: OFFER, position: "2", dryRun: "false" }, tiny());
+      assert.strictEqual(r.status, 400);
+      assert.strictEqual(r.body.code, "image_bad_dimensions");
+      assert.match(r.body.error, /300×200 px.*min. 400 px/);
+      assert.strictEqual(mock.countCalls("POST /sale/images"), 0);
+    }));
+
   // =========================== M17 + L21: podmiana w opisie ===========================
 
   const withDescription = { id: OFFER, name: "Krem", images: [IMG(1)], description: { sections: [{ items: [{ type: "TEXT", content: "<p>Opis</p>" }] }, { items: [{ type: "IMAGE", url: IMG(7) }] }] } };

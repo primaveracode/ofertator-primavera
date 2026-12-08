@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { AllegroError, getAllegroConfig, isAllegroImageType, uploadOfferImageBinary } from "@/lib/allegro";
+import { AllegroError, getAllegroConfig, uploadOfferImageBinary } from "@/lib/allegro";
+import { checkUploadBytes } from "@/lib/ean-photo-plan";
 import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
 import { getAccountById } from "@/lib/token-store";
 import type { ApiErrorBody } from "@/types";
@@ -18,19 +19,15 @@ export const maxDuration = 60;
  * tuż przed zapisem ofert danego konta.
  *
  * Bez `dryRun=false` nic nie jest wgrywane (zasada domu nr 2).
+ *
+ * Typ i wymiary pliku czytamy z BAJTÓW (M11 audytu 06/08), nie z nagłówka `Content-Type`:
+ * nie-obraz → 415, za mały / za duży (zasady Allegro) → 422 — także w trybie próbnym.
  */
 export async function POST(req: NextRequest) {
   const accountId = req.nextUrl.searchParams.get("accountId")?.trim() ?? "";
   const dryRun = req.nextUrl.searchParams.get("dryRun") !== "false";
-  const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (!accountId || !(await getAccountById(accountId, getAllegroConfig().env))) {
     return NextResponse.json<ApiErrorBody>({ error: "Nieznane konto.", code: "no_account" }, { status: 400 });
-  }
-  if (!isAllegroImageType(type)) {
-    return NextResponse.json<ApiErrorBody>(
-      { error: `Allegro przyjmuje JPEG, PNG i WEBP — przesłano „${type || "nieznany typ"}”.`, code: "image_unsupported_type" },
-      { status: 415 },
-    );
   }
   const data = await req.arrayBuffer();
   if (data.byteLength === 0) {
@@ -45,9 +42,16 @@ export async function POST(req: NextRequest) {
       { status: 413 },
     );
   }
-  if (dryRun) return NextResponse.json({ dryRun: true, bytes: data.byteLength });
+  const file = checkUploadBytes(new Uint8Array(data));
+  if (!file.ok) {
+    return NextResponse.json<ApiErrorBody>(
+      { error: file.error, code: file.code },
+      { status: file.code === "image_unsupported_type" ? 415 : 422 },
+    );
+  }
+  if (dryRun) return NextResponse.json({ dryRun: true, bytes: data.byteLength, width: file.width, height: file.height });
   try {
-    const up = await uploadOfferImageBinary({ accountId, data, contentType: type });
+    const up = await uploadOfferImageBinary({ accountId, data, contentType: file.type });
     return NextResponse.json({ dryRun: false, url: up.url, expiresAt: up.expiresAt ?? null });
   } catch (err) {
     const status = err instanceof AllegroError ? err.status : 500;

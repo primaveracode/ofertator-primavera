@@ -25,6 +25,8 @@
  */
 import { imageId } from "@/lib/ean-index";
 import { eanKey } from "@/lib/ean-search";
+import { allegroImageTypeFromBytes, readImageDimensions } from "@/lib/image-dimensions";
+import { ALLEGRO_IMAGE_RULES } from "@/lib/thumbnail-config";
 
 // ---- Tryby i znaczniki --------------------------------------------------------
 
@@ -662,9 +664,12 @@ export function summarizePlans(entries: readonly PlanSummaryEntry[]): PlanSummar
 // ---- Nowy plik ------------------------------------------------------------------------------
 
 export const UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
-/** Dłuższy bok min. 500 px (jak podmiana w zakładce 04), maks. 26 Mpx (zasady Allegro). */
-export const UPLOAD_MIN_LONGER_PX = 500;
-export const UPLOAD_MAX_MEGAPIXELS = 26;
+/**
+ * Dłuższy bok min. 400 px, maks. 26 Mpx — zasady Allegro z `config/allegro-image-rules.json` (Pomoc Allegro,
+ * sprawdzone 08.12.2026). Wcześniej tu było 500 px (błędna liczba z instrukcji — M10/M11 audytu 06/08).
+ */
+export const UPLOAD_MIN_LONGER_PX: number = ALLEGRO_IMAGE_RULES.image.longerSideMinPx;
+export const UPLOAD_MAX_MEGAPIXELS: number = ALLEGRO_IMAGE_RULES.image.maxMegapixels;
 
 export interface FileCheck {
   ok: boolean;
@@ -692,4 +697,31 @@ export function checkUploadFile(type: string, width: number, height: number): Fi
     if (longer > 2560) notes.push("Allegro przeskaluje do 2560 px.");
   }
   return { ok: errors.length === 0, errors, notes };
+}
+
+/** Typ treści, gdy z bajtów nie da się rozpoznać obrazu Allegro (do komunikatu `checkUploadFile`). */
+export const UNRECOGNIZED_CONTENT = "nierozpoznana zawartość pliku";
+
+export type UploadBytesCheck =
+  | { ok: true; type: "image/jpeg" | "image/png" | "image/webp"; width: number; height: number }
+  | { ok: false; code: "image_unsupported_type" | "image_bad_dimensions"; error: string };
+
+/**
+ * Sprawdzenie pliku z BAJTÓW (M11 audytu 06/08): typ i wymiary z nagłówka pliku, nie z deklaracji
+ * przeglądarki. Ostatnia bramka na serwerze przed wysłaniem do Allegro — klient mógł pominąć
+ * walidację (stara karta, inny klient), a plik .jpg bywa PNG-iem albo czymś zupełnie innym.
+ */
+export function checkUploadBytes(bytes: Uint8Array): UploadBytesCheck {
+  const type = allegroImageTypeFromBytes(bytes);
+  const dims = readImageDimensions(bytes);
+  if (!type || !dims) {
+    return {
+      ok: false,
+      code: "image_unsupported_type",
+      error: checkUploadFile(UNRECOGNIZED_CONTENT, 0, 0).errors[0],
+    };
+  }
+  const check = checkUploadFile(type, dims.width, dims.height);
+  if (!check.ok) return { ok: false, code: "image_bad_dimensions", error: check.errors.join(" ") };
+  return { ok: true, type, width: dims.width, height: dims.height };
 }

@@ -95,7 +95,17 @@ const offers = [
   const B = "konto-b";
   const patches = (id) => mock.patchLog(id).length;
   const writes = () => mock.calls.filter((c) => c.method !== "GET");
-  const JPEG = Buffer.alloc(2048, 0xff);
+  /** Prawdziwy nagłówek JPEG 500×500 (trasa czyta typ i wymiary z bajtów — M11) dopełniony do 2 kB. */
+  const jpegHeader = (w, h) =>
+    Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 0xff, w >> 8, w & 0xff, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9]);
+  const JPEG = Buffer.concat([jpegHeader(500, 500), Buffer.alloc(2048 - 23)]);
+  const PNG_800 = (() => {
+    const b = Buffer.alloc(64);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).copy(b, 0);
+    b.writeUInt32BE(800, 16);
+    b.writeUInt32BE(600, 20);
+    return b;
+  })();
 
   console.log("Zmiana zdjęć po EAN — publikacja i cofanie (2 konta, atrapa)");
 
@@ -111,7 +121,19 @@ const offers = [
   await test("1. wgranie: bez dryRun=false nic nie leci do Allegro; zły typ, obce konto, za duży plik → odmowa", async () => {
     const r0 = await upload(`accountId=${A}`, JPEG);
     assert.strictEqual(r0.body.dryRun, true);
-    assert.strictEqual((await upload(`accountId=${A}&dryRun=false`, JPEG, "image/gif")).status, 415);
+    // M11: typ z BAJTÓW — nagłówek GIF przy JPEG-u nie przeszkadza (tryb próbny), a GIF / nie-obraz z nagłówkiem JPEG → 415.
+    const declaredGif = await upload(`accountId=${A}`, JPEG, "image/gif");
+    assert.deepStrictEqual([declaredGif.status, declaredGif.body.width, declaredGif.body.height], [200, 500, 500]);
+    const gifBytes = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xe8, 0x03, 0xe8, 0x03, 0, 0, 0]);
+    assert.strictEqual((await upload(`accountId=${A}&dryRun=false`, gifBytes, "image/jpeg")).status, 415);
+    const notImage = await upload(`accountId=${A}&dryRun=false`, Buffer.alloc(2048, 0xff));
+    assert.deepStrictEqual([notImage.status, notImage.body.code], [415, "image_unsupported_type"]);
+    // M11: za małe zdjęcie → 422, także w trybie próbnym; 400 px na dłuższym boku przechodzi.
+    const small = await upload(`accountId=${A}&dryRun=false`, jpegHeader(300, 200));
+    assert.deepStrictEqual([small.status, small.body.code], [422, "image_bad_dimensions"]);
+    assert.match(small.body.error, /300×200 px/);
+    assert.strictEqual((await upload(`accountId=${A}`, jpegHeader(300, 200))).status, 422);
+    assert.strictEqual((await upload(`accountId=${A}`, jpegHeader(400, 120))).status, 200);
     assert.strictEqual((await upload(`accountId=obce&dryRun=false`, JPEG)).status, 400);
     assert.strictEqual((await upload(`accountId=${A}&dryRun=false`, Buffer.alloc(4_100_000, 1))).status, 413);
     assert.strictEqual((await upload(`accountId=${A}&dryRun=false`, Buffer.alloc(0))).status, 400);
@@ -127,6 +149,15 @@ const offers = [
     assert.notStrictEqual(urlA, urlB);
     assert.deepStrictEqual(mock.binaryUploads().map((u) => u.token), [TA, TB]);
     assert.strictEqual(mock.binaryUploads()[0].bytes, JPEG.length);
+  });
+
+  await test("2a. M11: PNG wysłany z nagłówkiem JPEG leci do Allegro jako image/png", async () => {
+    const before = mock.binaryUploads().length;
+    const r = await upload(`accountId=${A}&dryRun=false`, PNG_800, "image/jpeg");
+    assert.strictEqual(r.status, 200);
+    const sent = mock.binaryUploads().slice(before);
+    assert.strictEqual(sent.length, 1);
+    assert.match(sent[0].type, /^image\/png/);
   });
 
   const itemA = () => ({

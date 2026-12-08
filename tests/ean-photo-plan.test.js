@@ -276,8 +276,42 @@ check("bramka: miniatura bez zmian (null) się nie liczy", p.mainPhotoConflicts(
 // ---- plik ------------------------------------------------------------------------------------------------------------
 check("plik: JPEG 1000×1000 ok", p.checkUploadFile("image/jpeg", 1000, 1000).ok, true);
 check("plik: GIF odrzucony", p.checkUploadFile("image/gif", 1000, 1000).ok, false);
-check("plik: 499 px odrzucony", p.checkUploadFile("image/png", 499, 300).ok, false);
-check("plik: 500 px na dłuższym boku ok", p.checkUploadFile("image/png", 300, 500).ok, true);
+check("plik: 399 px odrzucony", p.checkUploadFile("image/png", 399, 300).ok, false);
+check("plik: 400 px na dłuższym boku ok (zasada Allegro, M11)", p.checkUploadFile("image/png", 300, 400).ok, true);
+{
+  const rules = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "allegro-image-rules.json"), "utf8"));
+  check("plik: minimum i Mpx z konfiguracji Allegro", [p.UPLOAD_MIN_LONGER_PX, p.UPLOAD_MAX_MEGAPIXELS], [rules.allegro.image.longerSideMinPx, rules.allegro.image.maxMegapixels]);
+  check("plik: minimum = 400 px", p.UPLOAD_MIN_LONGER_PX, 400);
+}
+
+// ---- plik z BAJTÓW (M11 audytu 06/08, 08.12) ----------------------------------------------------------------------------
+{
+  const pngBytes = (w, h) => {
+    const b = new Uint8Array(24);
+    b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    b.set([0, 0, 0, 13], 8);
+    b.set([0x49, 0x48, 0x44, 0x52], 12);
+    new DataView(b.buffer).setUint32(16, w, false);
+    new DataView(b.buffer).setUint32(20, h, false);
+    return b;
+  };
+  const jpegBytes = (w, h) =>
+    new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 0xff, w >> 8, w & 0xff, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9]);
+  const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0xe8, 0x03, 0xe8, 0x03, 0, 0, 0]);
+  const ok = p.checkUploadBytes(jpegBytes(800, 600));
+  check("bajty: JPEG 800×600 ok z typem i wymiarami", [ok.ok, ok.type, ok.width, ok.height], [true, "image/jpeg", 800, 600]);
+  check("bajty: PNG rozpoznany z zawartości", p.checkUploadBytes(pngBytes(1000, 1000)).type, "image/png");
+  const small = p.checkUploadBytes(pngBytes(300, 200));
+  check("bajty: 300×200 → za małe", [small.ok, small.code], [false, "image_bad_dimensions"]);
+  check("bajty: komunikat o minimum 400 px", /min. 400 px/.test(small.error), true);
+  check("bajty: 400 px na dłuższym boku ok", p.checkUploadBytes(jpegBytes(400, 100)).ok, true);
+  check("bajty: 27 Mpx → za duże", p.checkUploadBytes(pngBytes(6000, 4500)).code, "image_bad_dimensions");
+  const notImage = p.checkUploadBytes(new Uint8Array(2048).fill(0xff));
+  check("bajty: nie-obraz → nieobsługiwany typ", [notImage.ok, notImage.code], [false, "image_unsupported_type"]);
+  check("bajty: komunikat nie-obrazu mówi o zawartości", /nierozpoznana zawartość/.test(notImage.error), true);
+  check("bajty: GIF → nieobsługiwany typ", p.checkUploadBytes(gifBytes).code, "image_unsupported_type");
+  check("bajty: pusty plik → nieobsługiwany typ", p.checkUploadBytes(new Uint8Array(0)).code, "image_unsupported_type");
+}
 check("plik: 27 Mpx odrzucony", p.checkUploadFile("image/webp", 6000, 4500).ok, false);
 check("plik: wymiary 0 odrzucone", p.checkUploadFile("image/jpeg", 0, 0).ok, false);
 check("plik: > 2560 px — uwaga o skalowaniu", p.checkUploadFile("image/jpeg", 3000, 2000).notes.length, 1);

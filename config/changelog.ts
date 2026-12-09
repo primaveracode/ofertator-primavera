@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-09-miniatury-zatwierdz-mimo-kontroli",
+    date: "2026-12-09",
+    area: "08 · Poprawa miniatur",
+    title: "Poprawkę „do ręcznej weryfikacji” można zatwierdzić ręcznie",
+    items: [
+      "Kontrola jakości bywa zbyt ostra — np. srebrne albo przezroczyste opakowanie na szarym tle bierze za cień. Taka poprawka trafiała do ręcznej weryfikacji i nie dało się jej opublikować.",
+      "Na karcie takiej oferty jest teraz przycisk „Zatwierdź mimo kontroli”. Zatwierdzona poprawka dostaje znacznik „zatwierdzone ręcznie” i może być opublikowana jak gotowa. Powody kontroli zostają widoczne.",
+      "„Cofnij zatwierdzenie” przywraca ofertę do ręcznej weryfikacji (do chwili publikacji). Okno publikacji pokazuje, ile poprawek zatwierdzono ręcznie, a eksport CSV je oznacza.",
+    ],
+    note: "Przed zatwierdzeniem otwórz propozycję w pełnym rozmiarze (klik w podgląd) i sprawdź krawędzie produktu. Po odświeżeniu strony (F5) wyniki zakładki trzeba zeskanować od nowa.",
+  },
+  {
     id: "2026-12-08-zdjecia-z-dysku-sprawdzane",
     date: "2026-12-08",
     area: "09 · Zmiana zdjęć po EAN, 04 · Analiza zaśmieconych ofert",

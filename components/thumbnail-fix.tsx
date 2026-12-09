@@ -30,6 +30,7 @@ import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowRight,
+  BadgeCheck,
   Cpu,
   Download,
   ExternalLink,
@@ -38,6 +39,7 @@ import {
   Loader2,
   ScanSearch,
   Sparkles,
+  Undo2,
   Wand2,
   X,
 } from "lucide-react";
@@ -87,6 +89,8 @@ import {
   BUCKET_ORDER,
   catalogStep,
   classifyImageCounts,
+  approveFixManually,
+  canApproveManually,
   estimateClassifyCostUsd,
   estimateScreenCostUsd,
   failedFix,
@@ -100,6 +104,7 @@ import {
   planClassifyWaves,
   processedFix,
   reorderFix,
+  revokeManualApproval,
   screenFlagged,
   type ProcessedInput,
   type ReportBucket,
@@ -1586,6 +1591,26 @@ export function ThumbnailFix() {
     [keepPlaceRef, runFixes],
   );
 
+  /**
+   * Ręczne zatwierdzenie poprawki „do ręcznej weryfikacji” (09.12.2026): kontrola
+   * jakości bywa zbyt ostra (np. srebrne opakowanie na szarym tle = „cień”), więc
+   * człowiek, który obejrzał podgląd, może dopuścić ją do publikacji. Nic nie
+   * zapisuje w Allegro — publikacja dalej przez dialog etapu 4.
+   */
+  const { toggle: togglePub, selected: pubSelectedSet } = pub;
+  const approveOne = React.useCallback(
+    (o: ScanOffer, approve: boolean) => {
+      const next = approve ? approveFixManually(o.fix) : revokeManualApproval(o.fix);
+      if (!next) return;
+      // Karta zostaje w kategorii, w której ją kliknięto (można od razu cofnąć).
+      if (!keepPlaceRef.current.has(o.key)) keepPlaceRef.current.set(o.key, offerBucket(o).bucket);
+      o.fix = next;
+      if (!approve && pubSelectedSet.has(o.key)) togglePub(o.key);
+      setVersion((v) => v + 1);
+    },
+    [keepPlaceRef, pubSelectedSet, setVersion, togglePub],
+  );
+
   // Czy model jest już w pamięci przeglądarki — sprawdzamy, gdy jest co poprawiać.
   const hasFixWork = report.fixTargets.length > 0 || report.rows.some((r) => r.o.fix);
   React.useEffect(() => {
@@ -2112,6 +2137,14 @@ export function ThumbnailFix() {
                     }
                     busy={busy}
                     onPrepare={prepareOne}
+                    canApprove={canApproveManually(r.o.fix)}
+                    canRevoke={
+                      !!r.o.fix?.manualApproval &&
+                      r.o.fix.status === "READY" &&
+                      pub.results[r.o.key]?.status !== "ok" &&
+                      pub.results[r.o.key]?.status !== "running"
+                    }
+                    onApprove={approveOne}
                     pubSelectable={
                       publishBlock(r.o) === null &&
                       pub.results[r.o.key]?.status !== "ok" &&
@@ -2337,7 +2370,7 @@ function cardStamp(o: ScanOffer, d: OfferDecision | null): string {
   for (const img of o.gallery?.images ?? []) s += `\u0002${img.url}|${img.bg}|${img.code}`;
   const f = o.fix;
   if (f) {
-    s += `\u0004${f.status}|${f.path}|${f.lowConfidence ? 1 : 0}|${f.newImage ?? ""}|${f.reasons.join("\u0003")}|${f.order?.join("\u0003") ?? ""}`;
+    s += `\u0004${f.status}|${f.manualApproval ? 1 : 0}|${f.path}|${f.lowConfidence ? 1 : 0}|${f.newImage ?? ""}|${f.reasons.join("\u0003")}|${f.order?.join("\u0003") ?? ""}`;
     if (f.processed) s += `|${f.processed.previewUrl}`;
     if (f.catalog) {
       s += `|${f.catalog.productId ?? ""}|${f.catalog.productName ?? ""}|${f.catalog.message}|${f.catalog.images.map((i) => i.url).join("\u0003")}`;
@@ -2383,6 +2416,9 @@ const OfferCard = React.memo(
     canPrepare,
     busy,
     onPrepare,
+    canApprove,
+    canRevoke,
+    onApprove,
     pubSelectable,
     pubSelected,
     pubResult,
@@ -2396,6 +2432,11 @@ const OfferCard = React.memo(
     canPrepare: boolean;
     busy: boolean;
     onPrepare: (o: ScanOffer) => void;
+    /** Poprawkę „do ręcznej weryfikacji” wolno zatwierdzić mimo kontroli jakości. */
+    canApprove: boolean;
+    /** Zatwierdzenie ręczne wolno cofnąć (jeszcze nieopublikowana). */
+    canRevoke: boolean;
+    onApprove: (o: ScanOffer, approve: boolean) => void;
     /** Etap 4: poprawkę wolno opublikować (gotowa, nieopublikowana). */
     pubSelectable: boolean;
     pubSelected: boolean;
@@ -2467,9 +2508,28 @@ const OfferCard = React.memo(
               </ul>
             )}
             {canPrepare && (
-              <Button variant="outline" size="sm" className="mt-1" disabled={busy} onClick={() => onPrepare(o)}>
+              <Button variant="outline" size="sm" className="mr-2 mt-1" disabled={busy} onClick={() => onPrepare(o)}>
                 <Wand2 className="mr-1.5 h-3.5 w-3.5" />
                 {o.fix ? "Przygotuj ponownie" : "Przygotuj poprawkę"}
+              </Button>
+            )}
+            {canApprove && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mr-2 mt-1"
+                disabled={busy || pubLocked}
+                onClick={() => onApprove(o, true)}
+                title="Obejrzyj propozycję w pełnym rozmiarze. Poprawka trafi do publikacji z oznaczeniem „zatwierdzone ręcznie”."
+              >
+                <BadgeCheck className="mr-1.5 h-3.5 w-3.5" />
+                Zatwierdź mimo kontroli
+              </Button>
+            )}
+            {canRevoke && (
+              <Button variant="ghost" size="sm" className="mt-1" disabled={pubLocked} onClick={() => onApprove(o, false)}>
+                <Undo2 className="mr-1.5 h-3.5 w-3.5" />
+                Cofnij zatwierdzenie
               </Button>
             )}
           </div>
@@ -2506,6 +2566,9 @@ const OfferCard = React.memo(
     prev.canPrepare === next.canPrepare &&
     prev.busy === next.busy &&
     prev.onPrepare === next.onPrepare &&
+    prev.canApprove === next.canApprove &&
+    prev.canRevoke === next.canRevoke &&
+    prev.onApprove === next.onApprove &&
     prev.pubSelectable === next.pubSelectable &&
     prev.pubSelected === next.pubSelected &&
     prev.pubResult === next.pubResult &&

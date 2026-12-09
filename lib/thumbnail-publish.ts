@@ -156,21 +156,25 @@ export function publishSummary(offers: ScanOffer[]): {
   shrink: number;
   /** Ile ofert z pełną galerią: nowa wersja zastępuje oryginał (także w opisie) — M1. */
   replaced: number;
+  /** Ile poprawek zatwierdzono ręcznie mimo nieudanej kontroli jakości. */
+  manual: number;
 } {
   const byPath: Record<FixPath, number> = { A: 0, B: 0, C: 0 };
   const accounts = new Set<string>();
   const uploads = new Set<string>();
   const shrink = new Set<string>();
   let replaced = 0;
+  let manual = 0;
   for (const o of offers) {
     if (o.fix?.replaced && needsUpload(o)) replaced++;
+    if (o.fix?.manualApproval) manual++;
     if (o.fix) byPath[o.fix.path]++;
     accounts.add(o.accountId);
     const k = uploadKey(o);
     if (k) uploads.add(k);
     if (k && willShrinkUpload(o)) shrink.add(k);
   }
-  return { total: offers.length, byPath, accounts: accounts.size, uploads: uploads.size, shrink: shrink.size, replaced };
+  return { total: offers.length, byPath, accounts: accounts.size, uploads: uploads.size, shrink: shrink.size, replaced, manual };
 }
 
 /** Identyfikator operacji w historii (wspólnej z zakładką 09). */

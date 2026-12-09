@@ -6,6 +6,7 @@
 #
 # Użycie (Git Bash, z katalogu repo albo worktree):
 #   bash scripts/thumbnails/run-ui-test-0608-b.sh <katalog-wyników> <ścieżka do node_modules/playwright-core>
+#   UI_TEST=scripts/thumbnails/ui-test-manual-approval.js — inny test 08 na tej samej atrapie (09.12.2026)
 # Zdjęcia ofert-atrap to publiczne pliki z a.allegroimg.com (potrzebny internet). Model jest podstawiony w przeglądarce.
 set -u
 SCR="$1"; PW="$2"
@@ -70,7 +71,7 @@ echo "dev: /login $(curl -s -o /dev/null -w '%{http_code}' http://localhost:$POR
 grep -aq "localhost:$PORT" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał na porcie $PORT"; grep -a "Local\|⨯" "$SCR/dev.out"; exit 1; }
 
 RC=0
-PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" node scripts/thumbnails/ui-test-0608-b.js || RC=1
+PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" node "${UI_TEST:-scripts/thumbnails/ui-test-0608-b.js}" || RC=1
 echo "--- błędy serwera dev:"
 grep -aiE "⨯|unhandled" "$SCR/dev.out" | head -10
 exit $RC

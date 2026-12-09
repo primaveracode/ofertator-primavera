@@ -86,7 +86,8 @@ export function FixSection({ fix, currentThumb }: { fix: ScanFix; currentThumb: 
           )}
         </Badge>
         <span className="text-xs text-muted-foreground">{FIX_PATH_LABEL[fix.path]}</span>
-        {fix.lowConfidence && fix.status === "READY" && <Badge variant="warning">niska pewność</Badge>}
+        {fix.manualApproval && fix.status === "READY" && <Badge variant="warning">zatwierdzone ręcznie</Badge>}
+        {fix.lowConfidence && fix.status === "READY" && !fix.manualApproval && <Badge variant="warning">niska pewność</Badge>}
       </div>
 
       {(currentThumb || proposed) && (

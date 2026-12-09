@@ -110,6 +110,11 @@ export interface ScanFix {
   newImage: string | null;
   processed?: ScanFixProcessed;
   catalog?: ScanCatalog;
+  /**
+   * Człowiek zatwierdził poprawkę „do ręcznej weryfikacji” mimo nieudanej
+   * kontroli jakości (09.12.2026) — status `READY`, powody kontroli zostają.
+   */
+  manualApproval?: boolean;
 }
 
 /** Oferta w trakcie skanu. Klucz = konto + ID (ta sama oferta nie istnieje na dwóch kontach). */
@@ -495,7 +500,7 @@ export function reportRow(o: ScanOffer): Array<string | number> {
     o.excluded ?? o.error ?? (decision?.reasons ?? []).join(" | "),
     o.costUsd !== undefined ? Number(o.costUsd.toFixed(5)) : "",
     o.fix ? FIX_PATH_LABEL[o.fix.path] : "",
-    o.fix ? (o.fix.status === "PENDING" ? "w toku" : FIX_STATUS_LABEL[o.fix.status]) : "",
+    o.fix ? (o.fix.status === "PENDING" ? "w toku" : FIX_STATUS_LABEL[o.fix.status]) + (o.fix.manualApproval ? " (zatwierdzone ręcznie)" : "") : "",
     o.fix?.lowConfidence ? "tak" : "",
     o.fix?.newImage && o.fix.newImage !== NEW_IMAGE ? o.fix.newImage : o.fix?.processed ? "obrobione (w sesji)" : "",
     o.fix?.order ? o.fix.order.map((u) => (u === NEW_IMAGE ? "NOWA" : u)).join(" , ") : "",
@@ -660,6 +665,32 @@ export function processedFix(
     },
     ...(opts.catalog ? { catalog: opts.catalog } : {}),
   };
+}
+
+/**
+ * Czy poprawkę „do ręcznej weryfikacji” wolno zatwierdzić ręcznie: jest
+ * proponowana kolejność, a nowa miniatura (gdy jest) leży jeszcze w tej karcie
+ * przeglądarki. Inne statusy (wymaga zdjęcia, wymaga decyzji, błąd) — nie.
+ */
+export function canApproveManually(fix: ScanFix | undefined): boolean {
+  if (!fix || fix.status !== "REVIEW" || fix.manualApproval) return false;
+  if (!fix.order || fix.order.length === 0) return false;
+  if (fix.order.includes(NEW_IMAGE) && !fix.processed?.previewUrl) return false;
+  return true;
+}
+
+/** Ręczne zatwierdzenie (REVIEW → READY); `null`, gdy nie wolno. Powody kontroli zostają. */
+export function approveFixManually(fix: ScanFix | undefined): ScanFix | null {
+  if (!fix || !canApproveManually(fix)) return null;
+  return { ...fix, status: "READY", lowConfidence: true, manualApproval: true };
+}
+
+/** Cofnięcie ręcznego zatwierdzenia (READY → REVIEW); `null`, gdy nie było zatwierdzenia. */
+export function revokeManualApproval(fix: ScanFix | undefined): ScanFix | null {
+  if (!fix || !fix.manualApproval || fix.status !== "READY") return null;
+  const next: ScanFix = { ...fix, status: "REVIEW" };
+  delete next.manualApproval;
+  return next;
 }
 
 /** Błąd przygotowania (np. zdjęcie nieczytelne) — można ponowić. */

@@ -122,6 +122,35 @@ check("ścieżka A (bez pliku) → bez zmniejszania", tp.willShrinkUpload(offer(
 check("podsumowanie liczy pliki do zmniejszenia (raz na plik i konto)", tp.publishSummary([bOffer, bBig, bBig]).shrink, 1);
 check("podsumowanie bez dużych plików → 0", sum.shrink, 0);
 
+// ---- ręczne zatwierdzenie „do ręcznej weryfikacji” (09.12.2026) ----
+const rp = require(path.join(OUT, "thumbnail-report.js"));
+const qcFail = { ...proc, qcPassed: false, failures: [{ code: "shadow_kept", message: "cień" }] };
+const review = offer({ offerId: "100000009", fix: { path: "B", status: "REVIEW", lowConfidence: true, reasons: ["cień"], order: [NEW, IMG(1)], newImage: NEW, processed: qcFail } });
+check("REVIEW bez zatwierdzenia → nie do publikacji", tp.publishBlock(review), "not_ready");
+check("REVIEW z kolejnością i plikiem → wolno zatwierdzić", rp.canApproveManually(review.fix), true);
+const approved = rp.approveFixManually(review.fix);
+check("zatwierdzenie: READY, niska pewność, znacznik, powody zostają",
+  [approved.status, approved.lowConfidence, approved.manualApproval, approved.reasons, approved.processed.qcPassed],
+  ["READY", true, true, ["cień"], false]);
+check("zatwierdzenie nie zmienia oryginału poprawki", review.fix.status, "REVIEW");
+const reviewApproved = { ...review, fix: approved };
+check("zatwierdzona → do publikacji", tp.publishBlock(reviewApproved), null);
+check("zatwierdzonej nie zatwierdza się drugi raz", rp.approveFixManually(approved), null);
+check("podsumowanie liczy zatwierdzone ręcznie", tp.publishSummary([reviewApproved, offer()]).manual, 1);
+check("podsumowanie bez zatwierdzonych ręcznie → 0", sum.manual, 0);
+const revoked = rp.revokeManualApproval(approved);
+check("cofnięcie: z powrotem REVIEW, bez znacznika", [revoked.status, "manualApproval" in revoked], ["REVIEW", false]);
+check("cofnięta → znów nie do publikacji", tp.publishBlock({ ...review, fix: revoked }), "not_ready");
+check("cofnięcie gotowej bez zatwierdzenia → null", rp.revokeManualApproval(offer().fix), null);
+check("gotowej (READY) nie zatwierdza się ręcznie", rp.canApproveManually(offer().fix), false);
+for (const st of ["NEEDS_PHOTO", "NEEDS_DECISION", "FAILED", "PENDING"]) {
+  check(`status ${st} → nie wolno zatwierdzić`, rp.canApproveManually({ ...review.fix, status: st }), false);
+}
+check("REVIEW bez kolejności → nie wolno", rp.canApproveManually({ ...review.fix, order: null }), false);
+check("REVIEW z nową miniaturą bez pliku w karcie → nie wolno", rp.canApproveManually({ ...review.fix, processed: undefined }), false);
+check("REVIEW bez nowego pliku (istniejący adres) → wolno", rp.canApproveManually({ ...review.fix, order: [IMG(2), IMG(1)], newImage: IMG(2), processed: undefined }), true);
+check("brak poprawki → nie wolno", [rp.canApproveManually(undefined), rp.approveFixManually(undefined)], [false, null]);
+
 // ---- identyfikator operacji (historia wspólna z zakładką 09) ----
 const id = tp.newPublishOpId(1760000000000, 0.123456);
 check("id operacji spełnia format historii", /^[a-z0-9-]{6,64}$/i.test(id), true);

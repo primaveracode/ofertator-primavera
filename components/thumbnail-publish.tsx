@@ -418,6 +418,11 @@ export function useThumbnailPublish(offers: ScanOffer[], busy: boolean): Thumbna
                 oferty, jeśli jest tam użyty.
               </li>
             )}
+            {summary.manual > 0 && (
+              <li className="text-warning-ink">
+                Zatwierdzone ręcznie mimo kontroli jakości: <strong>{summary.manual}</strong>
+              </li>
+            )}
             {summary.shrink > 0 && (
               <li className="text-muted-foreground">
                 {summary.shrink} {summary.shrink === 1 ? "plik przekracza" : "pliki przekraczają"} 4 MB — przed

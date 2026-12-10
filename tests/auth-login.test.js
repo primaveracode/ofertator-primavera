@@ -1,6 +1,8 @@
 /**
  * LOGOWANIE (pakiet P4a): podpisany token sesji, limit prób, bezpieczny `next`,
- * bramka middleware. Bez sieci — magazyn plikowy w katalogu tymczasowym.
+ * bramka middleware. Pakiet S-A audytu bezpieczeństwa (08.12.2026): token v2 (7 dni, odnawianie),
+ * unieważnianie przy wylogowaniu i „wyloguj wszystkich”, odrzucanie zapisów z cudzych stron,
+ * 503 bez hasła na produkcji, wspólny limit prób logowania. Bez sieci — magazyn plikowy w katalogu tymczasowym.
  *
  * Uruchomienie:
  *   npx tsc -p tests/tsconfig.server.json && node tests/auth-login.test.js
@@ -32,6 +34,8 @@ async function main() {
 
   const auth = require(path.join(OUT_DIR, "lib", "auth.js"));
   const loginRoute = require(path.join(OUT_DIR, "app", "api", "login", "route.js"));
+  const logoutRoute = require(path.join(OUT_DIR, "app", "api", "logout", "route.js"));
+  const guard = require(path.join(OUT_DIR, "lib", "login-guard.js"));
   const { proxy: middleware } = require(path.join(OUT_DIR, "proxy.js"));
   const { NextRequest } = require("next/server");
 
@@ -48,12 +52,28 @@ async function main() {
     const m = raw.match(/op_auth=([^;]*)/);
     return m ? decodeURIComponent(m[1]) : null;
   };
-  const gate = (pathname, cookie) =>
+  const gate = (pathname, cookie, init = {}) =>
     middleware(
       new NextRequest(`http://localhost${pathname}`, {
-        headers: cookie ? { cookie: `op_auth=${encodeURIComponent(cookie)}` } : {},
+        method: init.method ?? "GET",
+        headers: { host: "localhost", ...(cookie ? { cookie: `op_auth=${encodeURIComponent(cookie)}` } : {}), ...(init.headers ?? {}) },
       }),
     );
+  const logout = (cookie, body) =>
+    logoutRoute.POST(
+      new NextRequest("http://localhost/api/logout", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: `op_auth=${encodeURIComponent(cookie)}` },
+        body: JSON.stringify(body ?? {}),
+      }),
+    );
+  const crypto = require("node:crypto");
+  /** Token w starym formacie v1 (30 dni) — takie mają przeglądarki sprzed pakietu S-A. */
+  const legacyV1 = (expires) => {
+    const payload = `v1.${expires}.stary`;
+    const sig = crypto.createHmac("sha256", `ofertator-primavera:session:${PASSWORD}`).update(payload).digest("base64url");
+    return `${payload}.${sig}`;
+  };
   const passes = (res) => res.headers.get("x-middleware-next") === "1";
 
   // ---- token ----
@@ -69,14 +89,48 @@ async function main() {
     assert.strictEqual(await auth.verifySessionToken(t, "nowe-haslo"), false);
   });
 
-  await test("token: po 30 dniach nieważny; zmieniona data ważności → nieważny", async () => {
+  await test("token: po 7 dniach nieważny; zmieniona data ważności lub wydania → nieważny", async () => {
     const now = Date.now();
     const t = await auth.createSessionToken(PASSWORD, now);
-    assert.strictEqual(await auth.verifySessionToken(t, PASSWORD, now + 29 * 86400e3), true);
-    assert.strictEqual(await auth.verifySessionToken(t, PASSWORD, now + 31 * 86400e3), false);
-    const parts = t.split(".");
-    parts[1] = String(Number(parts[1]) + 86400 * 365);
-    assert.strictEqual(await auth.verifySessionToken(parts.join("."), PASSWORD), false, "podpis obejmuje datę");
+    assert.match(t, /^v2\.\d+\.\d+\.[\w-]+\.[\w-]+$/);
+    assert.strictEqual(await auth.verifySessionToken(t, PASSWORD, now + 6 * 86400e3), true);
+    assert.strictEqual(await auth.verifySessionToken(t, PASSWORD, now + 8 * 86400e3), false);
+    for (const i of [1, 2]) {
+      const parts = t.split(".");
+      parts[i] = String(Number(parts[i]) + 86400 * 365);
+      assert.strictEqual(await auth.verifySessionToken(parts.join("."), PASSWORD), false, `podpis obejmuje pole ${i}`);
+    }
+  });
+
+  await test("token v1 (sprzed S-A) ważny do wygaśnięcia, data wydania = ważnyDo − 30 dni", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 20 * 86400;
+    const s = await auth.readSessionToken(legacyV1(exp), PASSWORD);
+    assert.ok(s);
+    assert.strictEqual(s.issuedAt, exp - 30 * 86400);
+    assert.strictEqual(await auth.verifySessionToken(legacyV1(Math.floor(Date.now() / 1000) - 1), PASSWORD), false);
+  });
+
+  await test("authMode: hasło / lokalnie otwarte / Vercel i build produkcyjny bez hasła → misconfigured", async () => {
+    assert.strictEqual(auth.authMode({ APP_PASSWORD: "x", VERCEL_ENV: "production" }), "password");
+    assert.strictEqual(auth.authMode({}), "open");
+    assert.strictEqual(auth.authMode({ NODE_ENV: "development" }), "open");
+    assert.strictEqual(auth.authMode({ VERCEL_ENV: "production" }), "misconfigured");
+    assert.strictEqual(auth.authMode({ VERCEL_ENV: "preview" }), "misconfigured");
+    assert.strictEqual(auth.authMode({ VERCEL_ENV: "preview", APP_AUTH_DISABLED: "1" }), "misconfigured", "na Vercelu bez wyjątku");
+    assert.strictEqual(auth.authMode({ NODE_ENV: "production" }), "misconfigured");
+    assert.strictEqual(auth.authMode({ NODE_ENV: "production", APP_AUTH_DISABLED: "1" }), "open");
+  });
+
+  await test("isCrossSiteWrite: zapis z cudzej strony tak, odczyt i ta sama strona nie", async () => {
+    const H = (h) => new Headers(h);
+    assert.strictEqual(auth.isCrossSiteWrite("POST", H({ origin: "https://evil.example" }), "app.example"), true);
+    assert.strictEqual(auth.isCrossSiteWrite("POST", H({ "sec-fetch-site": "cross-site" }), "app.example"), true);
+    assert.strictEqual(auth.isCrossSiteWrite("DELETE", H({ "sec-fetch-site": "same-site", origin: "https://app.example" }), "app.example"), true);
+    assert.strictEqual(auth.isCrossSiteWrite("POST", H({ origin: "null" }), "app.example"), true);
+    assert.strictEqual(auth.isCrossSiteWrite("POST", H({ origin: "https://APP.example", "sec-fetch-site": "same-origin" }), "app.example"), false);
+    assert.strictEqual(auth.isCrossSiteWrite("POST", H({}), "app.example"), false, "curl / cron bez Origin");
+    assert.strictEqual(auth.isCrossSiteWrite("GET", H({ origin: "https://evil.example", "sec-fetch-site": "cross-site" }), "app.example"), false);
+    assert.strictEqual(auth.isCrossSiteWrite("POST", H({ origin: "https://app.example.evil.example" }), "app.example"), true);
   });
 
   await test("token: śmieci, puste, stare ciasteczko (sam skrót) → nieważny", async () => {
@@ -161,6 +215,84 @@ async function main() {
     assert.ok(passes(await gate("/api/login")));
     assert.strictEqual((await gate("/api/login/cokolwiek")).status, 401);
     assert.strictEqual((await gate("/api/login-inne")).status, 401);
+  });
+
+  // ---- pakiet S-A (audyt bezpieczeństwa 08.12.2026) ----
+  await test("bramka: zapis z cudzej strony → 403 (także na /api/login), ta sama strona przechodzi", async () => {
+    const t = await auth.createSessionToken(PASSWORD);
+    const evil = { method: "POST", headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } };
+    assert.strictEqual((await gate("/api/settings/anthropic-key", t, evil)).status, 403);
+    assert.strictEqual((await gate("/api/login", undefined, evil)).status, 403, "login CSRF");
+    const same = { method: "POST", headers: { origin: "http://localhost", "sec-fetch-site": "same-origin" } };
+    assert.ok(passes(await gate("/api/settings/anthropic-key", t, same)));
+    assert.ok(passes(await gate("/api/allegro/offers", t, { headers: { "sec-fetch-site": "cross-site" } })), "GET z linku przechodzi");
+  });
+
+  await test("wylogowanie unieważnia token; inna sesja działa dalej", async () => {
+    resetStore(env.dataDir);
+    const a = await auth.createSessionToken(PASSWORD);
+    const b = await auth.createSessionToken(PASSWORD);
+    const res = await logout(a);
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual(await res.json(), { ok: true, revoked: true });
+    assert.match(res.headers.get("set-cookie") ?? "", /op_auth=;.*Max-Age=0/i);
+    assert.strictEqual((await gate("/api/allegro/offers", a)).status, 401, "skopiowane ciasteczko po wylogowaniu");
+    assert.ok(passes(await gate("/api/allegro/offers", b)));
+  });
+
+  await test("„wyloguj wszystkie urządzenia” → każdy wcześniejszy token (też v1) nieważny, nowe logowanie działa", async () => {
+    resetStore(env.dataDir);
+    const a = await auth.createSessionToken(PASSWORD, Date.now() - 5000);
+    const b = await auth.createSessionToken(PASSWORD, Date.now() - 5000);
+    const old = legacyV1(Math.floor(Date.now() / 1000) + 10 * 86400);
+    assert.ok(passes(await gate("/api/allegro/offers", old)));
+    assert.strictEqual((await logout(a, { scope: "all" })).status, 200);
+    for (const t of [a, b, old]) assert.strictEqual((await gate("/api/allegro/offers", t)).status, 401);
+    const fresh = await auth.createSessionToken(PASSWORD, Date.now() + 2000);
+    assert.ok(passes(await gate("/api/allegro/offers", fresh)), "token wydany po unieważnieniu");
+  });
+
+  await test("odnawianie: token starszy niż doba dostaje nowe ciasteczko, świeży nie", async () => {
+    resetStore(env.dataDir);
+    const old = await auth.createSessionToken(PASSWORD, Date.now() - 2 * 86400e3);
+    const res = await gate("/api/allegro/offers", old);
+    assert.ok(passes(res));
+    const renewed = cookieOf(res);
+    assert.ok(renewed && renewed !== old, "brak nowego tokenu");
+    const info = await auth.readSessionToken(renewed, PASSWORD);
+    assert.ok(Math.abs(info.issuedAt - Date.now() / 1000) < 5);
+    assert.match(res.headers.get("set-cookie") ?? "", /HttpOnly/i);
+    const freshRes = await gate("/api/allegro/offers", await auth.createSessionToken(PASSWORD));
+    assert.strictEqual(freshRes.headers.get("set-cookie"), null);
+  });
+
+  await test("bez hasła na Vercelu: bramka i logowanie → 503; lokalnie otwarte", async () => {
+    const saved = { ...process.env };
+    try {
+      delete process.env.APP_PASSWORD;
+      process.env.VERCEL_ENV = "production";
+      assert.strictEqual((await gate("/api/allegro/offers")).status, 503);
+      assert.strictEqual((await gate("/")).status, 503);
+      assert.strictEqual((await login("cokolwiek")).status, 503);
+      delete process.env.VERCEL_ENV;
+      assert.ok(passes(await gate("/api/allegro/offers")));
+      assert.strictEqual((await login("cokolwiek")).status, 200);
+    } finally {
+      process.env.APP_PASSWORD = saved.APP_PASSWORD;
+      if (saved.VERCEL_ENV === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = saved.VERCEL_ENV;
+    }
+  });
+
+  await test(`wspólny limit: ${guard.LOGIN_GLOBAL_MAX_ATTEMPTS} prób z różnych adresów → 429 dla każdego, także dobrego hasła`, async () => {
+    resetStore(env.dataDir);
+    for (let i = 0; i < guard.LOGIN_GLOBAL_MAX_ATTEMPTS; i++) {
+      assert.strictEqual((await login("zle", `198.18.${Math.floor(i / 200)}.${i % 200}`)).status, 401, `próba ${i + 1}`);
+    }
+    assert.strictEqual((await login("zle", "198.19.0.1")).status, 429);
+    assert.strictEqual((await login(PASSWORD, "198.19.0.2")).status, 429, "w trakcie ataku nikt nowy się nie loguje");
+    resetStore(env.dataDir);
+    assert.strictEqual((await login(PASSWORD, "198.19.0.2")).status, 200, "po oknie znowu działa");
   });
 
   console.log(`\nauth-login: ${passed} testów OK, ${failures.length} nie przeszło`);

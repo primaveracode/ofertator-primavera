@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { AUTH_COOKIE, SESSION_TTL_SECONDS, createSessionToken, passwordMatches } from "@/lib/auth";
+import { AUTH_COOKIE, authMode, createSessionToken, passwordMatches, sessionCookieOptions } from "@/lib/auth";
 import {
   LOGIN_MAX_FAILURES,
   clearLoginFailures,
@@ -26,7 +26,7 @@ function tooMany(seconds: number) {
 /**
  * POST { password } — sprawdza hasło i ustawia ciasteczko sesji (podpisany
  * token, `lib/auth.ts`). Pakiet P4a: limit 10 nieudanych prób na IP w 15 min,
- * porównanie hasła stałoczasowe.
+ * porównanie hasła stałoczasowe; S2 (08.12.2026): wspólny limit 50 prób w 15 min dla wszystkich adresów.
  */
 export async function POST(req: NextRequest) {
   const password = process.env.APP_PASSWORD;
@@ -39,8 +39,17 @@ export async function POST(req: NextRequest) {
     // brak / nieprawidłowe ciało
   }
 
-  // Brak skonfigurowanego hasła → logowanie nie jest wymagane.
-  if (!password) return NextResponse.json({ ok: true });
+  // Brak skonfigurowanego hasła → lokalnie logowanie nie jest wymagane; na Vercelu i w buildzie
+  // produkcyjnym to błąd konfiguracji (audyt bezpieczeństwa 08.12.2026, S3), a nie „otwarte”.
+  if (!password) {
+    if (authMode(process.env) === "misconfigured") {
+      return NextResponse.json(
+        { error: "Brak hasła dostępu (APP_PASSWORD) w konfiguracji serwera.", code: "auth_misconfigured" },
+        { status: 503 },
+      );
+    }
+    return NextResponse.json({ ok: true });
+  }
 
   const ip = clientIp(req.headers);
   // Licznik jest zabezpieczeniem, nie warunkiem działania: gdy magazyn padnie,
@@ -64,12 +73,6 @@ export async function POST(req: NextRequest) {
 
   await clearLoginFailures(ip).catch(() => {});
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(AUTH_COOKIE, await createSessionToken(password), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-  });
+  res.cookies.set(AUTH_COOKIE, await createSessionToken(password), sessionCookieOptions());
   return res;
 }

@@ -1,24 +1,30 @@
 /**
  * Pomocnik logowania — bezpieczny dla środowiska Edge i Node (bramka `proxy.ts`).
  * Używa wyłącznie Web Crypto + TextEncoder, więc działa w obu runtime'ach.
+ * Moduł CZYSTY (bez magazynu) — unieważnienia sesji trzyma `lib/session-revocation.ts`.
  *
- * SESJA (pakiet P4a, 21.10): ciasteczko httpOnly niesie PODPISANY token
- * `v1.{ważnyDo}.{losowyId}.{podpis}`, podpis = HMAC-SHA256 kluczem wyprowadzonym
- * z `APP_PASSWORD`. Wcześniej ciasteczko było stałym skrótem SHA-256 hasła:
- * wyciek jednego ciasteczka działał bez końca (do zmiany hasła), a słabe hasło
- * dawało się z niego odzyskać offline. Teraz:
- *  - token wygasa po 30 dniach (data jest częścią podpisanej treści),
- *  - każdy token jest inny (losowy identyfikator),
+ * SESJA (pakiet P4a, 21.10; pakiet S-A audytu bezpieczeństwa 08.12.2026): ciasteczko
+ * httpOnly niesie PODPISANY token `v2.{wydany}.{ważnyDo}.{losowyId}.{podpis}`,
+ * podpis = HMAC-SHA256 kluczem wyprowadzonym z `APP_PASSWORD`.
+ *  - token wygasa po 7 dniach (data jest częścią podpisanej treści); bramka odnawia
+ *    go po dobie używania, więc osoba pracująca codziennie nie jest wylogowywana,
+ *  - data wydania pozwala „wylogować wszystkich” (unieważnić tokeny wydane wcześniej),
+ *    losowy identyfikator — unieważnić jeden token przy wylogowaniu,
  *  - zmiana hasła unieważnia wszystkie sesje (inny klucz podpisu),
  *  - z tokenu nie da się odzyskać hasła (HMAC, nie skrót samego hasła).
- * Stare ciasteczka (sam skrót) nie przejdą weryfikacji → jednorazowe wylogowanie.
+ * Tokeny `v1.{ważnyDo}.{id}.{podpis}` (30 dni, sprzed S-A) są nadal przyjmowane do wygaśnięcia —
+ * bez wymuszonego wylogowania przy wdrożeniu; ich data wydania = ważnyDo − 30 dni.
  */
 export const AUTH_COOKIE = "op_auth";
 
-/** Ważność sesji: 30 dni (tyle co dawne ciasteczko). */
-export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+/** Ważność sesji: 7 dni (audyt bezpieczeństwa 08.12.2026, S1; wcześniej 30). */
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+/** Po takim czasie od wydania bramka wydaje nowy token (sesja „przesuwna”). */
+export const SESSION_RENEW_AFTER_SECONDS = 60 * 60 * 24;
+/** Ważność tokenów `v1` — potrzebna do wyliczenia ich daty wydania. */
+const LEGACY_V1_TTL_SECONDS = 60 * 60 * 24 * 30;
 
-const TOKEN_VERSION = "v1";
+const TOKEN_VERSION = "v2";
 const enc = new TextEncoder();
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -52,37 +58,144 @@ async function signingKey(password: string): Promise<CryptoKey> {
 
 /** Nowy token sesji. `nowMs` tylko dla testów. */
 export async function createSessionToken(password: string, nowMs: number = Date.now()): Promise<string> {
-  const expires = Math.floor(nowMs / 1000) + SESSION_TTL_SECONDS;
+  const issued = Math.floor(nowMs / 1000);
+  const expires = issued + SESSION_TTL_SECONDS;
   const id = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
-  const payload = `${TOKEN_VERSION}.${expires}.${id}`;
+  const payload = `${TOKEN_VERSION}.${issued}.${expires}.${id}`;
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await signingKey(password), enc.encode(payload)));
   return `${payload}.${toBase64Url(sig)}`;
 }
 
+/** Odczytana, ZWERYFIKOWANA sesja (czasy w sekundach). */
+export interface SessionInfo {
+  id: string;
+  issuedAt: number;
+  expiresAt: number;
+}
+
 /**
- * Czy token jest ważny: poprawny format, podpis zgodny (weryfikacja przez
+ * Sesja z tokenu albo `null`: poprawny format, podpis zgodny (weryfikacja przez
  * `crypto.subtle.verify` — stałoczasowa) i data ważności w przyszłości.
+ * Unieważnień NIE sprawdza (to robi bramka z magazynem).
  */
+export async function readSessionToken(
+  token: string | undefined | null,
+  password: string,
+  nowMs: number = Date.now(),
+): Promise<SessionInfo | null> {
+  if (!token || token.length > 300) return null;
+  const parts = token.split(".");
+  let issuedRaw: string;
+  let expiresRaw: string;
+  let id: string;
+  let sigRaw: string;
+  if (parts.length === 5 && parts[0] === "v2") {
+    [, issuedRaw, expiresRaw, id, sigRaw] = parts;
+  } else if (parts.length === 4 && parts[0] === "v1") {
+    [, expiresRaw, id, sigRaw] = parts;
+    issuedRaw = "0";
+  } else {
+    return null;
+  }
+  if (!/^\d{1,12}$/.test(expiresRaw) || !/^\d{1,12}$/.test(issuedRaw) || !id) return null;
+  const sig = fromBase64Url(sigRaw);
+  if (!sig || sig.length !== 32) return null;
+  const payload = parts.slice(0, -1).join(".");
+  const ok = await crypto.subtle.verify("HMAC", await signingKey(password), sig, enc.encode(payload));
+  if (!ok) return null;
+  const expiresAt = Number(expiresRaw);
+  if (expiresAt <= Math.floor(nowMs / 1000)) return null;
+  const issuedAt = parts[0] === "v1" ? expiresAt - LEGACY_V1_TTL_SECONDS : Number(issuedRaw);
+  return { id, issuedAt, expiresAt };
+}
+
+/** Czy token jest ważny (podpis + data) — bez sprawdzania unieważnień. */
 export async function verifySessionToken(
   token: string | undefined | null,
   password: string,
   nowMs: number = Date.now(),
 ): Promise<boolean> {
-  if (!token || token.length > 300) return false;
-  const parts = token.split(".");
-  if (parts.length !== 4 || parts[0] !== TOKEN_VERSION) return false;
-  const [version, expiresRaw, id, sigRaw] = parts;
-  if (!/^\d{1,12}$/.test(expiresRaw) || !id) return false;
-  const sig = fromBase64Url(sigRaw);
-  if (!sig || sig.length !== 32) return false;
-  const ok = await crypto.subtle.verify(
-    "HMAC",
-    await signingKey(password),
-    sig,
-    enc.encode(`${version}.${expiresRaw}.${id}`),
-  );
-  if (!ok) return false;
-  return Number(expiresRaw) > Math.floor(nowMs / 1000);
+  return (await readSessionToken(token, password, nowMs)) !== null;
+}
+
+/** Czy bramka ma już wydać nowy token (sesja używana dłużej niż doba). */
+export function sessionNeedsRenewal(session: SessionInfo, nowMs: number = Date.now()): boolean {
+  return Math.floor(nowMs / 1000) - session.issuedAt >= SESSION_RENEW_AFTER_SECONDS;
+}
+
+/** Atrybuty ciasteczka sesji — jedno miejsce dla logowania i odnawiania w bramce. */
+export function sessionCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+  };
+}
+
+// ---- Unieważnienia (stan trzyma lib/session-revocation.ts) -------------------
+
+/** Unieważnione sesje: tokeny wydane do `revokedBefore` włącznie + pojedyncze identyfikatory. */
+export interface RevocationState {
+  /** „Wyloguj wszystkich”: sekunda, do której (włącznie) wydane tokeny są nieważne. */
+  revokedBefore?: number;
+  /** Wylogowane tokeny: identyfikator → ich `expiresAt` (do sprzątania). */
+  revoked?: Record<string, number>;
+}
+
+export function isSessionRevoked(session: SessionInfo, state: RevocationState | null | undefined): boolean {
+  if (!state) return false;
+  if (typeof state.revokedBefore === "number" && session.issuedAt <= state.revokedBefore) return true;
+  return Boolean(state.revoked && Object.prototype.hasOwnProperty.call(state.revoked, session.id));
+}
+
+/** Usuwa wpisy tokenów, które i tak już wygasły. */
+export function pruneRevocations(state: RevocationState, nowSec: number): RevocationState {
+  const revoked: Record<string, number> = {};
+  for (const [id, exp] of Object.entries(state.revoked ?? {})) {
+    if (typeof exp === "number" && exp > nowSec) revoked[id] = exp;
+  }
+  return { ...(typeof state.revokedBefore === "number" ? { revokedBefore: state.revokedBefore } : {}), revoked };
+}
+
+// ---- Tryb bramki i zapisy z cudzych stron ------------------------------------
+
+/**
+ * Jak bramka ma działać bez względu na żądanie (audyt bezpieczeństwa 08.12.2026, S3):
+ *  - `password` — jest `APP_PASSWORD`, logowanie wymagane,
+ *  - `open` — brak hasła lokalnie (`next dev`, testy) albo jawne `APP_AUTH_DISABLED=1` poza Vercelem,
+ *  - `misconfigured` — brak hasła na Vercelu (produkcja, podgląd) albo w buildzie produkcyjnym
+ *    bez `APP_AUTH_DISABLED=1` → bramka odmawia 503 zamiast otwierać aplikację (wcześniej: otwarta).
+ */
+export type AuthMode = "password" | "open" | "misconfigured";
+
+export function authMode(env: Record<string, string | undefined>): AuthMode {
+  if (env.APP_PASSWORD) return "password";
+  if (env.VERCEL_ENV === "production" || env.VERCEL_ENV === "preview") return "misconfigured";
+  if (env.NODE_ENV === "production" && env.APP_AUTH_DISABLED !== "1") return "misconfigured";
+  return "open";
+}
+
+/**
+ * Czy żądanie to zapis wysłany z CUDZEJ strony (CSRF; audyt bezpieczeństwa 08.12.2026, S4).
+ * Odczyty (GET/HEAD/OPTIONS) przechodzą — nawigacja z linku musi działać.
+ * Przeglądarka dokłada `Sec-Fetch-Site` i `Origin` do każdego POST/PUT/PATCH/DELETE;
+ * brak obu = klient spoza przeglądarki (curl, cron), który i tak nie ma cudzego ciasteczka.
+ */
+export function isCrossSiteWrite(method: string, headers: Headers, host: string | null): boolean {
+  const m = method.toUpperCase();
+  if (m === "GET" || m === "HEAD" || m === "OPTIONS") return false;
+  const site = headers.get("sec-fetch-site")?.toLowerCase();
+  if (site === "cross-site" || site === "same-site") return true;
+  const origin = headers.get("origin");
+  if (origin === null) return false;
+  if (origin === "null") return true;
+  try {
+    return !host || new URL(origin).host.toLowerCase() !== host.toLowerCase();
+  } catch {
+    return true;
+  }
 }
 
 /**

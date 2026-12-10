@@ -51,8 +51,10 @@ ORIGIN=$(grep "^ATRAPA" "$SCR/mock.out" | awk '{print $2}')
 [ -z "$ORIGIN" ] && { echo "atrapa nie wystartowała"; cat "$SCR/mock.out"; exit 1; }
 echo "atrapa: $ORIGIN"
 
+# APP_AUTH_DISABLED=1: `next start` (PROD=1) to build produkcyjny — bez hasła bramka odmawia 503 (S3, 10.12.2026).
 cat > .env.development.local <<EOF
 APP_PASSWORD=
+APP_AUTH_DISABLED=1
 ALLEGRO_ENV=sandbox
 ALLEGRO_CLIENT_ID=atrapa
 ALLEGRO_CLIENT_SECRET=atrapa

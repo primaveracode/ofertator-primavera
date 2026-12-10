@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Bez nagłówka `X-Powered-By: Next.js` (audyt bezpieczeństwa 08.12.2026, S9).
+  poweredByHeader: false,
   // Tryb "standalone" — samodzielny serwer Node do obrazu Docker / własnego VPS.
   // Vercel ignoruje tę opcję i buduje po swojemu, więc jest bezpieczna wszędzie.
   output: "standalone",

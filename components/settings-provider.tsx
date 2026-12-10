@@ -28,7 +28,8 @@ interface SettingsContextValue {
   renameAccount: (id: string, label: string) => Promise<boolean>;
   // dostęp / sesja
   authEnabled: boolean;
-  logout: () => Promise<void>;
+  /** `"all"` — wylogowuje wszystkie urządzenia (unieważnia każdą sesję, także tę). */
+  logout: (scope?: "all") => Promise<void>;
 }
 
 const SettingsContext = React.createContext<SettingsContextValue | null>(null);
@@ -106,11 +107,26 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const logout = React.useCallback(async () => {
+  const logout = React.useCallback(async (scope?: "all") => {
+    let failed = false;
     try {
-      await fetch("/api/logout", { method: "POST" });
+      const res = await fetch("/api/logout", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(scope === "all" ? { scope: "all" } : {}),
+      });
+      // 401 = sesja już nieważna (np. „wyloguj wszystkie” z innego urządzenia) — to też wylogowanie.
+      failed = !res.ok && res.status !== 401;
     } catch {
-      // i tak przekierowujemy na ekran logowania
+      failed = true;
+    }
+    // Ciasteczko i tak znika, ale brak unieważnienia trzeba powiedzieć wprost — nie udajemy sukcesu.
+    if (failed) {
+      window.alert(
+        scope === "all"
+          ? "Nie udało się potwierdzić wylogowania wszystkich urządzeń. Zaloguj się ponownie i spróbuj jeszcze raz."
+          : "Nie udało się potwierdzić unieważnienia sesji na serwerze (ta przeglądarka jest wylogowana).",
+      );
     }
     window.location.href = "/login";
   }, []);

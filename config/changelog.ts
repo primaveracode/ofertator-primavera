@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-10-bezpieczniejsze-logowanie",
+    date: "2026-12-10",
+    area: "Cała aplikacja",
+    title: "Bezpieczniejsze logowanie",
+    items: [
+      "Wylogowanie naprawdę kończy sesję — skopiowane ciasteczko przestaje działać (wcześniej działało do 30 dni).",
+      "Sesja trwa 7 dni od ostatniego użycia (wcześniej 30 dni od logowania). Kto pracuje codziennie, nie jest wylogowywany.",
+      "W Ustawieniach jest „Wyloguj wszystkie urządzenia” — po zgubieniu laptopa albo gdy ktoś nie powinien już mieć dostępu. Wylogowuje każdego, także Ciebie.",
+      "Przy masowych próbach zgadywania hasła z wielu adresów logowanie wstrzymuje się dla wszystkich na kwadrans (otwarte sesje działają dalej).",
+    ],
+    note: "Jeśli logowanie pokaże „za dużo prób”, a nikt z zespołu się nie mylił, daj znać — to może być próba włamania.",
+  },
+  {
     id: "2026-12-09-miniatury-zatwierdz-mimo-kontroli",
     date: "2026-12-09",
     area: "08 · Poprawa miniatur",

@@ -66,6 +66,7 @@
     "../app/api/blocks/update/route.ts",
     "../app/api/blocks/verify/route.ts",
     "../app/api/login/route.ts",
+    "../app/api/logout/route.ts",
     "../proxy.ts",
     "../app/api/allegro/publication/route.ts",
     "../app/api/dedup/restore/route.ts",

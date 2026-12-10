@@ -403,6 +403,22 @@ export function SettingsDialog() {
               <LogOut className="mr-1.5 h-4 w-4" />
               Wyloguj się z aplikacji
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Wylogować WSZYSTKIE urządzenia (także to)? Każda osoba z zespołu będzie musiała zalogować się ponownie. Użyj po zgubieniu laptopa albo gdy ktoś nie powinien już mieć dostępu (wtedy zmień też hasło).",
+                  )
+                ) {
+                  void logout("all");
+                }
+              }}
+            >
+              Wyloguj wszystkie urządzenia
+            </Button>
           </>
         )}
       </DialogContent>

@@ -24,6 +24,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-10-wylaczanie-odczyt-kontrolny",
+    date: "2026-12-10",
+    area: "03 · Wyłączanie ofert",
+    title: "„Potwierdzone” znaczy teraz: sprawdzone w Allegro",
+    items: [
+      "Po zakończeniu, przywróceniu i trwałym wyłączeniu ofertator odczytuje każdą ofertę z Allegro. „Potwierdzone” pojawia się tylko wtedy, gdy oferta naprawdę ma nowy stan — wcześniej wystarczyło, że Allegro zgłosiło wykonanie.",
+      "Gdy Allegro zgłosi wykonanie, a oferta ma inny stan, wynik pokazuje „ROZBIEŻNOŚĆ” i taka oferta trafia do „Ponów nieudane i niepotwierdzone”.",
+      "„Przywróć oferty” najpierw sprawdza stan ofert (bez zmian w Allegro): ile jest do przywrócenia, ile już działa i ile ma stan 0. Już aktywne oferty są pomijane.",
+      "Nowa sekcja „Historia operacji”: kiedy, jaka akcja, ile ofert i z jakim wynikiem — z eksportem szczegółów.",
+    ],
+    note: "Wynik pojawia się kilka–kilkanaście sekund później niż dotąd, bo oferty są dodatkowo sprawdzane.",
+  },
+  {
     id: "2026-12-10-bezpieczniejsze-logowanie",
     date: "2026-12-10",
     area: "Cała aplikacja",

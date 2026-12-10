@@ -328,6 +328,21 @@ export interface PublicationResult {
    * jak w pełni wyłączona.
    */
   endUnconfirmed?: number;
+  /**
+   * Odczyt kontrolny po END / ACTIVATE / HARD_END (audyt 10.12, K1): „ok” wymaga odczytu
+   * oferty zgodnego z akcją. `mismatched` = Allegro zgłosiło wykonanie, a odczyt temu przeczy.
+   */
+  verification?: { read: number; confirmed: number; mismatched: number; unread: number };
+  /** Zapis do historii operacji 03 (pomocniczy — `saved:false` nie cofa operacji). */
+  history?: { saved: boolean };
+  /** Tylko tryb próbny ACTIVATE: plan z odczytu ofert (co zostanie przywrócone). */
+  preview?: {
+    offers: { offerId: string; status?: string; available?: number; error?: string; plan: "activate" | "already_active" | "unknown" }[];
+    toActivate: number;
+    alreadyActive: number;
+    unknown: number;
+    zeroStock: number;
+  };
 }
 
 /** Wynik jednej oferty w raporcie zakładki 03. */

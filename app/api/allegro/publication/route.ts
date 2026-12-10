@@ -7,6 +7,12 @@ import {
   hardEndOffers,
   restoreOfferQuantities,
 } from "@/lib/allegro";
+import {
+  listPublicationHistory,
+  readPublicationOperation,
+  recordPublicationOperation,
+} from "@/lib/publication-history";
+import { planActivate, readOfferStates, verifyPublicationResult } from "@/lib/publication-verify";
 import type {
   ApiErrorBody,
   PublicationRequest,
@@ -33,6 +39,13 @@ export const maxDuration = 300;
  */
 const MAX_OFFERS_PER_REQUEST = 2000;
 
+/** Budżet całego żądania pod `maxDuration = 300` (z zapasem na zwrot raportu). */
+const REQUEST_BUDGET_MS = 270_000;
+/** Odczyt kontrolny po poleceniu: najwyżej tyle (mniej, gdy polecenie zjadło czas). */
+const VERIFY_BUDGET_MS = 60_000;
+/** Podgląd „Przywróć oferty” (tryb próbny, sam odczyt). */
+const PREVIEW_BUDGET_MS = 45_000;
+
 const VALID_ACTIONS: PublicationRequestAction[] = [
   "END",
   "ACTIVATE",
@@ -50,6 +63,7 @@ const VALID_ACTIONS: PublicationRequestAction[] = [
  *  - `RESTORE_STOCK` — przywraca stany magazynowe z kopii sprzed HARD_END.
  */
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
   let body: PublicationRequest;
   try {
     body = (await req.json()) as PublicationRequest;
@@ -126,6 +140,12 @@ export async function POST(req: NextRequest) {
         HARD_END: "kopia stanów + wyzerowanie stanu + zakończenie publikacji",
         RESTORE_STOCK: "przywrócenie stanów magazynowych z kopii",
       };
+      // „Przywróć oferty” (W2, audyt 10.12): tryb próbny czyta stan ofert i mówi, co naprawdę
+      // zostanie przywrócone — sam odczyt, zero zapisów.
+      const preview =
+        action === "ACTIVATE"
+          ? planActivate(offerIds, await readOfferStates(accountId, offerIds, Date.now() + PREVIEW_BUDGET_MS))
+          : undefined;
       return NextResponse.json<PublicationResult>({
         ok: true,
         action,
@@ -135,7 +155,10 @@ export async function POST(req: NextRequest) {
         pending: 0,
         errors: [],
         dryRun: true,
-        message: `Tryb próbny: ${offerIds.length} ofert do przetworzenia (${labels[action]}). Nic nie zostało zmienione w Allegro.`,
+        ...(preview ? { preview } : {}),
+        message: preview
+          ? `Tryb próbny: do przywrócenia ${preview.toActivate}, już aktywne ${preview.alreadyActive}, nie udało się sprawdzić ${preview.unknown}. Nic nie zostało zmienione w Allegro.`
+          : `Tryb próbny: ${offerIds.length} ofert do przetworzenia (${labels[action]}). Nic nie zostało zmienione w Allegro.`,
       });
     }
 
@@ -145,7 +168,17 @@ export async function POST(req: NextRequest) {
         : action === "RESTORE_STOCK"
           ? await restoreOfferQuantities(accountId, offerIds)
           : await changeOffersPublication(accountId, offerIds, action);
-    return NextResponse.json(result);
+    // 🔴 Odczyt kontrolny (K1, audyt 10.12): „ok” tylko wtedy, gdy oferta naprawdę ma oczekiwany
+    // stan. Sam status zadania Allegro nie wystarcza (zasada domu 1).
+    const remaining = REQUEST_BUDGET_MS - (Date.now() - startedAt);
+    const verified = await verifyPublicationResult(
+      accountId,
+      result,
+      Math.max(5_000, Math.min(VERIFY_BUDGET_MS, remaining)),
+    );
+    // Historia operacji (W3) — pomocnicza, nie blokuje wyniku.
+    const history = await recordPublicationOperation(accountId, verified);
+    return NextResponse.json({ ...verified, history: { saved: history.saved } });
   } catch (err) {
     if (err instanceof AllegroError) {
       return NextResponse.json<ApiErrorBody>(
@@ -157,5 +190,29 @@ export async function POST(req: NextRequest) {
       { error: "Nieoczekiwany błąd podczas zmiany publikacji ofert." },
       { status: 500 },
     );
+  }
+}
+
+/**
+ * GET /api/allegro/publication?accountId=…[&id=…] — historia operacji zakładki 03
+ * (bez `id`: ostatnie operacje konta; z `id`: wynik per oferta jednej operacji). Sam odczyt magazynu.
+ */
+export async function GET(req: NextRequest) {
+  const url = new URL(req.url);
+  let accountId = url.searchParams.get("accountId") ?? "";
+  try {
+    if (!accountId) accountId = (await getConnectionStatus()).activeId ?? "";
+    if (!accountId) {
+      return NextResponse.json<ApiErrorBody>({ error: "Nie wybrano konta Allegro.", code: "no_account" }, { status: 400 });
+    }
+    const id = url.searchParams.get("id");
+    if (id) {
+      const op = await readPublicationOperation(accountId, id);
+      if (!op) return NextResponse.json<ApiErrorBody>({ error: "Nie ma takiej operacji (mogła wygasnąć)." }, { status: 404 });
+      return NextResponse.json({ operation: op });
+    }
+    return NextResponse.json({ entries: await listPublicationHistory(accountId) });
+  } catch {
+    return NextResponse.json<ApiErrorBody>({ error: "Nie udało się odczytać historii operacji." }, { status: 500 });
   }
 }

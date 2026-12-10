@@ -16,6 +16,7 @@ import {
   XCircle,
   Lightbulb,
   Download,
+  History,
 } from "lucide-react";
 
 import { useSettings } from "@/components/settings-provider";
@@ -69,6 +70,7 @@ import type {
   PublicationResult,
 } from "@/types";
 import { exportTableCsv, exportTableXlsx, type TableCell } from "@/lib/export-table";
+import type { PublicationHistoryDetail, PublicationHistoryEntry } from "@/lib/publication-history";
 
 const PAGE_SIZE = 100;
 /**
@@ -138,6 +140,17 @@ export function OfferDisable() {
     React.useState<PublicationRequestAction | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [result, setResult] = React.useState<PublicationResult | null>(null);
+  /** „Przywróć oferty”: podgląd z trybu próbnego (W2, audyt 10.12) — co naprawdę zostanie przywrócone. */
+  const [preview, setPreview] = React.useState<PublicationResult["preview"] | null>(null);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
+  const [previewError, setPreviewError] = React.useState<string | null>(null);
+  const previewSeq = React.useRef(0);
+  /** Historia operacji 03 (W3) — ładowana na żądanie. */
+  const [historyOpen, setHistoryOpen] = React.useState(false);
+  const [historyLoading, setHistoryLoading] = React.useState(false);
+  const [historyEntries, setHistoryEntries] = React.useState<PublicationHistoryEntry[] | null>(null);
+  const [historyError, setHistoryError] = React.useState<string | null>(null);
+  const [historyDetail, setHistoryDetail] = React.useState<PublicationHistoryDetail | null>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   // Modal „Wybierz z listy"
@@ -281,6 +294,89 @@ export function OfferDisable() {
     setIsRetryRun(false);
     setConfirmText("");
     setConfirmAction(action);
+    if (action === "ACTIVATE") void loadPreview(validIds);
+  };
+
+  /**
+   * Tryb próbny „Przywróć oferty”: trasa czyta stan ofert (zero zapisów) i mówi, ile jest do
+   * przywrócenia, ile już działa, czego nie udało się sprawdzić i ile ma zerowy stan.
+   */
+  const loadPreview = async (ids: string[]) => {
+    const seq = ++previewSeq.current;
+    setPreview(null);
+    setPreviewError(null);
+    setPreviewLoading(true);
+    try {
+      const res = await fetch("/api/allegro/publication", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accountId: activeId, offerIds: ids, action: "ACTIVATE", dryRun: true }),
+      });
+      const data = await res.json().catch(() => null);
+      if (seq !== previewSeq.current) return;
+      if (!res.ok || !data?.preview) {
+        setPreviewError(data?.error || `Nie udało się sprawdzić stanu ofert (HTTP ${res.status}).`);
+        return;
+      }
+      setPreview(data.preview);
+    } catch {
+      if (seq === previewSeq.current) setPreviewError("Błąd połączenia — nie udało się sprawdzić stanu ofert.");
+    } finally {
+      if (seq === previewSeq.current) setPreviewLoading(false);
+    }
+  };
+
+  /** ID wysyłane przy ACTIVATE: do przywrócenia + niesprawdzone (bez już aktywnych); bez podglądu — wszystkie. */
+  const activateIds = React.useMemo(() => {
+    if (!preview) return runIds;
+    const keep = new Set(preview.offers.filter((o) => o.plan !== "already_active").map((o) => o.offerId));
+    return runIds.filter((id) => keep.has(id));
+  }, [preview, runIds]);
+
+  const loadHistory = React.useCallback(async () => {
+    if (!activeId) return;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const res = await fetch(`/api/allegro/publication?accountId=${encodeURIComponent(activeId)}`, { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(data?.entries)) {
+        setHistoryError(data?.error || `Nie udało się wczytać historii (HTTP ${res.status}).`);
+        return;
+      }
+      setHistoryEntries(data.entries);
+    } catch {
+      setHistoryError("Błąd połączenia — historia niewczytana.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [activeId]);
+
+  const openHistoryDetail = async (id: string) => {
+    if (!activeId) return;
+    try {
+      const res = await fetch(
+        `/api/allegro/publication?accountId=${encodeURIComponent(activeId)}&id=${encodeURIComponent(id)}`,
+        { cache: "no-store" },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.operation) {
+        toast.error(data?.error || "Nie udało się wczytać szczegółów operacji.");
+        return;
+      }
+      setHistoryDetail(data.operation);
+    } catch {
+      toast.error("Błąd połączenia — szczegóły niewczytane.");
+    }
+  };
+
+  const exportHistoryDetail = () => {
+    if (!historyDetail) return;
+    exportTableCsv(
+      ["ID oferty", "Akcja", "Wynik", "Komunikat"],
+      historyDetail.offers.map((o) => [o.offerId, ACTION_LABELS[historyDetail.action], OFFER_STATUS_LABELS[o.status], o.message ?? ""]),
+      `wylaczanie-historia-${new Date(historyDetail.at).toISOString().slice(0, 10)}.csv`,
+    );
   };
 
   /** Oferty z ostatniego wyniku, które warto ponowić: błąd albo brak potwierdzenia. */
@@ -309,6 +405,7 @@ export function OfferDisable() {
     setIsRetryRun(true);
     setConfirmText("");
     setConfirmAction(lastMode);
+    if (lastMode === "ACTIVATE") void loadPreview(retryIds);
   };
 
   const exportRows = (): TableCell[][] =>
@@ -349,7 +446,7 @@ export function OfferDisable() {
 
   const runAction = async () => {
     const action = confirmAction;
-    const ids = runIds;
+    const ids = action === "ACTIVATE" ? activateIds : runIds;
     setConfirmAction(null);
     if (!action || !activeId || ids.length === 0) return;
     setLastMode(action);
@@ -400,7 +497,7 @@ export function OfferDisable() {
             `${verb} ${r.success} ${plOffers(r.success)} (stan wyzerowany), ale zakończenia (END) Allegro nie potwierdziło dla ${r.endUnconfirmed} — szczegóły w wyniku.`,
           );
         } else {
-          toast.success(`${verb} ${r.success} ${plOffers(r.success)}.`);
+          toast.success(`${verb} ${r.success} ${plOffers(r.success)} — potwierdzone odczytem z Allegro.`);
         }
       } else {
         toast.warning(r.message || "Zakończono z problemami.");
@@ -409,6 +506,7 @@ export function OfferDisable() {
       toast.error("Błąd połączenia. Spróbuj ponownie.");
     } finally {
       setLoading(false);
+      if (historyOpen) void loadHistory();
     }
   };
 
@@ -435,6 +533,8 @@ export function OfferDisable() {
   const isActivate = confirmAction === "ACTIVATE";
   const isHard = confirmAction === "HARD_END";
   const isRestoreStock = confirmAction === "RESTORE_STOCK";
+  /** Przy „Przywróć oferty” z podglądem liczymy tylko oferty, które naprawdę zostaną wysłane. */
+  const dialogCount = isActivate && preview ? activateIds.length : runIds.length;
   // Od TYPE_TO_CONFIRM_MIN ofert zapis wymaga wpisania liczby (ACTIVATE to
   // naprawa — wystarczy zwykłe potwierdzenie).
   const needsTypedCount =
@@ -637,6 +737,24 @@ export function OfferDisable() {
               <p className="text-muted-foreground">{result.message}</p>
             )}
 
+            {/* Odczyt kontrolny (K1, audyt 10.12): „Potwierdzone” = odczyt oferty zgodny z akcją. */}
+            {result.verification && (
+              <p className="text-xs text-muted-foreground">
+                Odczyt kontrolny z Allegro: potwierdzono {result.verification.confirmed}
+                {result.verification.mismatched > 0 && (
+                  <span className="font-medium text-destructive">
+                    , rozbieżność {result.verification.mismatched} (Allegro zgłosiło wykonanie, a oferta ma inny stan)
+                  </span>
+                )}
+                {result.verification.unread > 0 && <>, nie udało się odczytać {result.verification.unread}</>}.
+              </p>
+            )}
+            {result.history && !result.history.saved && !result.dryRun && (
+              <p className="text-xs text-warning-ink">
+                Operacja wykonana, ale nie zapisała się w historii (problem z magazynem) — zachowaj eksport wyniku.
+              </p>
+            )}
+
             {/* Stan kopii stanów magazynowych — mówimy wprost, czy da się cofnąć. */}
             {result.stockBackup && (
               <div
@@ -736,6 +854,103 @@ export function OfferDisable() {
         </Card>
       )}
 
+      {/* Historia operacji (W3, audyt 10.12) — także po zamknięciu karty i dla innych osób. */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <History className="h-4 w-4" />
+            Historia operacji
+          </CardTitle>
+          <CardDescription>
+            Każde zakończenie, przywrócenie, trwałe wyłączenie i przywrócenie stanów na koncie {activeLabel} — kiedy,
+            ile ofert i z jakim wynikiem (ostatnie 100, przez 180 dni).
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={historyLoading || !activeId}
+            onClick={() => {
+              setHistoryOpen(true);
+              void loadHistory();
+            }}
+          >
+            {historyLoading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <History className="mr-1.5 h-4 w-4" />}
+            {historyOpen ? "Odśwież historię" : "Pokaż historię"}
+          </Button>
+          {historyError && <p className="text-destructive">{historyError}</p>}
+          {historyOpen && historyEntries && historyEntries.length === 0 && !historyLoading && (
+            <p className="text-muted-foreground">Brak zapisanych operacji na tym koncie.</p>
+          )}
+          {historyOpen && historyEntries && historyEntries.length > 0 && (
+            <div className="max-h-80 overflow-auto rounded-md border">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/50 text-left">
+                  <tr>
+                    <th className="p-2 font-medium">Kiedy</th>
+                    <th className="p-2 font-medium">Akcja</th>
+                    <th className="p-2 font-medium">Wysłano</th>
+                    <th className="p-2 font-medium">Potwierdzone</th>
+                    <th className="p-2 font-medium">Błędy</th>
+                    <th className="p-2 font-medium">Bez potwierdzenia</th>
+                    <th className="p-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyEntries.map((h) => (
+                    <tr key={h.id} className="border-t">
+                      <td className="p-2 font-mono">{new Date(h.at).toLocaleString("pl-PL")}</td>
+                      <td className="p-2">{ACTION_LABELS[h.action]}</td>
+                      <td className="p-2">{h.requested}</td>
+                      <td className="p-2">{h.success}</td>
+                      <td className="p-2">{h.failed}</td>
+                      <td className="p-2">
+                        {h.pending}
+                        {(h.mismatched ?? 0) > 0 && <span className="text-destructive"> (rozbieżne {h.mismatched})</span>}
+                      </td>
+                      <td className="p-2 text-right">
+                        <Button variant="ghost" size="sm" onClick={() => void openHistoryDetail(h.id)}>
+                          Szczegóły
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {historyDetail && (
+            <div className="space-y-2 rounded-md border p-2.5 text-xs">
+              <p className="font-medium">
+                {ACTION_LABELS[historyDetail.action]} — {new Date(historyDetail.at).toLocaleString("pl-PL")} —{" "}
+                {historyDetail.offers.length} {plOffers(historyDetail.offers.length)}
+              </p>
+              <ul className="max-h-48 space-y-0.5 overflow-y-auto font-mono text-muted-foreground">
+                {historyDetail.offers.slice(0, 200).map((o) => (
+                  <li key={o.offerId}>
+                    {o.offerId} — {OFFER_STATUS_LABELS[o.status]}
+                    {o.message ? ` — ${o.message}` : ""}
+                  </li>
+                ))}
+              </ul>
+              {historyDetail.offers.length > 200 && (
+                <p className="text-muted-foreground">Pokazano 200 z {historyDetail.offers.length} — pełna lista w eksporcie.</p>
+              )}
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={exportHistoryDetail}>
+                  <Download className="mr-1.5 h-4 w-4" />
+                  Eksport CSV
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setHistoryDetail(null)}>
+                  Zamknij
+                </Button>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Dialog potwierdzenia */}
       <Dialog
         open={confirmAction !== null}
@@ -762,10 +977,11 @@ export function OfferDisable() {
                       : isRestoreStock
                         ? "Objętych przywróceniem stanów"
                         : "Zakończonych"}{" "}
-                  {pluralVerb(runIds.length)}{" "}
+                  {pluralVerb(dialogCount)}{" "}
                   <strong>
-                    {runIds.length} {plOffers(runIds.length)}
-                  </strong>{" "}
+                    {dialogCount} {plOffers(dialogCount)}
+                  </strong>
+                  {isActivate && preview && dialogCount !== runIds.length ? ` (z ${runIds.length} podanych)` : ""}{" "}
                   na koncie <strong>{activeLabel}</strong>
                   {isRetryRun
                     ? " — ponowienie ofert z błędem albo bez potwierdzenia z poprzedniego wyniku (pole ID bez zmian)."
@@ -804,7 +1020,39 @@ export function OfferDisable() {
                     sprzedaż towaru, którego może nie być.
                   </p>
                 ) : isActivate ? (
-                  <p>Oferty zostaną ponownie aktywowane (o ile to możliwe).</p>
+                  <div className="space-y-2">
+                    <p>Najpierw sprawdzamy w Allegro stan każdej oferty (tryb próbny — nic nie jest zmieniane).</p>
+                    {previewLoading && (
+                      <p className="flex items-center gap-2 text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin" /> Sprawdzam stan ofert…
+                      </p>
+                    )}
+                    {previewError && (
+                      <p className="text-warning-ink">
+                        {previewError} Możesz przywrócić mimo to — wynik i tak potwierdzi odczyt każdej oferty.
+                      </p>
+                    )}
+                    {preview && (
+                      <div className="rounded-md border p-2.5 text-xs">
+                        <p>
+                          Do przywrócenia: <strong>{preview.toActivate}</strong> · już aktywne (pominięte):{" "}
+                          <strong>{preview.alreadyActive}</strong>
+                          {preview.unknown > 0 && (
+                            <>
+                              {" "}· nie udało się sprawdzić (wyślemy mimo to): <strong>{preview.unknown}</strong>
+                            </>
+                          )}
+                        </p>
+                        {preview.zeroStock > 0 && (
+                          <p className="mt-1 text-warning-ink">
+                            {preview.zeroStock} {plOffers(preview.zeroStock)} do przywrócenia ma stan 0 — po przywróceniu
+                            nic się nie sprzeda (Allegro może je odrzucić). Najpierw „Przywróć stany magazynowe”, jeśli
+                            to oferty po trwałym wyłączeniu.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <p>
                     Zakończone oferty znikną z listy aktywnych, ale{" "}
@@ -840,7 +1088,10 @@ export function OfferDisable() {
               // nie może wyglądać jak operacja destrukcyjna.
               variant={isActivate || isRestoreStock ? "success" : "destructive"}
               onClick={runAction}
-              disabled={needsTypedCount && confirmText.trim() !== String(runIds.length)}
+              disabled={
+                (needsTypedCount && confirmText.trim() !== String(runIds.length)) ||
+                (isActivate && (previewLoading || activateIds.length === 0))
+              }
             >
               {isActivate ? (
                 <RotateCcw className="mr-1.5 h-4 w-4" />
@@ -854,7 +1105,9 @@ export function OfferDisable() {
               {isHard
                 ? "Trwale wyłącz"
                 : isActivate
-                  ? "Przywróć"
+                  ? activateIds.length === 0 && !previewLoading
+                    ? "Nic do przywrócenia"
+                    : `Przywróć (${activateIds.length})`
                   : isRestoreStock
                     ? "Przywróć stany"
                     : "Zakończ"}

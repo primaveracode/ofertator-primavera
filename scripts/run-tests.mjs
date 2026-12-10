@@ -78,6 +78,7 @@ export const SERVER_TESTS = [
   "token-refresh-lock",
   "dedup-ai-routes",
   "audit-0608-d",
+  "publication-verify",
 ];
 
 function run(cmd, args) {

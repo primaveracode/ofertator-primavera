@@ -33,6 +33,8 @@ export const CHANGELOG: ChangelogEntry[] = [
       "Gdy Allegro zgłosi wykonanie, a oferta ma inny stan, wynik pokazuje „ROZBIEŻNOŚĆ” i taka oferta trafia do „Ponów nieudane i niepotwierdzone”.",
       "„Przywróć oferty” najpierw sprawdza stan ofert (bez zmian w Allegro): ile jest do przywrócenia, ile już działa i ile ma stan 0. Już aktywne oferty są pomijane.",
       "Nowa sekcja „Historia operacji”: kiedy, jaka akcja, ile ofert i z jakim wynikiem — z eksportem szczegółów.",
+      "„Przywróć stany magazynowe” najpierw pokazuje, jaką ilość dostanie każda oferta i z którego dnia jest kopia. Po przywróceniu ilość jest sprawdzana w Allegro.",
+      "Oferta, która po przywróceniu stanów sprzedała się do zera i znów została trwale wyłączona, przy kolejnym „Przywróć stany” zostaje przy zerze — wcześniej dostawała z powrotem starą ilość towaru, którego już nie było.",
     ],
     note: "Wynik pojawia się kilka–kilkanaście sekund później niż dotąd, bo oferty są dodatkowo sprawdzane.",
   },

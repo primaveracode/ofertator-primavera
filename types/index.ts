@@ -343,6 +343,10 @@ export interface PublicationResult {
     unknown: number;
     zeroStock: number;
   };
+  /** Tylko tryb próbny RESTORE_STOCK: z jakich kopii zostaną przywrócone ilości. */
+  stockPreview?: StockRestorePreview;
+  /** Tylko RESTORE_STOCK: znacznik „przywrócono” (K2) — pomocniczy, best-effort. */
+  stockMark?: { saved: number; missing: number };
 }
 
 /** Wynik jednej oferty w raporcie zakładki 03. */
@@ -353,6 +357,24 @@ export interface PublicationOfferResult {
   message?: string;
   /** Tylko HARD_END: czy Allegro potwierdziło zakończenie (END). */
   endConfirmed?: boolean;
+  /** Tylko RESTORE_STOCK: ilość z kopii, którą ustawiamy (odczyt ma ją potwierdzić). */
+  expectedStock?: number;
+  /** Tylko RESTORE_STOCK: kiedy zapisano użytą kopię (ms). */
+  backupAt?: number;
+}
+
+/** Podgląd „Przywróć stany magazynowe” (tryb próbny, sam odczyt kopii — K2, audyt 10.12). */
+export interface StockRestorePreview {
+  offers: { offerId: string; available?: number; backupAt?: number; source?: "offer" | "legacy" }[];
+  /** Oferty z kopią (zostaną przywrócone). */
+  withBackup: number;
+  /** Oferty bez kopii (pominięte, opisane w wyniku). */
+  withoutBackup: number;
+  /** Oferty, których kopia ma 0 sztuk (wyprzedane przed wyłączeniem) — zostaną przy zerze. */
+  zeroBackups: number;
+  /** Najstarsza i najnowsza data użytych kopii (ms). */
+  oldestAt?: number;
+  newestAt?: number;
 }
 
 /**

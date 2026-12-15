@@ -13,6 +13,7 @@ import {
   recordPublicationOperation,
 } from "@/lib/publication-history";
 import { planActivate, readOfferStates, verifyPublicationResult } from "@/lib/publication-verify";
+import { getStockBackupPicks, markStockRestored, planStockRestore } from "@/lib/stock-backup-store";
 import type {
   ApiErrorBody,
   PublicationRequest,
@@ -146,6 +147,11 @@ export async function POST(req: NextRequest) {
         action === "ACTIVATE"
           ? planActivate(offerIds, await readOfferStates(accountId, offerIds, Date.now() + PREVIEW_BUDGET_MS))
           : undefined;
+      // „Przywróć stany” (K2, audyt 10.12): ilość i data kopii każdej oferty — sam odczyt magazynu kopii.
+      const stockPreview =
+        action === "RESTORE_STOCK"
+          ? planStockRestore(offerIds, await getStockBackupPicks(offerIds, accountId))
+          : undefined;
       return NextResponse.json<PublicationResult>({
         ok: true,
         action,
@@ -156,9 +162,12 @@ export async function POST(req: NextRequest) {
         errors: [],
         dryRun: true,
         ...(preview ? { preview } : {}),
+        ...(stockPreview ? { stockPreview } : {}),
         message: preview
           ? `Tryb próbny: do przywrócenia ${preview.toActivate}, już aktywne ${preview.alreadyActive}, nie udało się sprawdzić ${preview.unknown}. Nic nie zostało zmienione w Allegro.`
-          : `Tryb próbny: ${offerIds.length} ofert do przetworzenia (${labels[action]}). Nic nie zostało zmienione w Allegro.`,
+          : stockPreview
+            ? `Tryb próbny: z kopią ${stockPreview.withBackup}, bez kopii ${stockPreview.withoutBackup}, kopia z zerem ${stockPreview.zeroBackups}. Nic nie zostało zmienione w Allegro.`
+            : `Tryb próbny: ${offerIds.length} ofert do przetworzenia (${labels[action]}). Nic nie zostało zmienione w Allegro.`,
       });
     }
 
@@ -176,9 +185,28 @@ export async function POST(req: NextRequest) {
       result,
       Math.max(5_000, Math.min(VERIFY_BUDGET_MS, remaining)),
     );
+    // Znacznik „przywrócono” (K2) tylko dla ofert, których ilość potwierdził odczyt: zero
+    // odczytane przy następnym trwałym wyłączeniu będzie wtedy realne (wyprzedane), nie nasze.
+    // Pomocniczy — nie blokuje wyniku, raportuje { saved, missing }.
+    let stockMark: { saved: number; missing: number } | undefined;
+    if (action === "RESTORE_STOCK") {
+      const restored = (verified.offers ?? [])
+        .filter((o) => o.status === "ok" && o.expectedStock !== undefined)
+        .map((o) => ({
+          offerId: o.offerId,
+          pick:
+            o.backupAt !== undefined
+              ? { available: o.expectedStock as number, timestamp: o.backupAt, source: "offer" as const }
+              : undefined,
+        }));
+      stockMark = await markStockRestored(accountId, restored);
+      if (stockMark.missing > 0) {
+        console.warn(`[publication] RESTORE_STOCK konto ${accountId}: znacznik „przywrócono” niezapisany dla ${stockMark.missing} ofert`);
+      }
+    }
     // Historia operacji (W3) — pomocnicza, nie blokuje wyniku.
     const history = await recordPublicationOperation(accountId, verified);
-    return NextResponse.json({ ...verified, history: { saved: history.saved } });
+    return NextResponse.json({ ...verified, ...(stockMark ? { stockMark } : {}), history: { saved: history.saved } });
   } catch (err) {
     if (err instanceof AllegroError) {
       return NextResponse.json<ApiErrorBody>(

@@ -1,0 +1,94 @@
+
+> ofertator-primavera@0.1.0 prebuild
+> node scripts/copy-onnxruntime.mjs
+
+onnxruntime-web 1.30.0 → public/ort/1.30.0/
+
+> ofertator-primavera@0.1.0 build
+> next build
+
+▲ Next.js 16.4.6 (Turbopack)
+✓ Running next.config.mjs took 143ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 37.7s
+  Running TypeScript ...
+  Finished TypeScript in 16.5s ...
+  Collecting page data using 11 workers ...
+  Generating static pages using 11 workers (0/5) ...
+  Generating static pages using 11 workers (1/5) 
+  Generating static pages using 11 workers (2/5) 
+  Generating static pages using 11 workers (3/5) 
+✓ Generating static pages using 11 workers (5/5) in 3.2s
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ƒ /api/allegro/accounts
+├ ƒ /api/allegro/auth
+├ ƒ /api/allegro/callback
+├ ƒ /api/allegro/copy
+├ ƒ /api/allegro/copy-settings
+├ ƒ /api/allegro/offers
+├ ƒ /api/allegro/publication
+├ ƒ /api/allegro/save
+├ ƒ /api/allegro/status
+├ ƒ /api/auth/status
+├ ƒ /api/blocks/applications
+├ ƒ /api/blocks/apply
+├ ƒ /api/blocks/image
+├ ƒ /api/blocks/library
+├ ƒ /api/blocks/remove
+├ ƒ /api/blocks/update
+├ ƒ /api/blocks/verify
+├ ƒ /api/cleanup/analyze
+├ ƒ /api/cleanup/backups
+├ ƒ /api/cleanup/images
+├ ƒ /api/cleanup/remove
+├ ƒ /api/cleanup/replace
+├ ƒ /api/cron/ean-index
+├ ƒ /api/dedup/ai
+├ ƒ /api/dedup/ai-verify
+├ ƒ /api/dedup/allowlist
+├ ƒ /api/dedup/audit
+├ ƒ /api/dedup/candidates
+├ ƒ /api/dedup/end
+├ ƒ /api/dedup/offers
+├ ƒ /api/dedup/promo
+├ ƒ /api/dedup/restore
+├ ƒ /api/dedup/verify
+├ ƒ /api/descriptions/apply
+├ ƒ /api/descriptions/preview
+├ ƒ /api/descriptions/replace-image
+├ ƒ /api/descriptions/restore
+├ ƒ /api/ean-index/lookup
+├ ƒ /api/ean-index/refresh
+├ ƒ /api/ean-index/search
+├ ƒ /api/ean-index/status
+├ ƒ /api/ean-index/sync
+├ ƒ /api/ean-photos/apply
+├ ƒ /api/ean-photos/history
+├ ƒ /api/ean-photos/prepare
+├ ƒ /api/ean-photos/undo
+├ ƒ /api/ean-photos/upload
+├ ƒ /api/login
+├ ƒ /api/logout
+├ ƒ /api/models
+├ ƒ /api/optimize
+├ ƒ /api/republish/search
+├ ƒ /api/settings/anthropic-key
+├ ƒ /api/settings/anthropic-key/verify
+├ ƒ /api/thumbnails/catalog
+├ ƒ /api/thumbnails/classify
+├ ƒ /api/thumbnails/galleries
+├ ƒ /api/thumbnails/list
+└ ○ /login
+
+
+ƒ Proxy (Middleware)
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+
+EXIT=0

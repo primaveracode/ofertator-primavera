@@ -1,0 +1,4 @@
+M4-dedup-oba: CZERWONY (złapane) [dedup-end] 332s
+M4-copy: ZIELONY (dziura w testach) [] 333s
+M7: CZERWONY (złapane) [analyze-exclusion] 328s
+KONIEC

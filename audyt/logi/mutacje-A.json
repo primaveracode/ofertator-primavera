@@ -1,0 +1,91 @@
+[
+  {
+    "id": "M1-publication",
+    "desc": "dryRun === true w /api/allegro/publication",
+    "group": "--server",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 324,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M1-save",
+    "desc": "dryRun === true w /api/allegro/save",
+    "group": "--server",
+    "exit": 1,
+    "wynik": "CZERWONY (złapane)",
+    "failedFiles": [
+      "title-save"
+    ],
+    "sekundy": 328,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✗ title-save — title-save: 7 testów OK, 1 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M2",
+    "desc": "brak odczytu kontrolnego po END = CLOSE_CONFIRMED (classifyCloseOutcome)",
+    "group": "całość",
+    "exit": 1,
+    "wynik": "CZERWONY (złapane)",
+    "failedFiles": [
+      "publication-outcome",
+      "dedup-end"
+    ],
+    "sekundy": 333,
+    "fragment": "✗ publication-outcome — publication-outcome: 23 testów przeszło, 4 nie\n✗ dedup-end — Zaliczone: 62\n✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M5",
+    "desc": "limit tytułu 75 → 80 (lib/title.ts)",
+    "group": "całość",
+    "exit": 1,
+    "wynik": "CZERWONY (złapane)",
+    "failedFiles": [
+      "optimize-route"
+    ],
+    "sekundy": 332,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✗ optimize-route — NIEZALICZONE: 1\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M8",
+    "desc": "cron bez sprawdzenia CRON_SECRET",
+    "group": "całość",
+    "exit": 1,
+    "wynik": "CZERWONY (złapane)",
+    "failedFiles": [
+      "ean-index-sync"
+    ],
+    "sekundy": 328,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✗ ean-index-sync — 19 OK, 1 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M1-blocks-apply",
+    "desc": "dryRun === true w /api/blocks/apply",
+    "group": "--server",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 308,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M1-blocks-remove",
+    "desc": "dryRun === true w /api/blocks/remove",
+    "group": "--server",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 306,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M3b",
+    "desc": "5xx / brak odpowiedzi na PUT polecenia publikacji liczone wprost jako sukces (runOfferCommand)",
+    "group": "całość",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 322,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  }
+]

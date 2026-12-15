@@ -1,0 +1,88 @@
+[
+  {
+    "id": "M1-cleanup-backups",
+    "desc": "dryRun === true w /api/cleanup/backups",
+    "group": "--server",
+    "exit": 1,
+    "wynik": "CZERWONY (złapane)",
+    "failedFiles": [
+      "cleanup-remove"
+    ],
+    "sekundy": 319,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✗ cleanup-remove — }\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M1-cleanup-remove",
+    "desc": "dryRun === true w /api/cleanup/remove",
+    "group": "--server",
+    "exit": 1,
+    "wynik": "CZERWONY (złapane)",
+    "failedFiles": [
+      "cleanup-remove"
+    ],
+    "sekundy": 333,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✗ cleanup-remove — }\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M3",
+    "desc": "5xx na PUT polecenia publikacji = przyjęte (runOfferCommand)",
+    "group": "całość",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 333,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M4-publication",
+    "desc": "usunięty pułap ofert w /api/allegro/publication",
+    "group": "całość",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 332,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M6",
+    "desc": "wyłączona ochrona zestawów w 06 (dedup-apply)",
+    "group": "całość",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 328,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M1-blocks-update",
+    "desc": "dryRun === true w /api/blocks/update",
+    "group": "--server",
+    "exit": 1,
+    "wynik": "CZERWONY (złapane)",
+    "failedFiles": [
+      "blocks-apply"
+    ],
+    "sekundy": 309,
+    "fragment": "✗ blocks-apply — blocks-apply: 19 testów OK, 1 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M1-dedup-end",
+    "desc": "dryRun === true w /api/dedup/end",
+    "group": "--server",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 306,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  },
+  {
+    "id": "M4-dedup-end",
+    "desc": "usunięty pułap ofert w /api/dedup/end",
+    "group": "całość",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 322,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  }
+]

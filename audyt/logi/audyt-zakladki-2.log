@@ -1,0 +1,97 @@
+  FAIL 1. 05 Przywróć po bloku z 07: blok nie znika po cichu (albo odmowa / ostrzeżenie o bloku)
+       blok z 07 zniknął po cichu: status=ok, msg="Przywrócono. Kopia z 10.12.2026, 14:45:31 (przed: edycja opisu (zakładka 05)): 1 sekcji, 1 tekst., 0 obraz. Zmieni się elementów opisu: 2.", podgląd="Kopia z 10.12.2026, 14:45:31 (przed: edycja opisu (zakładka 05)): 1 sekcji, 1 tekst., 0 obraz. Zmieni się elementów opisu: 2."
+  FAIL 2. 07 wycofanie przy opisie [A, X, A] i ewidencji na poz. 2 → opis nietknięty, zero PATCH
+       poszło 1 PATCH (wynik ok)
+       
+       1 !== 0
+       
+  FAIL 3. 07 dodanie bloku: zapis gubi inną sekcję opisu → wynik NIE „ok”
+       raport „ok”, choć z opisu zniknęła sekcja „Skład”
+  FAIL 4. 04 analiza z settings:{} → tryb infografik (ten sam prompt co mode:"infographic")
+       domyślny prompt ≠ prompt trybu infografik
+       + actual - expected
+       
+       + [
+       +   {
+       +     cache_control: {
+  ok   5. 04 NIVEA „Nivea Men krem” → zero wywołań Anthropic
+  FAIL 5. 04 NIVEA „NIVÉA Creme” → zero wywołań Anthropic
+       model wołany 1×
+       
+       1 !== 0
+       
+  FAIL 5. 04 NIVEA „NI\u200BVEA krem (znak zerowej szerokości)” → zero wywołań Anthropic
+       model wołany 1×
+       
+       1 !== 0
+       
+  FAIL 5. 04 NIVEA „ＮＩＶＥＡ krem (pełna szerokość)” → zero wywołań Anthropic
+       model wołany 1×
+       
+       1 !== 0
+       
+  FAIL 5. 04 NIVEA „N I V E A krem” → zero wywołań Anthropic
+       model wołany 1×
+       
+       1 !== 0
+       
+  ok   6. 06 END odrzucony (zadanie END = FAIL) po republish=false → przywrócone wznawianie albo jawny komunikat
+  ok   6. 06 END odrzucony (PUT polecenia = 422) po republish=false → przywrócone wznawianie albo jawny komunikat
+  FAIL 7. 06 allowUnsure (dla pary niepewnej z grupy A) nie zamyka ZESTAWU z całej grupy B
+       ZESTAW z grupy B zamknięty (CLOSE_CONFIRMED)
+       
+       'ENDED' !== 'ACTIVE'
+       
+  FAIL 8. 08 publikacja (op.mode z 08) dla „Nivea Creme 150 ml”, dryRun:false → zero PATCH
+       poszło 1 PATCH dla oferty NIVEA
+       
+       1 !== 0
+       
+  FAIL 9. 09 Cofnij z items:[X, X] → najwyżej 1 PATCH, historia mówi „cofnięto” (ok)
+       historia mówi „skipped: Galeria jest już taka jak przed zmianą.”, a galeria została cofnięta
+       
+       'skipped' !== 'ok'
+       
+  FAIL 10. 05 podgląd AI z model:"claude-opus-5" → odmowa model_not_allowed, zero wywołań modelu
+       HTTP 200, code=undefined
+       + actual - expected
+       
+       + undefined
+       - 'model_not_allowed'
+       
+
+Obserwacje:
+  - 1: podgląd przywrócenia: status=dry-run, msg="Kopia z 10.12.2026, 14:45:31 (przed: edycja opisu (zakładka 05)): 1 sekcji, 1 tekst., 0 obraz. Zmieni się elementów opisu: 2."; zapis: HTTP 200, status=ok, msg="Przywrócono. Kopia z 10.12.2026, 14:45:31 (przed: edycja opisu (zakładka 05)): 1 sekcji, 1 tekst., 0 obraz. Zmieni się elementów opisu: 2."; PATCH przy przywróceniu=1; opis po: [["<p>Stary opis produktu.</p>"]]; blok w opisie=false; ewidencja bloku: status=APPLIED, sectionIndex=1
+  - 2: wynik=ok, strategia=fingerprint-multi, msg="Opis zawiera 2 identyczne sekcje tej treści — wycinam tę najbliższą zapisanej pozycji (nr 1). Pozostałe zostają i wymagają przejrzenia. Zostało 2 sekcji.", ostrzeżenia=["W opisie zostają jeszcze 1 sekcje o tej samej treści (pozycje 3) — przejrzyj ofertę."]; PATCH=1; sekcje po: ["X","A"]; ewidencja=REMOVED
+  - 3: wynik=ok, msg="Blok dodany na pozycji 3 z 3."; PATCH opisu=1; opis w Allegro po: 2 sekcji (Skład obecny: false); ewidencja=APPLIED
+  - 4: settings:{} → HTTP 200, wywołań Anthropic=2, claude-haiku-5-5, system=tablica(1), „[{"type":"text","text":"Oceniasz zdjęcia ofert Allegro pod kątem ZGODN…”
+  - 4: mode:"infographic" → HTTP 200, wywołań Anthropic=1, claude-haiku-5-5, system=string, „"Sprawdzasz zdjęcia z galerii ofert Allegro. Szukasz WYŁĄCZNIE infogra…”
+  - 4: UI (components/offer-cleanup.tsx:179) domyślnie mode: "infographic"; serwer (app/api/cleanup/analyze/route.ts) brak pola → "full"
+  - 5 [Nivea Men krem]: HTTP 200, wywołań Anthropic=0, excluded=tak, ocenione zdjęcia=0
+  - 5 [NIVÉA Creme]: HTTP 200, wywołań Anthropic=1, excluded=nie, ocenione zdjęcia=2
+  - 5 [NI\u200BVEA krem (znak zerowej szerokości)]: HTTP 200, wywołań Anthropic=1, excluded=nie, ocenione zdjęcia=2
+  - 5 [ＮＩＶＥＡ krem (pełna szerokość)]: HTTP 200, wywołań Anthropic=1, excluded=nie, ocenione zdjęcia=2
+  - 5 [N I V E A krem]: HTTP 200, wywołań Anthropic=1, excluded=nie, ocenione zdjęcia=2
+  - 6 [zadanie END = FAIL]: stan=CLOSE_FAILED, status oferty=ACTIVE, republish teraz=false, PATCH republish=[false], republishOff={"done":1,"failed":0,"notTried":0}, msg="Allegro ODRZUCIŁO zakończenie tej oferty: Oferty nie można zakończyć. Odczyt kontrolny: status ACTIVE. Przesłanka: ten sam produkt co oferta 466000002, która zostaje (reguły). Wznawianie Allegro tej oferty wyłączono przed próbą zakończenia — jeśli zostaje w sprzedaży, włącz je w Allegro, gdy jest potrzebne. ⚠️ Nie udało się zapisać kopii oferty przed zmianą."
+  - 6 [PUT polecenia = 422]: stan=CLOSE_FAILED, status oferty=ACTIVE, republish teraz=false, PATCH republish=[false], republishOff={"done":1,"failed":0,"notTried":0}, msg="Allegro ODRZUCIŁO zakończenie tej oferty: Polecenie odrzucone przez atrapę. Odczyt kontrolny: status ACTIVE. Przesłanka: ten sam produkt co oferta 466000002, która zostaje (reguły). Wznawianie Allegro tej oferty wyłączono przed próbą zakończenia — jeśli zostaje w sprzedaży, włącz je w Allegro, gdy jest potrzebne. ⚠️ Nie udało się zapisać kopii oferty przed zmianą."
+  - 7 kontrola (dryRun, bez allowUnsure): ZESTAW kind=ZESTAW, stan=SKIPPED_BLOCKED, skip=set_needs_consent
+  - 7: wyniki={"467000001":"CLOSE_CONFIRMED/POJEDYNCZY_PRODUKT","467000011":"CLOSE_CONFIRMED/POJEDYNCZY_PRODUKT","467000012":"CLOSE_CONFIRMED/ZESTAW"}; status ZESTAWU w atrapie=ENDED; msg ZESTAWU="Oferta zakończona — POTWIERDZONE odczytem z Allegro (status ENDED). Można ją przywrócić. Przesłanka: zamknięta cała grupa — świadoma zgoda. ⚠️ Nie udało się zapisać kopii oferty przed zmianą."
+  - 8: op.mode="Poprawa miniatur (zakładka 08)"; HTTP 200, status=ok, msg="Zdjęcia zmienione — potwierdzone odczytem z Allegro."; zapisy w atrapie: PATCH /sale/product-offers/468000001; galeria po: ["https://a.allegroimg.com/original/f8/99/plik","https://a.allegroimg.com/original/f8/02/plik"]
+  - 9: cofnij HTTP 200, wyniki=["ok: Przywrócono galerię sprzed zmiany — potwierdzone odczytem z Allegro.","skipped: Galeria jest już taka jak przed zmianą."]; PATCH przy cofaniu=1; galeria po=["g9/01","g9/02"]; historia X: undo={"status":"skipped","at":1796910368167,"message":"Galeria jest już taka jak przed zmianą."}
+  - 10: HTTP 200, code=-, error=-; wywołań Anthropic=1, modele wysłane=["claude-haiku-5-5"]
+
+Zaliczone: 3, czerwone: 12
+Czerwone (podejrzenie potwierdzone):
+  - 1. 05 Przywróć po bloku z 07: blok nie znika po cichu (albo odmowa / ostrzeżenie o bloku)
+  - 2. 07 wycofanie przy opisie [A, X, A] i ewidencji na poz. 2 → opis nietknięty, zero PATCH
+  - 3. 07 dodanie bloku: zapis gubi inną sekcję opisu → wynik NIE „ok”
+  - 4. 04 analiza z settings:{} → tryb infografik (ten sam prompt co mode:"infographic")
+  - 5. 04 NIVEA „NIVÉA Creme” → zero wywołań Anthropic
+  - 5. 04 NIVEA „NI\u200BVEA krem (znak zerowej szerokości)” → zero wywołań Anthropic
+  - 5. 04 NIVEA „ＮＩＶＥＡ krem (pełna szerokość)” → zero wywołań Anthropic
+  - 5. 04 NIVEA „N I V E A krem” → zero wywołań Anthropic
+  - 7. 06 allowUnsure (dla pary niepewnej z grupy A) nie zamyka ZESTAWU z całej grupy B
+  - 8. 08 publikacja (op.mode z 08) dla „Nivea Creme 150 ml”, dryRun:false → zero PATCH
+  - 9. 09 Cofnij z items:[X, X] → najwyżej 1 PATCH, historia mówi „cofnięto” (ok)
+  - 10. 05 podgląd AI z model:"claude-opus-5" → odmowa model_not_allowed, zero wywołań modelu
+EXIT=1

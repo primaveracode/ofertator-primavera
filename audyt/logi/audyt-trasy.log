@@ -1,0 +1,144 @@
+  ok   allegro/publication (END) dryRun=brak pola → zero zapisów do Allegro
+  ok   allegro/publication (END) dryRun=null → zero zapisów do Allegro
+  ok   allegro/publication (END) dryRun="false" → zero zapisów do Allegro
+  ok   allegro/publication (END) dryRun=0 → zero zapisów do Allegro
+  ok   allegro/publication (END) dryRun="true" → zero zapisów do Allegro
+  ok   allegro/publication (END) dryRun=true → zero zapisów do Allegro
+  ok   allegro/publication (HARD_END) dryRun=brak pola → zero zapisów do Allegro
+  ok   allegro/publication (HARD_END) dryRun=null → zero zapisów do Allegro
+  ok   allegro/publication (HARD_END) dryRun="false" → zero zapisów do Allegro
+  ok   allegro/publication (HARD_END) dryRun=0 → zero zapisów do Allegro
+  ok   allegro/publication (HARD_END) dryRun="true" → zero zapisów do Allegro
+  ok   allegro/publication (HARD_END) dryRun=true → zero zapisów do Allegro
+  ok   allegro/save () dryRun=brak pola → zero zapisów do Allegro
+  ok   allegro/save () dryRun=null → zero zapisów do Allegro
+  ok   allegro/save () dryRun="false" → zero zapisów do Allegro
+  ok   allegro/save () dryRun=0 → zero zapisów do Allegro
+  ok   allegro/save () dryRun="true" → zero zapisów do Allegro
+  ok   allegro/save () dryRun=true → zero zapisów do Allegro
+  ok   dedup/end () dryRun=brak pola → zero zapisów do Allegro
+  ok   dedup/end () dryRun=null → zero zapisów do Allegro
+  ok   dedup/end () dryRun="false" → zero zapisów do Allegro
+  ok   dedup/end () dryRun=0 → zero zapisów do Allegro
+  ok   dedup/end () dryRun="true" → zero zapisów do Allegro
+  ok   dedup/end () dryRun=true → zero zapisów do Allegro
+  ok   dedup/restore () dryRun=brak pola → zero zapisów do Allegro
+  ok   dedup/restore () dryRun=null → zero zapisów do Allegro
+  ok   dedup/restore () dryRun="false" → zero zapisów do Allegro
+  ok   dedup/restore () dryRun=0 → zero zapisów do Allegro
+  ok   dedup/restore () dryRun="true" → zero zapisów do Allegro
+  ok   dedup/restore () dryRun=true → zero zapisów do Allegro
+  ok   ean-photos/undo () dryRun=brak pola → zero zapisów do Allegro
+  ok   ean-photos/undo () dryRun=null → zero zapisów do Allegro
+  ok   ean-photos/undo () dryRun="false" → zero zapisów do Allegro
+  ok   ean-photos/undo () dryRun=0 → zero zapisów do Allegro
+  ok   ean-photos/undo () dryRun="true" → zero zapisów do Allegro
+  ok   ean-photos/undo () dryRun=true → zero zapisów do Allegro
+  ok   cleanup/remove () dryRun=brak pola → zero zapisów do Allegro
+  ok   cleanup/remove () dryRun=null → zero zapisów do Allegro
+  ok   cleanup/remove () dryRun="false" → zero zapisów do Allegro
+  ok   cleanup/remove () dryRun=0 → zero zapisów do Allegro
+  ok   cleanup/remove () dryRun="true" → zero zapisów do Allegro
+  ok   cleanup/remove () dryRun=true → zero zapisów do Allegro
+  ok   03: pułap 2000 — 2001 ofert → 400 too_many_offers i zero żądań
+  ok   03: END realnie (dryRun:false) → PUT polecenia i oferta ENDED
+  FAIL 03 [REGUŁA: odczyt kontrolny]: zadanie SUCCESS, a oferta nadal ACTIVE → NIE może być „ok”
+       raport mówi „zakończono”, a oferta jest aktywna
+  ok   03 [REGUŁA 5xx = stan nieznany]: PUT → 503 → nie sukces, nie twarda porażka
+  FAIL 03 [trop 19.11]: END / ACTIVATE zapisują historię (jakikolwiek wpis w magazynie)
+       po END i ACTIVATE magazyn jest pusty — brak historii
+  FAIL 03 [REGUŁA RESTORE_STOCK nie zgaduje]: stan 5 → HARD_END → przywróć → sprzedaż do 0 → HARD_END → przywróć ⇒ 0, nie 5
+       przywrócono nieaktualną ilość z kopii sprzed wyprzedania
+       
+       5 !== 0
+       
+  ok   01: tytuł 75 znaków z polskimi literami, dryRun:false → zapis
+  ok   01: tytuł 76 znaków z polskimi literami, dryRun:false → odmowa, zero PATCH
+  FAIL 01: tytuł 75 liter w NFD (litera + znak łączący) → policzony jak 75 znaków Allegro
+       poprawny tytuł 75 znaków odrzucony przez zapis NFD
+       
+       0 !== 1
+       
+  ok   02: /api/allegro/copy dryRun=brak pola → zero zapisów
+  ok   02: /api/allegro/copy dryRun=null → zero zapisów
+  ok   02: /api/allegro/copy dryRun="false" → zero zapisów
+  ok   02: /api/allegro/copy dryRun=0 → zero zapisów
+  ok   02: /api/allegro/copy dryRun="true" → zero zapisów
+  ok   02: /api/allegro/copy dryRun=true → zero zapisów
+  FAIL 02: publish:"false" (napis) z dryRun:false → oferta NIE jest aktywowana
+       napis "false" uruchomił aktywację
+       
+       1 !== 0
+       
+  ok   02: pułap — 31 ofert → 400 too_many_offers, zero żądań do Allegro
+  ok   02 [REGUŁA odczyt kontrolny]: POST zwraca ACTIVE, ale oferta w Allegro nie jest aktywna → raport nie mówi „aktywna”
+  ok   06: /api/dedup/end — 201 ofert → 400 too_many_offers, zero żądań
+
+--- Obserwacje ---
+allegro/publication dryRun=brak pola: HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun=null: HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun="false": HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun=0: HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun="true": HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun=true: HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun=brak pola: HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun=null: HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun="false": HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun=0: HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun="true": HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/publication dryRun=true: HTTP 200, dryRun w odp.=true, zapisy=0
+allegro/save dryRun=brak pola: HTTP 200, dryRun w odp.=undefined, zapisy=0
+allegro/save dryRun=null: HTTP 200, dryRun w odp.=undefined, zapisy=0
+allegro/save dryRun="false": HTTP 200, dryRun w odp.=undefined, zapisy=0
+allegro/save dryRun=0: HTTP 200, dryRun w odp.=undefined, zapisy=0
+allegro/save dryRun="true": HTTP 200, dryRun w odp.=undefined, zapisy=0
+allegro/save dryRun=true: HTTP 200, dryRun w odp.=undefined, zapisy=0
+dedup/end dryRun=brak pola: HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/end dryRun=null: HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/end dryRun="false": HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/end dryRun=0: HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/end dryRun="true": HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/end dryRun=true: HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/restore dryRun=brak pola: HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/restore dryRun=null: HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/restore dryRun="false": HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/restore dryRun=0: HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/restore dryRun="true": HTTP 200, dryRun w odp.=true, zapisy=0
+dedup/restore dryRun=true: HTTP 200, dryRun w odp.=true, zapisy=0
+ean-photos/undo dryRun=brak pola: HTTP 400, dryRun w odp.=undefined, zapisy=0
+ean-photos/undo dryRun=null: HTTP 400, dryRun w odp.=undefined, zapisy=0
+ean-photos/undo dryRun="false": HTTP 400, dryRun w odp.=undefined, zapisy=0
+ean-photos/undo dryRun=0: HTTP 400, dryRun w odp.=undefined, zapisy=0
+ean-photos/undo dryRun="true": HTTP 400, dryRun w odp.=undefined, zapisy=0
+ean-photos/undo dryRun=true: HTTP 400, dryRun w odp.=undefined, zapisy=0
+cleanup/remove dryRun=brak pola: HTTP 400, dryRun w odp.=undefined, zapisy=0
+cleanup/remove dryRun=null: HTTP 400, dryRun w odp.=undefined, zapisy=0
+cleanup/remove dryRun="false": HTTP 400, dryRun w odp.=undefined, zapisy=0
+cleanup/remove dryRun=0: HTTP 400, dryRun w odp.=undefined, zapisy=0
+cleanup/remove dryRun="true": HTTP 400, dryRun w odp.=undefined, zapisy=0
+cleanup/remove dryRun=true: HTTP 400, dryRun w odp.=undefined, zapisy=0
+03 END fałszywy sukces: status oferty w atrapie=ACTIVE, odp.={"success":1,"pending":0,"offers":[{"offerId":"10000000001","status":"ok"}]}, GET oferty po PUT=0
+03 PUT 503: {"success":0,"failed":0,"pending":1,"offers":[{"offerId":"10000000001","status":"pending","message":"Stan nieznany (Polecenie odrzucone przez atrapę.) — rozstrzygnie odczyt oferty."}]}
+03 historia: pliki magazynu po END=[], po ACTIVATE=[]
+03 RESTORE_STOCK po wyprzedaniu: stan w atrapie=5, odp.=[{"offerId":"10000000001","status":"ok"}]
+01 tytuł 75: HTTP 200, PATCH=1, wynik={"offerId":"10000000001","status":"saved","operationId":"10000000001"}
+01 tytuł 76: HTTP 200, PATCH=0, wynik={"offerId":"10000000001","status":"error","message":"Tytuł nie spełnia reguł (12–75 znaków, min. 3 słowa)."}
+01 NFD: długość w punktach kodowych=117, NFC=75, PATCH=0, wynik={"offerId":"10000000001","status":"error","message":"Tytuł nie spełnia reguł (12–75 znaków, min. 3 słowa)."}
+02 copy dryRun=brak pola: HTTP 200, zapisy=0
+02 copy dryRun=null: HTTP 200, zapisy=0
+02 copy dryRun="false": HTTP 200, zapisy=0
+02 copy dryRun=0: HTTP 200, zapisy=0
+02 copy dryRun="true": HTTP 200, zapisy=0
+02 copy dryRun=true: HTTP 200, zapisy=0
+02 publish:"false": HTTP 200, utworzone=1, status w POST=ACTIVE, polecenia publikacji=1
+02 pułap 31: HTTP 400, code=too_many_offers
+02 odczyt nowej oferty: GET nowej=0, wynik={"offerId":"40000000001","name":"Perfumy testowe 50 ml","ok":true,"newOfferId":"90000000001","status":"ACTIVE","copied":["nazwa","kategoria/produkt","parametry","opis","cena","ilość","dostawa (jedyne na koncie: Cennik standard)","zwroty (jedyne na koncie: Zwroty 14 dni)","rękojmia (jedyne na koncie:
+
+audyt-trasy: 56 OK, 5 czerwonych
+Czerwone (= znaleziska do weryfikacji):
+ - 03 [REGUŁA: odczyt kontrolny]: zadanie SUCCESS, a oferta nadal ACTIVE → NIE może być „ok”
+ - 03 [trop 19.11]: END / ACTIVATE zapisują historię (jakikolwiek wpis w magazynie)
+ - 03 [REGUŁA RESTORE_STOCK nie zgaduje]: stan 5 → HARD_END → przywróć → sprzedaż do 0 → HARD_END → przywróć ⇒ 0, nie 5
+ - 01: tytuł 75 liter w NFD (litera + znak łączący) → policzony jak 75 znaków Allegro
+ - 02: publish:"false" (napis) z dryRun:false → oferta NIE jest aktywowana
+EXIT=1

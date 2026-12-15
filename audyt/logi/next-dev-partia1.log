@@ -1,0 +1,25 @@
+▲ Next.js 16.4.6 (Turbopack)
+- Local:         http://localhost:3005
+- Network:       http://172.16.95.11:3005
+✓ Ready in 3.0s
+✓ Running next.config.mjs took 86ms
+
+✓ Generated AGENTS.md for AI agents. Set `agentRules: false` in next.config to disable.
+○ Compiling / ...
+ GET / 200 in 14.4s (next.js: 14.0s, proxy.ts: 103ms, application-code: 328ms)
+ GET /api/auth/status 200 in 780ms (next.js: 480ms, proxy.ts: 27ms, application-code: 274ms)
+ GET /api/settings/anthropic-key 200 in 788ms (next.js: 571ms, proxy.ts: 28ms, application-code: 190ms)
+ GET /api/models 200 in 794ms (next.js: 656ms, proxy.ts: 28ms, application-code: 111ms)
+ GET /api/allegro/status 200 in 843ms (next.js: 735ms, proxy.ts: 27ms, application-code: 80ms)
+ GET /api/auth/status 200 in 157ms (next.js: 31ms, proxy.ts: 97ms, application-code: 29ms)
+ GET /api/settings/anthropic-key 200 in 65ms (next.js: 25ms, proxy.ts: 16ms, application-code: 23ms)
+ GET /api/models 200 in 63ms (next.js: 33ms, proxy.ts: 16ms, application-code: 14ms)
+ GET /api/allegro/status 200 in 47ms (next.js: 12ms, proxy.ts: 27ms, application-code: 9ms)
+[allegro] UWAGA: API Allegro podstawione atrapą pod http://127.0.0.1:53937.
+ POST /api/allegro/publication 200 in 346ms (next.js: 272ms, proxy.ts: 6ms, application-code: 68ms)
+[publication] konto=atrapa akcja=ACTIVATE ofert=2 ok=1 błędy=0 bez_potwierdzenia=1 rozbieżne=0
+ POST /api/allegro/publication 200 in 10.1s (next.js: 9ms, proxy.ts: 8ms, application-code: 10.1s)
+ GET /api/allegro/publication?accountId=atrapa 200 in 49ms (next.js: 36ms, proxy.ts: 6ms, application-code: 7ms)
+ GET /api/allegro/publication?accountId=atrapa&id=mxhnz4hp-u2vpw5 200 in 21ms (next.js: 5ms, proxy.ts: 7ms, application-code: 8ms)
+✓ Compiled in 153ms
+ POST /api/allegro/publication 200 in 46ms (next.js: 7ms, proxy.ts: 6ms, application-code: 32ms)

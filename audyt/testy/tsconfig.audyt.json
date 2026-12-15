@@ -1,0 +1,15 @@
+{
+  "//": "AUDYT: dokompilowanie tras bez testów do tests/out-server (wyjście generowane, w .gitignore). Nie zmienia tests/tsconfig*.json.",
+  "extends": "../../tests/tsconfig.server.json",
+  "compilerOptions": { "rootDir": "../..", "outDir": "../../tests/out-server", "baseUrl": "../.." },
+  "files": [
+    "../../app/api/dedup/end/route.ts",
+    "../../app/api/dedup/verify/route.ts",
+    "../../app/api/dedup/offers/route.ts",
+    "../../app/api/blocks/library/route.ts",
+    "../../app/api/blocks/applications/route.ts",
+    "../../app/api/allegro/accounts/route.ts",
+    "../../app/api/allegro/copy-settings/route.ts",
+    "../../app/api/models/route.ts"
+  ]
+}

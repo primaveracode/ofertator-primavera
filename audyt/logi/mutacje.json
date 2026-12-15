@@ -1,0 +1,12 @@
+[
+  {
+    "id": "M1-copy",
+    "desc": "dryRun === true w /api/allegro/copy",
+    "group": "--server",
+    "exit": 0,
+    "wynik": "ZIELONY (dziura w testach)",
+    "failedFiles": [],
+    "sekundy": 322,
+    "fragment": "✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło\n✓ ean-index-sync — 20 OK, 0 nie przeszło\n✓ ean-index-search — 14 OK, 0 nie przeszło\n✓ ean-photo-prepare — 10 OK, 0 nie przeszło\n✓ ean-photo-apply — 34 OK, 0 nie przeszło\n✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło\n✓ title-save — title-save: 8 testów OK, 0 nie przeszło\n✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło\n✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło\n✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło\n✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło\n✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło"
+  }
+]

@@ -80,6 +80,14 @@ const PAGE_SIZE = 100;
  */
 const TYPE_TO_CONFIRM_MIN = 25;
 
+/** Ile wierszy kopii pokazujemy w podglądzie „Przywróć stany”. */
+const STOCK_PREVIEW_ROWS = 200;
+
+/** Data kopii stanów (dzień i godzina) w dialogu. */
+function fmtBackupDate(ms: number): string {
+  return new Date(ms).toLocaleString("pl-PL", { dateStyle: "short", timeStyle: "short" });
+}
+
 const ACTION_LABELS: Record<PublicationRequestAction, string> = {
   END: "Zakończenie",
   ACTIVATE: "Przywrócenie publikacji",
@@ -144,6 +152,8 @@ export function OfferDisable() {
   const [preview, setPreview] = React.useState<PublicationResult["preview"] | null>(null);
   const [previewLoading, setPreviewLoading] = React.useState(false);
   const [previewError, setPreviewError] = React.useState<string | null>(null);
+  /** „Przywróć stany magazynowe”: ilość i data kopii każdej oferty (K2, audyt 10.12). */
+  const [stockPreview, setStockPreview] = React.useState<PublicationResult["stockPreview"] | null>(null);
   const previewSeq = React.useRef(0);
   /** Historia operacji 03 (W3) — ładowana na żądanie. */
   const [historyOpen, setHistoryOpen] = React.useState(false);
@@ -294,31 +304,39 @@ export function OfferDisable() {
     setIsRetryRun(false);
     setConfirmText("");
     setConfirmAction(action);
-    if (action === "ACTIVATE") void loadPreview(validIds);
+    if (action === "ACTIVATE" || action === "RESTORE_STOCK") void loadPreview(validIds, action);
   };
 
   /**
    * Tryb próbny „Przywróć oferty”: trasa czyta stan ofert (zero zapisów) i mówi, ile jest do
    * przywrócenia, ile już działa, czego nie udało się sprawdzić i ile ma zerowy stan.
    */
-  const loadPreview = async (ids: string[]) => {
+  const loadPreview = async (ids: string[], action: "ACTIVATE" | "RESTORE_STOCK") => {
     const seq = ++previewSeq.current;
     setPreview(null);
+    setStockPreview(null);
     setPreviewError(null);
     setPreviewLoading(true);
     try {
       const res = await fetch("/api/allegro/publication", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ accountId: activeId, offerIds: ids, action: "ACTIVATE", dryRun: true }),
+        body: JSON.stringify({ accountId: activeId, offerIds: ids, action, dryRun: true }),
       });
       const data = await res.json().catch(() => null);
       if (seq !== previewSeq.current) return;
-      if (!res.ok || !data?.preview) {
-        setPreviewError(data?.error || `Nie udało się sprawdzić stanu ofert (HTTP ${res.status}).`);
+      const got = action === "ACTIVATE" ? data?.preview : data?.stockPreview;
+      if (!res.ok || !got) {
+        setPreviewError(
+          data?.error ||
+            (action === "ACTIVATE"
+              ? `Nie udało się sprawdzić stanu ofert (HTTP ${res.status}).`
+              : `Nie udało się odczytać kopii stanów (HTTP ${res.status}).`),
+        );
         return;
       }
-      setPreview(data.preview);
+      if (action === "ACTIVATE") setPreview(got);
+      else setStockPreview(got);
     } catch {
       if (seq === previewSeq.current) setPreviewError("Błąd połączenia — nie udało się sprawdzić stanu ofert.");
     } finally {
@@ -405,7 +423,7 @@ export function OfferDisable() {
     setIsRetryRun(true);
     setConfirmText("");
     setConfirmAction(lastMode);
-    if (lastMode === "ACTIVATE") void loadPreview(retryIds);
+    if (lastMode === "ACTIVATE" || lastMode === "RESTORE_STOCK") void loadPreview(retryIds, lastMode);
   };
 
   const exportRows = (): TableCell[][] =>
@@ -790,6 +808,15 @@ export function OfferDisable() {
               </div>
             )}
 
+            {/* RESTORE_STOCK: znacznik „przywrócono” (K2) — bez niego zero po wyprzedaniu nie trafi do kopii. */}
+            {result.stockMark && result.stockMark.missing > 0 && (
+              <p className="rounded-md border border-warning/40 bg-warning/5 p-2.5 text-xs text-warning-ink">
+                Stany przywrócone, ale dla {result.stockMark.missing} {plOffers(result.stockMark.missing)} nie zapisał się
+                znacznik przywrócenia (problem z magazynem). Jeśli te oferty sprzedadzą się do zera i zostaną znów trwale
+                wyłączone, kolejne „Przywróć stany” może zaproponować starą ilość — sprawdź daty kopii w podglądzie.
+              </p>
+            )}
+
             {/* HARD_END: wynik END nie jest już ignorowany (pakiet P3b). */}
             {result.action === "HARD_END" && (result.endUnconfirmed ?? 0) > 0 && (
               <div className="rounded-md border border-warning/40 bg-warning/5 p-2.5 text-xs">
@@ -1012,13 +1039,82 @@ export function OfferDisable() {
                     </p>
                   </>
                 ) : isRestoreStock ? (
-                  <p>
-                    Ilości zostaną ustawione na wartości{" "}
-                    <strong>zapisane przed trwałym wyłączeniem</strong>. Oferty bez
-                    zapisanej kopii zostaną pominięte i wypisane w wyniku — nie
-                    zgadujemy stanów, bo przywrócenie zmyślonej ilości uruchomiłoby
-                    sprzedaż towaru, którego może nie być.
-                  </p>
+                  <div className="space-y-2">
+                    <p>
+                      Ilości zostaną ustawione na wartości{" "}
+                      <strong>zapisane przed ostatnim trwałym wyłączeniem</strong>. Oferty bez
+                      zapisanej kopii zostaną pominięte i wypisane w wyniku — nie
+                      zgadujemy stanów, bo przywrócenie zmyślonej ilości uruchomiłoby
+                      sprzedaż towaru, którego może nie być.
+                    </p>
+                    {previewLoading && (
+                      <p className="flex items-center gap-2 text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin" /> Sprawdzam zapisane kopie…
+                      </p>
+                    )}
+                    {previewError && (
+                      <p className="text-warning-ink">
+                        {previewError} Możesz przywrócić mimo to — ilość i tak weźmiemy z kopii, a wynik potwierdzi odczyt.
+                      </p>
+                    )}
+                    {stockPreview && (
+                      <div className="rounded-md border p-2.5 text-xs">
+                        <p>
+                          Z kopią: <strong>{stockPreview.withBackup}</strong>
+                          {stockPreview.withoutBackup > 0 && (
+                            <>
+                              {" "}· bez kopii (pominięte): <strong>{stockPreview.withoutBackup}</strong>
+                            </>
+                          )}
+                          {stockPreview.zeroBackups > 0 && (
+                            <>
+                              {" "}· kopia z zerem (zostanie 0): <strong>{stockPreview.zeroBackups}</strong>
+                            </>
+                          )}
+                        </p>
+                        {stockPreview.oldestAt !== undefined && (
+                          <p className="mt-1 text-muted-foreground">
+                            Kopie z {fmtBackupDate(stockPreview.oldestAt)}
+                            {stockPreview.newestAt !== stockPreview.oldestAt
+                              ? ` – ${fmtBackupDate(stockPreview.newestAt ?? stockPreview.oldestAt)}`
+                              : ""}
+                            . Jeśli od tej daty stan zmieniał się poza ofertatorem (dostawa, ręczna korekta,
+                            sprzedaż), popraw ilość w Allegro zamiast przywracać.
+                          </p>
+                        )}
+                        {stockPreview.withBackup > 0 && (
+                          <div className="mt-2 max-h-40 overflow-y-auto rounded border">
+                            <table className="w-full text-left">
+                              <thead className="sticky top-0 bg-surface">
+                                <tr>
+                                  <th className="p-1.5 font-medium">ID oferty</th>
+                                  <th className="p-1.5 font-medium">Ilość z kopii</th>
+                                  <th className="p-1.5 font-medium">Kopia z</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {stockPreview.offers
+                                  .filter((o) => o.available !== undefined)
+                                  .slice(0, STOCK_PREVIEW_ROWS)
+                                  .map((o) => (
+                                    <tr key={o.offerId} className="border-t">
+                                      <td className="p-1.5 font-mono">{o.offerId}</td>
+                                      <td className="p-1.5 font-mono">{o.available}</td>
+                                      <td className="p-1.5">{o.backupAt !== undefined ? fmtBackupDate(o.backupAt) : "—"}</td>
+                                    </tr>
+                                  ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                        {stockPreview.withBackup > STOCK_PREVIEW_ROWS && (
+                          <p className="mt-1 text-muted-foreground">
+                            Pokazano {STOCK_PREVIEW_ROWS} z {stockPreview.withBackup} — pełna lista w wyniku po przywróceniu.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 ) : isActivate ? (
                   <div className="space-y-2">
                     <p>Najpierw sprawdzamy w Allegro stan każdej oferty (tryb próbny — nic nie jest zmieniane).</p>
@@ -1090,7 +1186,8 @@ export function OfferDisable() {
               onClick={runAction}
               disabled={
                 (needsTypedCount && confirmText.trim() !== String(runIds.length)) ||
-                (isActivate && (previewLoading || activateIds.length === 0))
+                (isActivate && (previewLoading || activateIds.length === 0)) ||
+                (isRestoreStock && (previewLoading || stockPreview?.withBackup === 0))
               }
             >
               {isActivate ? (
@@ -1109,7 +1206,9 @@ export function OfferDisable() {
                     ? "Nic do przywrócenia"
                     : `Przywróć (${activateIds.length})`
                   : isRestoreStock
-                    ? "Przywróć stany"
+                    ? stockPreview?.withBackup === 0 && !previewLoading
+                      ? "Brak kopii do przywrócenia"
+                      : "Przywróć stany"
                     : "Zakończ"}
             </Button>
           </DialogFooter>

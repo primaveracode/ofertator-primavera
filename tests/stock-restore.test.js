@@ -6,7 +6,9 @@
  *  - powtórny HARD_END nie nadpisuje kopii zerem (przywrócenie daje PIERWOTNY stan),
  *  - kopie per oferta nie wypychają się nawzajem (3 × 2000 ofert),
  *  - stary wspólny magazyn działa jako zapas do odczytu,
- *  - oferta bez kopii nie dostaje zgadniętej ilości.
+ *  - oferta bez kopii nie dostaje zgadniętej ilości,
+ *  - (K2, audyt 10.12) zero po znaczniku „przywrócono” jest realne; znacznik działa też dla
+ *    ofert ze starego magazynu; podgląd liczy kopie z datami.
  *
  * Uruchomienie:
  *   npx tsc -p tests/tsconfig.server.json && node tests/stock-restore.test.js
@@ -157,6 +159,61 @@ async function main() {
     const got = await store.getLatestStockBackups(["800000001", "800000002"], env.accountId);
     assert.strictEqual(got.get("800000001"), 12);
     assert.strictEqual(got.has("800000002"), false);
+  });
+
+  await test("K2 zeroIsReal: brak kopii / znacznik po kopii → realne; bez znacznika albo znacznik starszy → nie", () => {
+    assert.strictEqual(store.zeroIsReal(undefined), true);
+    assert.strictEqual(store.zeroIsReal({ entries: [] }), true);
+    const e = (t) => ({ offerId: "1", accountId: "a", available: 5, timestamp: t });
+    assert.strictEqual(store.zeroIsReal({ entries: [e(100)] }), false);
+    assert.strictEqual(store.zeroIsReal({ entries: [e(100)], restoredAt: 150 }), true);
+    assert.strictEqual(store.zeroIsReal({ entries: [e(200), e(100)], restoredAt: 150 }), false);
+  });
+
+  await test("K2 znacznik: zero po przywróceniu zapisane i przywracane; kolejne nasze zero — już nie", async () => {
+    resetStore(env.dataDir);
+    const e = (available, timestamp) => ({ offerId: "710000001", accountId: env.accountId, available, timestamp });
+    await store.saveStockBackups([e(5, 1000)]);
+    assert.deepStrictEqual(await store.markStockRestored(env.accountId, [{ offerId: "710000001" }], 2000), { saved: 1, missing: 0 });
+    await store.saveStockBackups([e(0, 3000)]); // wyprzedane po przywróceniu
+    assert.strictEqual((await store.getLatestStockBackups(["710000001"], env.accountId)).get("710000001"), 0);
+    await store.saveStockBackups([e(3, 4000)]); // dostawa
+    await store.saveStockBackups([e(0, 5000)]); // nasze zero (drugi HARD_END) — pominięte
+    assert.strictEqual((await store.getLatestStockBackups(["710000001"], env.accountId)).get("710000001"), 3);
+  });
+
+  await test("K2 znacznik dla oferty tylko ze starego magazynu → klucz per oferta z tą kopią", async () => {
+    resetStore(env.dataDir);
+    fs.writeFileSync(
+      path.join(env.dataDir, ".data", "stock-backups.json"),
+      JSON.stringify({ entries: [{ offerId: "810000001", accountId: env.accountId, available: 8, timestamp: 10 }] }),
+    );
+    const picks = await store.getStockBackupPicks(["810000001"], env.accountId);
+    assert.deepStrictEqual(picks.get("810000001"), { available: 8, timestamp: 10, source: "legacy" });
+    const m = await store.markStockRestored(env.accountId, [{ offerId: "810000001", pick: picks.get("810000001") }], 20);
+    assert.deepStrictEqual(m, { saved: 1, missing: 0 });
+    await store.saveStockBackups([{ offerId: "810000001", accountId: env.accountId, available: 0, timestamp: 30 }]);
+    const after = await store.getStockBackupPicks(["810000001"], env.accountId);
+    assert.strictEqual(after.get("810000001").available, 0);
+    assert.strictEqual(after.get("810000001").source, "offer");
+    // Oferta bez żadnej kopii nie dostaje znacznika (nie ma do czego się odnieść).
+    assert.deepStrictEqual(await store.markStockRestored(env.accountId, [{ offerId: "810000002" }]), { saved: 0, missing: 1 });
+  });
+
+  await test("planStockRestore: liczy kopie, braki, zera i zakres dat", () => {
+    const picks = new Map([
+      ["1", { available: 4, timestamp: 300, source: "offer" }],
+      ["2", { available: 0, timestamp: 100, source: "legacy" }],
+    ]);
+    const p = store.planStockRestore(["1", "2", "3"], picks);
+    assert.strictEqual(p.withBackup, 2);
+    assert.strictEqual(p.withoutBackup, 1);
+    assert.strictEqual(p.zeroBackups, 1);
+    assert.strictEqual(p.oldestAt, 100);
+    assert.strictEqual(p.newestAt, 300);
+    assert.deepStrictEqual(p.offers[2], { offerId: "3" });
+    const none = store.planStockRestore(["9"], new Map());
+    assert.strictEqual(none.oldestAt, undefined);
   });
 
   console.log(`\nstock-restore: ${passed} testów OK, ${failures.length} nie przeszło`);

@@ -8,7 +8,9 @@
  *  - „Potwierdzone” wymaga odczytu oferty zgodnego z akcją; SUCCESS zadania przy aktywnej
  *    ofercie = ROZBIEŻNOŚĆ, nie sukces; 5xx na PUT = bez potwierdzenia,
  *  - podgląd ACTIVATE czyta stan i nic nie zapisuje,
- *  - każda realna operacja trafia do historii, tryb próbny — nie.
+ *  - każda realna operacja trafia do historii, tryb próbny — nie,
+ *  - partia 2 (K2): „Przywróć stany” potwierdza ilość odczytem, zapisuje znacznik „przywrócono”,
+ *    a zero po wyprzedaniu NIE wraca do starej ilości; podgląd pokazuje ilość i datę kopii.
  *
  * Uruchomienie:
  *   npx tsc -p tests/tsconfig.server.json && node tests/publication-verify.test.js
@@ -83,7 +85,7 @@ async function main() {
     post({ accountId: env.accountId, action, offerIds: ids, dryRun: false, ...extra });
 
   // ---- tryb próbny ----
-  for (const action of ["END", "ACTIVATE", "HARD_END"]) {
+  for (const action of ["END", "ACTIVATE", "HARD_END", "RESTORE_STOCK"]) {
     for (const [label, v] of [["brak pola", undefined], ["null", null], ['"false"', "false"], ["0", 0], ["true", true]]) {
       await test(`${action}: dryRun=${label} → zero zapisów, dryRun w odpowiedzi`, () =>
         scenario({ offers: [{ id: A }] }, async (mock) => {
@@ -179,12 +181,90 @@ async function main() {
       },
     ));
 
-  await test("RESTORE_STOCK: wynik bez odczytu publikacji (poza zakresem odczytu)", () =>
-    scenario({ offers: [{ id: A, stockAvailable: 3 }] }, async () => {
+  // ---- partia 2: „Przywróć stany magazynowe” (K2) ----
+  await test("RESTORE_STOCK: ilość potwierdzona odczytem + znacznik „przywrócono” zapisany", () =>
+    scenario({ offers: [{ id: A, stockAvailable: 3 }] }, async (mock) => {
       await run("HARD_END", [A]);
       const r = await run("RESTORE_STOCK", [A]);
-      assert.strictEqual(r.body.verification, undefined);
-      assert.strictEqual(r.body.success, 1);
+      assert.strictEqual(mock.offerStock(A), 3);
+      assert.strictEqual(r.body.success, 1, JSON.stringify(r.body.offers));
+      assert.strictEqual(r.body.verification.confirmed, 1);
+      assert.strictEqual(r.body.offers[0].expectedStock, 3);
+      assert.match(r.body.offers[0].message, /Potwierdzone odczytem/);
+      assert.deepStrictEqual(r.body.stockMark, { saved: 1, missing: 0 });
+    }));
+
+  await test("K2: stan 5 → HARD_END → przywróć → wyprzedane do 0 → HARD_END → przywróć ⇒ 0, nie 5", () =>
+    scenario({ offers: [{ id: A, stockAvailable: 5 }] }, async (mock) => {
+      await run("HARD_END", [A]);
+      assert.strictEqual(mock.offerStock(A), 0);
+      await run("RESTORE_STOCK", [A]);
+      assert.strictEqual(mock.offerStock(A), 5);
+      mock.setOfferStatus(A, "ACTIVE");
+      mock.patchOfferSpec(A, { stockAvailable: 0 }); // towar się wyprzedał
+      await run("HARD_END", [A]);
+      const p = await post({ accountId: env.accountId, action: "RESTORE_STOCK", offerIds: [A], dryRun: true });
+      assert.strictEqual(p.body.stockPreview.offers[0].available, 0, "podgląd proponuje starą ilość");
+      assert.strictEqual(p.body.stockPreview.zeroBackups, 1);
+      const r = await run("RESTORE_STOCK", [A]);
+      assert.strictEqual(mock.offerStock(A), 0, "przywrócono nieaktualną ilość z kopii sprzed wyprzedania");
+      assert.strictEqual(r.body.offers[0].expectedStock, 0);
+    }));
+
+  await test("K2: HARD_END ×2 bez przywracania → przywrócenie daje PIERWOTNY stan (zero nie jest realne)", () =>
+    scenario({ offers: [{ id: A, stockAvailable: 7 }] }, async (mock) => {
+      await run("HARD_END", [A]);
+      await run("HARD_END", [A]);
+      await run("RESTORE_STOCK", [A]);
+      assert.strictEqual(mock.offerStock(A), 7);
+    }));
+
+  await test("K2: przywrócono → dostawa 4 → HARD_END → HARD_END → przywróć ⇒ 4", () =>
+    scenario({ offers: [{ id: A, stockAvailable: 5 }] }, async (mock) => {
+      await run("HARD_END", [A]);
+      await run("RESTORE_STOCK", [A]);
+      mock.patchOfferSpec(A, { stockAvailable: 4 });
+      await run("HARD_END", [A]);
+      await run("HARD_END", [A]); // drugie czyta NASZE zero — nie może przykryć 4
+      await run("RESTORE_STOCK", [A]);
+      assert.strictEqual(mock.offerStock(A), 4);
+    }));
+
+  await test("RESTORE_STOCK: zadanie SUCCESS, a stan bez zmian → ROZBIEŻNOŚĆ i BEZ znacznika", () =>
+    scenario({ offers: [{ id: A, stockAvailable: 6 }] }, async (mock) => {
+      await run("HARD_END", [A]);
+      mock.patchOfferSpec(A, { applyQuantity: false });
+      const r = await run("RESTORE_STOCK", [A]);
+      assert.strictEqual(mock.offerStock(A), 0);
+      assert.strictEqual(r.body.success, 0);
+      assert.strictEqual(r.body.pending, 1);
+      assert.strictEqual(r.body.verification.mismatched, 1);
+      assert.match(r.body.offers[0].message, /ROZBIEŻNOŚĆ.*oczekiwano stanu 6/);
+      assert.deepStrictEqual(r.body.stockMark, { saved: 0, missing: 0 });
+      // Bez znacznika kolejne trwałe wyłączenie nie zapisze zera jako realnego.
+      mock.patchOfferSpec(A, { applyQuantity: true });
+      await run("HARD_END", [A]);
+      await run("RESTORE_STOCK", [A]);
+      assert.strictEqual(mock.offerStock(A), 6);
+    }));
+
+  await test("RESTORE_STOCK próbnie: ilość i data kopii, bez kopii osobno, zero zapisów", () =>
+    scenario({ offers: [{ id: A, stockAvailable: 2 }, { id: B, stockAvailable: 9 }] }, async (mock) => {
+      const before = Date.now();
+      await run("HARD_END", [A]);
+      const callsBefore = writes(mock).length;
+      const r = await post({ accountId: env.accountId, action: "RESTORE_STOCK", offerIds: [A, B] });
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.body.dryRun, true);
+      assert.strictEqual(writes(mock).length, callsBefore);
+      const p = r.body.stockPreview;
+      assert.strictEqual(p.withBackup, 1);
+      assert.strictEqual(p.withoutBackup, 1);
+      assert.strictEqual(p.zeroBackups, 0);
+      const a = p.offers.find((o) => o.offerId === A);
+      assert.strictEqual(a.available, 2);
+      assert.ok(a.backupAt >= before && a.backupAt <= Date.now());
+      assert.strictEqual(p.offers.find((o) => o.offerId === B).available, undefined);
     }));
 
   // ---- podgląd „Przywróć oferty” ----

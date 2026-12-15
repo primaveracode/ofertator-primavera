@@ -12,6 +12,7 @@
  *    Oferta „bez potwierdzenia” (np. 5xx na PUT) może zostać potwierdzona odczytem — tak
  *    obiecywał komunikat „rozstrzygnie odczyt oferty”.
  *  - HARD_END: wyzerowanie potwierdza `stock.available === 0`, zakończenie — status.
+ *  - RESTORE_STOCK (partia 2, K2): `stock.available` równe ilości z kopii (`expectedStock`).
  * Oferty z błędem (zadanie FAIL) zostają błędem. Czego nie zdążymy odczytać w budżecie —
  * „bez potwierdzenia”, nigdy sukces.
  */
@@ -94,6 +95,8 @@ export async function readOfferStates(
 export function readConfirms(
   action: PublicationRequestAction,
   read: OfferReadState | undefined,
+  /** Tylko RESTORE_STOCK: ilość, którą ustawialiśmy. */
+  expectedStock?: number,
 ): { confirmed: boolean | null; endConfirmed?: boolean | null } {
   if (!read || read.notRead || read.error || !read.status) return { confirmed: null, endConfirmed: null };
   if (action === "END") return { confirmed: !isPublished(read.status) };
@@ -103,6 +106,10 @@ export function readConfirms(
       confirmed: read.available === undefined ? null : read.available === 0,
       endConfirmed: !isPublished(read.status),
     };
+  }
+  if (action === "RESTORE_STOCK") {
+    if (read.available === undefined || expectedStock === undefined) return { confirmed: null };
+    return { confirmed: read.available === expectedStock };
   }
   return { confirmed: null };
 }
@@ -127,8 +134,8 @@ export interface VerificationSummary {
 }
 
 /**
- * Przelicza wynik END / ACTIVATE / HARD_END z uwzględnieniem odczytu ofert.
- * Pozostałe akcje (RESTORE_STOCK) i tryb próbny zwraca bez zmian.
+ * Przelicza wynik END / ACTIVATE / HARD_END / RESTORE_STOCK z uwzględnieniem odczytu ofert.
+ * Tryb próbny zwraca bez zmian.
  */
 export async function verifyPublicationResult(
   accountId: string,
@@ -141,7 +148,7 @@ export async function verifyPublicationResult(
   } = {},
 ): Promise<PublicationResult & { verification?: VerificationSummary }> {
   const action = result.action;
-  if (result.dryRun || !result.offers || !["END", "ACTIVATE", "HARD_END"].includes(action)) return result;
+  if (result.dryRun || !result.offers || !["END", "ACTIVATE", "HARD_END", "RESTORE_STOCK"].includes(action)) return result;
 
   const read = deps.read ?? ((ids, deadline) => readOfferStates(accountId, ids, deadline));
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -149,6 +156,7 @@ export async function verifyPublicationResult(
 
   // Czytamy oferty „ok” i „bez potwierdzenia”; błąd (FAIL) zostaje błędem.
   const toCheck = result.offers.filter((o) => o.status !== "error").map((o) => o.offerId);
+  const expected = new Map(result.offers.map((o) => [o.offerId, o.expectedStock]));
   const reads = new Map<string, OfferReadState>();
   let pendingIds = toCheck;
   for (const wait of VERIFY_DELAYS_MS) {
@@ -163,7 +171,7 @@ export async function verifyPublicationResult(
       const r = round.get(id) ?? { notRead: true };
       // Nieudany odczyt nie nadpisuje wcześniejszego udanego.
       if (!(r.error || r.notRead) || !reads.has(id)) reads.set(id, r);
-      const c = readConfirms(action, reads.get(id));
+      const c = readConfirms(action, reads.get(id), expected.get(id));
       const fullyConfirmed = c.confirmed === true && (action !== "HARD_END" || c.endConfirmed === true);
       if (!fullyConfirmed) still.push(id);
     }
@@ -175,7 +183,8 @@ export async function verifyPublicationResult(
   const offers: PublicationOfferResult[] = result.offers.map((o) => {
     if (o.status === "error") return o;
     const r = reads.get(o.offerId);
-    const c = readConfirms(action, r);
+    const c = readConfirms(action, r, o.expectedStock);
+    const want = action === "RESTORE_STOCK" && o.expectedStock !== undefined ? ` (oczekiwano stanu ${o.expectedStock})` : "";
     if (c.confirmed === null) {
       summary.unread++;
       return {
@@ -200,8 +209,8 @@ export async function verifyPublicationResult(
       ...(action === "HARD_END" ? { endConfirmed: c.endConfirmed === true } : {}),
       message:
         o.status === "ok"
-          ? `ROZBIEŻNOŚĆ: Allegro zgłosiło wykonanie, a odczyt pokazuje ${describe(r)}. Nie potwierdzam — sprawdź ofertę.`
-          : `Bez potwierdzenia — odczyt pokazuje ${describe(r)}.${o.message ? ` (${o.message})` : ""}`,
+          ? `ROZBIEŻNOŚĆ: Allegro zgłosiło wykonanie, a odczyt pokazuje ${describe(r)}${want}. Nie potwierdzam — sprawdź ofertę.`
+          : `Bez potwierdzenia — odczyt pokazuje ${describe(r)}${want}.${o.message ? ` (${o.message})` : ""}`,
     };
   });
 

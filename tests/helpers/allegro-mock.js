@@ -32,6 +32,7 @@ const http = require("node:http");
  * @property {string} [taskMessage]
  * @property {'SUCCESS'|'FAIL'|'PROCEEDING'} [endTaskStatus] wynik zadania TYLKO w poleceniach publikacji
  *   (np. HARD_END: zerowanie stanu SUCCESS, a END nie — pakiet P3b); domyślnie = taskStatus
+ * @property {boolean} [applyQuantity]   false = polecenie ilości „udane”, ale stan bez zmian
  * @property {boolean} [applyEnd]         czy END ma REALNIE zmienić status (domyślnie: taskStatus==='SUCCESS')
  * @property {string[]} [patchScript]     zachowanie KOLEJNYCH PATCH-y (po wyczerpaniu: "sync"):
  *   "sync"         — zapis od razu, 200,
@@ -626,7 +627,8 @@ async function startAllegroMock(options) {
           quantityLog.push({ ids, value: quantity });
           for (const id of ids) {
             const spec = offers.get(id);
-            if (spec && Number.isFinite(quantity)) spec.stockAvailable = quantity;
+            // `applyQuantity: false` = zadanie SUCCESS, a stan bez zmian (rozbieżność do wykrycia odczytem).
+            if (spec && Number.isFinite(quantity) && spec.applyQuantity !== false) spec.stockAvailable = quantity;
           }
           return send(202, { id: cmdMatch[1] });
         }

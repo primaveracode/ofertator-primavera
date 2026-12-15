@@ -24,7 +24,7 @@ import {
   sameImageOrder,
 } from "@/lib/image-restore-plan";
 import {
-  getLatestStockBackups,
+  getStockBackupPicks,
   saveStockBackups,
 } from "@/lib/stock-backup-store";
 import { withLock } from "@/lib/storage";
@@ -3677,7 +3677,9 @@ export async function restoreOfferQuantities(
   offerIds: string[],
 ): Promise<PublicationResult> {
   const { token, ids } = await prepareOfferIds(accountId, offerIds);
-  const saved = await getLatestStockBackups(ids, accountId);
+  // Najnowsza kopia oferty (K2: zero zapisane po przywróceniu = wyprzedane, też się liczy).
+  const picks = await getStockBackupPicks(ids, accountId);
+  const saved = new Map(Array.from(picks, ([id, p]) => [id, p.available]));
 
   const errors: PublicationErrorItem[] = [];
   const allTasks = new Map<string, OfferTaskRecord>();
@@ -3739,13 +3741,22 @@ export async function restoreOfferQuantities(
     },
   );
 
-  return summarizeOutcome("RESTORE_STOCK", ids, {
+  const result = summarizeOutcome("RESTORE_STOCK", ids, {
     success,
     failed,
     pending,
     errors,
     tasks: allTasks,
   });
+  // Ilość i data kopii przy każdej ofercie — odczyt kontrolny porówna z nią stan,
+  // a trasa po potwierdzeniu zapisze znacznik „przywrócono” (K2).
+  return {
+    ...result,
+    offers: (result.offers ?? []).map((o) => {
+      const p = picks.get(o.offerId);
+      return p ? { ...o, expectedStock: p.available, backupAt: p.timestamp } : o;
+    }),
+  };
 }
 
 // ===================== PRYMITYWY DLA MODUŁÓW DODATKOWYCH =====================

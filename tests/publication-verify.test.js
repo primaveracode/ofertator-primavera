@@ -303,6 +303,8 @@ async function main() {
       assert.strictEqual(d.body.operation.offers.length, 2);
       const bad = await get(`accountId=${env.accountId}&id=..%2F..%2Fx`);
       assert.strictEqual(bad.status, 404);
+      const stranger = await get("accountId=..%2F..%2Fsettings");
+      assert.strictEqual(stranger.status, 400, "historia dla niepodłączonego konta");
     }));
 
   // ---- czysta logika: budżet czasu ----

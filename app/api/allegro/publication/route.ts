@@ -229,7 +229,12 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   let accountId = url.searchParams.get("accountId") ?? "";
   try {
-    if (!accountId) accountId = (await getConnectionStatus()).activeId ?? "";
+    const status = await getConnectionStatus();
+    if (!accountId) accountId = status.activeId ?? "";
+    // Tylko konto faktycznie podłączone — `accountId` z adresu trafia do klucza magazynu.
+    if (accountId && !status.accounts.some((a) => a.id === accountId)) {
+      return NextResponse.json<ApiErrorBody>({ error: "Nieznane konto Allegro.", code: "no_account" }, { status: 400 });
+    }
     if (!accountId) {
       return NextResponse.json<ApiErrorBody>({ error: "Nie wybrano konta Allegro.", code: "no_account" }, { status: 400 });
     }

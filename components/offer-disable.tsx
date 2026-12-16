@@ -161,6 +161,13 @@ export function OfferDisable() {
   const [historyEntries, setHistoryEntries] = React.useState<PublicationHistoryEntry[] | null>(null);
   const [historyError, setHistoryError] = React.useState<string | null>(null);
   const [historyDetail, setHistoryDetail] = React.useState<PublicationHistoryDetail | null>(null);
+  // Zmiana konta: historia poprzedniego konta nie może zostać na ekranie pod nazwą nowego.
+  React.useEffect(() => {
+    setHistoryOpen(false);
+    setHistoryEntries(null);
+    setHistoryDetail(null);
+    setHistoryError(null);
+  }, [activeId]);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   // Modal „Wybierz z listy"

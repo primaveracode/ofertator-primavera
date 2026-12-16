@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-nivea-zakaz-szczelniejszy",
+    date: "2026-12-16",
+    area: "04 · Analiza zaśmieconych ofert, 08 · Poprawa miniatur",
+    title: "Zakaz analizy NIVEA łapie też nietypowe zapisy",
+    items: [
+      "Oferta z „NIVEA” zapisanym z akcentem, szerokimi literami, odstępami („N I V E A”), niewidocznym znakiem w środku słowa albo literą z cyrylicy jest teraz pomijana tak samo jak zwykłe „NIVEA” — nie trafia do oceny modelem w 04 ani do 08.",
+      "08: publikacja poprawki dla oferty NIVEA jest blokowana także po stronie serwera (wcześniej pilnowała tego tylko przeglądarka).",
+      "04: gdy tryb analizy nie jest wybrany, obowiązuje tańszy tryb infografik (pełna analiza tylko po świadomym wyborze).",
+    ],
+  },
+  {
     id: "2026-12-16-opisy-bloki-07",
     date: "2026-12-16",
     area: "05 · Edycja opisów, 07 · Dodatkowe akapity",

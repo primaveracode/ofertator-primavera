@@ -114,7 +114,8 @@ export async function POST(req: NextRequest) {
       offerIds,
       sourceAccountId,
       targetAccountId,
-      publish: Boolean(body?.publish),
+      // Tylko jawne `true` publikuje kopię (audyt 10.12, W7: `Boolean("false")` = true aktywowało ofertę).
+      publish: body?.publish === true,
       fields: { ...DEFAULT_FIELDS, ...(body?.fields ?? {}) },
       overrides: body?.overrides ?? {},
       dryRun,

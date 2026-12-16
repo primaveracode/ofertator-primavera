@@ -257,6 +257,22 @@ async function main() {
       assert.ok((await journal.readCopyJournalIds()).has(body.results[0].newOfferId));
     }));
 
+  for (const v of ["false", "true", 1, "tak"]) {
+    await test(`W7 (audyt 10.12): publish=${JSON.stringify(v)} (nie wartość logiczna) → kopia NIE jest publikowana`, () =>
+      scenario({}, async (mock) => {
+        const res = await copyRoute.POST(
+          new Request("http://localhost/api/allegro/copy", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ offerIds: [SRC], sourceAccountId: "konto-testowe", targetAccountId: "konto-b", publish: v, fields: FIELDS, dryRun: false }),
+          }),
+        );
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(mock.countCalls("PUT /sale/offer-publication-commands"), 0, "polecenie aktywacji wysłane");
+        assert.notStrictEqual(mock.createdOffers()[0]?.payload?.publication?.status, "ACTIVE");
+      }));
+  }
+
   await test("H2: trasa w trybie próbnym i przy „uncertain” nie dopisuje nic do dziennika", () =>
     scenario({ createScript: ["503-applied"] }, async () => {
       const call = (dryRun) =>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { isAllowedDescriptionModel } from "@/config/models";
 import { AllegroError, getConnectionStatus } from "@/lib/allegro";
 import { normalizeDescriptionHtml } from "@/lib/allegro-description-html";
 import { AnthropicError } from "@/lib/anthropic";
@@ -165,6 +166,14 @@ export async function POST(req: NextRequest) {
     const items: DescriptionPreviewItem[] = [];
     let inputTokens = 0;
     let outputTokens = 0;
+    // Model spoza białej listy = odmowa, nie cicha podmiana na domyślny (audyt 10.12, D8; jak 04 i 08).
+    const requestedModel = String(body?.model ?? "").trim();
+    if (mode === "ai" && requestedModel && !isAllowedDescriptionModel(requestedModel)) {
+      return NextResponse.json<ApiErrorBody>(
+        { error: `Model „${requestedModel.slice(0, 80)}” nie jest dozwolony do edycji opisów.`, code: "model_not_allowed" },
+        { status: 400 },
+      );
+    }
     const model = mode === "ai" ? resolveDescriptionModel(body.model) : undefined;
 
     const deadline = Date.now() + TIME_BUDGET_MS;

@@ -102,12 +102,13 @@ export async function POST(req: NextRequest) {
       ...DEFAULT_ANALYSIS_SETTINGS.criteria,
       ...(body?.settings?.criteria ?? {}),
     },
-    // Tylko dwie znane wartości; brak pola lub literówka = pełny ruleset,
-    // czyli zachowanie sprzed wprowadzenia trybu infografik.
+    // Tylko dwie znane wartości. Pełny (kilkanaście razy droższy) ruleset wyłącznie na jawne
+    // `"full"`; brak pola lub literówka = tryb infografik, jak domyślnie w UI (audyt 10.12, D4 —
+    // wcześniej brak pola włączał droższy tryb).
     mode:
-      body?.settings?.mode === "infographic"
-        ? ("infographic" as const)
-        : ("full" as const),
+      body?.settings?.mode === "full"
+        ? ("full" as const)
+        : ("infographic" as const),
   };
 
   try {

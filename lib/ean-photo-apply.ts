@@ -56,7 +56,7 @@ import { collectImageUrls, getOfferDescription, parseDescription, replaceDescrip
 import { listAccounts } from "@/lib/token-store";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { MAX_OFFER_IMAGES } from "@/lib/thumbnail-config";
-import { multipackMessage, multipackReason } from "@/lib/thumbnail-multipack";
+import { thumbnailExclusionFor } from "@/lib/thumbnail-multipack";
 import type { AllegroDescription } from "@/types";
 
 /** Ile kont zapisujemy naraz w jednej paczce (oferty jednego konta — po kolei). */
@@ -226,6 +226,7 @@ export async function patchGalleryWithDescription(
 /**
  * `keepMultipacks` (04.11, zapis z zakładki 08): oferta z sygnałem zestawu w tytule (odczyt z Allegro,
  * nie z przeglądarki) zostaje bez zmian — zdjęcia zestawów zostają takie, jakie są (decyzja użytkownika).
+ * Od 16.12 (audyt 10.12, W5) tak samo oferta NIVEA i oferta bez tytułu (`thumbnailExclusionFor`).
  */
 /** Czas blokady zapisu jednej oferty (ms) — dłużej niż najdłuższy zapis (budżet trasy, audyt 07.12, M3/M12). */
 const OFFER_LOCK_TTL_MS = 180_000;
@@ -298,8 +299,10 @@ async function applyOfferPhotosUnlocked(
     return { ...base, message: err instanceof Error ? err.message : String(err) };
   }
   const withPre = { ...base, title: pre.name, before: pre.images };
-  const set = opts.keepMultipacks ? multipackReason(pre.name) : null;
-  if (set) return { ...withPre, status: "skipped", actual: pre.images, message: multipackMessage(set) };
+  // Tryb 08: te same wykluczenia co w zakładce, ale z tytułu ODCZYTANEGO z Allegro, nie z przeglądarki —
+  // zestaw (04.11) i zakaz NIVEA (audyt 10.12, W5: wcześniej NIVEA pilnowała tylko przeglądarka).
+  const excluded = opts.keepMultipacks ? thumbnailExclusionFor(pre.name) : null;
+  if (excluded) return { ...withPre, status: "skipped", actual: pre.images, message: excluded.reason };
   // Audyt 07.12 (M2): karta produktu z zaufanymi zdjęciami (`trustedContent` ∋ `images`) — Allegro i tak nie
   // przyjmie zdjęć oferty; nie robimy kopii ani PATCH-a, wynik mówi dlaczego.
   if (trustBlocksImages(offerTrustedPaths(pre.raw))) {

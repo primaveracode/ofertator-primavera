@@ -182,7 +182,7 @@ const DEFAULT_SETTINGS: AnalysisSettings = {
 
 /** Domyślny model dla trybu — zmiana trybu przestawia model na jego domyślny. */
 function defaultModelFor(mode: AnalysisMode | undefined): string {
-  return mode === "infographic" ? INFOGRAPHIC_DEFAULT_MODEL : DEFAULT_VISION_MODEL_ID;
+  return mode === "full" ? DEFAULT_VISION_MODEL_ID : INFOGRAPHIC_DEFAULT_MODEL;
 }
 
 /** Kwota za 1000 zdjęć: grosze z dwoma miejscami, pełne dolary bez. */
@@ -993,7 +993,7 @@ export function OfferCleanup() {
       ) ?? VISION_MODELS[0],
     [settings.model, settings.mode],
   );
-  const isInfographicMode = settings.mode === "infographic";
+  const isInfographicMode = settings.mode !== "full";
   /**
    * Koszt 1000 zdjęć dla modelu w BIEŻĄCYM trybie. W trybie infografik liczony
    * z rozdzielczości (512 px) i cennika — `lib/image-infographic.ts`; w pełnym
@@ -1265,7 +1265,7 @@ export function OfferCleanup() {
     }
     setProgress({ done: 0, total: ids.length });
     setStats({ analyzed: 0, cached: 0, failed: 0 });
-    const mode: AnalysisMode = settings.mode ?? "full";
+    const mode: AnalysisMode = settings.mode ?? "infographic";
     setRunMode(mode);
     // Tryb infografik ma pokazać wyłącznie oferty z infografikami — reszta
     // jest dostępna jednym przełączeniem filtra.
@@ -2659,7 +2659,7 @@ export function OfferCleanup() {
           <div className="space-y-1.5">
             <Label>Co wyszukać</Label>
             <Select
-              value={settings.mode ?? "full"}
+              value={settings.mode ?? "infographic"}
               onValueChange={(v) =>
                 setSettings((s) => ({
                   ...s,

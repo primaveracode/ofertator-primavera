@@ -612,7 +612,15 @@ export interface RestoreDescriptionOutcome extends DescriptionWriteOutcome {
   summary: string;
   /** Odcisk opisu w Allegro w chwili odczytu — podgląd odsyła go przy zapisie (audyt 10.11, L17). */
   currentFingerprint: string;
+  /** Nazwy bloków z 07 zachowanych w przywracanym opisie (audyt 10.12, W1). */
+  keptBlocks?: string[];
 }
+
+/** Plan zachowania bloków z 07 przy przywracaniu (wstrzykiwany przez trasę — bez zależności od 07 tutaj). */
+export type RestoreBlockPlanner = (
+  current: AllegroDescription | null,
+  backup: AllegroDescription,
+) => Promise<{ target: AllegroDescription; keptBlocks: string[]; blocked?: string }>;
 
 const BACKUP_REASON_LABELS: Record<string, string> = {
   edit: "edycja opisu (zakładka 05)",
@@ -637,6 +645,8 @@ export async function restoreOfferDescription(opts: {
   backupTimestamp?: number;
   /** Odcisk opisu z podglądu (`currentFingerprint` trybu próbnego); wymagany przy zapisie. */
   baseFingerprint?: string;
+  /** Zachowanie bloków z 07 (W1): opis docelowy = kopia + sekcje bloków dodanych po niej. */
+  planBlocks?: RestoreBlockPlanner;
 }): Promise<RestoreDescriptionOutcome> {
   const backups = await listOfferDescriptionBackups(opts.offerId, opts.accountId);
   const backup =
@@ -658,11 +668,25 @@ export async function restoreOfferDescription(opts: {
     throw new AllegroError(current.unsupported, 400, "unsupported_description");
   }
 
+  // Bloki z 07 dodane PO kopii zostają w opisie (W1, audyt 10.12); niejednoznaczny blok = odmowa
+  // dla tej oferty (opis nietknięty). Plan liczony tak samo w podglądzie i przy zapisie.
+  const plan = opts.planBlocks
+    ? await opts.planBlocks(current.description, backup.description)
+    : { target: backup.description, keptBlocks: [] as string[] };
+  if (plan.blocked) {
+    throw new AllegroError(plan.blocked, 409, "block_ambiguous");
+  }
+  const target = plan.target;
+  const keptNote =
+    plan.keptBlocks.length > 0
+      ? ` Zachowam ${plan.keptBlocks.length === 1 ? "blok" : "bloki"} z zakładki 07: ${plan.keptBlocks.map((n) => `„${n}”`).join(", ")} (dodane po tej kopii; usuwa się je w 07 przyciskiem „Wycofaj”).`
+      : "";
+
   const diffs = current.description
-    ? diffDescriptions(current.description, backup.description)
+    ? diffDescriptions(current.description, target)
     : [];
   const changedItems = diffs.filter((d) => d.kind !== "unchanged").length;
-  const counts = countDescription(backup.description);
+  const counts = countDescription(target);
   const when = new Date(backup.timestamp).toLocaleString("pl-PL", {
     timeZone: "Europe/Warsaw",
   });
@@ -674,21 +698,23 @@ export async function restoreOfferDescription(opts: {
     counts,
     changedItems,
     currentFingerprint: descriptionFingerprint(current.description),
+    ...(plan.keptBlocks.length > 0 ? { keptBlocks: plan.keptBlocks } : {}),
   };
 
-  if (descriptionFingerprint(current.description) === descriptionFingerprint(backup.description)) {
+  if (descriptionFingerprint(current.description) === descriptionFingerprint(target)) {
     return {
       ...base,
       kind: "same",
       confirmed: true,
-      summary: `Opis jest już taki jak w kopii z ${when} — nic do przywrócenia.`,
+      summary: `Opis jest już taki jak w kopii z ${when}${plan.keptBlocks.length > 0 ? " (poza blokami z 07)" : ""} — nic do przywrócenia.`,
     };
   }
 
   const summary =
-    `Kopia z ${when}${reasonLabel ? ` (przed: ${reasonLabel})` : ""}: ` +
+    `Kopia z ${when}${reasonLabel ? ` (przed: ${reasonLabel})` : ""}${plan.keptBlocks.length > 0 ? " — po przywróceniu z blokami z 07" : ""}: ` +
     `${counts.sections} sekcji, ${counts.textItems} tekst., ${counts.imageItems} obraz.` +
-    (current.description ? ` Zmieni się elementów opisu: ${changedItems}.` : " Oferta nie ma dziś opisu.");
+    (current.description ? ` Zmieni się elementów opisu: ${changedItems}.` : " Oferta nie ma dziś opisu.") +
+    keptNote;
 
   if (opts.dryRun) {
     return { ...base, kind: "dry-run", confirmed: false, summary };
@@ -713,7 +739,7 @@ export async function restoreOfferDescription(opts: {
   const outcome = await patchDescriptionConfirmed(
     opts.accountId,
     opts.offerId,
-    backup.description,
+    target,
   );
   return { ...base, kind: "restored", summary, ...outcome };
 }

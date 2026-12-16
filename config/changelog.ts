@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-opisy-bloki-07",
+    date: "2026-12-16",
+    area: "05 · Edycja opisów, 07 · Dodatkowe akapity",
+    title: "Przywracanie opisu nie usuwa już bloków z 07",
+    items: [
+      "„Przywróć poprzednie opisy” (w 05 i w 04) zostawia w opisie bloki z zakładki 07 dodane po zapisaniu kopii. Podgląd mówi, które bloki zostaną. Blok usuwa się w 07 przyciskiem „Wycofaj” — wcześniej przywrócenie wycinało go po cichu, a 07 dalej pokazywało go jako dodany.",
+      "Gdy bloku z 07 nie da się w opisie jednoznacznie wskazać, przywrócenie tej oferty jest pomijane z wyjaśnieniem — opis zostaje bez zmian.",
+      "07: wycofanie bloku, który występuje w opisie dwa razy równie blisko zapisanej pozycji, nie zgaduje już, którą kopię wyciąć — oferta trafia do ręcznej decyzji.",
+      "07: po dodaniu, aktualizacji i wycofaniu bloku sprawdzany jest cały opis. Jeśli w Allegro zmieniło się coś więcej niż blok (np. zniknęła inna sekcja), wynik to „niepotwierdzone”, a nie „ok”.",
+    ],
+  },
+  {
     id: "2026-12-10-wylaczanie-odczyt-kontrolny",
     date: "2026-12-10",
     area: "03 · Wyłączanie ofert",

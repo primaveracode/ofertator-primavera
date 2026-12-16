@@ -168,7 +168,7 @@ export function locateBlockSection(input: LocateInput): LocateOutcome {
 
   if (matches.length > 1) {
     // Wiele identycznych sekcji: wycinamy tę najbliższą zapisanej pozycji,
-    // resztę wyłącznie raportujemy. Przy remisie wygrywa wcześniejsza.
+    // resztę wyłącznie raportujemy.
     let chosen = matches[0];
     let bestDistance = Math.abs(chosen - input.recordedIndex);
     for (const candidate of matches.slice(1)) {
@@ -177,6 +177,19 @@ export function locateBlockSection(input: LocateInput): LocateOutcome {
         chosen = candidate;
         bestDistance = distance;
       }
+    }
+    // 🔴 REMIS (audyt 10.12, W9): dwie kopie równie blisko zapisanej pozycji (np. [blok, tekst, blok]
+    // i ewidencja na środku) — nie wiemy, którą wstawiliśmy. Dawniej wygrywała wcześniejsza, czyli
+    // zgadywanie. Żelazna zasada: przy niejednoznaczności opis nietknięty.
+    const tied = matches.filter((i) => Math.abs(i - input.recordedIndex) === bestDistance);
+    if (tied.length > 1) {
+      return {
+        strategy: "fingerprint-multi",
+        index: -1,
+        extraMatches: matches,
+        manual: true,
+        note: `Opis zawiera ${matches.length} identyczne ${plSections(matches.length)} tej treści (pozycje ${matches.map((i) => i + 1).join(", ")}), a sekcje nr ${tied.map((i) => i + 1).join(" i ")} są równie blisko zapisanej pozycji (${input.recordedIndex + 1}) — nie zgaduję, którą wyciąć. Opis pozostaje nietknięty.`,
+      };
     }
     return guardLastSection(sections, {
       strategy: "fingerprint-multi",

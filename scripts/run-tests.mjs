@@ -53,6 +53,7 @@ export const SERVER_TESTS = [
   "dedup-end",
   "blocks-gallery",
   "blocks-apply",
+  "description-restore-blocks",
   "infographic-analysis",
   "analyze-exclusion",
   "cleanup-remove",

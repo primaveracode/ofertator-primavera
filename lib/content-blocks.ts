@@ -463,6 +463,28 @@ function compareSectionLists(
   return null;
 }
 
+/**
+ * Różnica między opisem WYSŁANYM a ODCZYTANYM po zapisie (audyt 10.12, W10). `null` = te same
+ * sekcje w tej samej kolejności (co do odcisku). Wcześniej po zapisie sprawdzano tylko obecność
+ * bloku — gdy Allegro (albo równoległa edycja) zgubiło inną sekcję, wynik i tak był „ok”.
+ */
+export function describeReadBackDiff(
+  sent: AllegroDescription,
+  read: AllegroDescription | null,
+): string | null {
+  const a = sent?.sections ?? [];
+  const b = read?.sections ?? [];
+  if (a.length !== b.length) {
+    return `odczytany opis ma ${b.length} sekcji, a wysłany ${a.length}`;
+  }
+  const differ: number[] = [];
+  for (let i = 0; i < a.length; i++) {
+    if (sectionFingerprint(a[i]) !== sectionFingerprint(b[i])) differ.push(i + 1);
+  }
+  if (differ.length === 0) return null;
+  return `sekcje nr ${differ.slice(0, 5).join(", ")}${differ.length > 5 ? "…" : ""} różnią się od wysłanych`;
+}
+
 // ===================== ROZMIAR OPISU =====================
 
 /**

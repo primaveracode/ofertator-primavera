@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { AllegroError, getConnectionStatus } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { listDescriptionBackups } from "@/lib/description-backup-store";
+import { mergeKeptBlocks, planBlockKeep } from "@/lib/description-restore-blocks";
 import { restoreOfferDescription } from "@/lib/offer-description";
 import type {
   ApiErrorBody,
@@ -137,6 +138,15 @@ export async function POST(req: NextRequest) {
           dryRun,
           backupTimestamp: item.backupTimestamp,
           baseFingerprint: item.baseFingerprint,
+          // Bloki z 07 dodane po kopii zostają w opisie (audyt 10.12, W1).
+          planBlocks: async (current, backup) => {
+            const plan = await planBlockKeep(accountId, item.offerId, current, backup);
+            return {
+              target: mergeKeptBlocks(backup, plan.keep),
+              keptBlocks: plan.keep.map((k) => k.name),
+              blocked: plan.blocked,
+            };
+          },
         });
         const common = {
           offerId: item.offerId,
@@ -162,7 +172,8 @@ export async function POST(req: NextRequest) {
           err instanceof AllegroError &&
           (err.code === "no_backup" ||
             err.code === "unsupported_description" ||
-            err.code === "description_stale");
+            err.code === "description_stale" ||
+            err.code === "block_ambiguous");
         results.push({
           offerId: item.offerId,
           status: guard ? "skipped" : "error",

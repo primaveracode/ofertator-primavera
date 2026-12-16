@@ -493,7 +493,31 @@ const o3b = loc.locateBlockSection({
 check("Ś2: przy zapisanej pozycji 0 wybrano sekcję 0", o3b.index, 0);
 check("Ś2: zaraportowano drugie trafienie", o3b.extraMatches, [2]);
 
-/* --- Ścieżka 3: tekst podredagowany, zdjęcie się zgadza --- */
+/* --- Ścieżka 2: REMIS odległości (audyt 10.12, W9) → ręczna decyzja, nic do wycięcia --- */
+const o3c = loc.locateBlockSection({
+  description: desc(builtA, section(text("<p>X</p>")), builtA),
+  expectedFingerprint: fpA,
+  recordedIndex: 1,
+  imageUrl: IMG,
+});
+check("W9: remis [A, X, A] przy pozycji 2 → ręczna decyzja", o3c.manual, true);
+check("W9: remis → nic do wycięcia", o3c.index, -1);
+check("W9: remis → oba trafienia zaraportowane", o3c.extraMatches, [0, 2]);
+checkTrue("W9: komunikat mówi, że opis nietknięty", /nietknięty/.test(o3c.note));
+const o3d = loc.locateBlockSection({
+  description: desc(builtA, section(text("<p>X</p>")), section(text("<p>Y</p>")), builtA),
+  expectedFingerprint: fpA,
+  recordedIndex: 1,
+  imageUrl: IMG,
+});
+check("W9: bez remisu (odległości 1 i 2) nadal wycinamy bliższą", o3d.index, 0);
+
+/* --- W10: porównanie całego opisu po zapisie --- */
+check("W10: ten sam opis → brak różnicy", cb.describeReadBackDiff(desc(builtA, ...base.sections), desc(builtA, ...base.sections)), null);
+checkTrue("W10: zgubiona sekcja → różnica", /sekcji/.test(cb.describeReadBackDiff(desc(builtA, ...base.sections), desc(builtA)) || ""));
+checkTrue("W10: inna treść sekcji → numer sekcji", /nr 1/.test(cb.describeReadBackDiff(desc(section(text("<p>A</p>")), builtA), desc(section(text("<p>B</p>")), builtA)) || ""));
+
+
 const modified = section(image(IMG), text("<p>Pakujemy ekologicznie — POPRAWIONE.</p>"));
 const o4 = loc.locateBlockSection({
   description: desc(modified, ...base.sections),

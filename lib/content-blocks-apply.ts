@@ -39,6 +39,7 @@ import {
   blockNeedsImage,
   canonicalImageUrl,
   describeDescriptionSize,
+  describeReadBackDiff,
   insertBlockSection,
   removeSectionAt,
   replaceSectionAt,
@@ -200,6 +201,9 @@ async function patchAndConfirm(
   next: AllegroDescription,
   expects: (description: AllegroDescription | null) => boolean,
 ): Promise<{ confirmed: boolean; note?: string }> {
+  // Poza warunkiem operacji (blok jest / zniknął) odczyt musi pokazać CAŁY wysłany opis
+  // (audyt 10.12, W10) — inaczej zgubiona cudza sekcja kończyła się raportem „ok”.
+  let readDiff: string | null = null;
   // 5xx / brak odpowiedzi = stan nieznany: NIE rzucamy przed odczytem — wywołujący zapisze
   // wpis PENDING, więc blok, który mógł wejść do oferty, da się potem sprawdzić i wycofać
   // (audyt 10.11, H4). Odmowa 4xx nadal jest wyjątkiem (zapisu nie było).
@@ -209,13 +213,24 @@ async function patchAndConfirm(
     if (attempt > 1) await sleep(CONFIRM_RETRY_MS);
     try {
       const after = await getOfferDescription(accountId, offerId);
-      if (expects(after.description)) return { confirmed: true };
+      if (expects(after.description)) {
+        readDiff = describeReadBackDiff(next, after.description);
+        if (!readDiff) return { confirmed: true };
+      } else {
+        readDiff = null;
+      }
     } catch (err) {
       if (attempt === 2) {
         const msg = err instanceof Error ? `Nie udało się odczytać oferty po zapisie: ${err.message}` : "Nie udało się odczytać oferty po zapisie.";
         return { confirmed: false, note: sendNote ? `${sendNote} ${msg}` : msg };
       }
     }
+  }
+  if (readDiff) {
+    return {
+      confirmed: false,
+      note: `Zmiana bloku jest w opisie, ale reszta opisu różni się od wysłanej (${readDiff}) — mogła go równolegle zmienić inna osoba albo Allegro. Nie potwierdzam.`,
+    };
   }
   return {
     confirmed: false,

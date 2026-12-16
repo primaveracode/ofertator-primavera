@@ -1,0 +1,67 @@
+
+> ofertator-primavera@0.1.0 test
+> node scripts/run-tests.mjs
+
+✓ description-logic — Wszystkie testy przeszły.
+✓ dedup-logic — Wszystkie testy przeszły.
+✓ dedup-suggest — dedup-suggest: 70 testów przeszło
+✓ dedup-ai — dedup-ai: 55 testów przeszło
+✓ dedup-candidates — Kandydaci do skanu dubli: 5 OK, 0 błędów
+✓ content-blocks — Wszystkie testy przeszły.
+✓ image-cost — image-cost: 72 testów przeszło
+✓ image-dimensions — image-dimensions: 24 testów przeszło
+✓ image-ruleset — image-ruleset: 120 testów przeszło
+✓ image-infographic — image-infographic: 115 testów przeszło
+✓ image-restore-plan — image-restore-plan: 42 testów OK
+✓ catalog-locked-images — catalog-locked-images: 10 OK
+✓ cleanup-description — cleanup-description: 8 testów OK
+✓ allegro-thumbnail — allegro-thumbnail: 20 testów OK
+✓ thumbnail-logic — thumbnail-logic: 367 testów przeszło
+✓ thumbnail-fix — thumbnail-fix: 205 testów przeszło
+✓ changelog — changelog: 10 testów przeszło
+✓ ean-index — ean-index: 73 testów OK
+✓ ean-search — ean-search: 60 testów OK
+✓ ean-photo-plan — ean-photo-plan: 180 testów OK
+✓ ean-photo-publish — ean-photo-publish: 69 testów OK
+✓ thumbnail-publish — thumbnail-publish: 58 testów przeszło
+✓ export-cleanup — export-cleanup: 9 testów przeszło
+✓ write-reports — write-reports: 14 testów przeszło
+✓ publication-outcome — publication-outcome: 27 testów przeszło
+✓ republish-offers — Oferty z wznawianiem — logika: 28 OK, 0 błędów
+✓ anthropic-key-check — anthropic-key-check: 9 testów przeszło
+✓ audit-a1 — audit-a1: 15 testów przeszło
+✓ audit-0608-b — audit-0608-b: 43 testów przeszło
+✓ audit-0608-c — audit-0608-c: 29 testów przeszło
+✓ collect-offer-ids — Pełna lista ofert konta: 6 OK, 0 błędów
+✓ dedup-end — Wszystkie testy sciezki zamykania przeszly.
+✓ blocks-gallery — Wszystkie testy sprzatania galerii przeszly.
+✓ blocks-apply — blocks-apply: 20 testów OK, 0 nie przeszło
+✓ infographic-analysis — Wszystkie testy trybu infografik przeszly.
+✓ analyze-exclusion — Wszystkie testy zakazu NIVEA przeszly.
+✓ cleanup-remove — cleanup-remove: 61 testów OK
+✓ thumbnail-routes — thumbnail-routes: 49 testów przeszło
+✓ optimize-route — Wszystkie testy trasy optymalizacji tytułów przeszly.
+✓ dedup-regression — Regresja Duplikatów: 16 przypadków × (raport + 6 sortowań) — identyczne.
+✓ ean-index-sync — 20 OK, 0 nie przeszło
+✓ ean-index-search — 14 OK, 0 nie przeszło
+✓ ean-photo-prepare — 10 OK, 0 nie przeszło
+✓ ean-photo-apply — 34 OK, 0 nie przeszło
+✓ speedup — speedup: 7 testów OK
+✓ storage-cache — storage-cache: 12 testów OK
+✓ descriptions-write — descriptions-write: 20 testów OK, 0 nie przeszło
+✓ title-save — title-save: 8 testów OK, 0 nie przeszło
+✓ stock-restore — stock-restore: 7 testów OK, 0 nie przeszło
+✓ copy-offers — copy-offers: 14 testów OK, 0 nie przeszło
+✓ auth-login — auth-login: 23 testów OK, 0 nie przeszło
+✓ republish-search — Oferty z wznawianiem (atrapa): 6 OK, 0 błędów
+✓ dedup-fetch — dedup-fetch: 13 testów OK
+✓ audit-d — audit-d: 17 testów OK, 0 nie przeszło
+✓ audit-e — audit-e: 17 testów OK, 0 nie przeszło
+✓ audit-f — audit-f: 15 testów OK, 0 nie przeszło
+✓ token-refresh-lock — token-refresh-lock: 3 testów OK, 0 nie przeszło
+✓ dedup-ai-routes — Ocena AI dubli (atrapa): 18 OK, 0 błędów
+✓ audit-0608-d — audit-0608-d: 11 OK, 0 nie przeszło
+✓ publication-verify — publication-verify: 28 testów OK, 0 nie przeszło
+
+WSZYSTKIE TESTY PRZESZŁY
+EXIT=0

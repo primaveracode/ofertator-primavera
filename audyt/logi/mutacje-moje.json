@@ -1,0 +1,84 @@
+[
+  {
+    "id": "WZORZEC",
+    "fails": [
+      "03 [REGUŁA: odczyt kontrolny]: zadanie SUCCESS, a oferta nadal ACTIVE → NIE może być „ok”",
+      "03 [trop 19.11]: END / ACTIVATE zapisują historię (jakikolwiek wpis w magazynie)",
+      "03 [REGUŁA RESTORE_STOCK nie zgaduje]: stan 5 → HARD_END → przywróć → sprzedaż do 0 → HARD_END → przywróć ⇒ 0, nie 5",
+      "01: tytuł 75 liter w NFD (litera + znak łączący) → policzony jak 75 znaków Allegro",
+      "02: publish:\"false\" (napis) z dryRun:false → oferta NIE jest aktywowana"
+    ]
+  },
+  {
+    "id": "M1-copy",
+    "desc": "dryRun === true w /api/allegro/copy",
+    "compile": true,
+    "zlapane": true,
+    "nowe": [
+      "02: /api/allegro/copy dryRun=brak pola → zero zapisów",
+      "02: /api/allegro/copy dryRun=null → zero zapisów",
+      "02: /api/allegro/copy dryRun=\"false\" → zero zapisów",
+      "02: /api/allegro/copy dryRun=0 → zero zapisów",
+      "02: /api/allegro/copy dryRun=\"true\" → zero zapisów"
+    ]
+  },
+  {
+    "id": "M1-publication",
+    "desc": "dryRun === true w /api/allegro/publication",
+    "compile": true,
+    "zlapane": true,
+    "nowe": [
+      "allegro/publication (END) dryRun=brak pola → zero zapisów do Allegro",
+      "allegro/publication (END) dryRun=null → zero zapisów do Allegro",
+      "allegro/publication (END) dryRun=\"false\" → zero zapisów do Allegro",
+      "allegro/publication (END) dryRun=0 → zero zapisów do Allegro",
+      "allegro/publication (END) dryRun=\"true\" → zero zapisów do Allegro",
+      "allegro/publication (HARD_END) dryRun=brak pola → zero zapisów do Allegro",
+      "allegro/publication (HARD_END) dryRun=null → zero zapisów do Allegro",
+      "allegro/publication (HARD_END) dryRun=\"false\" → zero zapisów do Allegro",
+      "allegro/publication (HARD_END) dryRun=0 → zero zapisów do Allegro",
+      "allegro/publication (HARD_END) dryRun=\"true\" → zero zapisów do Allegro"
+    ]
+  },
+  {
+    "id": "M1-dedup-end",
+    "desc": "dryRun === true w /api/dedup/end",
+    "compile": true,
+    "zlapane": false,
+    "nowe": []
+  },
+  {
+    "id": "M1-dedup-restore",
+    "desc": "dryRun === true w /api/dedup/restore",
+    "compile": true,
+    "zlapane": false,
+    "nowe": []
+  },
+  {
+    "id": "M3b",
+    "desc": "5xx / brak odpowiedzi na PUT polecenia publikacji liczone wprost jako sukces (runOfferCommand)",
+    "compile": true,
+    "zlapane": true,
+    "nowe": [
+      "03 [REGUŁA 5xx = stan nieznany]: PUT → 503 → nie sukces, nie twarda porażka"
+    ]
+  },
+  {
+    "id": "M4-publication",
+    "desc": "usunięty pułap ofert w /api/allegro/publication",
+    "compile": true,
+    "zlapane": true,
+    "nowe": [
+      "03: pułap 2000 — 2001 ofert → 400 too_many_offers i zero żądań"
+    ]
+  },
+  {
+    "id": "M4-copy",
+    "desc": "usunięty pułap ofert w /api/allegro/copy",
+    "compile": true,
+    "zlapane": true,
+    "nowe": [
+      "02: pułap — 31 ofert → 400 too_many_offers, zero żądań do Allegro"
+    ]
+  }
+]

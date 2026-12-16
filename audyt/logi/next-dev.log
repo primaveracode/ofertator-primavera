@@ -1,0 +1,36 @@
+▲ Next.js 16.4.6 (Turbopack)
+- Local:         http://localhost:3005
+- Network:       http://192.168.100.83:3005
+✓ Ready in 3.2s
+✓ Running next.config.mjs took 62ms
+
+✓ Generated AGENTS.md for AI agents. Set `agentRules: false` in next.config to disable.
+○ Compiling / ...
+ GET / 200 in 11.3s (next.js: 9.9s, proxy.ts: 1081ms, application-code: 307ms)
+ GET /api/auth/status 200 in 693ms (next.js: 400ms, proxy.ts: 31ms, application-code: 262ms)
+ GET /api/models 200 in 708ms (next.js: 484ms, proxy.ts: 27ms, application-code: 197ms)
+ GET /api/settings/anthropic-key 200 in 714ms (next.js: 555ms, proxy.ts: 28ms, application-code: 131ms)
+ GET /api/auth/status 200 in 180ms (next.js: 33ms, proxy.ts: 123ms, application-code: 24ms)
+ GET /api/allegro/status 200 in 779ms (next.js: 649ms, proxy.ts: 28ms, application-code: 103ms)
+ GET /api/models 200 in 89ms (next.js: 38ms, proxy.ts: 25ms, application-code: 25ms)
+ GET /api/settings/anthropic-key 200 in 75ms (next.js: 38ms, proxy.ts: 24ms, application-code: 13ms)
+ GET /api/allegro/status 200 in 36ms (next.js: 10ms, proxy.ts: 17ms, application-code: 9ms)
+ GET /api/blocks/library?accountId=atrapa 200 in 270ms (next.js: 246ms, proxy.ts: 10ms, application-code: 14ms)
+ GET /api/blocks/library?accountId=atrapa 200 in 17ms (next.js: 6ms, proxy.ts: 6ms, application-code: 5ms)
+[allegro] UWAGA: API Allegro podstawione atrapą pod http://127.0.0.1:57120.
+ POST /api/allegro/publication 200 in 297ms (next.js: 210ms, proxy.ts: 10ms, application-code: 77ms)
+ GET /api/dedup/allowlist 200 in 280ms (next.js: 250ms, proxy.ts: 12ms, application-code: 18ms)
+ GET /api/dedup/allowlist 200 in 24ms (next.js: 8ms, proxy.ts: 8ms, application-code: 7ms)
+ GET /api/allegro/offers?accountId=atrapa&limit=1000&offset=0&status=ACTIVE 200 in 176ms (next.js: 147ms, proxy.ts: 7ms, application-code: 22ms)
+ POST /api/dedup/offers 200 in 241ms (next.js: 187ms, proxy.ts: 10ms, application-code: 44ms)
+[republish] szukaj {"ms":24,"konta":[{"konto":"ATRAPA","znalezione":0,"wIndeksie":0,"niesprawdzone":0,"bezPola":0,"naAllegro":6,"zIndeksu":0}]}
+ GET /api/republish/search 200 in 209ms (next.js: 167ms, proxy.ts: 5ms, application-code: 37ms)
+[ean-index] krok {"konto":"atrapa","faza":"idle","odczytane":6,"usuniete":0,"lista":6,"zdarzenia":0,"wznawianieDoSprawdzenia":0,"kolejka":0,"wIndeksie":6,"ms":113,"msAllegro":19,"msMagazyn":34}
+ POST /api/ean-index/sync 200 in 302ms (next.js: 167ms, proxy.ts: 6ms, application-code: 129ms)
+[republish] szukaj {"ms":26,"konta":[{"konto":"ATRAPA","znalezione":2,"wIndeksie":6,"niesprawdzone":0,"bezPola":0,"naAllegro":6,"zIndeksu":0}]}
+ GET /api/republish/search 200 in 45ms (next.js: 8ms, proxy.ts: 5ms, application-code: 32ms)
+ GET /api/ean-photos/history 200 in 331ms (next.js: 222ms, proxy.ts: 9ms, application-code: 99ms)
+ GET /api/ean-photos/history 200 in 347ms (next.js: 246ms, proxy.ts: 14ms, application-code: 88ms)
+ GET /api/ean-index/status 200 in 345ms (next.js: 293ms, proxy.ts: 10ms, application-code: 41ms)
+ GET /api/ean-index/status 200 in 364ms (next.js: 324ms, proxy.ts: 14ms, application-code: 26ms)
+ POST /api/optimize 500 in 167ms (next.js: 149ms, proxy.ts: 5ms, application-code: 14ms)

@@ -1,0 +1,4 @@
+M1-desc-restore: CZERWONY (złapane) [speedup, descriptions-write] 305s
+M1-ean-apply: CZERWONY (złapane) [ean-photo-apply] 309s
+M1-ean-undo: CZERWONY (złapane) [ean-photo-apply] 302s
+KONIEC

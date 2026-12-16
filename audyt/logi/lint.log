@@ -1,0 +1,5 @@
+
+> ofertator-primavera@0.1.0 lint
+> eslint app components lib config types proxy.ts
+
+EXIT=0

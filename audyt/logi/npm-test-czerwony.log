@@ -1,0 +1,46 @@
+
+> ofertator-primavera@0.1.0 test
+> node scripts/run-tests.mjs --pure
+
+✓ description-logic — Wszystkie testy przeszły.
+✓ dedup-logic — Wszystkie testy przeszły.
+✓ dedup-suggest — dedup-suggest: 70 testów przeszło
+✓ dedup-ai — dedup-ai: 55 testów przeszło
+✓ dedup-candidates — Kandydaci do skanu dubli: 5 OK, 0 błędów
+✓ content-blocks — Wszystkie testy przeszły.
+✓ image-cost — image-cost: 72 testów przeszło
+✓ image-dimensions — image-dimensions: 24 testów przeszło
+✓ image-ruleset — image-ruleset: 120 testów przeszło
+✓ image-infographic — image-infographic: 115 testów przeszło
+✓ image-restore-plan — image-restore-plan: 42 testów OK
+✓ catalog-locked-images — catalog-locked-images: 10 OK
+✓ cleanup-description — cleanup-description: 8 testów OK
+✓ allegro-thumbnail — allegro-thumbnail: 20 testów OK
+✓ thumbnail-logic — thumbnail-logic: 367 testów przeszło
+✓ thumbnail-fix — thumbnail-fix: 205 testów przeszło
+✓ changelog — changelog: 10 testów przeszło
+✓ ean-index — ean-index: 73 testów OK
+✓ ean-search — ean-search: 60 testów OK
+✓ ean-photo-plan — ean-photo-plan: 180 testów OK
+✓ ean-photo-publish — ean-photo-publish: 69 testów OK
+✓ thumbnail-publish — thumbnail-publish: 58 testów przeszło
+✓ export-cleanup — export-cleanup: 9 testów przeszło
+✓ write-reports — write-reports: 14 testów przeszło
+✓ publication-outcome — publication-outcome: 27 testów przeszło
+✓ republish-offers — Oferty z wznawianiem — logika: 28 OK, 0 błędów
+✓ anthropic-key-check — anthropic-key-check: 9 testów przeszło
+✓ audit-a1 — audit-a1: 15 testów przeszło
+✓ audit-0608-b — audit-0608-b: 43 testów przeszło
+✓ audit-0608-c — audit-0608-c: 29 testów przeszło
+✓ collect-offer-ids — Pełna lista ofert konta: 6 OK, 0 błędów
+✗ audyt-czerwony — 
+node:assert:152
+  throw new AssertionError(obj);
+AssertionError [ERR_ASSERTION]: AUDYT: celowo czerwony test
+  code: 'ERR_ASSERTION',
+✗ audyt-czerwony-async — async: 1 testów przeszło
+(async () => { await new Promise((r) => setTimeout(r, 50)); throw new Error("AUDYT: async czerwony"); })();
+Error: AUDYT: async czerwony
+
+SĄ NIEUDANE TESTY
+EXIT=1

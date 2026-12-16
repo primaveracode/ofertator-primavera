@@ -1,0 +1,9 @@
+wzorzec: 5 czerwonych
+M1-copy: ZŁAPANE 02: /api/allegro/copy dryRun=brak pola → zero zapisów | 02: /api/allegro/copy dryRun=null → zero zapisów | 02: /api/allegro/copy dryRun="false" → zero zapisów | 02: /api/allegro/copy dryRun=0 → zero zapisów | 02: /api/allegro/copy dryRun="true" → zero zapisów
+M1-publication: ZŁAPANE allegro/publication (END) dryRun=brak pola → zero zapisów do Allegro | allegro/publication (END) dryRun=null → zero zapisów do Allegro | allegro/publication (END) dryRun="false" → zero zapisów do Allegro | allegro/publication (END) dryRun=0 → zero zapisów do Allegro | allegro/publication (END) dryRu
+M1-dedup-end: NIE 
+M1-dedup-restore: NIE 
+M3b: ZŁAPANE 03 [REGUŁA 5xx = stan nieznany]: PUT → 503 → nie sukces, nie twarda porażka
+M4-publication: ZŁAPANE 03: pułap 2000 — 2001 ofert → 400 too_many_offers i zero żądań
+M4-copy: ZŁAPANE 02: pułap — 31 ofert → 400 too_many_offers, zero żądań do Allegro
+KONIEC

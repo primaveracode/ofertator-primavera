@@ -25,7 +25,7 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     id: "2026-12-10-wylaczanie-odczyt-kontrolny",
-    date: "2026-12-10",
+    date: "2026-12-16",
     area: "03 · Wyłączanie ofert",
     title: "„Potwierdzone” znaczy teraz: sprawdzone w Allegro",
     items: [

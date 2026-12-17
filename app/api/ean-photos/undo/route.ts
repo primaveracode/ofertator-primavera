@@ -25,11 +25,14 @@ export async function POST(req: NextRequest) {
   if (!isValidOpId(body?.opId)) {
     return NextResponse.json<ApiErrorBody>({ error: "Brak identyfikatora operacji.", code: "bad_op" }, { status: 400 });
   }
-  const refs = Array.isArray(body?.items)
+  const requested = Array.isArray(body?.items)
     ? (body.items as Array<Record<string, unknown>>)
         .filter((r) => typeof r?.accountId === "string" && typeof r?.offerId === "string")
         .map((r) => ({ accountId: String(r.accountId), offerId: String(r.offerId) }))
     : [];
+  // Ta sama oferta podana dwa razy = jedno cofnięcie. Druga próba kończyła się „już cofnięte”
+  // i w historii nadpisywała udane cofnięcie (audyt 10.12, D9).
+  const refs = [...new Map(requested.map((r) => [`${r.accountId}:${r.offerId}`, r])).values()];
   if (refs.length === 0) {
     return NextResponse.json<ApiErrorBody>({ error: "Brak ofert do cofnięcia.", code: "no_offers" }, { status: 400 });
   }

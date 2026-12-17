@@ -9,7 +9,7 @@ import {
 } from "@/lib/allegro";
 import { runWithConcurrency } from "@/lib/concurrency";
 import { writeJsonMany } from "@/lib/storage";
-import { isValidForSave } from "@/lib/title";
+import { isValidForSave, normalizeTitle } from "@/lib/title";
 import type {
   AllegroSaveRequestBody,
   AllegroSaveResponseBody,
@@ -45,6 +45,7 @@ const TITLE_BACKUP_TTL_S = 180 * 24 * 60 * 60;
 // Kody błędów Allegro, przy których nie ma sensu kontynuować zapisu reszty.
 const FATAL_CODES = new Set([
   "not_connected",
+  "no_account",
   "not_configured",
   "env_mismatch",
   "refresh_failed",
@@ -54,9 +55,9 @@ const FATAL_CODES = new Set([
   "refresh_busy",
 ]);
 
-/** Allegro potrafi zwinąć podwójne spacje — porównujemy tytuły po normalizacji. */
-const sameTitle = (a: string, b: string) =>
-  a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+/** Allegro potrafi zwinąć podwójne spacje — porównujemy tytuły po normalizacji (także zapisu polskich liter). */
+const comparable = (s: string) => normalizeTitle(s).replace(/\s+/g, " ").trim();
+const sameTitle = (a: string, b: string) => comparable(a) === comparable(b);
 
 /**
  * POST /api/allegro/save
@@ -107,13 +108,18 @@ export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   let fatal: { message: string; code: string; status: number } | null = null;
 
-  // Konto, na które idzie zapis — klucz kopii starego tytułu.
-  let accountId = "aktywne";
-  try {
-    accountId = (await getConnectionStatus()).activeId ?? accountId;
-  } catch {
-    // Brak konta i tak wyjdzie przy pierwszym zapytaniu (`not_connected`).
+  // Konto, na które idzie zapis (i klucz kopii starego tytułu) — ustalone RAZ na całe żądanie:
+  // to, które było w oknie zapisu, a bez niego aktywne teraz. Aktywne konto jest wspólne dla
+  // zespołu, więc jego zmiana w trakcie nie może przekierować reszty zapisu (audyt 10.12, D2).
+  let accountId = typeof body.accountId === "string" ? body.accountId.trim() : "";
+  if (!accountId) {
+    try {
+      accountId = (await getConnectionStatus()).activeId ?? "";
+    } catch {
+      // Brak konta i tak wyjdzie przy pierwszym zapytaniu (`not_connected`).
+    }
   }
+  const account = accountId || undefined;
 
   /*
    * Oferty zapisujemy RÓWNOLEGLE (SAVE_CONCURRENCY naraz). Wcześniej szły jedna
@@ -127,7 +133,7 @@ export async function POST(req: NextRequest) {
     SAVE_CONCURRENCY,
     async (item): Promise<AllegroSaveResultItem> => {
       const offerId = String(item.offerId ?? "").trim();
-      const title = String(item.title ?? "").trim();
+      const title = normalizeTitle(String(item.title ?? "")).trim();
 
       // Budżet czasu: lepiej zwrócić uczciwy raport częściowy niż dać żądaniu
       // zginąć w timeoucie, po którym nie wiadomo, co się zapisało.
@@ -158,7 +164,7 @@ export async function POST(req: NextRequest) {
       try {
         // Odczyt PRZED zapisem: tryb próbny pokazuje bieżący tytuł, zapis
         // zachowuje go w kopii (bez kopii zmiany tytułu nie da się cofnąć).
-        const before = await getOffer(offerId);
+        const before = await getOffer(offerId, account);
         if (dryRun) {
           return {
             offerId,
@@ -189,13 +195,14 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const patch = await patchOfferName(offerId, title);
+        const patch = await patchOfferName(offerId, title, account);
         let opNote: string | undefined;
         let opFailed: string | undefined;
         if (!patch.immediate && patch.operationId) {
           const op = await waitForOperation(offerId, patch.operationId, {
             tries: 6,
             intervalMs: 1200,
+            accountId: account,
           });
           // „FAILED" ze statusu operacji NIE kończy sprawy przed odczytem: o wyniku
           // decyduje tytuł w Allegro (audyt 10.11, M1 — status bywał fałszywie zły).
@@ -207,7 +214,7 @@ export async function POST(req: NextRequest) {
         // tytuł w Allegro, nie kod odpowiedzi ani status operacji.
         let after: string | null = null;
         try {
-          after = (await getOffer(offerId)).name;
+          after = (await getOffer(offerId, account)).name;
         } catch {
           after = null;
         }

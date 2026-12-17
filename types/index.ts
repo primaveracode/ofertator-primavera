@@ -188,6 +188,8 @@ export interface AllegroSaveRequestItem {
 
 export interface AllegroSaveRequestBody {
   items: AllegroSaveRequestItem[];
+  /** Konto pokazane w oknie zapisu; brak = konto aktywne na początku żądania. */
+  accountId?: string;
   /** Domyślnie tryb próbny — zapis wyłącznie przy jawnym `dryRun: false`. */
   dryRun?: boolean;
 }

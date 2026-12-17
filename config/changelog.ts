@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-tytuly-konto-i-wiersze",
+    date: "2026-12-17",
+    area: "01 · Optymalizacja tytułów",
+    title: "Zapis tytułów trzyma się konta z okna zapisu",
+    items: [
+      "Tytuły zapisują się na konto pokazane w oknie „Zapisać zmiany na Allegro?”, nawet gdy ktoś inny w tym czasie przełączy aktywne konto w Ustawieniach.",
+      "Wiersz z numerem oferty, ale bez tytułu, nie znika już po cichu: komunikat podaje numer wiersza i oferty. Pole wklejania zostaje bez zmian.",
+      "Tytuł z polskimi literami skopiowany np. z Maca nie jest już odrzucany jako za długi, gdy naprawdę mieści się w 75 znakach.",
+    ],
+  },
+  {
     id: "2026-12-16-nivea-zakaz-szczelniejszy",
     date: "2026-12-16",
     area: "04 · Analiza zaśmieconych ofert, 08 · Poprawa miniatur",

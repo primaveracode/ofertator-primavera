@@ -71,6 +71,7 @@
     "../app/api/allegro/publication/route.ts",
     "../lib/publication-verify.ts",
     "../lib/publication-history.ts",
+    "../lib/parse.ts",
     "../app/api/dedup/end/route.ts",
     "../app/api/dedup/restore/route.ts",
     "../app/api/dedup/allowlist/route.ts"

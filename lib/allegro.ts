@@ -498,9 +498,15 @@ async function allegroFetch(
   init: RequestInit = {},
   attemptRefresh = true,
   retries429 = MAX_ACTIVE_ACCOUNT_429_RETRIES,
+  /** Konkretne konto; bez niego — konto aktywne w chwili zapytania. */
+  accountId?: string,
 ): Promise<Response> {
   const cfg = getAllegroConfig();
-  const token = await getValidAccessToken();
+  const pinned = accountId ? await getAccountById(accountId, cfg.env) : null;
+  if (accountId && !pinned) {
+    throw new AllegroError("Nie znaleziono konta.", 400, "no_account");
+  }
+  const token = pinned ? await getValidTokenForAccount(pinned) : await getValidAccessToken();
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${cfg.apiBase}${pathOrUrl}`;
 
   const headers = new Headers(init.headers);
@@ -526,11 +532,11 @@ async function allegroFetch(
 
   // Token mógł zostać unieważniony — spróbuj odświeżyć raz i powtórzyć.
   if (res.status === 401 && attemptRefresh) {
-    const account = await getActiveAccount(cfg.env);
+    const account = pinned ?? (await getActiveAccount(cfg.env));
     if (account) {
       // `rejectedToken`: wymuś wymianę, choć data ważności jeszcze nie minęła (L4).
       await refreshActiveTokens(account, { rejectedToken: token });
-      return allegroFetch(pathOrUrl, init, false, retries429);
+      return allegroFetch(pathOrUrl, init, false, retries429, accountId);
     }
   }
 
@@ -546,7 +552,7 @@ async function allegroFetch(
         ? Math.min(retryAfter, 30)
         : Math.min(2 * Math.pow(2, attempt), 30);
     await delay(waitS * 1000);
-    return allegroFetch(pathOrUrl, init, attemptRefresh, retries429 - 1);
+    return allegroFetch(pathOrUrl, init, attemptRefresh, retries429 - 1, accountId);
   }
   return res;
 }
@@ -557,10 +563,13 @@ export interface AllegroOffer {
 }
 
 /** Pobiera ofertę (do podejrzenia / auto-pobrania aktualnego tytułu). */
-export async function getOffer(offerId: string): Promise<AllegroOffer> {
+export async function getOffer(offerId: string, accountId?: string): Promise<AllegroOffer> {
   const res = await allegroFetch(
     `/sale/product-offers/${encodeURIComponent(offerId)}`,
     { method: "GET" },
+    undefined,
+    undefined,
+    accountId,
   );
   if (!res.ok) {
     const detail = await safeError(res);
@@ -587,10 +596,14 @@ export interface PatchResult {
 export async function patchOfferName(
   offerId: string,
   name: string,
+  accountId?: string,
 ): Promise<PatchResult> {
   const res = await allegroFetch(
     `/sale/product-offers/${encodeURIComponent(offerId)}`,
     { method: "PATCH", body: JSON.stringify({ name }) },
+    undefined,
+    undefined,
+    accountId,
   );
   if (res.status === 202 || res.status === 200) {
     const operationId = await extractOperationId(res);
@@ -631,10 +644,14 @@ export interface OperationResult {
 export async function getOperationStatus(
   offerId: string,
   operationId: string,
+  accountId?: string,
 ): Promise<OperationResult> {
   const res = await allegroFetch(
     `/sale/product-offers/${encodeURIComponent(offerId)}/operations/${encodeURIComponent(operationId)}`,
     { method: "GET" },
+    undefined,
+    undefined,
+    accountId,
   );
 
   // 303 → operacja zakończona (Location wskazuje przetworzony zasób).
@@ -685,13 +702,13 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function waitForOperation(
   offerId: string,
   operationId: string,
-  opts: { tries?: number; intervalMs?: number } = {},
+  opts: { tries?: number; intervalMs?: number; accountId?: string } = {},
 ): Promise<OperationResult> {
   const tries = opts.tries ?? 8;
   const intervalMs = opts.intervalMs ?? 1200;
   let last: OperationResult = { status: "IN_PROGRESS" };
   for (let i = 0; i < tries; i++) {
-    last = await getOperationStatus(offerId, operationId);
+    last = await getOperationStatus(offerId, operationId, opts.accountId);
     if (last.status !== "IN_PROGRESS") return last;
     await delay(intervalMs);
   }

@@ -45,7 +45,7 @@ import { AdvancedSettings } from "@/components/advanced-settings";
 import { ResultsTable } from "@/components/results-table";
 import { useSettings } from "@/components/settings-provider";
 
-import { parseInput } from "@/lib/parse";
+import { parseInput, parseInputReport, type RowWithoutTitle } from "@/lib/parse";
 import {
   extractOfferTitlesFromFile,
   findDuplicateIds,
@@ -231,11 +231,14 @@ export function TitleOptimizer() {
    * i szacunkiem kosztu (pakiet P3b) — bez potwierdzenia nic nie leci.
    */
   const handleOptimize = () => {
-    const parsed = parseInput(inputText);
+    const { rows: parsed, withoutTitle } = parseInputReport(inputText);
+    warnWithoutTitle(withoutTitle);
     if (parsed.length === 0) {
-      toast.error(
-        "Brak danych do optymalizacji. Wklej listę w formacie: ID [TAB] tytuł.",
-      );
+      if (withoutTitle.length === 0) {
+        toast.error(
+          "Brak danych do optymalizacji. Wklej listę w formacie: ID [TAB] tytuł.",
+        );
+      }
       return;
     }
     if (parsed.length > TITLE_COST_CONFIRM_ABOVE) {
@@ -337,12 +340,29 @@ export function TitleOptimizer() {
     );
   };
 
+  /** Wiersz z samym numerem oferty nie trafia do tabeli — mówimy, który (pole wklejania zostaje nietknięte). */
+  const warnWithoutTitle = (skipped: RowWithoutTitle[]) => {
+    if (skipped.length === 0) return;
+    toast.warning(
+      `Bez tytułu, więc poza tabelą: ${skipped.length} ${plRows(skipped.length)} (` +
+        skipped
+          .slice(0, 5)
+          .map((s) => `w. ${s.lineNumber} — ${s.id}`)
+          .join("; ") +
+        (skipped.length > 5 ? `; i ${skipped.length - 5} więcej` : "") +
+        "). Dopisz tytuł w polu wklejania albo usuń wiersz.",
+    );
+  };
+
   const handleManual = () => {
-    const parsed = parseInput(inputText);
+    const { rows: parsed, withoutTitle } = parseInputReport(inputText);
+    warnWithoutTitle(withoutTitle);
     if (parsed.length === 0) {
-      toast.error(
-        "Brak danych. Wklej listę w formacie: ID [TAB] tytuł albo zaimportuj plik.",
-      );
+      if (withoutTitle.length === 0) {
+        toast.error(
+          "Brak danych. Wklej listę w formacie: ID [TAB] tytuł albo zaimportuj plik.",
+        );
+      }
       return;
     }
     warnDuplicateIds(parsed);
@@ -493,6 +513,8 @@ export function TitleOptimizer() {
     setConfirmOpen(false);
     if (savableRows.length === 0) return;
     const targets = savableRows;
+    // Konto z okna, które właśnie potwierdzono — jedno dla wszystkich paczek (audyt 10.12, D2).
+    const accountId = allegro?.activeId ?? undefined;
     setIsSaving(true);
     targets.forEach((r) =>
       updateRow(r.key, { allegroStatus: "saving", allegroMessage: undefined }),
@@ -568,6 +590,7 @@ export function TitleOptimizer() {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
+            accountId,
             items: batch.map((r) => ({ offerId: r.id, title: r.newTitle })),
             // Serwer domyślnie robi tryb próbny — zapis tylko na jawne `false`
             // (wysyłane wyłącznie po potwierdzeniu w oknie dialogowym).

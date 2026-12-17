@@ -50,7 +50,7 @@ export async function resolveApiKey(): Promise<string> {
   if (!key) {
     throw new AnthropicError(
       "Brak klucza API. Wpisz klucz w Ustawieniach (ikona koła zębatego) lub ustaw ANTHROPIC_API_KEY w .env.local.",
-      500,
+      400, // brak ustawienia, nie awaria serwera (audyt 10.12, D6)
       "missing_api_key",
     );
   }

@@ -1,4 +1,11 @@
+import { normalizeTitle } from "@/lib/title";
 import type { ParsedRow } from "@/types";
+
+/** Wiersz z numerem oferty, ale bez tytułu — nie trafia do tabeli. */
+export interface RowWithoutTitle {
+  id: string;
+  lineNumber: number;
+}
 
 /**
  * Parsuje wklejony tekst w formacie:  ID <TAB> tytuł
@@ -6,8 +13,17 @@ import type { ParsedRow } from "@/types";
  * wiersze nową linią) oraz przypadki bez TAB-a (ID na początku linii).
  */
 export function parseInput(raw: string): ParsedRow[] {
+  return parseInputReport(raw).rows;
+}
+
+/** Jak `parseInput`, ale oddaje też pominięte wiersze bez tytułu — znikały bez słowa (audyt 10.12, D5). */
+export function parseInputReport(raw: string): {
+  rows: ParsedRow[];
+  withoutTitle: RowWithoutTitle[];
+} {
   const rows: ParsedRow[] = [];
-  const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+  const withoutTitle: RowWithoutTitle[] = [];
+  const lines = normalizeTitle(raw).replace(/\r\n?/g, "\n").split("\n");
 
   lines.forEach((line, index) => {
     const trimmed = line.trim();
@@ -44,9 +60,12 @@ export function parseInput(raw: string): ParsedRow[] {
       id = "";
     }
 
-    if (!title) return;
+    if (!title) {
+      withoutTitle.push({ id, lineNumber: index + 1 });
+      return;
+    }
     rows.push({ id, originalTitle: title, lineNumber: index + 1 });
   });
 
-  return rows;
+  return { rows, withoutTitle };
 }

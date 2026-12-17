@@ -6,11 +6,19 @@ export const TITLE_MIN_LENGTH = 12;
 export const TITLE_MIN_WORDS = 3;
 
 /**
+ * Jeden zapis polskich liter: „ó” bywa jednym znakiem albo „o” + znak łączący (NFD, np. tekst
+ * skopiowany z macOS). Na ekranie wygląda tak samo, a liczył się podwójnie (audyt 10.12, D3).
+ */
+export function normalizeTitle(value: string): string {
+  return value.normalize("NFC");
+}
+
+/**
  * Liczy znaki tak jak Allegro: polskie znaki = 1, emoji = 1.
  * Używamy iteratora ciągu (punkty kodowe), nie .length (jednostki UTF-16).
  */
 export function countChars(value: string): number {
-  return [...value].length;
+  return [...normalizeTitle(value)].length;
 }
 
 export type TitleSeverity =

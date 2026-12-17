@@ -78,6 +78,8 @@ import type {
  * każdy wiersz sam (odczekanie i ponowienie), więc wyższa liczba nie gubi tytułów.
  */
 const CONCURRENCY_LIMIT = 8;
+/** Wyniki AI trafiają do tabeli zbiorczo, najwyżej 4 razy na sekundę. */
+const ROWS_FLUSH_MS = 250;
 /** Ile paczek zapisu tytułów wysyłamy naraz (serwer w paczce robi 5 równolegle). */
 const SAVE_PARALLEL = 3;
 const MAX_RATE_LIMIT_RETRIES = 6;
@@ -119,6 +121,34 @@ export function TitleOptimizer() {
     [],
   );
 
+  /**
+   * Wyniki AI zbierane i wpisywane do tabeli najwyżej co ROWS_FLUSH_MS. Każdy tytuł to dwie zmiany stanu,
+   * a każda kopiowała CAŁĄ listę i renderowała narzędzie (5 000 tytułów = 10 000 razy, pomiar 17.12.2026).
+   * Ponowienie jednego wiersza idzie od razu przez `updateRow` — przycisk musi się natychmiast zablokować.
+   */
+  const pendingRows = React.useRef<Map<string, Partial<ResultRow>>>(new Map());
+  const flushTimer = React.useRef<number | null>(null);
+  const flushRows = React.useCallback(() => {
+    if (flushTimer.current !== null) window.clearTimeout(flushTimer.current);
+    flushTimer.current = null;
+    if (pendingRows.current.size === 0) return;
+    const patches = pendingRows.current;
+    pendingRows.current = new Map();
+    setRows((prev) =>
+      prev.map((r) => {
+        const patch = patches.get(r.key);
+        return patch ? { ...r, ...patch } : r;
+      }),
+    );
+  }, []);
+  const queueRow = React.useCallback(
+    (key: string, patch: Partial<ResultRow>) => {
+      pendingRows.current.set(key, { ...pendingRows.current.get(key), ...patch });
+      if (flushTimer.current === null) flushTimer.current = window.setTimeout(flushRows, ROWS_FLUSH_MS);
+    },
+    [flushRows],
+  );
+
   // system prompt — wczytanie/zapis w przeglądarce. Gdy zmieni się domyślny
   // prompt (DEFAULT_SYSTEM_PROMPT_VERSION), przeglądarka automatycznie przyjmuje
   // nową wersję zamiast trzymać starą zapisaną lokalnie.
@@ -145,14 +175,16 @@ export function TitleOptimizer() {
       modelId: string,
       prompt: string,
       signal?: AbortSignal,
+      /** Domyślnie od razu; przebieg masowy podaje `queueRow` (zbieranie zmian). */
+      update: (key: string, patch: Partial<ResultRow>) => void = updateRow,
     ): Promise<RowOutcome> => {
       // „Przerwij”: wiersz, do którego nie doszliśmy, NIE był wysłany do modelu
       // — nic za niego nie zapłacono; zostaje do ponowienia.
       if (signal?.aborted) {
-        updateRow(key, { status: "error", error: ABORTED_NOT_SENT });
+        update(key, { status: "error", error: ABORTED_NOT_SENT });
         return "aborted";
       }
-      updateRow(key, { status: "loading", error: undefined });
+      update(key, { status: "loading", error: undefined });
       const body: OptimizeRequestBody = {
         title: originalTitle,
         model: modelId,
@@ -174,10 +206,10 @@ export function TitleOptimizer() {
           });
         } catch {
           if (signal?.aborted) {
-            updateRow(key, { status: "error", error: ABORTED_IN_FLIGHT });
+            update(key, { status: "error", error: ABORTED_IN_FLIGHT });
             return "aborted";
           }
-          updateRow(key, {
+          update(key, {
             status: "error",
             error: "Błąd połączenia. Spróbuj ponownie.",
           });
@@ -187,7 +219,7 @@ export function TitleOptimizer() {
         const data = await res.json().catch(() => ({}));
 
         if (res.ok) {
-          updateRow(key, {
+          update(key, {
             status: "done",
             newTitle: (data as OptimizeResponseBody).title,
           });
@@ -209,13 +241,13 @@ export function TitleOptimizer() {
           await sleep(baseSeconds * 1000 + Math.floor(Math.random() * 1000));
           // Po odczekaniu limitu nie wysyłamy już nic, jeśli użytkownik przerwał.
           if (signal?.aborted) {
-            updateRow(key, { status: "error", error: ABORTED_NOT_SENT });
+            update(key, { status: "error", error: ABORTED_NOT_SENT });
             return "aborted";
           }
           continue;
         }
 
-        updateRow(key, {
+        update(key, {
           status: "error",
           error: errBody?.error || "Nie udało się zoptymalizować tytułu.",
         });
@@ -284,6 +316,7 @@ export function TitleOptimizer() {
           currentModel,
           currentPrompt,
           controller.signal,
+          queueRow,
         ),
       );
       // Gotowe i błędy liczone OSOBNO — wcześniej toast mówił „Zoptymalizowano N”
@@ -303,6 +336,7 @@ export function TitleOptimizer() {
         toast.warning(`${summary} Nieudane ponowisz przyciskiem ponowienia przy wierszu.`);
       }
     } finally {
+      flushRows();
       abortRef.current = null;
       setIsOptimizing(false);
     }

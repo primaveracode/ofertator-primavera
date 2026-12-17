@@ -36,6 +36,7 @@ for (const f of fs.readdirSync(dir(A)).filter((x) => /-(strong|weak)-\d+\.json$/
   }
   line("powrót: reakcja ms", (r) => med(cyc(r).map((c) => c.switchInteractionMs)));
   line("powrót: zadanie ms", (r) => med(cyc(r).map((c) => c.switchLongestTaskMs)));
+  line("powrót: pełna lista ms", (r) => med(cyc(r).map((c) => c.fullMs)));
   line("po 5 wyjściach: sterta MB", (r) => cyc(r).at(-1)?.heapMB);
   line("po 5 wyjściach: DOM", (r) => cyc(r).at(-1)?.domNodes);
 }

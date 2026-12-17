@@ -210,7 +210,7 @@ async function interaction(ctx, fn) {
     return { error: String(e.message).split("\n")[0] };
   }
   await H.nextFrame(ctx.page);
-  await sleep(150);
+  await settle(ctx.page);
   const p = await H.readPerf(ctx.page);
   return { wallMs: Date.now() - t, interactionMs: p.maxInteractionMs, longestTaskMs: p.longestTaskMs };
 }
@@ -282,6 +282,24 @@ async function snapshot(ctx) {
   const heapMB = await H.heapMB(ctx.cdp); // najpierw GC — inaczej licznik DOM liczy też odłączone węzły czekające na GC
   return { heapMB, ...(await H.domStats(ctx.page, ctx.cdp)), procMB: await H.processMemory(ctx.browserCdp) };
 }
+/**
+ * Czeka, aż arkusz przestanie rosnąć (400 ms bez zmian, najwyżej 20 s) — listy dokładane są partiami, więc bez
+ * tego pomiar nie obejmował zadań po pierwszej partii. Zwraca ms do ostatniej zmiany liczby elementów.
+ */
+async function settle(page) {
+  return page.evaluate(() => new Promise((res) => {
+    const t0 = performance.now();
+    const n = () => document.querySelector("#tresc")?.getElementsByTagName("*").length ?? 0;
+    let last = n();
+    let changed = t0;
+    const id = setInterval(() => {
+      const now = performance.now();
+      const v = n();
+      if (v !== last) { last = v; changed = now; }
+      if (now - changed > 400 || now - t0 > 20000) { clearInterval(id); res(Math.round(changed - t0)); }
+    }, 50);
+  }));
+}
 /** 5 wyjść z narzędzia i powrotów: sterta po GC i DOM po każdym cyklu. */
 async function cycles(ctx, railName, readyRe) {
   if (ctx.noCycles) return null;
@@ -298,9 +316,10 @@ async function cycles(ctx, railName, readyRe) {
     if (i === 0) await withProfile(ctx, back);
     else await back();
     await H.nextFrame(ctx.page);
+    const fullMs = await settle(ctx.page);
     const p = await H.readPerf(ctx.page);
     const heapMB = await H.heapMB(ctx.cdp);
-    out.push({ backMs: Date.now() - t, switchInteractionMs: p.maxInteractionMs, switchLongestTaskMs: p.longestTaskMs, heapMB, ...(await H.domStats(ctx.page, ctx.cdp)) });
+    out.push({ backMs: Date.now() - t, fullMs, switchInteractionMs: p.maxInteractionMs, switchLongestTaskMs: p.longestTaskMs, heapMB, ...(await H.domStats(ctx.page, ctx.cdp)) });
   }
   out.push({ procMB: await H.processMemory(ctx.browserCdp) });
   return out;

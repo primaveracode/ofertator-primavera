@@ -94,7 +94,13 @@ function compute() {
 
 const current = compute();
 
-if (UPDATE || !fs.existsSync(FIXTURE)) {
+// Brak migawki bez `--update` = BŁĄD (audyt 10.12, D1): wcześniej test sam ją tworzył i przechodził —
+// zgubiony plik wzorca (np. przy scalaniu) dawał zielony wynik bez żadnego porównania.
+if (!UPDATE && !fs.existsSync(FIXTURE)) {
+  console.error(`NIE PRZESZEDL: brak migawki ${path.relative(process.cwd(), FIXTURE)} — przywróć plik z gita albo świadomie utwórz go poleceniem: node tests/dedup-regression.test.js --update`);
+  process.exit(1);
+}
+if (UPDATE) {
   fs.mkdirSync(path.dirname(FIXTURE), { recursive: true });
   fs.writeFileSync(
     FIXTURE,

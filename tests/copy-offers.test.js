@@ -257,6 +257,41 @@ async function main() {
       assert.ok((await journal.readCopyJournalIds()).has(body.results[0].newOfferId));
     }));
 
+  // T1 (audyt 10.12, partia 5): domyślny tryb próbny i pułap TRASY kopiowania — wcześniej bez testu wywołania.
+  const copyCall = (body) =>
+    copyRoute.POST(
+      new Request("http://localhost/api/allegro/copy", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ offerIds: [SRC], sourceAccountId: "konto-testowe", targetAccountId: "konto-b", publish: false, fields: FIELDS, ...body }),
+      }),
+    );
+  const writesOf = (mock) => mock.calls.filter((c) => c.method !== "GET");
+  await test("T1 kontrola: dryRun:false → kopia utworzona (dane dochodzą do zapisu)", () =>
+    scenario({}, async (mock) => {
+      const res = await copyCall({ dryRun: false });
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(mock.createdOffers().length, 1);
+    }));
+  for (const [label, v] of [["brak pola", undefined], ["null", null], [false, "false"], ["0", 0], [true, "true"], ["true", true]]) {
+    await test(`T1: /api/allegro/copy dryRun=${label} → zero zapisów`, () =>
+      scenario({}, async (mock) => {
+        const body = v === undefined ? {} : { dryRun: v };
+        const res = await copyCall(body);
+        assert.strictEqual(res.status, 200);
+        assert.deepStrictEqual(writesOf(mock), [], JSON.stringify(writesOf(mock)));
+      }));
+  }
+  await test("T1: /api/allegro/copy pułap — 21 ofert → 400 too_many_offers, zero żądań do Allegro", () =>
+    scenario({}, async (mock) => {
+      const ids = Array.from({ length: 21 }, (_, i) => String(40000000100 + i));
+      const res = await copyCall({ offerIds: ids, dryRun: false });
+      const body = await res.json();
+      assert.strictEqual(res.status, 400);
+      assert.strictEqual(body.code, "too_many_offers");
+      assert.strictEqual(mock.calls.length, 0);
+    }));
+
   for (const v of ["false", "true", 1, "tak"]) {
     await test(`W7 (audyt 10.12): publish=${JSON.stringify(v)} (nie wartość logiczna) → kopia NIE jest publikowana`, () =>
       scenario({}, async (mock) => {

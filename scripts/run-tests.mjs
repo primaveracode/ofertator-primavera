@@ -55,6 +55,7 @@ export const SERVER_TESTS = [
   "blocks-apply",
   "description-restore-blocks",
   "audit-partia4",
+  "audit-partia5",
   "infographic-analysis",
   "analyze-exclusion",
   "cleanup-remove",

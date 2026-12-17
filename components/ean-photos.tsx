@@ -231,13 +231,29 @@ export function EanPhotos() {
   const stop = () => abortRef.current?.abort();
 
   // Przyrost co 15 min, gdy zakładka jest otwarta i indeks zbudowany na wszystkich kontach.
+  // Karta w tle nie synchronizuje; po powrocie do niej zaległy przyrost rusza od razu.
   const allBuilt = !!accounts && accounts.length > 0 && accounts.every(isBuilt);
   const runAllRef = React.useRef(runAll);
   runAllRef.current = runAll;
   React.useEffect(() => {
     if (!allBuilt) return;
-    const t = setInterval(() => void runAllRef.current("auto"), AUTO_SYNC_EVERY_MS);
-    return () => clearInterval(t);
+    let last = Date.now();
+    let timer: number | undefined;
+    const arm = () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState === "hidden") return;
+      timer = window.setTimeout(() => {
+        last = Date.now();
+        void runAllRef.current("auto");
+        arm();
+      }, Math.max(0, last + AUTO_SYNC_EVERY_MS - Date.now()));
+    };
+    arm();
+    document.addEventListener("visibilitychange", arm);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", arm);
+    };
   }, [allBuilt]);
 
   const total = accounts?.reduce((s, a) => s + a.count, 0) ?? 0;

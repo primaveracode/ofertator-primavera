@@ -30,7 +30,7 @@ export function MountInSteps<T>({
   items: readonly T[];
   step?: number;
   /** Musi zwracać element z `key` — jak w `map`. */
-  children: (item: T) => React.ReactNode;
+  children: (item: T, index: number) => React.ReactNode;
 }): React.ReactNode {
   const total = items.length;
   const [mounted, setMounted] = React.useState(step);
@@ -45,7 +45,7 @@ export function MountInSteps<T>({
     });
     return () => cancelAnimationFrame(id);
   }, [mounted, total, step]);
-  return <>{items.slice(0, mounted).map((item) => children(item))}</>;
+  return <>{items.slice(0, mounted).map((item, i) => children(item, i))}</>;
 }
 
 /**

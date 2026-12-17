@@ -47,7 +47,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MountInSteps } from "@/components/ui/show-more";
+import { MountInSteps, usePaged } from "@/components/ui/show-more";
 import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
 import { UPLOAD_MIN_LONGER_PX } from "@/lib/ean-photo-plan";
 import { prepareUploadBlob } from "@/lib/upload-blob";
@@ -282,7 +282,9 @@ const ANALYSIS_PARALLEL_MIN = 2;
 const ANALYSIS_CALM_TO_GROW = 20;
 /** Co ile ms wyniki trafiają na ekran (zamiast przerysowania po każdej ofercie). */
 const RESULTS_FLUSH_MS = 600;
-/** Ile ofert pokazuje lista wyników naraz (reszta pod „Pokaż kolejne"). */
+const NO_REMOVALS: ImageRemovalResult[] = [];
+const NO_RESTORES: RestoreImagesResult[] = [];
+/** Ile ofert pokazuje lista wyników i raport operacji naraz (reszta pod „Pokaż kolejne"). */
 const RESULTS_PAGE = 100;
 /** Od tylu ofert realny zapis (usuwanie, przywracanie) wymaga wpisania ich liczby (zasada domu 4). */
 const TYPE_CONFIRM_FROM = 25;
@@ -915,6 +917,9 @@ export function OfferCleanup() {
     RestoreImagesResult[] | null
   >(sk("restoreResults"), null);
   const [restoring, setRestoring] = useSessionState(sk("restoring"), false);
+  // Raporty operacji: do DOM porcja, całość zostaje w danych.
+  const pagedRemovals = usePaged(removalResults ?? NO_REMOVALS, RESULTS_PAGE);
+  const pagedRestores = usePaged(restoreResults ?? NO_RESTORES, RESULTS_PAGE);
   /** Wiersz podglądu, dla którego właśnie przeliczamy tryb przywracania (audyt M4). */
   const [restoreToggling, setRestoreToggling] = React.useState<string | null>(null);
   /**
@@ -3275,7 +3280,7 @@ export function OfferCleanup() {
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <ul className="max-h-72 space-y-1.5 overflow-y-auto rounded-md border p-2">
-              {removalResults.map((r, i) => (
+              {pagedRemovals.visible.map((r, i) => (
                 <li key={i} className="flex items-start gap-2">
                   {r.status === "ok" ? (
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
@@ -3308,6 +3313,7 @@ export function OfferCleanup() {
                 </li>
               ))}
             </ul>
+            {pagedRemovals.footer}
             {removalResults.some(
               (r) => (r.status === "error" || r.status === "pending") && !r.retryUseless,
             ) && (
@@ -3467,7 +3473,7 @@ export function OfferCleanup() {
           </CardHeader>
           <CardContent className="text-sm">
             <ul className="max-h-72 space-y-1.5 overflow-y-auto rounded-md border p-2">
-              {restoreResults.map((r, i) => (
+              {pagedRestores.visible.map((r, i) => (
                 <li key={i} className="flex items-start gap-2">
                   {r.status === "ok" ? (
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
@@ -3496,6 +3502,7 @@ export function OfferCleanup() {
                 </li>
               ))}
             </ul>
+            {pagedRestores.footer}
           </CardContent>
         </Card>
       )}

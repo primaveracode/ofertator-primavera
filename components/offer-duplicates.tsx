@@ -57,7 +57,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MountInSteps } from "@/components/ui/show-more";
+import { MountInSteps, usePaged } from "@/components/ui/show-more";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -196,6 +196,7 @@ function fmtCount(n: number | undefined): string {
 }
 /** Jeden wspólny format: `toLocaleString` budował go od nowa przy każdej liczbie na karcie (ten sam wynik). */
 const COUNT_FORMAT = new Intl.NumberFormat("pl-PL");
+const NO_END_RESULTS: DedupEndItemResult[] = [];
 
 /**
  * Które oferty w grupie mają NAJWIĘCEJ sprzedanych sztuk.
@@ -568,6 +569,8 @@ export function OfferDuplicates() {
   // Allegro potwierdziło jako zakończone, a które czekają na weryfikację.
   const [applying, setApplying] = useSessionState(sk("applying"), false);
   const [applyResult, setApplyResult] = useSessionState<DedupEndResponse | null>(sk("applyResult"), null);
+  // Do DOM porcja wyników zamykania; podsumowanie i eksport liczone z całości.
+  const pagedEndResults = usePaged(applyResult?.results ?? NO_END_RESULTS, 100);
   /**
    * Oferty, które serwer POMINĄŁ przy ostatnim zamykaniu (D-33): odznaczone, ze znacznikiem przy
    * ofercie i poza podpowiedzią do następnego skanu. Wcześniej zostawały zaznaczone, a każde
@@ -3077,7 +3080,7 @@ export function OfferDuplicates() {
                   </div>
                 );
               })()}
-              {applyResult.results.map((r) => {
+              {pagedEndResults.visible.map((r) => {
                 const view = STATE_VIEW[r.status];
                 const Icon = view.Icon;
                 return (
@@ -3116,6 +3119,7 @@ export function OfferDuplicates() {
                   </div>
                 );
               })}
+              {pagedEndResults.footer}
 
               {/* Oferty bez rozstrzygnięcia domykamy SAMYM ODCZYTEM — bez
                   ponownego wysyłania polecenia END. */}

@@ -107,6 +107,8 @@ import type {
 const PAGE_SIZE = 100;
 /** Ile ofert zapisujemy w jednym żądaniu (serwer przyjmuje maks. 10). */
 const APPLY_CHUNK = 5;
+const RESULTS_PAGE = 100;
+const NO_RESULTS: DescriptionApplyResult[] = [];
 /** Ile paczek zapisu leci naraz. */
 const APPLY_PARALLEL = 3;
 /** Ile ofert przywracamy w jednym żądaniu (serwer przyjmuje maks. 10). */
@@ -354,6 +356,8 @@ export function OfferDescriptionEdit() {
     sk("applyResults"),
     null,
   );
+  // Do DOM porcja wyników; liczniki, ponawianie i eksport liczone z całości.
+  const pagedApplyResults = usePaged(applyResults ?? NO_RESULTS, RESULTS_PAGE);
   const [lastApplyWasDryRun, setLastApplyWasDryRun] = useSessionState(sk("lastApplyWasDryRun"), true);
   /**
    * Skąd pochodzi raport w `applyResults`. Raport PRZYWRACANIA nie może prowadzić
@@ -928,6 +932,9 @@ export function OfferDescriptionEdit() {
   /** Raport podglądu i zapisu: jeden wiersz na ofertę (CSV/XLSX). */
   const exportReport = async (kind: "csv" | "xlsx") => {
     const byId = new Map((applyResults ?? []).map((r) => [r.offerId, r]));
+    // Mapa zamiast `items.find` na wiersz: przy 5 000 ofert eksport blokował kartę na ~1 s. Pierwszy wygrywa, jak w `find`.
+    const itemById = new Map<string, DescriptionPreviewItem>();
+    for (const i of items) if (!itemById.has(i.offerId)) itemById.set(i.offerId, i);
     const ids = Array.from(new Set([...items.map((i) => i.offerId), ...byId.keys()]));
     const headers = [
       "ID oferty",
@@ -939,7 +946,7 @@ export function OfferDescriptionEdit() {
       "Komunikat",
     ];
     const rows: TableCell[][] = ids.map((id) => {
-      const it = items.find((i) => i.offerId === id);
+      const it = itemById.get(id);
       const r = byId.get(id);
       return [
         id,
@@ -2042,7 +2049,7 @@ export function OfferDescriptionEdit() {
                 </div>
 
                 <ul className="max-h-60 space-y-1 overflow-y-auto text-xs">
-                  {applyResults.map((r, i) => (
+                  {pagedApplyResults.visible.map((r, i) => (
                     <li key={`${r.offerId}-${i}`} className="flex gap-2">
                       <span className="font-mono">{r.offerId}</span>
                       <span
@@ -2059,6 +2066,7 @@ export function OfferDescriptionEdit() {
                     </li>
                   ))}
                 </ul>
+                {pagedApplyResults.footer}
 
                 <div className="flex flex-wrap gap-2">
                   {retryableIds.length > 0 && !applying && (

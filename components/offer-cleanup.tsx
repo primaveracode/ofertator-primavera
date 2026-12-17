@@ -47,6 +47,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { MountInSteps } from "@/components/ui/show-more";
 import { UPLOAD_MAX_BYTES } from "@/lib/ean-photo-publish";
 import { UPLOAD_MIN_LONGER_PX } from "@/lib/ean-photo-plan";
 import { prepareUploadBlob } from "@/lib/upload-blob";
@@ -3111,18 +3112,20 @@ export function OfferCleanup() {
                   Brak ofert dla wybranego filtru.
                 </p>
               ) : (
-                visibleResults.slice(0, shownCount).map((offer) => (
-                  <OfferResultRow
-                    key={offer.offerId}
-                    offer={offer}
-                    isOpen={expanded.has(offer.offerId)}
-                    sel={selectedImages.get(offer.offerId)}
-                    onToggleOffer={toggleOfferSelection}
-                    onToggleExpanded={toggleExpanded}
-                    onToggleImage={toggleImage}
-                    onReplace={startReplace}
-                  />
-                ))
+                <MountInSteps items={visibleResults.slice(0, shownCount)} step={10}>
+                  {(offer) => (
+                    <OfferResultRow
+                      key={offer.offerId}
+                      offer={offer}
+                      isOpen={expanded.has(offer.offerId)}
+                      sel={selectedImages.get(offer.offerId)}
+                      onToggleOffer={toggleOfferSelection}
+                      onToggleExpanded={toggleExpanded}
+                      onToggleImage={toggleImage}
+                      onReplace={startReplace}
+                    />
+                  )}
+                </MountInSteps>
               )}
             </div>
 

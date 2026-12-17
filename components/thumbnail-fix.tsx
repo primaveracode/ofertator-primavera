@@ -52,6 +52,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { MountInSteps } from "@/components/ui/show-more";
 import {
   Dialog,
   DialogContent,
@@ -2122,7 +2123,8 @@ export function ThumbnailFix() {
               <p className="py-6 text-center text-sm text-muted-foreground">Brak ofert w tej kategorii.</p>
             ) : (
               <div className="space-y-3">
-                {filteredRows.slice(0, visible).map((r) => (
+                <MountInSteps items={filteredRows.slice(0, visible)}>
+                  {(r) => (
                   <OfferCard
                     key={r.o.key}
                     o={r.o}
@@ -2155,7 +2157,8 @@ export function ThumbnailFix() {
                     pubLocked={pub.publishing}
                     onTogglePub={pub.toggle}
                   />
-                ))}
+                  )}
+                </MountInSteps>
               </div>
             )}
 

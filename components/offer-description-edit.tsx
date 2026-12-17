@@ -39,7 +39,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { OFFSCREEN_ROW, usePaged } from "@/components/ui/show-more";
+import { MountInSteps, OFFSCREEN_ROW, usePaged } from "@/components/ui/show-more";
 import {
   PanelHeader,
   SectionHeader,
@@ -1740,7 +1740,8 @@ export function OfferDescriptionEdit() {
           </CardHeader>
 
           <CardContent className="space-y-3">
-            {pagedItems.visible.map((item) => {
+            <MountInSteps items={pagedItems.visible}>
+            {(item) => {
               const open = expanded.has(item.offerId);
               const changes = item.diffs.filter((d) => d.kind !== "unchanged");
               return (
@@ -1950,7 +1951,8 @@ export function OfferDescriptionEdit() {
                   )}
                 </div>
               );
-            })}
+            }}
+            </MountInSteps>
             {pagedItems.footer}
 
             <Separator />

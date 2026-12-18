@@ -1268,6 +1268,8 @@ export interface DedupEndRequest {
   acknowledgeWholeGroup?: boolean;
   /** Oferty objęte tą zgodą — te, które dialog pokazał w ostrzeżeniu (audyt 07.12, D1). */
   acknowledgedWholeIds?: string[];
+  /** W6: zestawy objęte osobną zgodą „zamknij też zestawy” (tylko pokazane w oknie zamykania). */
+  acknowledgedSetIds?: string[];
   /** Własne słowa zestawu z ustawień wykrywania (serwer sprawdza nimi ofertę jeszcze raz). */
   extraSetWords?: string[];
   /**

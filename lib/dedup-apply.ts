@@ -323,7 +323,8 @@ async function reviewOffer(opts: {
   // --- 6. Zestaw: od D-32 rozstrzyga porównanie z ofertą, która zostaje ---------------------
   // Zestaw obok pojedynczego produktu to INNY produkt (twarda różnica) — nie przejdzie.
   // Dwa takie same zestawy to dubel — przejdzie bez dodatkowej zgody. Zestaw bez oferty
-  // zostającej (cała grupa) wymaga zgody `allowUnsure` (dawniej `allowSetRemoval`).
+  // zostającej (cała grupa / cały produkt) wymaga OSOBNEJ zgody „zamknij też zestawy”
+  // (`acknowledgedSetIds`; W6, audyt funkcji 10.12, decyzja A 18.12.2026) — zgoda na niepewne już nie wystarcza.
   const republish = (raw as { publication?: { republish?: unknown } })?.publication?.republish;
   return { ...withData, input, republish: republish === true, blocked: null };
 }
@@ -531,6 +532,12 @@ export interface EndDuplicatesOptions {
    * `acknowledgeWholeGroup` bez tej listy niczego nie przepuszcza (stary klient → F5).
    */
   acknowledgedWholeIds?: string[];
+  /**
+   * W6 (audyt funkcji 10.12, decyzja A 18.12.2026): osobna zgoda „zamknij też zestawy” — ZESTAW, po którym
+   * nie zostaje oferta tego samego produktu (cała grupa / cały produkt), zamykamy tylko, gdy jego ID jest
+   * na tej liście (oferty pokazane w oknie zamykania). Zgoda na niepewne (`allowUnsure`) jej nie zastępuje.
+   */
+  acknowledgedSetIds?: string[];
   /** Własne słowa zestawu z ustawień wykrywania w przeglądarce. */
   extraSetWords?: string[];
   /** Próg podobieństwa tytułów z raportu (0,5–1). */
@@ -573,6 +580,12 @@ export function wholeConsentIds(
 ): Set<string> {
   if (opts.acknowledgeWholeGroup !== true || !Array.isArray(opts.acknowledgedWholeIds)) return new Set();
   return new Set(opts.acknowledgedWholeIds.map((s) => String(s).trim()).filter((s) => /^[1-9]\d*$/.test(s)));
+}
+
+/** Zestawy objęte osobną zgodą „zamknij też zestawy” (W6). Czysta funkcja — eksport dla testów. */
+export function setConsentIds(opts: Pick<EndDuplicatesOptions, "acknowledgedSetIds">): Set<string> {
+  if (!Array.isArray(opts.acknowledgedSetIds)) return new Set();
+  return new Set(opts.acknowledgedSetIds.map((s) => String(s).trim()).filter((s) => /^[1-9]\d*$/.test(s)));
 }
 
 /**
@@ -804,6 +817,7 @@ async function runEndDuplicates(
   if (approved.length > 0 && (opts.groupMembers || !opts.dryRun)) {
     const allowUnsure = opts.allowUnsure === true || opts.allowSetRemoval === true;
     const consent = wholeConsentIds(opts);
+    const setConsent = setConsentIds(opts);
     const leaving = new Set(approved.map((r) => r.offerId));
     const groupOf = new Map<string, { key: string; survivors: string[] }>();
     for (const [key, members] of Object.entries(opts.groupMembers ?? {})) {
@@ -894,12 +908,12 @@ async function runEndDuplicates(
         continue;
       }
       if (g.survivors.length === 0) {
-        // Cała grupa zaznaczona (przy realnym zapisie zgoda sprawdzona wyżej). Zestaw — tylko ze zgodą na niepewne.
-        if (r.kind === "ZESTAW" && !allowUnsure) {
+        // Cała grupa zaznaczona (przy realnym zapisie zgoda sprawdzona wyżej). Zestaw — tylko z osobną zgodą (W6).
+        if (r.kind === "ZESTAW" && !setConsent.has(r.offerId)) {
           held.set(r.offerId, {
             state: "SKIPPED_BLOCKED",
             reason:
-              "Oferta rozpoznana jako ZESTAW/komplet i nie zostaje żadna oferta tego samego produktu — zamknięcie wymaga zgody na niepewne. " +
+              "Oferta rozpoznana jako ZESTAW/komplet i nie zostaje żadna oferta tego samego produktu — zamknięcie wymaga osobnej zgody „zamknij też zestawy” w oknie zamykania. " +
               `Sygnały: ${r.setSignals.map((s) => s.label).join("; ")}.`,
             code: "set_needs_consent",
           });
@@ -971,11 +985,11 @@ async function runEndDuplicates(
         // Zaznaczono wszystkie oferty TEGO produktu (zostają tylko inne produkty) — świadoma zgoda,
         // ale tylko dla ofert pokazanych w ostrzeżeniu dialogu (audyt 07.12, D1). Oferta, którą serwer
         // dopiero na świeżych danych uznał za inny produkt, NIE jest objęta cudzą zgodą.
-        if (r.kind === "ZESTAW" && !allowUnsure) {
+        if (r.kind === "ZESTAW" && !setConsent.has(r.offerId)) {
           held.set(r.offerId, {
             state: "SKIPPED_BLOCKED",
             reason:
-              "Oferta rozpoznana jako ZESTAW/komplet i nie zostaje żadna oferta tego samego produktu — zamknięcie wymaga zgody na niepewne. " +
+              "Oferta rozpoznana jako ZESTAW/komplet i nie zostaje żadna oferta tego samego produktu — zamknięcie wymaga osobnej zgody „zamknij też zestawy” w oknie zamykania. " +
               `Sygnały: ${r.setSignals.map((s) => s.label).join("; ")}.`,
             code: "set_needs_consent",
           });

@@ -244,7 +244,7 @@ const SKIP_VIEW: Record<SkipKind, { label: string; short: string; hint: string }
   set_needs_consent: {
     label: "zestaw bez oferty tego samego produktu, która zostaje",
     short: "zestaw — wymaga zgody",
-    hint: "Zamknięcie wymaga zgody na niepewne.",
+    hint: "Zamknięcie wymaga osobnej zgody „zamknij też zestawy” w oknie zamykania.",
   },
   no_group: { label: "oferty nie ma w grupie z raportu", short: "brak grupy", hint: "Przeskanuj ponownie." },
   format: { label: "aukcja — nie kończymy jej automatycznie", short: "aukcja", hint: "Zakończ ją ręcznie w Allegro." },
@@ -547,6 +547,8 @@ export function OfferDuplicates() {
   /** Zgoda na zamknięcie ofert NIEPEWNYCH (serwer bez niej je pomija — D-32). */
   const [allowUnsure, setAllowUnsure] = React.useState(false);
   const [allowWholeGroup, setAllowWholeGroup] = React.useState(false);
+  /** W6: osobna zgoda „zamknij też zestawy” (zestaw bez oferty tego samego produktu, która zostaje). */
+  const [allowSetEnd, setAllowSetEnd] = React.useState(false);
   /** Wpisana liczba ofert — potwierdzenie przebiegu od `TYPE_CONFIRM_FROM` ofert. */
   const [typedCount, setTypedCount] = React.useState("");
   /** Ile ofert idzie w trwającym zamknięciu (jedno żądanie, D-29). */
@@ -908,10 +910,16 @@ export function OfferDuplicates() {
     () => [...wholeGroups.flatMap((g) => g.offers.map((o) => o.offerId)), ...wholeProducts.flatMap((w) => w.offerIds)],
     [wholeGroups, wholeProducts],
   );
+  /** W6: zaznaczone ZESTAWY objęte ostrzeżeniem „cała grupa / cały produkt” — zamknięcie wymaga osobnej zgody. */
+  const wholeSetIds = React.useMemo(() => {
+    const inWhole = new Set(wholeConsentIds);
+    return selectedOffers.filter((o) => o.kind === "ZESTAW" && inWhole.has(o.offerId)).map((o) => o.offerId);
+  }, [selectedOffers, wholeConsentIds]);
   /** Otwarcie i zamknięcie dialogu zamykania: każda zgoda wygasa — nie przechodzi na kolejne zaznaczenie. */
   const resetEndConsents = () => {
     setAllowUnsure(false);
     setAllowWholeGroup(false);
+    setAllowSetEnd(false);
     setTypedCount("");
     setLargeShareWarning(null);
   };
@@ -1763,6 +1771,8 @@ export function OfferDuplicates() {
     const sendUnsure = !dryRun && allowUnsure;
     const sendWhole = !dryRun && !retryIds && allowWholeGroup;
     const wholeIds = sendWhole ? wholeConsentIds.filter((id) => ids.includes(id)) : [];
+    // W6: zestawy tylko z osobną zgodą i tylko te, które okno pokazało (jak zgoda na całą grupę).
+    const setIds = sendWhole && allowSetEnd ? wholeSetIds.filter((id) => ids.includes(id)) : [];
     setApplying(true);
     if (!retryIds) setApplyResult(null);
     setLargeShareWarning(null);
@@ -1833,6 +1843,7 @@ export function OfferDuplicates() {
             groupMembers,
             acknowledgeWholeGroup: sendWhole,
             acknowledgedWholeIds: wholeIds,
+            acknowledgedSetIds: setIds,
             extraSetWords: config.set.setWords.slice(DEFAULT_DEDUP_CONFIG.set.setWords.length),
             // Serwer porównuje pary na tych samych ustawieniach, przy których powstał raport.
             titleSimilarityThreshold: config.titleSimilarityThreshold,
@@ -3514,6 +3525,28 @@ export function OfferDuplicates() {
                 <span className="mt-1 block text-xs text-muted-foreground">
                   Po zakończeniu produkt zniknie ze sprzedaży — to nie jest
                   usunięcie duplikatu. Bez tej zgody serwer wstrzyma przebieg.
+                </span>
+              </span>
+            </label>
+          )}
+
+          {/* W6 (audyt funkcji 10.12, decyzja A 18.12.2026): zestaw kończony w całości — osobna zgoda. */}
+          {wholeSetIds.length > 0 && (
+            <label className="flex items-start gap-2 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">
+              <Checkbox
+                checked={allowSetEnd}
+                onCheckedChange={(v) => setAllowSetEnd(v === true)}
+                className="mt-0.5"
+              />
+              <span>
+                Wśród ofert kończonych w całości {wholeSetIds.length === 1 ? "jest" : "są"}{" "}
+                <strong>
+                  {wholeSetIds.length} {wholeSetIds.length === 1 ? "zestaw" : wholeSetIds.length < 5 ? "zestawy" : "zestawów"}
+                </strong>{" "}
+                (<span className="font-mono">{wholeSetIds.slice(0, 3).join(", ")}{wholeSetIds.length > 3 ? "…" : ""}</span>). Zamknij też zestawy.
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Po nich nie zostaje żadna oferta tego samego zestawu. Bez tej zgody serwer pominie zestawy, a
+                  resztę zamknie. Zgoda na oferty niepewne jej nie zastępuje.
                 </span>
               </span>
             </label>

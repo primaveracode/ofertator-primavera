@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-18-duplikaty-zgoda-na-zestawy",
+    date: "2026-12-18",
+    area: "06 · Duplikaty ofert",
+    title: "Zestawy zamykane tylko z osobną zgodą",
+    items: [
+      "Gdy kończysz wszystkie oferty jakiegoś zestawu (nie zostaje żadna oferta tego samego zestawu), okno zamykania pokazuje osobne pole „Zamknij też zestawy”. Bez niego zestawy są pomijane, a reszta zaznaczenia zostaje zamknięta.",
+      "Zgoda na oferty niepewne nie zamyka już zestawów — wcześniej wystarczała, choć pole mówiło tylko o ofertach niepewnych.",
+    ],
+    note: "Po aktualizacji odśwież stronę (F5) — bez tego zestawy kończone w całości będą pomijane z prośbą o nową zgodę.",
+  },
+  {
     id: "2026-12-17-tytuly-konto-i-wiersze",
     date: "2026-12-17",
     area: "01 · Optymalizacja tytułów",

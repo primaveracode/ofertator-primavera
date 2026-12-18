@@ -103,6 +103,13 @@ export async function POST(req: NextRequest) {
             .filter((v: string) => /^[1-9]\d*$/.test(v))
             .slice(0, 1000)
         : undefined,
+      // W6: osobna zgoda „zamknij też zestawy” — tylko dla zestawów pokazanych w oknie zamykania.
+      acknowledgedSetIds: Array.isArray(body.acknowledgedSetIds)
+        ? body.acknowledgedSetIds
+            .map((v: unknown) => String(v ?? "").trim())
+            .filter((v: string) => /^[1-9]\d*$/.test(v))
+            .slice(0, 1000)
+        : undefined,
       // Ustawienia raportu — serwer porównuje pary tak samo jak raport (zakres jak suwak w UI).
       titleSimilarityThreshold:
         typeof body.titleSimilarityThreshold === "number" &&

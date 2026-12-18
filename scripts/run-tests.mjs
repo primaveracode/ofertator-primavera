@@ -57,6 +57,7 @@ export const SERVER_TESTS = [
   "audit-partia4",
   "audit-partia5",
   "audit-partia6",
+  "dedup-set-consent",
   "infographic-analysis",
   "analyze-exclusion",
   "cleanup-remove",

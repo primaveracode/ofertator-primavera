@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { MountInSteps } from "@/components/ui/show-more";
 import {
   Tooltip,
   TooltipContent,
@@ -97,16 +98,20 @@ export function ResultsTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.slice(0, shown).map((row) => (
-            <ResultsTableRow
-              key={row.key}
-              row={row}
-              connected={connected}
-              onTitleChange={stable.onTitleChange}
-              onRetry={stable.onRetry}
-              onToggleSelect={stable.onToggleSelect}
-            />
-          ))}
+          {/* Klucz = pozycja, nie `row.key`: wiersze nie zmieniają kolejności i nie mają własnego stanu,
+              a nowy przebieg AI (nowe klucze) przebudowywał od zera wszystkie pokazane wiersze. */}
+          <MountInSteps items={rows.slice(0, shown)} step={10}>
+            {(row, i) => (
+              <ResultsTableRow
+                key={i}
+                row={row}
+                connected={connected}
+                onTitleChange={stable.onTitleChange}
+                onRetry={stable.onRetry}
+                onToggleSelect={stable.onToggleSelect}
+              />
+            )}
+          </MountInSteps>
         </TableBody>
       </Table>
       {rows.length > shown && (

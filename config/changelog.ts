@@ -36,6 +36,19 @@ export const CHANGELOG: ChangelogEntry[] = [
     note: "Kopiowanie trwa przez to kilka sekund dłużej. Po aktualizacji odśwież stronę (F5).",
   },
   {
+    id: "2026-12-21-plynnosc-i-pamiec",
+    date: "2026-12-21",
+    area: "Cała aplikacja",
+    title: "Płynniejsze długie listy i mniej pamięci",
+    items: [
+      "Długie listy (01, 04, 05, 06, 08, 10) pojawiają się partiami: powrót do zakładki i „Pokaż kolejne” nie zawieszają już strony na sekundę lub dwie. Na słabszym komputerze cała lista może dorastać przez chwilę po wejściu.",
+      "01: w trakcie optymalizacji AI tabela uzupełnia się kilka razy na sekundę zamiast przy każdym tytule — mniej przycięć przy dużych partiach.",
+      "05 i 06: raporty po zapisie pokazują po 100 pozycji z przyciskiem „Pokaż kolejne”; eksport z 05 przy tysiącach ofert nie zacina strony.",
+      "09: po minucie bez obróbki zdjęć aplikacja zwalnia pamięć zajętą przez białe tło (nawet 2 GB). Synchronizacja zdjęć działa tylko w otwartej karcie i nadrabia po powrocie do niej.",
+    ],
+    note: "Pierwsze białe tło w 09 po dłuższej przerwie trwa kilka sekund dłużej — model wczytuje się ponownie. Wyniki, zapisy i eksporty działają bez zmian. Po aktualizacji odśwież stronę (F5).",
+  },
+  {
     id: "2026-12-18-duplikaty-zgoda-na-zestawy",
     date: "2026-12-18",
     area: "06 · Duplikaty ofert",

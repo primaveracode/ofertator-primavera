@@ -126,6 +126,8 @@ export const EDITOR_ANCHOR_ID = "ean-photo-editor";
 
 const PREPARE_CHUNK = 60;
 const ROWS_PAGE = 40;
+/** Po tylu ms bez pracy wątek białego tła jest zamykany (zwalnia model) — tak samo jak w 08. */
+const WORKER_IDLE_MS = 60_000;
 const MODEL_DOWNLOAD_MB = Math.round((SEGMENTATION_MODEL.bytes + ORT_WASM_BYTES) / 1_000_000);
 
 // ---- Nowe zdjęcia --------------------------------------------------------------------------------
@@ -752,6 +754,9 @@ export function EanPhotoEditor() {
   const [dragOver, setDragOver] = React.useState(false);
   const abortRef = useSessionRef<AbortController | null>("ean.editor.abort", null);
   const workerRef = useSessionRef<Worker | null>("ean.editor.worker", null);
+  /** Zadania wysłane do wątku i jeszcze bez odpowiedzi — dopóki jakieś jest, wątku nie zamykamy. */
+  const whiteJobsRef = useSessionRef<Set<string>>("ean.editor.whiteJobs", new Set());
+  const workerIdleTimerRef = useSessionRef<number | null>("ean.editor.workerIdleTimer", null);
   // ---- publikacja (etap 4) ----
   const [run, setRun] = useSessionState<RunState | null>("ean.editor.run", null);
   const [publishOpen, setPublishOpen] = React.useState(false);
@@ -883,11 +888,32 @@ export function EanPhotoEditor() {
   );
 
   // ---- białe tło (Worker z zakładki 08) ----------------------------------------------------------------
+  /**
+   * Wątek bez pracy przez WORKER_IDLE_MS → zamknięty (jak w 08). Model to 1–2 GB pamięci karty i karty
+   * graficznej; bez tego zostawał do przeładowania strony, także po wyjściu z narzędzia (pomiar 17.12.2026).
+   * Plik modelu zostaje w pamięci podręcznej przeglądarki — następna obróbka nie pobiera go ponownie.
+   */
+  const releaseWorkerWhenIdle = React.useCallback(() => {
+    if (workerIdleTimerRef.current !== null) window.clearTimeout(workerIdleTimerRef.current);
+    workerIdleTimerRef.current = window.setTimeout(() => {
+      workerIdleTimerRef.current = null;
+      if (whiteJobsRef.current.size > 0) return; // w międzyczasie przyszła praca
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    }, WORKER_IDLE_MS);
+  }, [whiteJobsRef, workerIdleTimerRef, workerRef]);
+
   const getWorker = React.useCallback((): Worker => {
+    if (workerIdleTimerRef.current !== null) {
+      window.clearTimeout(workerIdleTimerRef.current);
+      workerIdleTimerRef.current = null;
+    }
     if (!workerRef.current) {
       const worker = new Worker(new URL("../lib/thumbnail-fix-worker.ts", import.meta.url));
       worker.onmessage = async (event: MessageEvent<FixWorkerOut>) => {
         const msg = event.data;
+        if (msg.type === "processed") whiteJobsRef.current.delete(msg.id);
+        if (msg.type !== "model-progress" && whiteJobsRef.current.size === 0) releaseWorkerWhenIdle();
         if (msg.type === "model-progress") {
           setModelProgress({ loaded: msg.loaded, total: msg.total });
           if (msg.loaded >= msg.total) setModelCached(true);
@@ -941,11 +967,33 @@ export function EanPhotoEditor() {
           },
         });
       };
+      // Awaria wątku (np. brak pamięci przy modelu) NIE może zostawić „w toku” na zawsze:
+      // każde czekające zdjęcie dostaje błąd (do ponowienia), wątek idzie do kosza.
+      const fail = (reason: string) => {
+        console.error("[ean-photos] wątek obróbki:", reason);
+        worker.terminate();
+        if (workerRef.current !== worker) return;
+        workerRef.current = null;
+        const pending = Array.from(whiteJobsRef.current);
+        whiteJobsRef.current.clear();
+        for (const id of pending) {
+          patchFile(id.split("#")[0], {
+            useWhite: false,
+            white: { state: "failed", error: `Obróbka przerwana (${reason})`, modelWanted: false },
+          });
+        }
+        if (pending.length > 0) toast.error(`Białe tło: obróbka przerwała się (${reason}). Spróbuj ponownie.`);
+      };
+      worker.onerror = (event) => {
+        event.preventDefault();
+        fail(event.message || "błąd wątku");
+      };
+      worker.onmessageerror = () => fail("nieczytelna wiadomość z wątku");
       workerRef.current = worker;
       worker.postMessage({ type: "model-status" });
     }
     return workerRef.current;
-  }, [patchFile, setModelCached, setModelProgress, workerRef]);
+  }, [patchFile, releaseWorkerWhenIdle, setModelCached, setModelProgress, whiteJobsRef, workerIdleTimerRef, workerRef]);
 
   const startWhite = (f: NewFile, withModel: boolean) => {
     if (f.white?.url) URL.revokeObjectURL(f.white.url);
@@ -957,7 +1005,9 @@ export function EanPhotoEditor() {
       allowModel: withModel || allowModel || modelCached === true,
       candidateHasOverlay: false,
     };
-    getWorker().postMessage({ type: "process", job });
+    const worker = getWorker();
+    whiteJobsRef.current.add(job.id);
+    worker.postMessage({ type: "process", job });
   };
 
   /** Tło niejednolite wymaga modelu — pytamy o zgodę (jednorazowe pobranie). */

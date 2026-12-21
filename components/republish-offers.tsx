@@ -19,6 +19,7 @@ import { AlertTriangle, ArrowDown, ArrowUp, ExternalLink, Loader2, Pause, Search
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { MountInSteps } from "@/components/ui/show-more";
 import { PanelHeader, SectionHeader, Stat, StatGrid } from "@/components/ui/section";
 import {
   countByAccount,
@@ -376,7 +377,8 @@ export function RepublishOffers() {
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.slice(0, shown).map((o) => (
+                      <MountInSteps items={rows.slice(0, shown)} step={20}>
+                        {(o) => (
                         <tr key={`${o.accountId}:${o.id}`} className="border-b border-hairline/40 align-middle last:border-0">
                           <td className="px-3 py-2 font-medium text-foreground">{o.accountLabel}</td>
                           <td className="px-3 py-2">
@@ -400,7 +402,8 @@ export function RepublishOffers() {
                             {!o.live && <span className="ml-1.5 text-[12px] text-muted-foreground">z indeksu</span>}
                           </td>
                         </tr>
-                      ))}
+                        )}
+                      </MountInSteps>
                     </tbody>
                   </table>
                 </div>

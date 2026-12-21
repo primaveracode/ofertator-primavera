@@ -57,6 +57,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { MountInSteps, usePaged } from "@/components/ui/show-more";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -190,8 +192,11 @@ const STATE_VIEW: Record<
 
 /** Liczba z odstępem tysięcznym — „44 234" czyta się szybciej niż „44234". */
 function fmtCount(n: number | undefined): string {
-  return n == null ? "—" : n.toLocaleString("pl-PL");
+  return n == null ? "—" : COUNT_FORMAT.format(n);
 }
+/** Jeden wspólny format: `toLocaleString` budował go od nowa przy każdej liczbie na karcie (ten sam wynik). */
+const COUNT_FORMAT = new Intl.NumberFormat("pl-PL");
+const NO_END_RESULTS: DedupEndItemResult[] = [];
 
 /**
  * Które oferty w grupie mają NAJWIĘCEJ sprzedanych sztuk.
@@ -369,8 +374,9 @@ function fmtPrice(o: DuplicateOffer): string {
 function fmtDate(iso?: string): string {
   if (!iso) return "—";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("pl-PL");
+  return Number.isNaN(d.getTime()) ? "—" : DATE_FORMAT.format(d);
 }
+const DATE_FORMAT = new Intl.DateTimeFormat("pl-PL");
 
 function statusBadge(status?: string) {
   const s = (status ?? "").toUpperCase();
@@ -565,6 +571,8 @@ export function OfferDuplicates() {
   // Allegro potwierdziło jako zakończone, a które czekają na weryfikację.
   const [applying, setApplying] = useSessionState(sk("applying"), false);
   const [applyResult, setApplyResult] = useSessionState<DedupEndResponse | null>(sk("applyResult"), null);
+  // Do DOM porcja wyników zamykania; podsumowanie i eksport liczone z całości.
+  const pagedEndResults = usePaged(applyResult?.results ?? NO_END_RESULTS, 100);
   /**
    * Oferty, które serwer POMINĄŁ przy ostatnim zamykaniu (D-33): odznaczone, ze znacznikiem przy
    * ofercie i poza podpowiedzią do następnego skanu. Wcześniej zostawały zaznaczone, a każde
@@ -2917,16 +2925,18 @@ export function OfferDuplicates() {
       )}
 
       {/* ---------------- Grupy (stronicowane) ---------------- */}
-      {sortedGroups.slice(0, visibleGroups).map((group) => (
-        <GroupCard
-          key={group.key}
-          group={group}
-          selected={selected}
-          onToggle={toggleOffer}
-          ai={aiGroups[group.key]}
-          marks={offerMarks}
-        />
-      ))}
+      <MountInSteps items={sortedGroups.slice(0, visibleGroups)}>
+        {(group) => (
+          <GroupCard
+            key={group.key}
+            group={group}
+            selected={selected}
+            onToggle={toggleOffer}
+            ai={aiGroups[group.key]}
+            marks={offerMarks}
+          />
+        )}
+      </MountInSteps>
       {sortedGroups.length > visibleGroups && (
         <div className="flex flex-wrap items-center justify-center gap-3 py-2 text-sm">
           <span className="text-muted-foreground">
@@ -3081,7 +3091,7 @@ export function OfferDuplicates() {
                   </div>
                 );
               })()}
-              {applyResult.results.map((r) => {
+              {pagedEndResults.visible.map((r) => {
                 const view = STATE_VIEW[r.status];
                 const Icon = view.Icon;
                 return (
@@ -3120,6 +3130,7 @@ export function OfferDuplicates() {
                   </div>
                 );
               })}
+              {pagedEndResults.footer}
 
               {/* Oferty bez rozstrzygnięcia domykamy SAMYM ODCZYTEM — bez
                   ponownego wysyłania polecenia END. */}
@@ -4048,7 +4059,13 @@ function GroupCardInner({
   );
   const keepIds = suggestion.kind === "suggest" ? suggestion.keepIds : [];
   return (
-    <Card className={verify ? "border-warning/50" : distinctOnly ? "border-dashed" : undefined}>
+    // content-visibility: karty poza ekranem bez układu i malowania (jak w 08).
+    <Card
+      className={cn(
+        "[contain-intrinsic-size:auto_420px] [content-visibility:auto]",
+        verify ? "border-warning/50" : distinctOnly ? "border-dashed" : undefined,
+      )}
+    >
       <CardHeader className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <CardTitle className="break-all font-mono text-base">{group.keyLabel}</CardTitle>

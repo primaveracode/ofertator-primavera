@@ -70,6 +70,7 @@ export const SERVER_TESTS = [
   "ean-photo-apply",
   "speedup",
   "storage-cache",
+  "storage-local-file",
   "descriptions-write",
   "title-save",
   "stock-restore",

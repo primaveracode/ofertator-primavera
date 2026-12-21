@@ -1142,7 +1142,7 @@ async function runEndDuplicates(
     };
     const snapshotNote = snapshotOk.get(r.offerId)
       ? ""
-      : " ⚠️ Nie udało się zapisać kopii oferty przed zmianą.";
+      : " UWAGA: nie udało się zapisać kopii oferty przed zmianą.";
 
     const { state, message } = classifyCloseOutcome({
       task: task?.status ?? null,

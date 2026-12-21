@@ -33,6 +33,17 @@ function getRedis(): Redis {
 }
 
 const DATA_DIR = path.join(process.cwd(), ".data");
+
+/**
+ * Nazwa pliku klucza w trybie plikowym (`.data/`). Na Windowsie dwukropek w nazwie pliku
+ * jest zabroniony (NTFS czyta go jako strumień danych), a klucze w rodzaju
+ * `dedup-snapshot:{konto}:{oferta}` go mają — lokalnie zapis kopii oferty w 06 kończył się
+ * błędem. Dlatego TYLKO na Windowsie `:` → `%3A`; na innych systemach nazwa bez zmian,
+ * więc istniejące pliki `.data/` dalej się czytają. Upstash (produkcja) tego nie dotyczy.
+ */
+export function localFileName(key: string, platform: string = process.platform): string {
+  return `${platform === "win32" ? key.replace(/:/g, "%3A") : key}.json`;
+}
 const REDIS_PREFIX = "ofertator:";
 
 function isServerless(): boolean {
@@ -45,7 +56,7 @@ export async function readJson<T>(key: string): Promise<T | null> {
     return value ?? null;
   }
   try {
-    const raw = await fs.readFile(path.join(DATA_DIR, `${key}.json`), "utf8");
+    const raw = await fs.readFile(path.join(DATA_DIR, localFileName(key)), "utf8");
     return JSON.parse(raw) as T;
   } catch {
     return null;
@@ -69,7 +80,7 @@ export async function writeJson(key: string, value: unknown, ttlSeconds?: number
   }
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.writeFile(
-    path.join(DATA_DIR, `${key}.json`),
+    path.join(DATA_DIR, localFileName(key)),
     JSON.stringify(value, null, 2),
     { encoding: "utf8", mode: 0o600 },
   );
@@ -117,7 +128,7 @@ export async function deleteKey(key: string): Promise<void> {
     return;
   }
   try {
-    await fs.unlink(path.join(DATA_DIR, `${key}.json`));
+    await fs.unlink(path.join(DATA_DIR, localFileName(key)));
   } catch {
     // brak pliku — nic do zrobienia
   }

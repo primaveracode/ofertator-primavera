@@ -272,7 +272,7 @@ export function classifyCloseOutcome(input: ClassifyCloseInput): ClassifiedClose
     return {
       state: "INCONSISTENT",
       message:
-        "🔴 ROZBIEŻNOŚĆ: Allegro zgłosiło zakończenie tej oferty jako udane, " +
+        "ROZBIEŻNOŚĆ: Allegro zgłosiło zakończenie tej oferty jako udane, " +
         `ale odczyt kontrolny pokazuje ją jako WCIĄŻ AKTYWNĄ (${seen}). ` +
         "Nie uznaję tego za zamknięcie — sprawdź ofertę w Allegro.",
     };
@@ -318,7 +318,7 @@ export function classifyReverification(
     ? {
         state: "INCONSISTENT",
         message:
-          "🔴 ROZBIEŻNOŚĆ UTRZYMUJE SIĘ: Allegro zgłosiło zakończenie, a oferta nadal " +
+          "ROZBIEŻNOŚĆ UTRZYMUJE SIĘ: Allegro zgłosiło zakończenie, a oferta nadal " +
           `jest aktywna (status ${verification.status?.toUpperCase() ?? "nieznany"}). ` +
           "Zakończ ją ręcznie w Allegro albo powtórz operację.",
       }

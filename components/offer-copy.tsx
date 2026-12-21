@@ -1130,14 +1130,14 @@ export function OfferCopy() {
                   </div>
 
                   {r.copied.length > 0 && (
-                    <p className="mt-1.5 flex flex-wrap gap-1">
+                    <div className="mt-1.5 flex flex-wrap gap-1">
                       {r.copied.map((c, i) => (
                         <Badge key={i} variant="success" className="font-normal">
                           <CheckCircle2 className="mr-1 h-3 w-3" />
                           {c}
                         </Badge>
                       ))}
-                    </p>
+                    </div>
                   )}
 
                   {r.skipped.length > 0 && (

@@ -24,8 +24,8 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    id: "2026-12-18-plynnosc-i-pamiec",
-    date: "2026-12-18",
+    id: "2026-12-21-plynnosc-i-pamiec",
+    date: "2026-12-21",
     area: "Cała aplikacja",
     title: "Płynniejsze długie listy i mniej pamięci",
     items: [

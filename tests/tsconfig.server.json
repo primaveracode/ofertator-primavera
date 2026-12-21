@@ -61,6 +61,7 @@
     "../app/api/cleanup/images/route.ts",
     "../app/api/allegro/save/route.ts",
     "../app/api/allegro/copy/route.ts",
+    "../lib/copy-verify.ts",
     "../app/api/blocks/apply/route.ts",
     "../app/api/blocks/remove/route.ts",
     "../app/api/blocks/update/route.ts",

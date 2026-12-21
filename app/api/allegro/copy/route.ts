@@ -6,6 +6,7 @@ import {
   copyOffers,
 } from "@/lib/allegro";
 import { createCopyJournalWriter } from "@/lib/copy-journal";
+import { verifyCopyResults } from "@/lib/copy-verify";
 import { extractIdsFromPastedText } from "@/lib/parse-offer-ids";
 import type {
   ApiErrorBody,
@@ -28,6 +29,15 @@ export const maxDuration = 300;
  * w timeoucie i nie wiadomo, które oferty powstały.
  */
 const TIME_BUDGET_MS = 265_000;
+
+/**
+ * Odczyt kontrolny nowych ofert (audyt 10.12, W8) dostaje najwyżej 15 s i musi się
+ * zacząć przed 280. sekundą żądania: pojedynczy odczyt ma limit 15 s, więc całość
+ * kończy się przed `maxDuration`. Gdy kopiowanie zjadło czas — oferty zostają
+ * „bez potwierdzenia”, nigdy „aktywne” na słowo.
+ */
+const VERIFY_MAX_MS = 15_000;
+const VERIFY_DEADLINE_MS = 280_000;
 
 const DEFAULT_FIELDS: CopyOfferFields = {
   images: false,
@@ -54,6 +64,7 @@ const DEFAULT_FIELDS: CopyOfferFields = {
  *  4. Błąd jednej oferty nie zatrzymuje pozostałych.
  */
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
   let body: CopyOfferRequest;
   try {
     body = (await req.json()) as CopyOfferRequest;
@@ -123,7 +134,22 @@ export async function POST(req: NextRequest) {
       onCreated: ({ sourceOfferId, newOfferId }) => journalWriter.add(newOfferId, sourceOfferId),
     });
     const journal = await journalWriter.finish();
-    return NextResponse.json<CopyOfferResponse>({ results, dryRun, resolved, journal });
+    if (dryRun) {
+      return NextResponse.json<CopyOfferResponse>({ results, dryRun, resolved, journal });
+    }
+    // Status kopii = odczyt nowej oferty z konta docelowego, nie odpowiedź POST-a / zadania (W8).
+    const verifyBudget = Math.min(VERIFY_MAX_MS, VERIFY_DEADLINE_MS - (Date.now() - startedAt));
+    const checked = await verifyCopyResults(targetAccountId, results, verifyBudget);
+    if (checked.verification.mismatched > 0 || checked.verification.unread > 0) {
+      console.warn("[copy] odczyt kontrolny nowych ofert", { targetAccountId, ...checked.verification });
+    }
+    return NextResponse.json<CopyOfferResponse>({
+      results: checked.results,
+      dryRun,
+      resolved,
+      journal,
+      verification: checked.verification,
+    });
   } catch (err) {
     if (err instanceof AllegroError) {
       return NextResponse.json<ApiErrorBody>(

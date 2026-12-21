@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-21-kopiowanie-odczyt-nowej-oferty",
+    date: "2026-12-21",
+    area: "02 · Kopiowanie ofert",
+    title: "Status kopii sprawdzany odczytem nowej oferty",
+    items: [
+      "Po kopiowaniu ofertator odczytuje każdą nową ofertę z konta docelowego. „Aktywna” w raporcie znaczy teraz, że Allegro naprawdę pokazuje ją jako wystawioną — przy każdej takiej ofercie jest dopisek „status sprawdzony odczytem”.",
+      "Gdy Allegro zgłosi aktywację, a oferta okaże się szkicem, raport pokazuje „Szkic” z ostrzeżeniem o rozbieżności i podpowiedzią, gdzie ją aktywować.",
+      "Gdy odczytu nie da się wykonać, oferta ma status „Status nieznany” (licznik „bez potwierdzenia”), a nie „Aktywna”. Numer nowej oferty zawsze zostaje w raporcie.",
+    ],
+    note: "Kopiowanie trwa przez to kilka sekund dłużej. Po aktualizacji odśwież stronę (F5).",
+  },
+  {
     id: "2026-12-18-duplikaty-zgoda-na-zestawy",
     date: "2026-12-18",
     area: "06 · Duplikaty ofert",

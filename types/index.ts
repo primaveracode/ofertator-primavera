@@ -170,6 +170,11 @@ export interface CopyOfferResultItem {
   warnings: string[];
   message?: string;
   editUrl?: string;
+  /**
+   * Status potwierdzony odczytem nowej oferty z konta docelowego (audyt 10.12, W8).
+   * `false` = odczyt się nie udał — status to wtedy „UNKNOWN”, nigdy zgłoszone „ACTIVE”.
+   */
+  verified?: boolean;
 }
 
 export interface CopyOfferResponse {
@@ -179,6 +184,8 @@ export interface CopyOfferResponse {
   resolved: CopyResolvedSettings;
   /** Zapis numerów nowych ofert do dziennika kopii (checker dubli) — pomocniczy. */
   journal?: { saved: number; missing: number };
+  /** Odczyt kontrolny nowych ofert (W8): odczytane, aktywne, rozbieżne, bez odczytu. */
+  verification?: { read: number; active: number; mismatched: number; unread: number };
 }
 
 export interface AllegroSaveRequestItem {

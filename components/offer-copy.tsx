@@ -181,6 +181,23 @@ function isUncertain(r: CopyOfferResultItem): boolean {
   return !r.ok && (r.status ?? "").toLowerCase() === "uncertain";
 }
 
+/** Oferta powstała, ale odczyt kontrolny nie potwierdził jej statusu (W8). */
+function isUnconfirmed(r: CopyOfferResultItem): boolean {
+  return r.ok && (r.status ?? "").toUpperCase() === "UNKNOWN";
+}
+
+/** Allegro zgłosiło ofertę jako wystawioną, a odczyt pokazał inaczej (W8). */
+function hasReadMismatch(r: CopyOfferResultItem): boolean {
+  return r.warnings.some((w) => w.startsWith("ROZBIEŻNOŚĆ"));
+}
+
+/** Szkic (oferta niewystawiona) — tylko taki nie ma strony publicznej z założenia. */
+function isDraftStatus(status?: string): boolean {
+  return !["ACTIVE", "ACTIVATING", "DRY-RUN", "UNKNOWN", "ERROR", "UNCERTAIN"].includes(
+    (status ?? "").toUpperCase(),
+  );
+}
+
 function describeResolved(r?: ResolvedSetting): string {
   if (!r) return "—";
   if (r.id) return `${r.name || r.id} (${r.how})`;
@@ -564,6 +581,8 @@ export function OfferCopy() {
     ).length;
     const unsureCount = collected.filter(isUncertain).length;
     const errCount = collected.filter((r) => !r.ok).length - unsureCount;
+    const unconfirmedCount = collected.filter(isUnconfirmed).length;
+    const mismatchCount = collected.filter(hasReadMismatch).length;
 
     if (!dryRun && stopRef.current && collected.length < ids.length) {
       const left = ids.length - collected.length;
@@ -582,6 +601,14 @@ export function OfferCopy() {
     if (dryRun) {
       toast.success(
         `Tryb próbny: sprawdzono ${collected.length} ${plOffers(collected.length)}. Nic nie utworzono.`,
+      );
+    } else if (errCount === 0 && (unconfirmedCount > 0 || mismatchCount > 0)) {
+      // Odczyt kontrolny nowych ofert (W8) nie potwierdził części statusów.
+      toast.warning(
+        `Skopiowano ${okCount} ${plOffers(okCount)}, aktywnych wg odczytu: ${activeCount}` +
+          (mismatchCount > 0 ? `, niewystawionych mimo aktywacji: ${mismatchCount}` : "") +
+          (unconfirmedCount > 0 ? `, bez potwierdzenia: ${unconfirmedCount}` : "") +
+          " — sprawdź raport poniżej.",
       );
     } else if (errCount === 0) {
       toast.success(
@@ -633,9 +660,8 @@ export function OfferCopy() {
   const activeCount = results.filter(
     (r) => (r.status ?? "").toUpperCase() === "ACTIVE",
   ).length;
-  const draftCount = results.filter(
-    (r) => r.ok && !["ACTIVE", "ACTIVATING", "DRY-RUN"].includes((r.status ?? "").toUpperCase()),
-  ).length;
+  const draftCount = results.filter((r) => r.ok && isDraftStatus(r.status)).length;
+  const unconfirmedCount = results.filter(isUnconfirmed).length;
   const uncertainCount = results.filter(isUncertain).length;
   const errCount = results.filter((r) => !r.ok).length - uncertainCount;
 
@@ -1009,6 +1035,9 @@ export function OfferCopy() {
                   {draftCount > 0 && (
                     <Badge variant="warning">{draftCount} szkiców</Badge>
                   )}
+                  {unconfirmedCount > 0 && (
+                    <Badge variant="warning">{unconfirmedCount} bez potwierdzenia</Badge>
+                  )}
                 </>
               )}
               {errCount > 0 && (
@@ -1087,7 +1116,12 @@ export function OfferCopy() {
                         otwórz <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
-                    {r.newOfferId && !r.editUrl && (
+                    {r.verified && (
+                      <span className="text-xs text-muted-foreground">
+                        status sprawdzony odczytem
+                      </span>
+                    )}
+                    {r.newOfferId && !r.editUrl && isDraftStatus(r.status) && (
                       <span className="text-xs text-muted-foreground">
                         (szkic nie ma strony publicznej — znajdziesz go w panelu
                         Allegro)

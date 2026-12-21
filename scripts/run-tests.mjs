@@ -74,6 +74,7 @@ export const SERVER_TESTS = [
   "title-save",
   "stock-restore",
   "copy-offers",
+  "copy-verify",
   "auth-login",
   "republish-search",
   "dedup-fetch",

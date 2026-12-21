@@ -9,6 +9,8 @@
 # Kod wyjścia = wynik testu. NIE uruchamiaj przy działającym `next dev` ani w trakcie `npm run build`.
 set -u
 SCR="$1"; PW="$2"; TEST="${3:-ui-test.js}"; MOCK_ARGS="${4:-}"
+# UI_PORT (domyślnie 3000) — gdy port zajmuje serwer innej sesji (nie zabijaj go; 21.12.2026).
+PORT="${UI_PORT:-3000}"
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$APPDATA/npm"
 mkdir -p "$SCR"
@@ -20,7 +22,7 @@ fi
 # jest wielokrotnie wolniejszy). Ta sama izolacja — `.env.production.local` = kopia `.env.development.local`.
 PROD="${PROD:-0}"
 if [ -e .data/allegro-accounts.json ]; then echo "STOP: .data/allegro-accounts.json istnieje — nie nadpisuję"; exit 1; fi
-if netstat -ano | grep -q ":3000 .*LISTEN"; then echo "STOP: port 3000 zajęty"; exit 1; fi
+if netstat -ano | grep -q ":$PORT .*LISTEN"; then echo "STOP: port $PORT zajęty"; exit 1; fi
 DATA_EXISTED=$([ -e .data ] && echo 1 || echo 0)
 
 # Drzewo procesów po PID-zie Windows: zabicie samego procesu z portu 3000 NIE wystarcza — rodzic `next dev`
@@ -39,7 +41,7 @@ cleanup() {
   [ "$PROD" = 1 ] && rm -rf .next
   rm -f .data/ean-* .data/image-backup.* .data/description-backup.* 2>/dev/null
   [ "$DATA_EXISTED" = 0 ] && rm -rf .data
-  echo "--- sprzątanie: env=$([ -e .env.development.local ] && echo JEST || echo brak) agents=$([ -e AGENTS.md ] && echo JEST || echo brak) .data=$(ls .data 2>/dev/null | tr '\n' ' ') port3000=$(netstat -ano | grep -c ':3000 .*LISTEN') node_z_tego_katalogu=$(powershell -NoProfile -Command "\$r='$ROOTWIN'; @(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { \$c=\$_.CommandLine; \$c -and (\$c.Contains(\$r+'\\node_modules\\') -or \$c.Contains(\$r+'\\.next\\') -or \$c.Contains('ean-photos/ui-mock.js')) }).Count")"
+  echo "--- sprzątanie: env=$([ -e .env.development.local ] && echo JEST || echo brak) agents=$([ -e AGENTS.md ] && echo JEST || echo brak) .data=$(ls .data 2>/dev/null | tr '\n' ' ') port$PORT=$(netstat -ano | grep -c ":$PORT .*LISTEN") node_z_tego_katalogu=$(powershell -NoProfile -Command "\$r='$ROOTWIN'; @(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { \$c=\$_.CommandLine; \$c -and (\$c.Contains(\$r+'\\node_modules\\') -or \$c.Contains(\$r+'\\.next\\') -or \$c.Contains('ean-photos/ui-mock.js')) }).Count")"
 }
 trap cleanup EXIT
 
@@ -58,7 +60,7 @@ APP_AUTH_DISABLED=1
 ALLEGRO_ENV=sandbox
 ALLEGRO_CLIENT_ID=atrapa
 ALLEGRO_CLIENT_SECRET=atrapa
-ALLEGRO_REDIRECT_URI=http://localhost:3000/api/allegro/callback
+ALLEGRO_REDIRECT_URI=http://localhost:$PORT/api/allegro/callback
 ALLEGRO_API_BASE_OVERRIDE=$ORIGIN
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
@@ -70,17 +72,17 @@ rm -rf .next
 if [ "$PROD" = 1 ]; then
   cp .env.development.local .env.production.local
   npm run build > "$SCR/build.out" 2>&1 || { echo "STOP: build nie przeszedł"; tail -20 "$SCR/build.out"; exit 1; }
-  npx next start -p 3000 > "$SCR/dev.out" 2>&1 &
+  npx next start -p "$PORT" > "$SCR/dev.out" 2>&1 &
 else
-  npm run dev > "$SCR/dev.out" 2>&1 &
+  npm run dev -- -p "$PORT" > "$SCR/dev.out" 2>&1 &
 fi
 DEV_PID=$!
-curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-connrefused --max-time 180 http://localhost:3000/login
-curl -s -o /dev/null --max-time 180 http://localhost:3000/
-echo "dev: /login $(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/login)"
-grep -aq "localhost:3000" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał na porcie 3000"; grep -a "Local\|⨯" "$SCR/dev.out"; exit 1; }
+curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-connrefused --max-time 180 "http://localhost:$PORT/login"
+curl -s -o /dev/null --max-time 180 "http://localhost:$PORT/"
+echo "dev: /login $(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$PORT/login")"
+grep -aq "localhost:$PORT" "$SCR/dev.out" || { echo "STOP: serwer dev nie wstał na porcie $PORT"; grep -a "Local\|⨯" "$SCR/dev.out"; exit 1; }
 
-ATRAPA="$ORIGIN" PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" MOCK_ARGS="$MOCK_ARGS" node "scripts/ean-photos/$TEST"
+ATRAPA="$ORIGIN" APP_URL="http://localhost:$PORT" PLAYWRIGHT_CORE="$PW" OUT_DIR="$SCR" MOCK_ARGS="$MOCK_ARGS" node "scripts/ean-photos/$TEST"
 RC=$?
 echo "--- błędy serwera dev:"
 grep -aiE "⨯|unhandled|error" "$SCR/dev.out" | grep -av "galeria po zapisie" | head -15

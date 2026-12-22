@@ -170,7 +170,9 @@ const h = (await raw("GET", "/login")).headers;
 const csp = String(h["content-security-policy-report-only"] ?? h["content-security-policy"] ?? "");
 const scriptSrc = csp.match(/script-src [^;]*/)?.[0] ?? "";
 log("nagłówki", "CSP z jednorazowym nonce", /'nonce-/.test(scriptSrc) && !/'unsafe-inline'/.test(scriptSrc), scriptSrc ? `tryb ${h["content-security-policy-report-only"] ? "raportu (niczego nie blokuje)" : "blokowania"}` : "brak script-src");
-log("nagłówki", "CSP podstawowe (ramki, base, form)", /frame-ancestors 'none'.*base-uri 'none'.*form-action 'self'/.test(String(h["content-security-policy"] ?? "")), String(h["content-security-policy"]).slice(0, 90));
+log("nagłówki", "obca strona nie osadzi aplikacji w ramce", h["x-frame-options"] === "DENY", `X-Frame-Options: ${h["x-frame-options"]}`);
+const scripts = (await raw("GET", "/login")).body.match(/<script[^>]*>/g) ?? [];
+log("nagłówki", "każdy skrypt strony ma nonce", scripts.length > 0 && scripts.every((t) => t.includes("nonce=")), `skryptów: ${scripts.length}`);
 log("nagłówki", "X-Powered-By", !h["x-powered-by"], `x-powered-by: ${h["x-powered-by"] ?? "brak"}`);
 
 // ---------- H. Duże ciało ----------

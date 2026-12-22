@@ -63,7 +63,13 @@ function tinyOnnx() {
     const h = res.headers();
     const active = ENFORCE ? h["content-security-policy"] : h["content-security-policy-report-only"];
     check(/script-src 'self' 'nonce-/.test(active ?? ""), `strona ma politykę CSP w trybie ${ENFORCE ? "blokowania" : "raportu"}`, h);
-    check(/frame-ancestors 'none'/.test(h["content-security-policy"] ?? ""), "podstawowa ochrona przed ramkami zawsze włączona");
+    check(h["x-frame-options"] === "DENY", "ochrona przed ramkami zawsze włączona");
+
+    // Każdy skrypt strony musi mieć nonce, także na /login (22.12: na produkcji go brakowało).
+    for (const url of ["/", "/login"]) {
+      const tags = (await (await fetch(BASE + url)).text()).match(/<script[^>]*>/g) ?? [];
+      check(tags.length > 0 && tags.every((t) => t.includes("nonce=")), `${url}: wszystkie skrypty z nonce`, tags.length);
+    }
 
     await waitText(page, "Optymalizuj tytuły (AI)");
     for (const tab of TABS) {

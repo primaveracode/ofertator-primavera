@@ -7,18 +7,24 @@ const nextConfig = {
   // Vercel ignoruje tę opcję i buduje po swojemu, więc jest bezpieczna wszędzie.
   output: "standalone",
 
-  // Minimum także dla zasobów statycznych i trybu obserwacji.
-  // Polityka z jednorazowym nonce dla HTML powstaje w lib/page-policy.ts.
+  /*
+   * CSP dla stron ustawia WYŁĄCZNIE proxy (lib/page-policy.ts). Drugi nagłówek CSP w regule obejmującej strony
+   * zasłaniał na Vercelu ten, z którego Next odczytuje nonce — skrypty zostawały bez nonce, więc
+   * `CSP_MODE=enforce` zablokowałby całą aplikację (wdrożenie 22.12.2026; `next start` tego nie pokazuje).
+   */
   async headers() {
     return [
       {
         source: "/:path*",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
+      },
+      {
+        source: "/api/:path*",
+        headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; frame-ancestors 'none'" }],
       },
     ];
   },

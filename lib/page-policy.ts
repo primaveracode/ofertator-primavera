@@ -37,6 +37,8 @@ export function pageResponse(req: NextRequest): NextResponse {
   headers.set("x-nonce", nonce);
   const res = NextResponse.next({ request: { headers } });
   const enforce = process.env.CSP_MODE === "enforce";
+  // Tylko JEDEN nagłówek CSP: Next przepisuje nagłówki odpowiedzi proxy do żądania, więc drugi, bez nonce,
+  // zasłoniłby właściwy. W trybie raportu przed ramkami chroni `X-Frame-Options` (next.config.mjs).
   res.headers.set(enforce ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only", policy);
   return res;
 }

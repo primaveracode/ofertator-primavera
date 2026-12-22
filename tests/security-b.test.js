@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const { pathToFileURL } = require("node:url");
 const { loadServerModules, resetStore, OUT_DIR } = require("./helpers/server-env");
 const { NextRequest } = require("next/server");
 
@@ -290,7 +291,7 @@ async function run() {
     const ENFORCE = "content-security-policy";
     const first = (await page("/login")).headers;
     const csp = first.get(REPORT);
-    assert.equal(first.get(ENFORCE), null);
+    assert.equal(first.get(ENFORCE), null, "drugi nagłówek CSP zasłania Next.js nonce");
     assert.match(csp, /script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'wasm-unsafe-eval'(;| 'unsafe-eval')/);
     assert.match(csp, /script-src-attr 'none'/);
     assert.match(csp, /report-uri \/api\/csp-report/);
@@ -300,6 +301,12 @@ async function run() {
     const enforced = (await page("/login")).headers;
     assert.match(enforced.get(ENFORCE), /script-src/);
     assert.equal(enforced.get(REPORT), null);
+  });
+
+  await check("next.config nie ustawia CSP dla stron (na Vercelu zasłania nonce)", async () => {
+    const { default: config } = await import(pathToFileURL(path.join(initialCwd, "next.config.mjs")).href);
+    const rules = (await config.headers()).filter((r) => r.headers.some((h) => /^content-security-policy/i.test(h.key)));
+    assert.deepEqual(rules.map((r) => r.source), ["/api/:path*"]);
   });
 
   await check("strona po zalogowaniu ma CSP, API nie, zgłoszenia bez sesji odrzucone", async () => {

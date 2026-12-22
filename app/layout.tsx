@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 
 import "./globals.css";
@@ -38,9 +39,10 @@ export const viewport: Viewport = {
   ],
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html
       lang="pl"
@@ -56,6 +58,7 @@ export default function RootLayout({
           `enableSystem` wyłączone — motyw nie zależy od ustawień systemu.
         */}
         <ThemeProvider
+          nonce={nonce}
           attribute="class"
           defaultTheme="light"
           storageKey="op-theme-2"

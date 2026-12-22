@@ -89,6 +89,12 @@ export interface ModelRates {
  * — mnożniki są wspólne dla wszystkich modeli, więc trzymamy je osobno niżej.
  */
 export const MODEL_RATES: Record<string, ModelRates> = {
+  // Modele wybierane tylko w tytułach (lista z `GET /v1/models`), cennik 10.12.2026.
+  "claude-fable-5": { inputPerMTok: 10, outputPerMTok: 50 },
+  "claude-fable-5-1": { inputPerMTok: 10, outputPerMTok: 50 },
+  "claude-fable-5-2": { inputPerMTok: 8, outputPerMTok: 40 },
+  "claude-opus-5-6": { inputPerMTok: 4, outputPerMTok: 20 },
+  "claude-sonnet-5-6": { inputPerMTok: 2, outputPerMTok: 10 },
   // Haiku 5.5: stawka dla zapytań do 100 tys. tokenów (nasze to pojedyncze tysiące); powyżej 0,50/2,50.
   "claude-haiku-5-5": { inputPerMTok: 0.1, outputPerMTok: 0.5 },
   // Sonnet 5.5 i Opus 5.5 czytają cache za 0,05× (nie 0,1×) — liczymy 0,1×, czyli szacunek wychodzi wyżej.
@@ -103,7 +109,7 @@ export const MODEL_RATES: Record<string, ModelRates> = {
   "claude-haiku-4-5": { inputPerMTok: 1, outputPerMTok: 5 },
 };
 
-/** Najdroższy model z cennika — używany, gdy modelu nie znamy (nie zaniżamy). */
+/** Stawka orientacyjna dla UI, gdy modelu nie znamy. Dzienny limit liczy wtedy drożej (`lib/ai-budget.ts`). */
 const FALLBACK_RATES: ModelRates = { inputPerMTok: 5, outputPerMTok: 25 };
 
 export function ratesFor(modelId: string): ModelRates {

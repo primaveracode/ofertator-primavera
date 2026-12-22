@@ -60,6 +60,8 @@ export interface AllegroStatusResponse {
 
 /** Status klucza Anthropic (bez ujawniania samego klucza). */
 export interface AnthropicKeyStatus {
+  /** Dzienny limit AI w USD; `null` = nie udało się odczytać. */
+  budget?: { day: string; limit: number; settled: number; held: number; available: number } | null;
   configured: boolean;
   source: "stored" | "env" | "none"; // skąd pochodzi używany klucz
   masked?: string; // zamaskowany podgląd, np. "sk-ant-…ABCD"

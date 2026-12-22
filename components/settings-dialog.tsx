@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Trash2,
   X,
+  Wallet,
 } from "lucide-react";
 import type { KeyCheckResult } from "@/lib/anthropic-key-check";
 
@@ -48,6 +49,7 @@ export function SettingsDialog() {
     model,
     setModel,
     anthropic,
+    refreshAnthropic,
     saveAnthropicKey,
     clearAnthropicKey,
     allegro,
@@ -112,8 +114,16 @@ export function SettingsDialog() {
     setEditLabel("");
   };
 
+  const budget = anthropic?.budget;
+  const usd = (amount: number) =>
+    `${amount.toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
+
   return (
-    <Dialog>
+    <Dialog
+      onOpenChange={(open) => {
+        if (open) void refreshAnthropic();
+      }}
+    >
       <DialogTrigger asChild>
         <Button variant="ghost" size="icon" aria-label="Ustawienia">
           <Settings />
@@ -236,6 +246,34 @@ export function SettingsDialog() {
               pierwszeństwo przed tym z pliku .env.local.
             </p>
           </div>
+        </section>
+
+        <Separator />
+
+        {/* --- Dzienny limit AI (S-B) --- */}
+        <section className="space-y-2 text-xs">
+          <div className="flex items-center gap-2">
+            <Wallet className="h-4 w-4 text-muted-foreground" />
+            <h3 className="text-[14px] font-semibold">Dzienny limit wydatków na AI</h3>
+          </div>
+          {anthropic === null ? (
+            <p className="text-muted-foreground">Sprawdzanie…</p>
+          ) : !budget ? (
+            <p>Nie udało się odczytać limitu. Płatne zadania AI mogą być chwilowo wstrzymane.</p>
+          ) : budget.limit === 0 ? (
+            <p>Płatne zadania AI są wstrzymane (limit ustawiony na 0).</p>
+          ) : (
+            <>
+              <p className="tabular-nums">
+                Zostało <strong>{usd(budget.available)}</strong> z {usd(budget.limit)} na dziś. Wydano {usd(budget.settled)}
+                {budget.held > 0 && <>, zarezerwowano {usd(budget.held)}</>}.
+              </p>
+              <p className="text-muted-foreground">
+                Limit jest wspólny dla całego zespołu i odnawia się o północy. Rezerwacje to zadania w toku
+                i wywołania, których kosztu Anthropic nie potwierdził.
+              </p>
+            </>
+          )}
         </section>
 
         <Separator />

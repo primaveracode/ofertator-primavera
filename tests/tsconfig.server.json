@@ -68,6 +68,8 @@
     "../app/api/blocks/verify/route.ts",
     "../app/api/login/route.ts",
     "../app/api/logout/route.ts",
+    "../app/api/settings/anthropic-key/route.ts",
+    "../app/api/csp-report/route.ts",
     "../proxy.ts",
     "../app/api/allegro/publication/route.ts",
     "../lib/publication-verify.ts",

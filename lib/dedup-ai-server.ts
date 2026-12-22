@@ -16,6 +16,7 @@
 import crypto from "node:crypto";
 
 import { acceptsTemperature, isAllowedDedupAiModel, thinkingParams } from "@/config/models";
+import { sendMessage } from "@/lib/ai-budget";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { runWithConcurrency } from "@/lib/concurrency";
 import {
@@ -48,8 +49,6 @@ import { fetchDedupOffers, RATE_LIMITED_CODE } from "@/lib/dedup-fetch";
 import { deleteKeys, readJsonMany, writeJson } from "@/lib/storage";
 import type { DedupOfferInput } from "@/types";
 
-const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_VERSION = "2023-06-01";
 /** Odpowiedź dla 8 grup po 20 ofert z zapasem; myślenie wyłączone (Haiku 5.5 / Sonnet 5.5). */
 const MAX_TOKENS = 8000;
 const MAX_RETRIES = 3;
@@ -204,13 +203,9 @@ async function callModel(
       throw new AnthropicError("Model nie odpowiedział w limicie czasu żądania (wywołanie mogło zostać naliczone).", 504, "timeout");
     }
     try {
-      res = await fetch(ANTHROPIC_MESSAGES_URL, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(Math.min(CALL_TIMEOUT_MS, left)),
-      });
-    } catch {
+      res = await sendMessage(apiKey, payload, Math.min(CALL_TIMEOUT_MS, left));
+    } catch (err) {
+      if (err instanceof AnthropicError) throw err;
       if (attempt < MAX_RETRIES && deadline - Date.now() >= 5_000) {
         attempt++;
         await sleep(500 * attempt);
@@ -387,7 +382,7 @@ export async function runDedupAi(opts: {
             ? err
             : new AnthropicError(err instanceof Error ? err.message : "Nieoczekiwany błąd oceny AI.", 500, "anthropic_error");
         // Brak klucza / limit / odmowa dostępu — dalsze wywołania też by nie przeszły.
-        if (e.status === 401 || e.status === 403 || e.status === 429 || e.code === "missing_api_key") state.fatal = e;
+        if (e.status === 401 || e.status === 403 || e.status === 429 || e.code === "missing_api_key" || e.code.startsWith("ai_")) state.fatal = e;
         for (const g of chunk) {
           results.set(g.key, { key: g.key, verdicts: [], products: [], skipped: `nie oceniono: ${e.message}` });
         }
@@ -676,7 +671,7 @@ export async function runDedupAiVerify(opts: {
           err instanceof AnthropicError
             ? err
             : new AnthropicError(err instanceof Error ? err.message : "Nieoczekiwany błąd weryfikacji AI.", 500, "anthropic_error");
-        if (e.status === 401 || e.status === 403 || e.status === 429 || e.code === "missing_api_key") state.fatal = e;
+        if (e.status === 401 || e.status === 403 || e.status === 429 || e.code === "missing_api_key" || e.code.startsWith("ai_")) state.fatal = e;
         for (const g of chunk) skip(g.key, statesFor(g), "NIEOCENIONE", `nie oceniono: ${e.message}`);
       }
     });

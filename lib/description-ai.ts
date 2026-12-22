@@ -28,11 +28,9 @@ import {
   thinkingParams,
 } from "@/config/models";
 import { normalizeDescriptionHtml } from "@/lib/allegro-description-html";
+import { sendMessage } from "@/lib/ai-budget";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import type { AllegroDescription } from "@/types";
-
-const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_VERSION = "2023-06-01";
 
 const MAX_RETRIES = 3;
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 529]);
@@ -285,17 +283,11 @@ Zwróć wyłącznie obiekt JSON w ustalonym formacie.`;
   while (true) {
     let res: Response;
     try {
-      res = await fetch(ANTHROPIC_MESSAGES_URL, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-        },
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      if (attempt < MAX_RETRIES) {
+      res = await sendMessage(apiKey, payload);
+    } catch (err) {
+      if (err instanceof AnthropicError) throw err;
+      // Po limicie czasu nie ponawiamy: wywołanie mogło zostać naliczone, drugie kosztowałoby jeszcze raz.
+      if (attempt < MAX_RETRIES && (err as { name?: string })?.name !== "TimeoutError") {
         attempt++;
         await sleep(500 * attempt);
         continue;

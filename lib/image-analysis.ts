@@ -29,6 +29,7 @@ import {
   isAllowedVisionModel,
   thinkingParams,
 } from "@/config/models";
+import { sendMessage } from "@/lib/ai-budget";
 import { AnthropicError, resolveApiKey } from "@/lib/anthropic";
 import { runWithConcurrency } from "@/lib/concurrency";
 import {
@@ -57,9 +58,6 @@ import {
 } from "@/lib/image-ruleset";
 import { deleteKey, readJson, readJsonMany, withLock, writeJsonMany } from "@/lib/storage";
 import type { AnalysisMode, AnalysisSettings, AnalyzedImage } from "@/types";
-
-const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_VERSION = "2023-06-01";
 
 /** Model wizualny używany do klasyfikacji zdjęć (gdy UI nie wskaże innego). */
 export const DEFAULT_VISION_MODEL = DEFAULT_VISION_MODEL_ID;
@@ -100,7 +98,7 @@ export function isAnthropicAccountProblem(status: number, detail: string): boole
 
 /** Odmowę konta przepuszczamy przez wszystkie `catch` ocen — ma zatrzymać przebieg. */
 function rethrowAccountProblem(err: unknown): void {
-  if (err instanceof AnthropicError && err.code === "anthropic_account") throw err;
+  if (err instanceof AnthropicError && (err.code === "anthropic_account" || err.code.startsWith("ai_"))) throw err;
 }
 /** Allegro/Anthropic lubią spokój — kilka równoległych zapytań, nie kilkadziesiąt. */
 export const VISION_CONCURRENCY = 4;
@@ -532,17 +530,9 @@ export async function callModel(
   while (true) {
     let res: Response;
     try {
-      res = await fetch(ANTHROPIC_MESSAGES_URL, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(ANTHROPIC_TIMEOUT_MS),
-      });
+      res = await sendMessage(apiKey, payload, ANTHROPIC_TIMEOUT_MS);
     } catch (err) {
+      if (err instanceof AnthropicError) throw err;
       const timedOut =
         (err as { name?: string })?.name === "TimeoutError" ||
         (err as { name?: string })?.name === "AbortError";

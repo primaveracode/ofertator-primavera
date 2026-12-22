@@ -17,6 +17,7 @@ interface SettingsContextValue {
   setModel: (id: string) => void;
   // klucz Anthropic
   anthropic: AnthropicKeyStatus | null;
+  refreshAnthropic: () => Promise<void>;
   saveAnthropicKey: (key: string) => Promise<boolean>;
   clearAnthropicKey: () => Promise<void>;
   // konta Allegro
@@ -76,9 +77,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const refreshAnthropic = React.useCallback(async () => {
     try {
       const res = await fetch("/api/settings/anthropic-key");
+      if (!res.ok) throw new Error("status_unavailable");
       setAnthropic((await res.json()) as AnthropicKeyStatus);
     } catch {
-      setAnthropic({ configured: false, source: "none" });
+      // Awaria odczytu nie może udawać „brak klucza”, gdy stan był już znany.
+      setAnthropic((prev) => ({ ...(prev ?? { configured: false, source: "none" as const }), budget: null }));
     }
   }, []);
 
@@ -243,6 +246,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     model,
     setModel,
     anthropic,
+    refreshAnthropic,
     saveAnthropicKey,
     clearAnthropicKey,
     allegro,

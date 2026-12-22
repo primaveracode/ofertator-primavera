@@ -264,3 +264,59 @@ export async function deleteKeys(keys: string[]): Promise<void> {
   }
   for (const k of keys) await deleteKey(k);
 }
+
+// ---- Liczniki, których błąd odczytu nie może udawać zera (S-B, dzienny limit AI) ----
+
+export type Counters = Record<string, number>;
+
+/** Uszkodzony zapis = wyjątek (nie „brak danych”). */
+function validCounters(value: unknown): Counters {
+  const ok =
+    value !== null &&
+    typeof value === "object" &&
+    Object.values(value).length > 0 &&
+    Object.values(value).every((n) => Number.isSafeInteger(n) && n >= 0);
+  if (!ok) throw new Error("invalid_counters");
+  return value as Counters;
+}
+
+async function readCounterFile(key: string): Promise<Counters | null> {
+  // Pliki są osobne dla każdej instancji — na Vercelu taki licznik nic by nie liczył.
+  if (isServerless() || process.env.VERCEL_ENV === "production" || process.env.VERCEL_ENV === "preview") {
+    throw new Error("shared_counters_required");
+  }
+  try {
+    return validCounters(JSON.parse(await fs.readFile(path.join(DATA_DIR, key + ".json"), "utf8")));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+/** Odczyt liczników; `null` = jeszcze nie istnieją, awaria magazynu = wyjątek. */
+export async function readCounters(key: string): Promise<Counters | null> {
+  if (hasRedis) {
+    const value = await getRedis().hgetall(REDIS_PREFIX + key);
+    return value === null ? null : validCounters(value);
+  }
+  return withLocalLock("counters." + key, () => readCounterFile(key));
+}
+
+/** Atomowo dodaje do kilku liczników jednego klucza i zwraca ich nowe wartości. Awaria magazynu = wyjątek. */
+export async function addCounters(key: string, ttlSeconds: number, delta: Counters): Promise<Counters> {
+  const fields = Object.keys(delta);
+  if (hasRedis) {
+    const tx = getRedis().multi();
+    for (const field of fields) tx.hincrby(REDIS_PREFIX + key, field, delta[field]);
+    tx.expire(REDIS_PREFIX + key, ttlSeconds);
+    const values = await tx.exec<number[]>();
+    return validCounters(Object.fromEntries(fields.map((field, i) => [field, values[i]])));
+  }
+  return withLocalLock("counters." + key, async () => {
+    const next: Counters = { ...(await readCounterFile(key)) };
+    for (const field of fields) next[field] = (next[field] ?? 0) + delta[field];
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    await fs.writeFile(path.join(DATA_DIR, key + ".json"), JSON.stringify(validCounters(next)), "utf8");
+    return next;
+  });
+}

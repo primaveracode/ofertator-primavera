@@ -298,7 +298,7 @@ export async function POST(req: NextRequest) {
         });
       } catch (err) {
         // Odmowa CAŁEGO konta Anthropic zatrzymuje przebieg (4xx dla klienta).
-        if (err instanceof AnthropicError && err.code === "anthropic_account") throw err;
+        if (err instanceof AnthropicError && (err.code === "anthropic_account" || err.code.startsWith("ai_"))) throw err;
         // Jedna niedostępna oferta nie może przerwać całej analizy.
         results.push({
           offerId,

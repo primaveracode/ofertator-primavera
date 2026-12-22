@@ -10,35 +10,22 @@ import {
   thinkingParams,
   type ModelOption,
 } from "@/config/models";
+import { AnthropicError } from "@/lib/anthropic-error";
+import { sendMessage } from "@/lib/ai-budget";
 import { getStoredAnthropicKey } from "@/lib/settings-store";
 import { countChars, TITLE_MAX_LENGTH, TITLE_MIN_LENGTH } from "@/lib/title";
 
-const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models";
 const ANTHROPIC_VERSION = "2023-06-01";
 
 const MAX_RETRIES = 3;
+/** Pod `maxDuration = 60` trasy `/api/optimize`; modele, które zawsze myślą, odpowiadają wolniej. */
+const TITLE_TIMEOUT_MS = 50_000;
 // 429 (limit zapytań) obsługujemy osobno — zwracamy je od razu do klienta z
 // informacją retryAfter, bo czekanie po stronie serwera ogranicza limit funkcji.
 const RETRYABLE_STATUS = new Set([500, 502, 503, 529]);
 
-export class AnthropicError extends Error {
-  status: number;
-  code: string;
-  retryAfter?: number;
-  constructor(
-    message: string,
-    status = 500,
-    code = "anthropic_error",
-    retryAfter?: number,
-  ) {
-    super(message);
-    this.name = "AnthropicError";
-    this.status = status;
-    this.code = code;
-    this.retryAfter = retryAfter;
-  }
-}
+export { AnthropicError };
 
 /**
  * Wybiera klucz API: najpierw zapisany w Ustawieniach (po stronie serwera),
@@ -137,17 +124,11 @@ async function requestTitle(apiKey: string, payload: Record<string, unknown>): P
   while (true) {
     let res: Response;
     try {
-      res = await fetch(ANTHROPIC_MESSAGES_URL, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-        },
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      if (attempt < MAX_RETRIES) {
+      res = await sendMessage(apiKey, payload, TITLE_TIMEOUT_MS);
+    } catch (err) {
+      if (err instanceof AnthropicError) throw err;
+      // Po limicie czasu nie ponawiamy: wywołanie mogło zostać naliczone, drugie kosztowałoby jeszcze raz.
+      if (attempt < MAX_RETRIES && (err as { name?: string })?.name !== "TimeoutError") {
         attempt++;
         await sleep(500 * attempt);
         continue;

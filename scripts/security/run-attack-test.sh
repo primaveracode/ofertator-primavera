@@ -6,7 +6,7 @@
 #
 # Użycie (Git Bash, z katalogu repo albo worktree z własnym node_modules — w worktree najpierw `npm ci`):
 #   bash scripts/security/run-attack-test.sh <katalog-wyników>
-# SEC_PORT (domyślnie 3007). Kod wyjścia ≠ 0, gdy któryś atak przeszedł (poza ZNANE — czekającymi na pakiet S-B).
+# SEC_PORT (domyślnie 3007). Kod wyjścia ≠ 0, gdy któryś atak przeszedł (poza ZNANE).
 # NIE uruchamiaj przy działającym `next dev` w tym katalogu ani w trakcie builda.
 set -u
 OUT="$1"; PORT="${SEC_PORT:-3007}"

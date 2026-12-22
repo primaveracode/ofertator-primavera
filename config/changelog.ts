@@ -24,6 +24,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-22-dzienny-limit-ai",
+    date: "2026-12-22",
+    area: "Cała aplikacja",
+    title: "Dzienny limit wydatków na AI",
+    items: [
+      "Wszystkie płatne zadania AI (01, 04, 05, 06, 08) mają wspólny dzienny limit kosztu dla całego zespołu. Domyślnie to 100 USD, odnawia się o północy.",
+      "W Ustawieniach widać, ile zostało na dziś, ile już wydano i ile jest zarezerwowane na zadania w toku.",
+      "Po wyczerpaniu limitu ofertator nie wysyła kolejnych zapytań i pokazuje powód. Wyniki, które już są na ekranie, zostają.",
+    ],
+    note: "Po aktualizacji odśwież stronę (F5).",
+  },
+  {
     id: "2026-12-21-kopiowanie-odczyt-nowej-oferty",
     date: "2026-12-21",
     area: "02 · Kopiowanie ofert",

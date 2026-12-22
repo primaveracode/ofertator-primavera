@@ -8,11 +8,9 @@ const nextConfig = {
   output: "standalone",
 
   /*
-   * Nagłówki bezpieczeństwa (pakiet P4b, 21.10). Świadomie BEZ pełnego CSP —
-   * zakładki 08/09 ładują silnik ONNX (wasm, Worker, `import()` z /ort/),
-   * a zdjęcia idą z allegroimg.com; pełna polityka wymagałaby osobnego testu
-   * każdej ścieżki. `frame-ancestors 'none'` + `X-Frame-Options` blokują
-   * osadzenie aplikacji w cudzej ramce (clickjacking).
+   * CSP dla stron ustawia WYŁĄCZNIE proxy (lib/page-policy.ts). Drugi nagłówek CSP w regule obejmującej strony
+   * zasłaniał na Vercelu ten, z którego Next odczytuje nonce — skrypty zostawały bez nonce, więc
+   * `CSP_MODE=enforce` zablokowałby całą aplikację (wdrożenie 22.12.2026; `next start` tego nie pokazuje).
    */
   async headers() {
     return [
@@ -20,10 +18,13 @@ const nextConfig = {
         source: "/:path*",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
+      },
+      {
+        source: "/api/:path*",
+        headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; frame-ancestors 'none'" }],
       },
     ];
   },

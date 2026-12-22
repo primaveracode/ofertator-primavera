@@ -9,6 +9,7 @@ import {
   sessionCookieOptions,
   sessionNeedsRenewal,
 } from "@/lib/auth";
+import { pageResponse } from "@/lib/page-policy";
 import { sessionRevoked } from "@/lib/session-revocation";
 
 /**
@@ -35,7 +36,10 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isApi = pathname.startsWith("/api/");
 
-  if (mode === "open") return NextResponse.next();
+  // Strony HTML dostają politykę CSP (S-B); trasy API przechodzą bez zmian.
+  const allow = () => (isApi ? NextResponse.next() : pageResponse(req));
+
+  if (mode === "open") return allow();
   if (mode === "misconfigured") {
     console.error("[auth] brak APP_PASSWORD w środowisku produkcyjnym — aplikacja zablokowana (503)");
     const message = "Aplikacja jest zablokowana: brak hasła dostępu (APP_PASSWORD) w konfiguracji serwera.";
@@ -54,7 +58,7 @@ export async function proxy(req: NextRequest) {
   // Strona logowania i jej API muszą być dostępne bez sesji.
   // Dokładna ścieżka, nie prefiks (audyt 10.11, L6) — nowa trasa pod `/api/login…` nie staje się publiczna.
   if (pathname === "/login" || pathname === "/api/login") {
-    return NextResponse.next();
+    return allow();
   }
 
   // Vercel Cron nie ma sesji — trasa crona sama sprawdza nagłówek
@@ -66,7 +70,7 @@ export async function proxy(req: NextRequest) {
 
   const session = await readSessionToken(req.cookies.get(AUTH_COOKIE)?.value, password);
   if (session && !(await sessionRevoked(session))) {
-    const res = NextResponse.next();
+    const res = allow();
     if (sessionNeedsRenewal(session)) {
       res.cookies.set(AUTH_COOKIE, await createSessionToken(password, Date.now(), session.id), sessionCookieOptions());
     }

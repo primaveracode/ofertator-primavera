@@ -9,7 +9,8 @@
  *  - token wygasa po 7 dniach (data jest częścią podpisanej treści); bramka odnawia
  *    go po dobie używania, więc osoba pracująca codziennie nie jest wylogowywana,
  *  - data wydania pozwala „wylogować wszystkich” (unieważnić tokeny wydane wcześniej),
- *    losowy identyfikator — unieważnić jeden token przy wylogowaniu,
+ *    losowy identyfikator SESJI (ten sam po odnowieniu, 22.12.2026) — zamknąć przy wylogowaniu
+ *    wszystkie jej tokeny, także ciasteczko skopiowane przed odnowieniem,
  *  - zmiana hasła unieważnia wszystkie sesje (inny klucz podpisu),
  *  - z tokenu nie da się odzyskać hasła (HMAC, nie skrót samego hasła).
  * Tokeny `v1.{ważnyDo}.{id}.{podpis}` (30 dni, sprzed S-A) są nadal przyjmowane do wygaśnięcia —
@@ -23,6 +24,12 @@ export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 export const SESSION_RENEW_AFTER_SECONDS = 60 * 60 * 24;
 /** Ważność tokenów `v1` — potrzebna do wyliczenia ich daty wydania. */
 const LEGACY_V1_TTL_SECONDS = 60 * 60 * 24 * 30;
+/**
+ * Jak długo pamiętać wylogowaną sesję: najdłuższe życie jakiegokolwiek jej tokenu. Wylogowanie zna tylko
+ * jeden token, a inny z tej samej sesji może wygasać później (odnowiony albo pierwotny `v1` na 30 dni).
+ * Usuwając `v1`, zostaw zapas ponad 7 dni: inna instancja może odnowić token jeszcze ok. 30 s po wylogowaniu.
+ */
+export const SESSION_REVOCATION_SECONDS = Math.max(SESSION_TTL_SECONDS, LEGACY_V1_TTL_SECONDS);
 
 const TOKEN_VERSION = "v2";
 const enc = new TextEncoder();
@@ -56,11 +63,18 @@ async function signingKey(password: string): Promise<CryptoKey> {
   );
 }
 
-/** Nowy token sesji. `nowMs` tylko dla testów. */
-export async function createSessionToken(password: string, nowMs: number = Date.now()): Promise<string> {
+function newSessionId(): string {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+/** Token sesji: bez `id` nowa sesja (logowanie), z `id` odnowienie istniejącej (bramka). */
+export async function createSessionToken(
+  password: string,
+  nowMs: number = Date.now(),
+  id: string = newSessionId(),
+): Promise<string> {
   const issued = Math.floor(nowMs / 1000);
   const expires = issued + SESSION_TTL_SECONDS;
-  const id = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
   const payload = `${TOKEN_VERSION}.${issued}.${expires}.${id}`;
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await signingKey(password), enc.encode(payload)));
   return `${payload}.${toBase64Url(sig)}`;
@@ -136,11 +150,11 @@ export function sessionCookieOptions() {
 
 // ---- Unieważnienia (stan trzyma lib/session-revocation.ts) -------------------
 
-/** Unieważnione sesje: tokeny wydane do `revokedBefore` włącznie + pojedyncze identyfikatory. */
+/** Unieważnienia: tokeny wydane do `revokedBefore` włącznie + identyfikatory wylogowanych sesji. */
 export interface RevocationState {
   /** „Wyloguj wszystkich”: sekunda, do której (włącznie) wydane tokeny są nieważne. */
   revokedBefore?: number;
-  /** Wylogowane tokeny: identyfikator → ich `expiresAt` (do sprzątania). */
+  /** Wylogowane sesje: identyfikator → sekunda, po której wpis można sprzątnąć. */
   revoked?: Record<string, number>;
 }
 
@@ -150,7 +164,7 @@ export function isSessionRevoked(session: SessionInfo, state: RevocationState | 
   return Boolean(state.revoked && Object.prototype.hasOwnProperty.call(state.revoked, session.id));
 }
 
-/** Usuwa wpisy tokenów, które i tak już wygasły. */
+/** Usuwa wpisy sesji, których wszystkie tokeny i tak już wygasły. */
 export function pruneRevocations(state: RevocationState, nowSec: number): RevocationState {
   const revoked: Record<string, number> = {};
   for (const [id, exp] of Object.entries(state.revoked ?? {})) {

@@ -4,7 +4,7 @@
  * Wcześniej wylogowanie tylko kasowało ciasteczko w przeglądarce — skopiowany token
  * działał dalej do wygaśnięcia, a jedynym ratunkiem była zmiana `APP_PASSWORD`.
  * Teraz jeden mały klucz `auth-sessions` w magazynie trzyma:
- *  - `revoked` — identyfikatory wylogowanych tokenów (sprzątane po ich wygaśnięciu),
+ *  - `revoked` — identyfikatory wylogowanych sesji (sprzątane, gdy żaden token sesji nie może już być ważny),
  *  - `revokedBefore` — „Wyloguj wszystkie urządzenia”: tokeny wydane do tej sekundy są nieważne.
  *
  * Bramka czyta go przy każdym żądaniu, więc przy wspólnym magazynie (Upstash) odczyt jest
@@ -15,7 +15,13 @@
  * Zabezpieczenie pomocnicze: błąd magazynu przy ODCZYCIE nie blokuje pracy (bramka przepuszcza
  * poprawnie podpisany token i loguje błąd) — przy padniętym magazynie aplikacja i tak nie działa.
  */
-import { pruneRevocations, type RevocationState, type SessionInfo, isSessionRevoked } from "@/lib/auth";
+import {
+  pruneRevocations,
+  type RevocationState,
+  SESSION_REVOCATION_SECONDS,
+  type SessionInfo,
+  isSessionRevoked,
+} from "@/lib/auth";
 import { readJson, usesSharedStore, withLock, writeJson } from "@/lib/storage";
 
 const KEY = "auth-sessions";
@@ -49,9 +55,12 @@ export async function sessionRevoked(session: SessionInfo): Promise<boolean> {
   }
 }
 
-/** Wylogowanie jednego tokenu. */
+/** Wylogowanie jednej sesji — wszystkich jej tokenów, także sprzed odnowienia i odnowionych. */
 export async function revokeSession(session: SessionInfo): Promise<void> {
-  await update((state) => ({ ...state, revoked: { ...state.revoked, [session.id]: session.expiresAt } }));
+  await update((state, nowSec) => ({
+    ...state,
+    revoked: { ...state.revoked, [session.id]: nowSec + SESSION_REVOCATION_SECONDS },
+  }));
 }
 
 /** „Wyloguj wszystkie urządzenia” — tokeny wydane do teraz (włącznie) są nieważne. */

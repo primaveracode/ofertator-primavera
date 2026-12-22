@@ -6,8 +6,8 @@ import { revokeAllSessions, revokeSession } from "@/lib/session-revocation";
 export const dynamic = "force-dynamic";
 
 /**
- * POST — kończy sesję: unieważnia token w magazynie i usuwa ciasteczko
- * (audyt bezpieczeństwa 08.12.2026, S1 — wcześniej tylko usuwało ciasteczko,
+ * POST — kończy sesję: unieważnia w magazynie wszystkie jej tokeny (także sprzed odnowienia)
+ * i usuwa ciasteczko (audyt bezpieczeństwa 08.12.2026, S1 — wcześniej tylko usuwało ciasteczko,
  * a skopiowany token działał dalej).
  * POST `{ "scope": "all" }` — „Wyloguj wszystkie urządzenia”: unieważnia KAŻDY
  * wydany dotąd token (także ten), np. po zgubieniu laptopa albo odejściu osoby z zespołu.

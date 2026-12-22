@@ -266,6 +266,65 @@ async function main() {
     assert.strictEqual(freshRes.headers.get("set-cookie"), null);
   });
 
+  // ---- wylogowanie po odnowieniu (22.12.2026): wszystkie tokeny jednej sesji mają wspólne id ----
+  const DAY_MS = 86400e3;
+  const renew = async (cookie) => {
+    const renewed = cookieOf(await gate("/api/allegro/offers", cookie));
+    assert.ok(renewed && renewed !== cookie, "bramka nie odnowiła tokenu");
+    return renewed;
+  };
+  const status = async (cookie) => {
+    const res = await gate("/api/allegro/offers", cookie);
+    return passes(res) ? "przechodzi" : res.status;
+  };
+  /** Zegar przesunięty o `ms` na czas `fn` — bramka i zapis unieważnień czytają `Date.now()`. */
+  const later = async (ms, fn) => {
+    const realNow = Date.now;
+    Date.now = () => realNow() + ms;
+    try {
+      await fn();
+    } finally {
+      Date.now = realNow;
+    }
+  };
+
+  await test("wylogowanie po odnowieniu: stary i nowy token → 401, inna sesja działa", async () => {
+    resetStore(env.dataDir);
+    const old = await auth.createSessionToken(PASSWORD, Date.now() - 2 * DAY_MS);
+    const other = await auth.createSessionToken(PASSWORD, Date.now() - 2 * DAY_MS);
+    const renewed = await renew(old);
+    assert.strictEqual(await status(old), "przechodzi", "przed wylogowaniem oba tokeny działają");
+    assert.strictEqual((await logout(renewed)).status, 200);
+    assert.strictEqual(await status(renewed), 401, "nowy token");
+    assert.strictEqual(await status(old), 401, "wcześniejsza kopia ciasteczka");
+    assert.strictEqual(await status(other), "przechodzi", "inna sesja");
+  });
+
+  await test("wylogowanie starym tokenem zamyka też odnowiony, także po wygaśnięciu starego", async () => {
+    resetStore(env.dataDir);
+    const old = await auth.createSessionToken(PASSWORD, Date.now() - 6.5 * DAY_MS);
+    const renewed = await renew(old);
+    assert.strictEqual((await logout(old)).status, 200);
+    assert.strictEqual(await status(renewed), 401);
+    await later(DAY_MS, async () => {
+      // Kolejne wylogowanie sprząta wygasłe wpisy — ten ma zostać, dopóki żyje odnowiony token.
+      await logout(await auth.createSessionToken(PASSWORD));
+      assert.strictEqual(await status(renewed), 401, "wpis zniknął przed wygaśnięciem odnowionego tokenu");
+    });
+  });
+
+  await test("token v1 po odnowieniu: wylogowanie nowym zamyka v1 na cały jego czas (do 30 dni)", async () => {
+    resetStore(env.dataDir);
+    const v1 = legacyV1(Math.floor(Date.now() / 1000) + 28 * 86400);
+    const renewed = await renew(v1);
+    assert.strictEqual((await logout(renewed)).status, 200);
+    assert.strictEqual(await status(v1), 401);
+    await later(20 * DAY_MS, async () => {
+      await logout(await auth.createSessionToken(PASSWORD));
+      assert.strictEqual(await status(v1), 401, "wpis zniknął przed wygaśnięciem tokenu v1");
+    });
+  });
+
   await test("bez hasła na Vercelu: bramka i logowanie → 503; lokalnie otwarte", async () => {
     const saved = { ...process.env };
     try {

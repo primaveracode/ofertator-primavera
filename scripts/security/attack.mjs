@@ -122,6 +122,14 @@ const sessionCookie = (setCookie.match(/op_auth=[^;]+/) || [""])[0];
 await raw("POST", "/api/logout", { headers: { cookie: sessionCookie, "content-type": "application/json", origin: `http://127.0.0.1:${PORT}`, host: `127.0.0.1:${PORT}` }, body: "{}" });
 const replay = await raw("GET", target, { headers: { cookie: sessionCookie } });
 log("sesja", "token po wylogowaniu (skradzione ciasteczko)", replay.status === 401, `→ ${replay.status}`);
+// Ciasteczko skopiowane przed odnowieniem sesji (22.12.2026): wylogowanie nowym tokenem ma zamknąć też starą kopię.
+const stolen = `op_auth=${token(PASS, now() - 2 * 86400, now() + 5 * 86400, "odnawiana")}`;
+const renewal = await raw("GET", target, { headers: { cookie: stolen } });
+const renewedCookie = (String(renewal.headers["set-cookie"] || "").match(/op_auth=[^;]+/) || [""])[0];
+await raw("POST", "/api/logout", { headers: { cookie: renewedCookie, "content-type": "application/json", origin: `http://127.0.0.1:${PORT}`, host: `127.0.0.1:${PORT}` }, body: "{}" });
+const afterRenewal = [];
+for (const cookie of [stolen, renewedCookie]) afterRenewal.push((await raw("GET", target, { headers: { cookie } })).status);
+log("sesja", "kopia ciasteczka sprzed odnowienia po wylogowaniu", renewedCookie !== "" && afterRenewal.every((c) => c === 401), `stary, nowy → ${afterRenewal.join(", ")}`);
 
 let codes = [];
 for (let i = 0; i < 12; i++) codes.push((await login("zle" + i, "203.0.113.5")).status);

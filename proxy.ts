@@ -21,7 +21,7 @@ import { sessionRevoked } from "@/lib/session-revocation";
  *    i w buildzie produkcyjnym 503 (audyt bezpieczeństwa 08.12.2026, S3 — `authMode`).
  *  - Zapis (POST/PUT/PATCH/DELETE) wysłany z cudzej strony → 403 (S4 — `isCrossSiteWrite`).
  *  - Sesja: podpis + data (`lib/auth.ts`), unieważnienia (`lib/session-revocation.ts`, S1),
- *    po dobie używania bramka wydaje nowy token (7 dni od ostatniej aktywności).
+ *    po dobie używania bramka wydaje nowy token tej samej sesji (7 dni od ostatniej aktywności).
  *
  * Next 16: dawny `middleware.ts` (konwencja przemianowana na `proxy`). Proxy
  * działa w środowisku Node, nie Edge.
@@ -68,7 +68,7 @@ export async function proxy(req: NextRequest) {
   if (session && !(await sessionRevoked(session))) {
     const res = NextResponse.next();
     if (sessionNeedsRenewal(session)) {
-      res.cookies.set(AUTH_COOKIE, await createSessionToken(password), sessionCookieOptions());
+      res.cookies.set(AUTH_COOKIE, await createSessionToken(password, Date.now(), session.id), sessionCookieOptions());
     }
     return res;
   }

@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-23-akapity-raport-po-przerwaniu",
+    date: "2026-12-23",
+    area: "07 · Dodatkowe akapity",
+    title: "Po „Przerwij” raport pokazuje, co stało się z ofertami",
+    items: [
+      "Po przerwaniu dodawania, aktualizacji albo wycofywania bloku raport był pusty. Teraz pokazuje oferty przetworzone, te o nieznanym stanie i te, do których przebieg nie doszedł.",
+      "Przy dodawaniu bloku wraca też przycisk „Ponów nieudane i niepotwierdzone”, który obejmuje również oferty nietknięte.",
+    ],
+    note: "Odśwież stronę (F5), żeby zmiana zadziałała w otwartej karcie.",
+  },
+  {
     id: "2026-12-23-tytuly-akapity-podwojne-klikniecie",
     date: "2026-12-23",
     area: "01 · Optymalizacja tytułów, 07 · Dodatkowe akapity",

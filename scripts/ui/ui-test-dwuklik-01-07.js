@@ -207,13 +207,14 @@ const scenarios = {
   },
 
   async dodajPrzerwij(browser) {
-    let wait = 5000; // „Przerwij” ma trafić w pierwszą paczkę także na obciążonym komputerze
-    const t = await blocks(browser, "07 „Przerwij”", "Zastosuj", { "**/api/blocks/apply": async (b) => { await sleep(wait); return done(b); } });
+    let release; // pierwsza paczka czeka na kliknięcie „Przerwij”: wynik nie zależy od obciążenia komputera
+    const clicked = new Promise((r) => { release = r; });
+    const t = await blocks(browser, "07 „Przerwij”", "Zastosuj", { "**/api/blocks/apply": async (b) => { await clicked; await sleep(300); return done(b); } });
     await t.field.fill(ids(25).join("\n"));
     await (await t.ask(ADD, "Dodaj blok")).dblclick();
     await t.btn("Przerwij").click();
+    release();
     await t.idle(ADD);
-    wait = 300;
     t.once(t.offers(), ids(10), "po podwójnym kliknięciu i przerwaniu poszła jedna paczka");
     const from = t.sent.length;
     await (await t.ask(ADD, "Dodaj blok")).click();

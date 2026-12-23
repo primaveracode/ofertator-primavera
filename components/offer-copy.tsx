@@ -240,6 +240,8 @@ export function OfferCopy() {
   );
   const [allowRecopy, setAllowRecopy] = React.useState(false);
   const [running, setRunning] = React.useState(false);
+  /** Trwa przebieg — ustawiane od razu, bo `running` blokuje przyciski dopiero po przerysowaniu. */
+  const runningRef = React.useRef(false);
   /** „Przerwij" przy realnym kopiowaniu: kończymy bieżącą paczkę i nie zaczynamy następnej (M20). */
   const [stopping, setStopping] = React.useState(false);
   const stopRef = React.useRef(false);
@@ -473,6 +475,9 @@ export function OfferCopy() {
 
   /** Jeden przebieg kopiowania — paczkami, z postępem i możliwością przerwania. */
   const run = async (dryRun: boolean, ids: string[] = idsToRun) => {
+    // Drugie kliknięcie albo Enter w zamykające się okno tworzyło każdą kopię dwa razy.
+    if (runningRef.current) return;
+    runningRef.current = true;
     setConfirmOpen(false);
     setRunOverride(null);
     setRunning(true);
@@ -560,6 +565,7 @@ export function OfferCopy() {
         toast.error("Błąd połączenia w trakcie kopiowania.");
       }
     } finally {
+      runningRef.current = false;
       setRunning(false);
       setStopping(false);
       abortRef.current = null;
@@ -1312,7 +1318,13 @@ export function OfferCopy() {
             >
               Anuluj
             </Button>
-            <Button onClick={() => void run(false, runIds)} disabled={runIds.length === 0}>
+            {/* Okno po zamknięciu jeszcze chwilę znika i przycisk działa — wtedy nic nie robi. */}
+            <Button
+              onClick={() => {
+                if (confirmOpen) void run(false, runIds);
+              }}
+              disabled={runIds.length === 0}
+            >
               <Copy className="mr-1.5 h-4 w-4" />
               Kopiuj
             </Button>

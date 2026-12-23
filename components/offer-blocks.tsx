@@ -572,6 +572,8 @@ function ApplyPanel({
   /** Powód zatrzymania CAŁEGO przebiegu (odmowa wstępna) — pokazywany raz. */
   const [fatal, setFatal] = React.useState<string | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
+  /** Trwa przebieg — ustawiane od razu, bo `running` blokuje przyciski dopiero po przerysowaniu. */
+  const runningRef = React.useRef(false);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   const allIds = React.useMemo(
@@ -657,6 +659,7 @@ function ApplyPanel({
   const [retryIds, setRetryIds] = React.useState<string[] | null>(null);
 
   const run = async (dryRun: boolean, idsOverride?: string[]) => {
+    if (runningRef.current) return;
     const ids = idsOverride ?? runIdsDefault;
     setRetryIds(null);
     if (ids.length === 0) {
@@ -665,6 +668,7 @@ function ApplyPanel({
     }
     const controller = new AbortController();
     abortRef.current = controller;
+    runningRef.current = true;
     setRunning(true);
     setLastDryRun(dryRun);
     setResults([]);
@@ -743,6 +747,7 @@ function ApplyPanel({
         setProgress({ done: Math.min(i + BATCH_SIZE, ids.length), total: ids.length });
       }
     } finally {
+      runningRef.current = false;
       setRunning(false);
       abortRef.current = null;
     }
@@ -1003,6 +1008,9 @@ function ApplyPanel({
               type="button"
               disabled={!confirmOk}
               onClick={() => {
+                // Okno po zamknięciu jeszcze chwilę znika i przycisk działa; przy ponowieniu drugie
+                // kliknięcie puszczało przebieg na CAŁEJ liście, nie tylko na nieudanych.
+                if (!confirmOpen) return;
                 setConfirmOpen(false);
                 void run(false, confirmIds);
               }}
@@ -1042,6 +1050,8 @@ function ApplicationsPanel({
   const [typed, setTyped] = React.useState("");
   const [fatal, setFatal] = React.useState<string | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
+  /** Trwa przebieg — ustawiane od razu, bo `running` blokuje przyciski dopiero po przerysowaniu. */
+  const runningRef = React.useRef(false);
 
   /**
    * Czy przy wycofywaniu zdjąć zdjęcie bloku także z GALERII oferty.
@@ -1124,8 +1134,10 @@ function ApplicationsPanel({
       toast.error(op === "update" ? "Nie ma czego aktualizować." : "Nie ma czego wycofywać.");
       return;
     }
+    if (runningRef.current) return;
     const controller = new AbortController();
     abortRef.current = controller;
+    runningRef.current = true;
     setRunning(true);
     setLastDryRun(dryRun);
     setResults([]);
@@ -1195,6 +1207,7 @@ function ApplicationsPanel({
         setProgress({ done: Math.min(i + BATCH_SIZE, ids.length), total: ids.length });
       }
     } finally {
+      runningRef.current = false;
       setRunning(false);
       abortRef.current = null;
       await load();
@@ -1571,6 +1584,7 @@ function ApplicationsPanel({
                 staleIds.length > TYPED_CONFIRM_THRESHOLD && typed.trim() !== String(staleIds.length)
               }
               onClick={() => {
+                if (!updateConfirmOpen) return; // okno już się zamyka
                 setUpdateConfirmOpen(false);
                 void runBatch("update", staleIds, false);
               }}
@@ -1641,6 +1655,7 @@ function ApplicationsPanel({
               variant="destructive"
               disabled={!confirmOk}
               onClick={() => {
+                if (!confirmOpen) return; // okno już się zamyka
                 setConfirmOpen(false);
                 void runBatch("remove", activeIds, false);
               }}

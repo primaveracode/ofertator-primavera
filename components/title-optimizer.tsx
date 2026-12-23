@@ -109,6 +109,9 @@ export function TitleOptimizer() {
   /** Dialog kosztu przed dużym przebiegiem AI (null = zamknięty). */
   const [costConfirm, setCostConfirm] = React.useState<{ count: number } | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
+  /** Trwa płatny przebieg albo zapis — ustawiane od razu, bo stan blokuje przyciski dopiero po przerysowaniu. */
+  const optimizingRef = React.useRef(false);
+  const savingRef = React.useRef(false);
   const hydrated = React.useRef(false);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
@@ -281,6 +284,9 @@ export function TitleOptimizer() {
   };
 
   const startOptimize = async (parsed: ReturnType<typeof parseInput>) => {
+    // Drugie kliknięcie albo Enter w zamykające się okno płaciłoby za każdy tytuł dwa razy.
+    if (optimizingRef.current) return;
+    optimizingRef.current = true;
     warnDuplicateIds(parsed);
     // Wiersz bez numeru oferty to dozwolony tryb (same tytuły do skopiowania), ale
     // płatny i bez zapisu w Allegro — mówimy to wprost (audyt 07.10.2026).
@@ -338,6 +344,7 @@ export function TitleOptimizer() {
     } finally {
       flushRows();
       abortRef.current = null;
+      optimizingRef.current = false;
       setIsOptimizing(false);
     }
   };
@@ -544,8 +551,11 @@ export function TitleOptimizer() {
   const skippedCount = selectedRows.length - savableRows.length;
 
   const handleConfirmSave = async () => {
+    // Okno po zamknięciu jeszcze chwilę znika i przycisk działa: drugie kliknięcie wysyłało cały zapis ponownie.
+    if (!confirmOpen || savingRef.current) return;
     setConfirmOpen(false);
     if (savableRows.length === 0) return;
+    savingRef.current = true;
     const targets = savableRows;
     // Konto z okna, które właśnie potwierdzono — jedno dla wszystkich paczek (audyt 10.12, D2).
     const accountId = allegro?.activeId ?? undefined;
@@ -615,6 +625,7 @@ export function TitleOptimizer() {
         err instanceof Error ? err.message : "Nie udało się zapisać na Allegro.",
       );
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
 
@@ -962,6 +973,7 @@ export function TitleOptimizer() {
             </Button>
             <Button
               onClick={() => {
+                if (!costConfirm) return; // okno już się zamyka
                 setCostConfirm(null);
                 void startOptimize(parseInput(inputText));
               }}

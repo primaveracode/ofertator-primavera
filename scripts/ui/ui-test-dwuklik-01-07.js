@@ -5,6 +5,7 @@
  *
  * 01: „Zapisz N ofert” i płatne „Optymalizuj N tytułów” z okna kosztu. 07: „Dodaj blok”, ponowienie nieudanych,
  * „Zaktualizuj” i „Wycofaj wszędzie”. Wszędzie też: następny, świadomy przebieg działa po zakończeniu, przerwaniu i odmowie.
+ * 07 po „Przerwij”: raport pokazuje paczkę o nieznanym stanie i oferty, do których nie doszło (do 23.12.2026 był pusty).
  * Zamykanie okna jest w teście wydłużone (150 → 700 ms), więc drugie kliknięcie zawsze trafia w znikające okno.
  *
  * Uruchomienie (serwer w izolacji według docs/TESTY_UI.md, dowolny wolny port):
@@ -91,6 +92,13 @@ async function open(browser, name, tool, routes) {
       check(alive, "drugie kliknięcie padło po odpowiedzi, przed zniknięciem okna");
       await sleep(900);
     },
+    /** Raport po „Przerwij”: paczka w locie jako nieznana (przy próbie: przerwana), reszta jako nietknięta. */
+    interrupted: async (title, inFlight, rest, what) => {
+      const shown = await main.getByText(title, { exact: true }).waitFor({ timeout: 3000 }).then(() => true, () => false);
+      const [a, b] = [await main.getByText(/^Przerwano w trakcie wysyłki\./).count(), await main.getByText("Nie podjęto próby — przebieg przerwany.", { exact: true }).count()];
+      check(shown && a === inFlight && b === rest, `${what}: raport pokazuje ${inFlight} przerwanych i ${rest} nietkniętych ofert`, shown ? `przerwanych ${a}, nietkniętych ${b}` : "raport pusty");
+      return shown;
+    },
     close: async () => { check(errors.length === 0, "konsola bez błędów", errors.slice(0, 3).join(" | ")); await context.close(); },
   };
   return t;
@@ -107,6 +115,7 @@ async function manual(t, n) {
 
 /** 07: jeden blok; `routes` nadpisuje trasy zapisu. */
 const block = { id: "b1", accountId: "atrapa", name: "Blok 1", type: "TEXT_ONLY", contentHtml: "<p>Kartonik z recyklingu.</p>", defaultPosition: "BOTTOM", fingerprint: "nowy", expired: false, counts: { active: 30, unresolved: 0, removed: 0, failed: 0, stale: 30 } };
+const applied = (n) => ids(n).map((offerId) => ({ blockId: "b1", offerId, accountId: "atrapa", offerName: `Oferta ${offerId}`, position: "BOTTOM", sectionIndex: 1, sectionFingerprint: "stary", status: "APPLIED", hasSnapshot: true }));
 async function blocks(browser, name, view, routes) {
   const t = await open(browser, name, /Dodatkowe akapity/, { "**/api/blocks/library*": () => ({ blocks: [block] }), ...routes });
   await t.btn(view).click();
@@ -216,10 +225,46 @@ const scenarios = {
     release();
     await t.idle(ADD);
     t.once(t.offers(), ids(10), "po podwójnym kliknięciu i przerwaniu poszła jedna paczka");
+    if (await t.interrupted("Raport operacji", 10, 15, "dodawanie")) {
+      await t.ask("Ponów nieudane i niepotwierdzone", "Dodaj blok");
+      t.check(/dodać blok do 25 ofert/.test(await t.page.getByRole("dialog").innerText()), "ponowienie obejmuje też oferty nietknięte");
+      await t.page.keyboard.press("Escape");
+    }
     const from = t.sent.length;
     await (await t.ask(ADD, "Dodaj blok")).click();
     await t.idle(ADD);
     t.once(t.offers(from), ids(25), "następny przebieg obejmuje wszystkie 25 ofert");
+    await t.close();
+  },
+
+  async probaPrzerwij(browser) {
+    let release;
+    const clicked = new Promise((r) => { release = r; });
+    const t = await blocks(browser, "07 „Przerwij” w próbie", "Zastosuj", { "**/api/blocks/apply": async (b) => { await clicked; return done(b); } });
+    await t.field.fill(ids(25).join("\n"));
+    await t.btn(/^Sprawdź bez zapisywania/).click();
+    await t.btn("Przerwij").click();
+    release();
+    await t.idle(ADD);
+    await t.interrupted("Raport trybu próbnego", 10, 15, "tryb próbny");
+    t.check(t.offers().length === 0, "tryb próbny niczego nie zapisuje");
+    await t.close();
+  },
+
+  async wycofajPrzerwij(browser) {
+    let release, clicked;
+    const op = async (b) => { await clicked; return done(b); };
+    const t = await blocks(browser, "07 „Przerwij” w zastosowaniach", "Zastosowania", { "**/api/blocks/applications*": () => ({ items: applied(30) }), "**/api/blocks/update": op, "**/api/blocks/remove": op });
+    for (const [what, opener, confirm] of [["aktualizacja", /^Zaktualizuj w ofertach \(30\)/, "Zaktualizuj"], ["wycofanie", /^Wycofaj wszędzie \(30\)/, "Wycofaj wszędzie"]]) {
+      clicked = new Promise((r) => { release = r; });
+      const from = t.sent.length;
+      await (await t.ask(opener, confirm, 30)).click();
+      await t.btn("Przerwij").click();
+      release();
+      await t.idle(opener);
+      t.once(t.offers(from), ids(10), `${what}: po przerwaniu poszła jedna paczka`);
+      await t.interrupted("Raport operacji", 10, 20, what);
+    }
     await t.close();
   },
 
@@ -251,7 +296,7 @@ const scenarios = {
   },
 
   async wycofaj(browser) {
-    const items = ids(30).map((offerId) => ({ blockId: "b1", offerId, accountId: "atrapa", offerName: `Oferta ${offerId}`, position: "BOTTOM", sectionIndex: 1, sectionFingerprint: "stary", status: "APPLIED", hasSnapshot: true }));
+    const items = applied(30);
     const op = async (b) => { await sleep(300); return done(b); };
     const t = await blocks(browser, "07 zastosowania", "Zastosowania", { "**/api/blocks/applications*": () => ({ items }), "**/api/blocks/update": op, "**/api/blocks/remove": op });
     for (const [what, opener, confirm] of [["aktualizacja", /^Zaktualizuj w ofertach \(30\)/, "Zaktualizuj"], ["wycofanie", /^Wycofaj wszędzie \(30\)/, "Wycofaj wszędzie"]]) {

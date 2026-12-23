@@ -746,6 +746,8 @@ function ApplyPanel({
         setWarnings([...collectedWarnings]);
         setProgress({ done: Math.min(i + BATCH_SIZE, ids.length), total: ids.length });
       }
+      // „Przerwij” wychodzi z pętli przed zapisem raportu, a on ma pokazać też oferty, do których nie doszło.
+      setResults([...collected]);
     } finally {
       runningRef.current = false;
       setRunning(false);
@@ -1148,7 +1150,10 @@ function ApplicationsPanel({
     let fatalMessage: string | null = null;
     try {
       for (let i = 0; i < ids.length; i += BATCH_SIZE) {
-        if (controller.signal.aborted) break;
+        if (controller.signal.aborted) {
+          collected.push(...notAttempted(ids.slice(i)));
+          break;
+        }
         const batch = ids.slice(i, i + BATCH_SIZE);
         try {
           const data = await postBatch(
@@ -1206,6 +1211,8 @@ function ApplicationsPanel({
         setResults([...collected]);
         setProgress({ done: Math.min(i + BATCH_SIZE, ids.length), total: ids.length });
       }
+      // „Przerwij” wychodzi z pętli przed zapisem raportu, a on ma pokazać też oferty, do których nie doszło.
+      setResults([...collected]);
     } finally {
       runningRef.current = false;
       setRunning(false);

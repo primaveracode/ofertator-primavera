@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-23-tytuly-akapity-podwojne-klikniecie",
+    date: "2026-12-23",
+    area: "01 · Optymalizacja tytułów, 07 · Dodatkowe akapity",
+    title: "Podwójne kliknięcie w oknie potwierdzenia nie powtarza już operacji",
+    items: [
+      "Tytuły: podwójne kliknięcie „Zapisz” wysyłało cały zapis na Allegro dwa razy, a drugi Enter w oknie kosztu uruchamiał drugi raz płatną optymalizację. Teraz jedno potwierdzenie to jeden przebieg.",
+      "Akapity: to samo dotyczyło dodawania, aktualizacji i wycofywania bloku. Podwójne kliknięcie przy ponawianiu nieudanych ofert puszczało przebieg na całej liście, teraz obejmuje tylko nieudane.",
+    ],
+    note: "Koniecznie odśwież stronę (F5) — otwarta wcześniej karta do tego czasu działa po staremu.",
+  },
+  {
     id: "2026-12-23-kopiowanie-podwojne-klikniecie",
     date: "2026-12-23",
     area: "02 · Kopiowanie ofert",

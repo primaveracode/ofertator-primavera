@@ -24,6 +24,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-23-kopiowanie-podwojne-klikniecie",
+    date: "2026-12-23",
+    area: "02 · Kopiowanie ofert",
+    title: "Podwójne kliknięcie „Kopiuj” nie tworzy już kopii dwa razy",
+    items: [
+      "Podwójne kliknięcie albo drugi Enter w oknie potwierdzenia uruchamiały kopiowanie dwa razy i każda kopia powstawała podwójnie. Teraz jedno potwierdzenie to jeden przebieg — także przy „Ponów tylko nieudane” i w trybie próbnym.",
+      "Poprawka nie usuwa podwójnych kopii, które mogły powstać wcześniej. Warto sprawdzić konta docelowe w zakładce 06 · Duplikaty ofert.",
+    ],
+    note: "Koniecznie odśwież stronę (F5) — otwarta wcześniej karta do tego czasu działa po staremu. Nie uruchamiaj tego samego kopiowania w dwóch kartach naraz: tego ofertator nie wykryje.",
+  },
+  {
     id: "2026-12-22-dzienny-limit-ai",
     date: "2026-12-22",
     area: "Cała aplikacja",
